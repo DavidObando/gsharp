@@ -635,22 +635,16 @@ internal class ExpressionTreeRestrictionValidator {
                 case field is BoundFieldAssignmentExpression when ReferencesReceiver(field, receiver) {
                     ValidateExpression(field.Value, diagnostics)
                 }
-                case property is BoundPropertyAssignmentExpression when ReferencesReceiver(
-                    property.Receiver,
-                    receiver
-                ) {
+                case property is BoundPropertyAssignmentExpression
+                    when ReferencesReceiver(property.Receiver, receiver) {
                     ValidateExpression(property.Value, diagnostics)
                 }
-                case clrProperty is BoundClrPropertyAssignmentExpression when ReferencesReceiver(
-                    clrProperty.Receiver,
-                    receiver
-                ) {
+                case clrProperty is BoundClrPropertyAssignmentExpression
+                    when ReferencesReceiver(clrProperty.Receiver, receiver) {
                     ValidateExpression(clrProperty.Value, diagnostics)
                 }
-                case importedCall is BoundImportedInstanceCallExpression when ReferencesReceiver(
-                    importedCall.Receiver,
-                    receiver
-                ) {
+                case importedCall is BoundImportedInstanceCallExpression
+                    when ReferencesReceiver(importedCall.Receiver, receiver) {
                     diagnostics.ReportExpressionTreeUnsupported(
                         LocationOf(expressionStatement.Expression.Syntax),
                         "a collection initializer"
@@ -664,20 +658,16 @@ internal class ExpressionTreeRestrictionValidator {
                     )
                     return true
                 }
-                case clrIndexAssignment is BoundClrIndexAssignmentExpression when ReferencesReceiver(
-                    clrIndexAssignment,
-                    receiver
-                ) {
+                case clrIndexAssignment is BoundClrIndexAssignmentExpression
+                    when ReferencesReceiver(clrIndexAssignment, receiver) {
                     diagnostics.ReportExpressionTreeUnsupported(
                         LocationOf(expressionStatement.Expression.Syntax),
                         "a collection initializer"
                     )
                     return true
                 }
-                case indexAssignment is BoundIndexAssignmentExpression when ReferencesReceiver(
-                    indexAssignment,
-                    receiver
-                ) {
+                case indexAssignment is BoundIndexAssignmentExpression
+                    when ReferencesReceiver(indexAssignment, receiver) {
                     diagnostics.ReportExpressionTreeUnsupported(
                         LocationOf(expressionStatement.Expression.Syntax),
                         "a collection initializer"
@@ -744,8 +734,7 @@ internal class ExpressionTreeRestrictionValidator {
         } else {
             unary.Operand.Type
         }
-        return underlying is TypeParameterSymbol &&
-            underlying.HasReferenceTypeConstraint == false ||
+        return underlying is TypeParameterSymbol && underlying.HasReferenceTypeConstraint == false ||
             ReflectionMetadataEmitter.IsValueTypeSymbol(underlying)
     }
 

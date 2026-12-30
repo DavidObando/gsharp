@@ -1181,7 +1181,7 @@ class Driver {
                 let assembly = loadContext.LoadFromStream(entryStream)
                 let entryPoint = assembly.EntryPoint!!
                 let args []object? = if entryPoint.GetParameters().Length == 1 {
-                    []object? {Array.Empty[string]()}
+                    []object?{Array.Empty[string]()}
                 } else {
                     Array.Empty[object?]()
                 }

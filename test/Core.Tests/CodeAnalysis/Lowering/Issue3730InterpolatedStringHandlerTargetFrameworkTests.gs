@@ -388,7 +388,7 @@ class Formatter {
                     formatter.GetMethod("Describe", BindingFlags.Public | BindingFlags.Instance),
                     "Formatter.Describe"
                 )
-                return Assert.IsType[string](describe.Invoke(instance, []object? {"value", 3}))
+                return Assert.IsType[string](describe.Invoke(instance, []object?{"value", 3}))
             } finally {
                 context.Unload()
             }

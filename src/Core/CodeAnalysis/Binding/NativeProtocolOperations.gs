@@ -85,10 +85,8 @@ internal class NativeProtocolOperations {
             .Add(NativeProtocolQuery(source, target, positive, location))
 
         internal func HasPositiveCoverage($scope BoundScope, source TypeSymbol, target TypeSymbol) bool {
-            if NativeProtocolMetadata.Identity(source, "<current>") == NativeProtocolMetadata.Identity(
-                target,
-                "<current>"
-            ) {
+            if NativeProtocolMetadata.Identity(source, "<current>") ==
+                NativeProtocolMetadata.Identity(target, "<current>") {
                 return true
             }
             let registry = $scope.GetStructuralAdapterRegistry()
@@ -300,8 +298,7 @@ internal class NativeProtocolOperations {
                 ) {
                     known++
                     if !entry.Decisions.TryGetValue(query.Target, out var target) ||
-                        query.RequirePositive &&
-                        !target.Positive {
+                        query.RequirePositive && !target.Positive {
                         diagnostics.ReportNativeProtocol(
                             query.Location,
                             "unknown or incompatible imported native protocol coverage '${entry.SourceType.Name}/${query.Target.Name}'"

@@ -1364,11 +1364,16 @@ partial class Binder {
                 continue
             }
             let borrowedReason string? = switch variable {
-                case ParameterSymbol{IsReceiverParameter: true} receiver when receiver
-                    .Type
-                    .IsValueType: "a borrowed struct receiver cannot be captured by a rich anonymous object; copy it first"
-                case parameterSymbol is ParameterSymbol when parameterSymbol.RefKind != RefKind.None: "ref, in, and out parameters cannot be captured by a rich anonymous object; copy a scalar value or retain an explicit managed handle"
-                case localVariableSymbol is LocalVariableSymbol when localVariableSymbol.RefKind != RefKind.None: "ref and ref readonly locals cannot be captured by a rich anonymous object; retain an explicit managed handle instead"
+                case ParameterSymbol{IsReceiverParameter: true} receiver
+                    when receiver
+                        .Type
+                        .IsValueType: "a borrowed struct receiver cannot be captured by a rich anonymous object; copy it first"
+                case parameterSymbol is ParameterSymbol
+                    when parameterSymbol.RefKind !=
+                        RefKind.None: "ref, in, and out parameters cannot be captured by a rich anonymous object; copy a scalar value or retain an explicit managed handle"
+                case localVariableSymbol is LocalVariableSymbol
+                    when localVariableSymbol.RefKind !=
+                        RefKind.None: "ref and ref readonly locals cannot be captured by a rich anonymous object; retain an explicit managed handle instead"
                 default: default(string?)
             }
             if borrowedReason != nil {
@@ -2113,9 +2118,8 @@ partial class Binder {
                     }
                     let candidates = GetUserSourceAdapterProperties(sourceMemberType)
                         .Where(
-                            (candidate(Owner TypeSymbol, Property PropertySymbol)) -> candidate
-                                .Property
-                                .Name == slot.Name &&
+                            (candidate(Owner TypeSymbol, Property PropertySymbol)) -> candidate.Property.Name ==
+                                slot.Name &&
                                 candidate.Property.Accessibility == Accessibility.Public &&
                                 PropertyContractsMatch(contract, candidate.Property, candidate.Owner)
                         )
@@ -2342,11 +2346,8 @@ partial class Binder {
                 let current = unmatchedDefaultEvents[i]
                 let conflicts = unmatchedDefaultEvents
                     .Where(
-                        (candidate(Owner InterfaceSymbol, Slot EventSymbol)) -> current
-                            .Slot
-                            .Name == candidate
-                            .Slot
-                            .Name &&
+                        (candidate(Owner InterfaceSymbol, Slot EventSymbol)) -> current.Slot.Name ==
+                            candidate.Slot.Name &&
                             AdapterTypesMatch(current.Slot.Type, candidate.Slot.Type)
                     )
                     .ToArray()
@@ -2448,8 +2449,7 @@ partial class Binder {
         if !handleMode &&
             (
                 IsReferenceTypeForConstraint(sourceMemberType) ||
-                    sourceMemberType is TypeParameterSymbol &&
-                    sourceMemberType.HasValueTypeConstraint == false
+                    sourceMemberType is TypeParameterSymbol && sourceMemberType.HasValueTypeConstraint == false
             ) {
             let saved = LocalVariableSymbol("<>adaptSource${registry.Counter}", isReadOnly: true, source.Type)
             let read = BoundVariableExpression(syntax, saved)
@@ -2747,9 +2747,8 @@ partial class Binder {
                     let contract = CreateImportedAdapterContractProperty(slot, slotOwner)
                     let userCandidates = GetUserSourceAdapterProperties(sourceMemberType)
                         .Where(
-                            (candidate(Owner TypeSymbol, Property PropertySymbol)) -> candidate
-                                .Property
-                                .Name == slot.Name &&
+                            (candidate(Owner TypeSymbol, Property PropertySymbol)) -> candidate.Property.Name ==
+                                slot.Name &&
                                 candidate.Property.Accessibility == Accessibility.Public &&
                                 PropertyContractsMatch(contract, candidate.Property, candidate.Owner)
                         )
@@ -3753,17 +3752,19 @@ partial class Binder {
             return type
         }
         switch type {
-            case parameter is TypeParameterSymbol when parameter.IsMethodTypeParameter &&
-                uint32(parameter.Ordinal) < uint32(methodTypeParameters.Length) {
+            case parameter is TypeParameterSymbol
+                when parameter.IsMethodTypeParameter &&
+                    uint32(parameter.Ordinal) < uint32(methodTypeParameters.Length) {
                 return methodTypeParameters[parameter.Ordinal]
             }
-            case imported is ImportedTypeSymbol when imported.Type.IsGenericParameter &&
-                imported.Type.DeclaringMethod != nil &&
-                uint32(imported.Type.GenericParameterPosition) < uint32(methodTypeParameters.Length) {
+            case imported is ImportedTypeSymbol
+                when imported.Type.IsGenericParameter &&
+                    imported.Type.DeclaringMethod != nil &&
+                    uint32(imported.Type.GenericParameterPosition) < uint32(methodTypeParameters.Length) {
                 return methodTypeParameters[imported.Type.GenericParameterPosition]
             }
-            case imported is ImportedTypeSymbol when imported.OpenDefinition != nil &&
-                !imported.TypeArguments.IsDefaultOrEmpty {
+            case imported is ImportedTypeSymbol
+                when imported.OpenDefinition != nil && !imported.TypeArguments.IsDefaultOrEmpty {
                 return ImportedTypeSymbol.GetConstructed(
                     imported.Type,
                     imported.OpenDefinition,
@@ -5774,8 +5775,8 @@ partial class Binder {
         }
         let typeArgs = typeArgsBuilder.MoveToImmutable()
         switch definition {
-            case genericStruct is StructSymbol when genericStruct.IsGenericDefinition &&
-                genericStruct.TypeParameters.Length == typeArgs.Length {
+            case genericStruct is StructSymbol
+                when genericStruct.IsGenericDefinition && genericStruct.TypeParameters.Length == typeArgs.Length {
                 let def = genericStruct.Definition ?? genericStruct
                 let ownParams = def.DeclaredTypeParameters
                 let enclosingParams = StructSymbol.CollectEnclosingTypeParameters(def)
@@ -5795,8 +5796,8 @@ partial class Binder {
                 CheckUserGenericTypeClauseConstraints(checkParams, checkArgs, location)
                 return StructSymbol.Construct(genericStruct, typeArgs, $scope.References!!.MapClrTypeToReferences)!!
             }
-            case genericIface is InterfaceSymbol when genericIface.IsGenericDefinition &&
-                genericIface.TypeParameters.Length == typeArgs.Length {
+            case genericIface is InterfaceSymbol
+                when genericIface.IsGenericDefinition && genericIface.TypeParameters.Length == typeArgs.Length {
                 let def = genericIface.Definition ?? genericIface
                 let ownParams = def.DeclaredTypeParameters
                 let enclosingParams = StructSymbol.CollectEnclosingTypeParameters(def)
@@ -5816,8 +5817,8 @@ partial class Binder {
                 CheckUserGenericTypeClauseConstraints(checkParams, checkArgs, location)
                 return InterfaceSymbol.Construct(genericIface, typeArgs, $scope.References!!.MapClrTypeToReferences)!!
             }
-            case genericDelegate is DelegateTypeSymbol when genericDelegate.IsGenericDefinition &&
-                genericDelegate.TypeParameters.Length == typeArgs.Length {
+            case genericDelegate is DelegateTypeSymbol
+                when genericDelegate.IsGenericDefinition && genericDelegate.TypeParameters.Length == typeArgs.Length {
                 // Issue #4762: validate qualified generic named-delegate constructions.
                 CheckUserGenericTypeClauseConstraints(
                     (genericDelegate.Definition ?? genericDelegate).TypeParameters,
@@ -5972,8 +5973,7 @@ partial class Binder {
                     !walked.IsGenericTypeDefinition || walked.GetGenericArguments().Length == enclosingArity
                 } else {
                     walked.IsGenericTypeDefinition &&
-                        walked.GetGenericArguments().Length == enclosingArity +
-                        targetArity
+                        walked.GetGenericArguments().Length == enclosingArity + targetArity
                 }
                 if exactArityMatch {
                     return ConstructIfGeneric(
@@ -6301,8 +6301,7 @@ partial class Binder {
             syntax.DottedName
         }
         if !clrType.IsGenericTypeDefinition ||
-            clrType.GetGenericArguments().Length != enclosingClrArgs.Length +
-            targetArity {
+            clrType.GetGenericArguments().Length != enclosingClrArgs.Length + targetArity {
             BindTypeClauseArgumentsForRejectionRecovery(typeArguments)
             var expectedArity = 0
             let _ = TryFindQualifiedClrTypeClauseExpectedArity(segmentTexts, outerLen, targetArity, out expectedArity)
@@ -7332,7 +7331,7 @@ partial class Binder {
                 diagnostic.Severity == severity &&
                 diagnostic.Location.Equals(location)
         ) {
-            let created = Diagnostic.CreateReported(descriptor, location, severity, []object? {displayName, detail})
+            let created = Diagnostic.CreateReported(descriptor, location, severity, []object?{displayName, detail})
             Diagnostics.Report(
                 if useSitePremise is {} premise {
                     created.WithPrefixFinality(premise.Finality, premise.Reason)
@@ -10491,9 +10490,8 @@ partial class Binder {
             } else {
                 default(AnonymousTypeCache?)
             }
-            let bodyPassRefDelCache = if refDelCache
-                .Symbols
-                .Count > (globalScope.RefDelegateCache?.Symbols.Count ?? 0) {
+            let bodyPassRefDelCache = if refDelCache.Symbols.Count >
+                (globalScope.RefDelegateCache?.Symbols.Count ?? 0) {
                 refDelCache.CreateSpeculativeCopy()
             } else {
                 default(SynthesizedRefDelegateCache?)
@@ -11559,8 +11557,7 @@ partial class Binder {
                 // ADR-0225: an open block, or a later part of the type, can still define the label.
                 let labelsPushed = binder.Diagnostics.PushPremiseIf(
                     initBlocks.Any((b StaticInitializerBlockSyntax) -> PrefixBindingContext.IsOpen(b.Body)) ||
-                        structDeclaration != nil &&
-                        PrefixBindingContext.IsIncompleteType(structDeclaration),
+                        structDeclaration != nil && PrefixBindingContext.IsIncompleteType(structDeclaration),
                     PrefixPremise.RestOfBody
                 )
                 binder.statements.FinalizeUserLabels()
@@ -13309,29 +13306,23 @@ partial class Binder {
             )
             for var i = 0; i < targetParameters.Length; i++ {
                 const specialMask = GenericParameterAttributes.SpecialConstraintMask
-                if (targetParameters[i].GenericParameterAttributes & specialMask) != (
-                    sourceParameters[i].GenericParameterAttributes & specialMask
-                ) {
+                if (targetParameters[i].GenericParameterAttributes & specialMask) !=
+                    (sourceParameters[i].GenericParameterAttributes & specialMask) {
                     return false
                 }
-                if HasAdapterUnmanagedConstraint(targetParameters[i]) != HasAdapterUnmanagedConstraint(
-                    sourceParameters[i]
-                ) {
+                if HasAdapterUnmanagedConstraint(targetParameters[i]) !=
+                    HasAdapterUnmanagedConstraint(sourceParameters[i]) {
                     return false
                 }
-                if ClrNullability.HasNotNullConstraint(targetParameters[i]) != ClrNullability.HasNotNullConstraint(
-                    sourceParameters[i]
-                ) {
+                if ClrNullability.HasNotNullConstraint(targetParameters[i]) !=
+                    ClrNullability.HasNotNullConstraint(sourceParameters[i]) {
                     return false
                 }
                 if (
                     targetParameters[i].GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint
                 ) != 0 &&
-                    ClrNullability
-                        .GetGenericParameterTypeSymbol(targetParameters[i])
-                        .ReferenceNullability != ClrNullability
-                        .GetGenericParameterTypeSymbol(sourceParameters[i])
-                        .ReferenceNullability {
+                    ClrNullability.GetGenericParameterTypeSymbol(targetParameters[i]).ReferenceNullability !=
+                        ClrNullability.GetGenericParameterTypeSymbol(sourceParameters[i]).ReferenceNullability {
                     return false
                 }
                 let targetConstraints = targetParameters[i].GetGenericParameterConstraints()
@@ -14248,9 +14239,8 @@ partial class Binder {
                 (
                     target.GetMethod != nil &&
                         source.GetMethod != nil &&
-                        RefCapabilities.GetReturnRefKind(target.GetMethod) != RefCapabilities.GetReturnRefKind(
-                            source.GetMethod
-                        )
+                        RefCapabilities.GetReturnRefKind(target.GetMethod) !=
+                            RefCapabilities.GetReturnRefKind(source.GetMethod)
                 ) ||
                 (
                     target.GetMethod != nil &&
@@ -14301,9 +14291,8 @@ partial class Binder {
                 (
                     target.GetMethod != nil &&
                         source.GetMethod != nil &&
-                        RefCapabilities.GetReturnRefKind(target.GetMethod) != RefCapabilities.GetReturnRefKind(
-                            source.GetMethod
-                        )
+                        RefCapabilities.GetReturnRefKind(target.GetMethod) !=
+                            RefCapabilities.GetReturnRefKind(source.GetMethod)
                 ) ||
                 (
                     target.GetMethod != nil &&
@@ -14533,9 +14522,8 @@ partial class Binder {
         private func HasAdapterUnmanagedConstraint(parameter Type) bool -> parameter
             .GetCustomAttributesData()
             .Any(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute"
+                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                    "System.Runtime.CompilerServices.IsUnmanagedAttribute"
             )
 
         private func IsAdapterInitOnly(setter MethodInfo) bool -> setter
@@ -16897,8 +16885,8 @@ partial class Binder {
             out typeArguments ImmutableArray[TypeSymbol]
         ) bool {
             switch type {
-                case s is StructSymbol when !s.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                    !s.TypeArguments.IsDefaultOrEmpty {
+                case s is StructSymbol
+                    when !s.EnclosingTypeArguments.IsDefaultOrEmpty || !s.TypeArguments.IsDefaultOrEmpty {
                     definition = s.Definition ?? s
                     typeArguments = Conversion.GetEffectiveStructTypeArguments(s)
                     return !typeArguments.IsDefaultOrEmpty
@@ -16908,8 +16896,8 @@ partial class Binder {
                     typeArguments = e.EnclosingTypeArguments
                     return true
                 }
-                case i is InterfaceSymbol when !i.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                    !i.TypeArguments.IsDefaultOrEmpty {
+                case i is InterfaceSymbol
+                    when !i.EnclosingTypeArguments.IsDefaultOrEmpty || !i.TypeArguments.IsDefaultOrEmpty {
                     definition = i.Definition ?? i
                     typeArguments = Conversion.GetEffectiveInterfaceTypeArguments(i)
                     return !typeArguments.IsDefaultOrEmpty
@@ -17300,10 +17288,8 @@ partial class Binder {
                         try {
                             let closed = it.OpenDefinition!!.MakeGenericType(clrArgs)
                             // CLR reconstruction also loses unnamed tuple identity in reference slots (#6039).
-                            if it
-                                .OpenDefinition!!
-                                .FullName
-                                ?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
+                            if it.OpenDefinition!!.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) ==
+                                true ||
                                 substitutedArgs.Any(
                                     (a TypeSymbol) -> TypeSymbol.ContainsTupleType(a) ||
                                         TypeSymbol.ContainsSourceArrayShape(a)
@@ -18195,7 +18181,7 @@ partial class Binder {
             if (
                 type is ImportedTypeSymbol ||
                     type is StructSymbol importedAggregate &&
-                    MetadataTypeSymbolQueries.IsImportedAggregate(importedAggregate)
+                        MetadataTypeSymbolQueries.IsImportedAggregate(importedAggregate)
             ) &&
                 MemberLookupHandleQueries.TryGetLegacyClrType(type, out var importedClr) {
                 try {

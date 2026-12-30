@@ -357,7 +357,7 @@ Console.WriteLine("end")
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object? {Array.Empty[string]()}
+                            []object?{Array.Empty[string]()}
                         }
                     )
                     if ret is Task task {

@@ -318,8 +318,7 @@ Console.WriteLine(Task.Run(Payload(77).DelayIdentityAsync).GetAwaiter().GetResul
                 "4",
                 "15",
                 "77"
-            ) +
-                Environment.NewLine,
+            ) + Environment.NewLine,
             result.Output
         )
     }

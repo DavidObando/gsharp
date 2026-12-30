@@ -280,7 +280,7 @@ public static class P {
                         BindingFlags.Instance | BindingFlags.NonPublic
                     )
             )
-            return query.Invoke(visitor, []object? {expression}) as ITypeSymbol
+            return query.Invoke(visitor, []object?{expression}) as ITypeSymbol
         }
 
         private func QueryProjectedArgument(visitor object, argument ExpressionSyntax) ITypeSymbol? {
@@ -292,14 +292,14 @@ public static class P {
                         BindingFlags.Instance | BindingFlags.NonPublic
                     )
             )
-            return query.Invoke(visitor, []object? {argument}) as ITypeSymbol
+            return query.Invoke(visitor, []object?{argument}) as ITypeSymbol
         }
 
         private func QueryEffectiveArgument(visitor object, argument ExpressionSyntax) ITypeSymbol? {
             let query = Assert.IsAssignableFrom[MethodInfo](
                 visitor.GetType().GetMethod("GetEffectiveArgumentType", BindingFlags.Instance | BindingFlags.NonPublic)
             )
-            return query.Invoke(visitor, []object? {argument}) as ITypeSymbol
+            return query.Invoke(visitor, []object?{argument}) as ITypeSymbol
         }
 
         private func QueryProjectedCollection(
@@ -315,7 +315,7 @@ public static class P {
                         BindingFlags.Instance | BindingFlags.NonPublic
                     )
             )
-            return query.Invoke(visitor, []object? {collection, target}) as INamedTypeSymbol
+            return query.Invoke(visitor, []object?{collection, target}) as INamedTypeSymbol
         }
 
         private func CreateProbe(source string)(object, DocumentTranslationState, LoadedDocument) {

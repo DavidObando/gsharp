@@ -125,7 +125,7 @@ class GenericRemapPrecedenceTests {
                 .Single()
             return cast[ReflectionMetadataEmitter](
                 constructor.Invoke(
-                    []object? {program, ReferenceResolver.Default(), "GenericRemapPrecedenceTests", false, nil}
+                    []object?{program, ReferenceResolver.Default(), "GenericRemapPrecedenceTests", false, nil}
                 )
             )
         }

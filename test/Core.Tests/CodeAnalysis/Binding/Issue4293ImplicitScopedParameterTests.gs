@@ -223,9 +223,8 @@ func Good(value ` + "$sourceType" + `) ` + "$targetType" + ` {
             .GetParameters()[0]
         Assert.Contains(
             parameter.Member.Module.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Runtime.CompilerServices.RefSafetyRulesAttribute"
+            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                "System.Runtime.CompilerServices.RefSafetyRulesAttribute"
         )
         Assert.False(RefCapabilities.UsesUpdatedEscapeRules(parameter))
         Assert.Equal(

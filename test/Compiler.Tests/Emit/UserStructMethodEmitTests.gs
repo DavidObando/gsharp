@@ -98,7 +98,7 @@ public var result = p.Distance()`
         Assert.NotNull(resultField)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(25, int32(resultField!!.GetValue(nil)!!))
     }
@@ -135,7 +135,7 @@ run()`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
     }
@@ -167,7 +167,7 @@ public var result = make().Show()`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(99, int32(resultField!!.GetValue(nil)!!))
     }
@@ -194,7 +194,7 @@ run()`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(3, int32(resultField!!.GetValue(nil)!!))
     }
@@ -230,7 +230,7 @@ public var result = makePoint(5, 6).Sum()`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(11, int32(resultField!!.GetValue(nil)!!))
     }
@@ -266,7 +266,7 @@ public var result = o.I.Triple()`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(21, int32(resultField!!.GetValue(nil)!!))
     }
@@ -306,7 +306,7 @@ public var result = makeOuter().I.Triple()`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(15, int32(resultField!!.GetValue(nil)!!))
     }
@@ -344,7 +344,7 @@ public var result = p.Twice()`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(14, int32(resultField!!.GetValue(nil)!!))
     }
@@ -379,7 +379,7 @@ public var result = arr[1].Sum()`
         let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
         )
         Assert.Equal(7, int32(resultField!!.GetValue(nil)!!))
     }

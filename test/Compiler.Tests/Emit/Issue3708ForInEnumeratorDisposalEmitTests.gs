@@ -200,8 +200,7 @@ Console.WriteLine("released")`
                         "${result.ExitCode}" +
                         `):
 `
-                ) +
-                    (`stdout:
+                ) + (`stdout:
 ` + "${result.StandardOutput}" + `
 stderr:
 ` + "${result.StandardError}")

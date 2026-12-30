@@ -101,11 +101,7 @@ result = int32(rows.Length) * 1000 + int32(rows[1].A) * 100 + int32(items[0].A) 
             let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
+                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
             )
             return int32(resultField!!.GetValue(nil)!!)
         }

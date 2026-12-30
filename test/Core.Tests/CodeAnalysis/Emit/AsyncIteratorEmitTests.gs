@@ -97,7 +97,7 @@ func myRange(start int32, count int32) IAsyncEnumerable[int32] {
         let items = CompileAndEnumerateWithArgs[int32](
             Source,
             "myRange",
-            []object? {5, 3},
+            []object?{5, 3},
             "AsyncIterator_WithParameters_CapturesArguments"
         )
         Assert.Equal([]int32{5, 6, 7}, items)
@@ -193,7 +193,7 @@ func numbers(@EnumeratorCancellation ct CancellationToken) IAsyncEnumerable[int3
         try {
             // Kickoff with default token; runtime token comes via GetAsyncEnumerator.
             let enumerable IAsyncEnumerable[int32]? = cast[IAsyncEnumerable[int32]](
-                InvokeFunction(asm, "numbers", []object? {default(CancellationToken)})
+                InvokeFunction(asm, "numbers", []object?{default(CancellationToken)})
             )
             using let cts = CancellationTokenSource()
             cts.Cancel()

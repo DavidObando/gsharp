@@ -55,15 +55,13 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let definition ISymbol? = switch implementation {
-                    case IMethodSymbol{
-                        PartialDefinitionPart: IMethodSymbol method
-                    } when CSharpToGSharpTranslator.IsGeneratedRegexDefinition(method): cast[ISymbol](method)
-                    case IPropertySymbol{
-                        PartialDefinitionPart: IPropertySymbol property
-                    } when CSharpToGSharpTranslator.HasAttribute(
-                        property,
-                        CSharpToGSharpTranslator.GeneratedRegexAttributeName
-                    ): cast[ISymbol](property)
+                    case IMethodSymbol{PartialDefinitionPart: IMethodSymbol method}
+                        when CSharpToGSharpTranslator.IsGeneratedRegexDefinition(method): cast[ISymbol](method)
+                    case IPropertySymbol{PartialDefinitionPart: IPropertySymbol property}
+                        when CSharpToGSharpTranslator.HasAttribute(
+                            property,
+                            CSharpToGSharpTranslator.GeneratedRegexAttributeName
+                        ): cast[ISymbol](property)
                     default: nil
                 }
                 if definition == nil {
@@ -203,9 +201,8 @@ partial class CSharpToGSharpTranslator {
         private func IsRegexGeneratorDeclaration(symbol ISymbol?) bool -> symbol
             ?.GetAttributes()
             .Any(
-                (attribute AttributeData) -> attribute
-                    .AttributeClass
-                    ?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute" &&
+                (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() ==
+                    "System.CodeDom.Compiler.GeneratedCodeAttribute" &&
                     attribute.ConstructorArguments.Length > 0 &&
                     attribute.ConstructorArguments[0].Value is string generator &&
                     generator == RegexGeneratorName

@@ -348,10 +348,10 @@ internal shared class ImportedExtensionBlockMetadata {
     private const DefaultMemberAttributeNamespace string = "System.Reflection"
     private const DefaultMemberAttributeName string = "DefaultMemberAttribute"
     private const AllDeclared BindingFlags = BindingFlags.Public |
-    BindingFlags.NonPublic |
-    BindingFlags.Instance |
-    BindingFlags.Static |
-    BindingFlags.DeclaredOnly
+        BindingFlags.NonPublic |
+        BindingFlags.Instance |
+        BindingFlags.Static |
+        BindingFlags.DeclaredOnly
 
     /// Returns true when [`type`](paramref) is a compiler-synthesized C# 14/15 grouping or marker type.
     /// User-visible type lookup hides these nested types (#6335).
@@ -1534,9 +1534,9 @@ internal shared class ImportedExtensionBlockMetadata {
                 let markerParam = markerSig.Parameters[0]
                 let implReceiver = candidateSig.Parameters[0]
                 if ((markerParam.Attributes & ParameterAttributes.In) != 0) !=
-                ((implReceiver.Attributes & ParameterAttributes.In) != 0) ||
+                    ((implReceiver.Attributes & ParameterAttributes.In) != 0) ||
                     ((markerParam.Attributes & ParameterAttributes.Out) != 0) !=
-                ((implReceiver.Attributes & ParameterAttributes.Out) != 0) ||
+                        ((implReceiver.Attributes & ParameterAttributes.Out) != 0) ||
                     !MetadataSignatureTypesMatch(markerParam.Type, implReceiver.Type, groupingArity) {
                     continue
                 }
@@ -1545,9 +1545,9 @@ internal shared class ImportedExtensionBlockMetadata {
             for var i = 0; i < skeletonSig.Parameters.Length; i++ {
                 let sp = skeletonSig.Parameters[i]
                 let cp = candidateSig.Parameters[receiverOffset + i]
-                if ((sp.Attributes & ParameterAttributes.In) != 0) !=
-                ((cp.Attributes & ParameterAttributes.In) != 0) || ((sp.Attributes & ParameterAttributes.Out) != 0) !=
-                ((cp.Attributes & ParameterAttributes.Out) != 0) ||
+                if ((sp.Attributes & ParameterAttributes.In) != 0) != ((cp.Attributes & ParameterAttributes.In) != 0) ||
+                    ((sp.Attributes & ParameterAttributes.Out) != 0) !=
+                        ((cp.Attributes & ParameterAttributes.Out) != 0) ||
                     !MetadataSignatureTypesMatch(sp.Type, cp.Type, groupingArity) {
                     paramsMatch = false
                     break

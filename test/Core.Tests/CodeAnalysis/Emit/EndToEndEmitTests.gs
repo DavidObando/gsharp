@@ -73,7 +73,7 @@ open class EndToEndEmitTests {
                     if entry!!.GetParameters().Length == 0 {
                         default([]?object?)
                     } else {
-                        []object? {Array.Empty[string]()}
+                        []object?{Array.Empty[string]()}
                     }
                 )
             } finally {
@@ -528,7 +528,7 @@ Console.WriteLine("Hello, world!")
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object? {Array.Empty[string]()}
+                            []object?{Array.Empty[string]()}
                         }
                     )
                 } finally {
@@ -569,7 +569,7 @@ Console.WriteLine("Hello, world!")
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object? {Array.Empty[string]()}
+                            []object?{Array.Empty[string]()}
                         }
                     )
                     // Issue #1996: an async entry point is emitted with a

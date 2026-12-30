@@ -289,11 +289,12 @@ partial class SemanticModel {
         return switch declaration.Parent {
             case block is BlockStatementSyntax: block.Statements
             case blockExpression is BlockExpressionSyntax: blockExpression.Statements
-            case global is GlobalStatementSyntax when global.Parent is CompilationUnitSyntax unit: unit
-                .Members
-                .OfType[GlobalStatementSyntax]()
-                .Select((member GlobalStatementSyntax) -> member.Statement)
-                .ToArray()
+            case global is GlobalStatementSyntax
+                when global.Parent is CompilationUnitSyntax unit: unit
+                    .Members
+                    .OfType[GlobalStatementSyntax]()
+                    .Select((member GlobalStatementSyntax) -> member.Statement)
+                    .ToArray()
             default: Array.Empty[StatementSyntax]()
         }
     }
@@ -968,8 +969,7 @@ partial class SemanticModel {
         // The variables of `let (a, b) = ...` and `let {A: a} = ...` are visible after the statement, not in
         // its own initializer.
         if anchor.FirstAncestorOrSelf[StatementSyntax]() is {} deconstruction &&
-            deconstruction is TupleDeconstructionStatementSyntax or
-            NamedDeconstructionStatementSyntax {
+            deconstruction is TupleDeconstructionStatementSyntax or NamedDeconstructionStatementSyntax {
             let block = EnclosingBlock(deconstruction)
             return Region(block, deconstruction.Span.End, block.Span.End)
         }

@@ -254,9 +254,8 @@ func M(ref buf UnscopedRefIndexerFixture) ref int32 {
 
     shared {
         private func CarriesUnscopedRef(attributes IList[CustomAttributeData]) bool -> attributes.Any(
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute"
+            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute"
         )
 
         private func BindWithFixtures(source string) ImmutableArray[Diagnostic] {

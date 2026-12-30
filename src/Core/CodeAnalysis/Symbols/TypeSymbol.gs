@@ -622,8 +622,8 @@ open partial class TypeSymbol : Symbol {
                         }
                         return false
                     }
-                    case st is StructSymbol when !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                        !st.TypeArguments.IsDefaultOrEmpty {
+                    case st is StructSymbol
+                        when !st.EnclosingTypeArguments.IsDefaultOrEmpty || !st.TypeArguments.IsDefaultOrEmpty {
                         for arg in GSharp.Core.CodeAnalysis.Binding.Conversion.GetEffectiveStructTypeArguments(st) {
                             if AnyTypeParameter(arg, match) {
                                 return true
@@ -631,8 +631,8 @@ open partial class TypeSymbol : Symbol {
                         }
                         return false
                     }
-                    case iface is InterfaceSymbol when !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                        !iface.TypeArguments.IsDefaultOrEmpty {
+                    case iface is InterfaceSymbol
+                        when !iface.EnclosingTypeArguments.IsDefaultOrEmpty || !iface.TypeArguments.IsDefaultOrEmpty {
                         for arg in GSharp
                             .Core
                             .CodeAnalysis

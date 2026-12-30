@@ -1654,9 +1654,7 @@ internal partial class StatementBinder {
         ) LocalFunctionShadowKind {
             var result = LocalFunctionShadowKind.None
             for var ancestor = site.Parent; ancestor != nil; ancestor = ancestor!!.Parent {
-                if ancestor is BlockStatementSyntax or
-                    BlockExpressionSyntax or
-                    ForClauseStatementSyntax &&
+                if ancestor is BlockStatementSyntax or BlockExpressionSyntax or ForClauseStatementSyntax &&
                     index.DeclarationsOf(ancestor).TryGetValue(name, out var declarations) {
                     for declaration in declarations {
                         // Callable buckets merge parent overloads; only value bindings hide them.
@@ -1737,8 +1735,7 @@ internal partial class StatementBinder {
         private func IsSyntacticallyInfiniteLoop(statement BoundForInfiniteStatement) bool {
             return (
                 statement.Syntax is ForInfiniteStatementSyntax or
-                    LabeledStatementSyntax and
-                    {Statement: ForInfiniteStatementSyntax}
+                    LabeledStatementSyntax and {Statement: ForInfiniteStatementSyntax}
             )
         }
 

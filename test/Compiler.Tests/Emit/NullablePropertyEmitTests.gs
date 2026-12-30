@@ -264,7 +264,10 @@ stderr:
             let moduleBuilder = asmBuilder.DefineDynamicModule("ProbeLib")
             let typeBuilder = moduleBuilder.DefineType(
                 "Probe.Settings",
-                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.AutoLayout | TypeAttributes.BeforeFieldInit,
+                TypeAttributes.Public |
+                    TypeAttributes.Class |
+                    TypeAttributes.AutoLayout |
+                    TypeAttributes.BeforeFieldInit,
                 parent: typeof(object)
             )
             EmitAutoProperty(typeBuilder, "Flag", typeof(bool?))
@@ -273,7 +276,10 @@ stderr:
             // Parameterless ctor that chains to object::.ctor — required for
             // `Settings()` to be valid IL when invoked from GSharp.
             let ctor = typeBuilder.DefineConstructor(
-                MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName |
+                    MethodAttributes.HideBySig,
                 CallingConventions.Standard,
                 Type.EmptyTypes
             )
@@ -306,7 +312,7 @@ stderr:
                 if nullableAttrType != nil {
                     let ctorByte ConstructorInfo? = nullableAttrType.GetConstructor([]Type{typeof(uint8)})
                     if ctorByte != nil {
-                        property.SetCustomAttribute(CustomAttributeBuilder(ctorByte, []object? {uint8(2)}))
+                        property.SetCustomAttribute(CustomAttributeBuilder(ctorByte, []object?{uint8(2)}))
                     }
                 }
             }

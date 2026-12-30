@@ -132,14 +132,16 @@ internal partial class ExpressionBinder {
         TypeSymbol
     ]? {
         let (definitionParameters, typeArguments) = switch level {
-            case StructSymbol{Definition: {} definition} constructed when !object.ReferenceEquals(
-                definition,
-                constructed
-            ): (definition.TypeParameters, constructed.TypeArguments)
-            case InterfaceSymbol{Definition: {} definition} constructed when !object.ReferenceEquals(
-                definition,
-                constructed
-            ): (definition.TypeParameters, constructed.TypeArguments)
+            case StructSymbol{Definition: {} definition} constructed
+                when !object.ReferenceEquals(definition, constructed): (
+                    definition.TypeParameters,
+                    constructed.TypeArguments
+                )
+            case InterfaceSymbol{Definition: {} definition} constructed
+                when !object.ReferenceEquals(definition, constructed): (
+                    definition.TypeParameters,
+                    constructed.TypeArguments
+                )
             default: (ImmutableArray[TypeParameterSymbol].Empty, ImmutableArray[TypeSymbol].Empty)
         }
         if definitionParameters.IsDefaultOrEmpty ||

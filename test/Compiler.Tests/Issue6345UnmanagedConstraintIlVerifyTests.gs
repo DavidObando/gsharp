@@ -484,7 +484,10 @@ public class Runner {
                 methodList: MetadataTokens.MethodDefinitionHandle(1)
             )
             md.AddTypeDefinition(
-                attributes: TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
+                attributes: TypeAttributes.Public |
+                    TypeAttributes.Abstract |
+                    TypeAttributes.Sealed |
+                    TypeAttributes.BeforeFieldInit,
                 namespace: md.GetOrAddString("TwoUnmanaged"),
                 name: md.GetOrAddString("Runner"),
                 baseType: objectRef,
@@ -526,14 +529,16 @@ public class Runner {
 
             let gp1 = md.AddGenericParameter(
                 parent: firstMethod,
-                attributes: GenericParameterAttributes.NotNullableValueTypeConstraint | GenericParameterAttributes.DefaultConstructorConstraint,
+                attributes: GenericParameterAttributes.NotNullableValueTypeConstraint |
+                    GenericParameterAttributes.DefaultConstructorConstraint,
                 name: md.GetOrAddString("T"),
                 index: 0
             )
             md.AddGenericParameterConstraint(gp1, typeSpec1)
             let gp2 = md.AddGenericParameter(
                 parent: secondMethod,
-                attributes: GenericParameterAttributes.NotNullableValueTypeConstraint | GenericParameterAttributes.DefaultConstructorConstraint,
+                attributes: GenericParameterAttributes.NotNullableValueTypeConstraint |
+                    GenericParameterAttributes.DefaultConstructorConstraint,
                 name: md.GetOrAddString("T"),
                 index: 0
             )

@@ -2196,12 +2196,13 @@ partial class CSharpToGSharpTranslator {
                             leftParameter,
                             RawRoslynTypeReason.OverloadResolution
                         )
-                    ) != SignatureType(
-                        TranslationContext.GetRawCSharpParameterType(
-                            rightParameter,
-                            RawRoslynTypeReason.OverloadResolution
-                        )
-                    ) {
+                    ) !=
+                        SignatureType(
+                            TranslationContext.GetRawCSharpParameterType(
+                                rightParameter,
+                                RawRoslynTypeReason.OverloadResolution
+                            )
+                        ) {
                     return false
                 }
             }

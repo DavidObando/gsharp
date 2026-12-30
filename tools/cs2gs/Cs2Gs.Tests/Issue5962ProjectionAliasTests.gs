@@ -354,7 +354,7 @@ public static class P {
                         BindingFlags.Instance | BindingFlags.NonPublic
                     )
             )
-            return query.Invoke(visitor, []object? {value}) as ITypeSymbol
+            return query.Invoke(visitor, []object?{value}) as ITypeSymbol
         }
 
         private func CreateProbe(source string)(object, DocumentTranslationState, LoadedDocument) {

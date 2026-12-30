@@ -3704,11 +3704,9 @@ internal partial class DeclarationBinder {
                     elementType = metaArr.ElementType
                     return true
                 }
-                case imported is ImportedTypeSymbol when MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                    imported,
-                    out var importedClr
-                ) &&
-                    importedClr.IsSZArray {
+                case imported is ImportedTypeSymbol
+                    when MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var importedClr) &&
+                        importedClr.IsSZArray {
                     if !imported.TypeArguments.IsDefaultOrEmpty && imported.TypeArguments.Length == 1 {
                         elementType = imported.TypeArguments[0]
                         return true

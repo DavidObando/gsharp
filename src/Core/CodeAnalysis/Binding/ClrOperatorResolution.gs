@@ -160,7 +160,7 @@ internal shared class ClrOperatorResolution {
         // Constant-narrowing likewise is not applied here: this helper receives
         // only operand types, not the bound operand expressions needed to prove
         // an integer value is a compile-time constant and in range.
-        let argTypes = []Type? {leftClr, rightClr}
+        let argTypes = []Type?{leftClr, rightClr}
         let outcome = ClrOverloadResolution.Resolve(candidates, argTypes)
         if outcome.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved && outcome.Best is {} best {
             method = best

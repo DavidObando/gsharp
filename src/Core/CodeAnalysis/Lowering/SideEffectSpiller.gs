@@ -405,8 +405,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             (
                 SideEffectAnalyzer.HasObservableSideEffect(receiver) ||
                     BindingBinder.IsReferenceTypeForConstraint(receiver.Type) &&
-                    !IsStableLocalRead(receiver) &&
-                    SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
+                        !IsStableLocalRead(receiver) &&
+                        SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
             )
         var value = rewritten.Value
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -499,8 +499,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             (
                 SideEffectAnalyzer.HasObservableSideEffect(original) ||
                     BindingBinder.IsReferenceTypeForConstraint(original.Type) &&
-                    !IsStableLocalRead(original) &&
-                    SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
+                        !IsStableLocalRead(original) &&
+                        SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
             )
         var value = rewritten.Value
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -740,13 +740,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             return CaptureOpaqueStorageReceiver(receiver, receiver.Syntax, statements, local)
         }
         switch receiver {
-            case {} wrapped when TryUnwrapPlatformOpenTypeParameterReceiver(
-                wrapped,
-                out var unwrapped,
-                out _,
-                out _,
-                out _
-            ) {
+            case {} wrapped
+                when TryUnwrapPlatformOpenTypeParameterReceiver(wrapped, out var unwrapped, out _, out _, out _) {
                 let inner = this.SpillStorageReceiverParts(unwrapped, statements, captureComponents)
                 if object.ReferenceEquals(inner, unwrapped) {
                     return wrapped
@@ -822,7 +817,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     BoundTupleElementAccessExpression(tuple.Syntax, owner, tuple.TupleType, tuple.Index)
                 }
             }
-            case dereference is BoundDereferenceExpression when dereference.Operand is BoundConditionalAddressExpression {
+            case dereference is BoundDereferenceExpression
+                when dereference.Operand is BoundConditionalAddressExpression {
                 let address = cast[BoundConditionalAddressExpression](dereference.Operand)
                 let condition = this.MaybeSpill(
                     address.Condition,
@@ -863,9 +859,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 )
                 return BoundDereferenceExpression(dereference.Syntax, captured)
             }
-            case dereference is BoundDereferenceExpression when TypeSymbol.IsUnmanagedPointer(
-                dereference.Operand.Type
-            ) {
+            case dereference is BoundDereferenceExpression
+                when TypeSymbol.IsUnmanagedPointer(dereference.Operand.Type) {
                 let operand = this.MaybeSpill(
                     dereference.Operand,
                     !IsStableLocalRead(dereference.Operand) &&
@@ -1264,11 +1259,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             case block is BoundBlockExpression: IsOpaqueStorageReceiver(block.Expression)
             case dereference is BoundDereferenceExpression: !IsNativeSliceElementOperand(dereference.Operand) &&
                 IsOpaqueStorageReceiver(dereference.Operand)
-            case index is BoundClrIndexExpression when NativeSliceTypes.TryGetElement(
-                index.Target.Type,
-                out _,
-                out _
-            ): false
+            case index is BoundClrIndexExpression
+                when NativeSliceTypes.TryGetElement(index.Target.Type, out _, out _): false
             case {} expression: RefCapabilities.IsRefReturningAccess(expression)
             default: false
         }
@@ -1361,13 +1353,14 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     return false
                 }
                 switch receiver {
-                    case {} wrapped when TryUnwrapPlatformOpenTypeParameterReceiver(
-                        wrapped,
-                        out var unwrapped,
-                        out _,
-                        out _,
-                        out _
-                    ) {
+                    case {} wrapped
+                        when TryUnwrapPlatformOpenTypeParameterReceiver(
+                            wrapped,
+                            out var unwrapped,
+                            out _,
+                            out _,
+                            out _
+                        ) {
                         if RefCapabilities.IsReadOnlyReference(unwrapped) {
                             return false
                         }
@@ -1390,11 +1383,10 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                                 BoundDereferenceExpression(conditional.WhenFalse.Syntax, conditional.WhenFalse)
                             )
                     }
-                    case dereference is BoundDereferenceExpression when IsNativeSliceElementOperand(
-                        dereference.Operand
-                    ) ||
-                        TypeSymbol.IsUnmanagedPointer(dereference.Operand.Type) ||
-                        dereference.Operand.Type is ByRefTypeSymbol {
+                    case dereference is BoundDereferenceExpression
+                        when IsNativeSliceElementOperand(dereference.Operand) ||
+                            TypeSymbol.IsUnmanagedPointer(dereference.Operand.Type) ||
+                            dereference.Operand.Type is ByRefTypeSymbol {
                         return true
                     }
                     case block is BoundBlockExpression {

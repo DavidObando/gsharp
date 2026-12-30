@@ -280,7 +280,9 @@ internal class MetadataUpdateHandlerInvoker {
         private const ClearCacheHandlerName string = "ClearCache"
         private const UpdateApplicationHandlerName string = "UpdateApplication"
         private const UpdateContentHandlerName string = "UpdateContent"
-        private const HandlerMethodBindingFlags BindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+        private const HandlerMethodBindingFlags BindingFlags = BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Static
         private let MetadataUpdateSignature []Type = []Type{typeof([]Type)}
         private let ContentUpdateSignature []Type = []Type{
             typeof(string),

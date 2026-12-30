@@ -434,11 +434,7 @@ for n in Issue1489SyncGeneric.Entries[int32]([]int32{7, 8, 9}) {
             )
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
+                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
             )
             return assembly
         }

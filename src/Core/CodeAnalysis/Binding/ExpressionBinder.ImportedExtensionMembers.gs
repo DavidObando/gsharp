@@ -1634,8 +1634,7 @@ internal partial class ExpressionBinder {
             if arguments[i] is BoundAddressOfExpression{Operand: {Type: var byRefPointee}} &&
                 (
                     (byRefPointee is EnumSymbol or StructSymbol and {IsClass: false}) ||
-                        byRefPointee is TypeParameterSymbol &&
-                        byRefPointee.HasValueTypeConstraint == true
+                        byRefPointee is TypeParameterSymbol && byRefPointee.HasValueTypeConstraint == true
                 ) &&
                 !MemberLookupHandleQueries.HasLegacyClrType(byRefPointee) {
                 argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
@@ -3145,8 +3144,7 @@ internal partial class ExpressionBinder {
                                                     ByRefStorageMatching.IsExactStorageMatch(
                                                         storageType,
                                                         expectedPType
-                                                    ) ==
-                                                nil
+                                                    ) == nil
                                             ) {
                                             formFailed = true
                                             break
@@ -4845,7 +4843,7 @@ internal partial class ExpressionBinder {
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
         ambiguous = ImmutableArray[MethodInfo].Empty
         // Keep the concrete receiver for shared ranking; project per candidate only if erased resolution fails (#6335).
-        let argTypes = []Type? {receiverClrType}
+        let argTypes = []Type?{receiverClrType}
         let symbolicArgs = ImmutableArray.Create(receiverType)
         let trailingIgnored = MakeWriteOnlyTrailingParameterIgnore(writeOnlySetters)
         let receiverClassifier = MakeExtensionReceiverAndArgumentClassifier(
@@ -4925,7 +4923,7 @@ internal partial class ExpressionBinder {
                 }
                 let singleRes = ClrOverloadResolution.Resolve(
                     List[MethodInfo]{candidate},
-                    []Type? {projectedReceiver},
+                    []Type?{projectedReceiver},
                     explicitTypeArgs: nil,
                     $scope.References!!.MapClrTypeToReferences,
                     recoverTypeArgSymbols: (
@@ -7270,7 +7268,7 @@ internal partial class ExpressionBinder {
                     matchedCandidates[0].OpenReceiverPattern
                 ) ||
                 matchedCandidates[i].GroupingType.IsGenericTypeDefinition !=
-            matchedCandidates[0].GroupingType.IsGenericTypeDefinition {
+                    matchedCandidates[0].GroupingType.IsGenericTypeDefinition {
                 allSameReceiver = false
                 break
             }

@@ -1168,7 +1168,7 @@ public static class Use
 
         private func Invoke(consumer Assembly, method string, argument string) object? {
             let use = consumer.GetTypes().Single((type Type) -> type.Name == "Use")
-            return use.GetMethod(method)!!.Invoke(nil, []object? {argument})
+            return use.GetMethod(method)!!.Invoke(nil, []object?{argument})
         }
 
         private func Translate(source string, library MetadataReference, nullable NullableContextOptions) string {

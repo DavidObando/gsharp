@@ -168,11 +168,7 @@ public var result = Point{X: 3, Y: 4}.Twice()`
             Assert.NotNull(resultField)
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
+                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
             )
             return int32(resultField!!.GetValue(nil)!!)
         }

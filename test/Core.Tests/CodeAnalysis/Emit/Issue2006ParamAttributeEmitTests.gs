@@ -110,9 +110,8 @@ data struct Item(Maybe string?, Pair (Name string, Count int32)) {
         Assert.Equal(NullabilityState.Nullable, nullability.ReadState)
         let tupleNames = Assert.Single(
             parameters[1].GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
+            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                "System.Runtime.CompilerServices.TupleElementNamesAttribute"
         )
         let names = (
             cast[ReadOnlyCollection[CustomAttributeTypedArgument]](Assert.Single(tupleNames.ConstructorArguments).Value)

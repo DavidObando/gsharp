@@ -421,11 +421,9 @@ public class InitHolder {
         using let pe = PEReader(ImmutableArray.Create(handlesBytes))
         let reader = pe.GetMetadataReader()
         var foundNullableDateTimeSpec = false
-        for specHandle in reader.GetTableRowCount(TableIndex.TypeSpec) > 0 ? Enumerable.Range(
-            1,
-            reader.GetTableRowCount(TableIndex.TypeSpec)
-        ) : Enumerable
-            .Empty[int32]() {
+        for specHandle in reader.GetTableRowCount(TableIndex.TypeSpec) > 0 ?
+            Enumerable.Range(1, reader.GetTableRowCount(TableIndex.TypeSpec)) :
+            Enumerable.Empty[int32]() {
             let ts = reader.GetTypeSpecification(MetadataTokens.TypeSpecificationHandle(specHandle))
             var br = reader.GetBlobReader(ts.Signature)
             if br.RemainingBytes > 2 && br.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance {

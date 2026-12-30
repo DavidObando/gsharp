@@ -608,7 +608,7 @@ Translated G#:
 
         private func FindCompiler() string? {
             let repoRoot = GsharpTestProjectRunner.FindRepoRoot()!!
-            for root in[]string? {repoRoot, GsharpTestProjectRunner.FindAssemblyRepoRoot()} {
+            for root in[]string?{repoRoot, GsharpTestProjectRunner.FindAssemblyRepoRoot()} {
                 if string.IsNullOrEmpty(root) {
                     continue
                 }

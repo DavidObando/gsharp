@@ -139,9 +139,8 @@ open class DiagnosticIdUniquenessTests {
                     .DescendantNodes()
                     .OfType[AccessorExpressionSyntax]()
                     .Where(
-                        (access AccessorExpressionSyntax) -> GSharpSourceSyntax.SimpleName(
-                            access.LeftPart
-                        ) == "DiagnosticDescriptors"
+                        (access AccessorExpressionSyntax) -> GSharpSourceSyntax.SimpleName(access.LeftPart) ==
+                            "DiagnosticDescriptors"
                     ) {
                     let descriptorName = GSharpSourceSyntax.SimpleName(access.RightPart)
                     if descriptorNames.Contains(descriptorName) {

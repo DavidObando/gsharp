@@ -117,10 +117,8 @@ Console.WriteLine(` + "$arguments" + `)
         let formatted = result.Text!!.ToString()
         Assert.Empty(result.Diagnostics)
         Assert.True(
-            formatted.IndexOf("System.Math", StringComparison.Ordinal) < formatted.IndexOf(
-                "System.Console",
-                StringComparison.Ordinal
-            )
+            formatted.IndexOf("System.Math", StringComparison.Ordinal) <
+                formatted.IndexOf("System.Console", StringComparison.Ordinal)
         )
     }
 
@@ -132,10 +130,8 @@ Console.WriteLine(` + "$arguments" + `)
         Assert.Empty(result.Diagnostics)
         Assert.Contains("import a.y // only for y", formatted, StringComparison.Ordinal)
         Assert.True(
-            formatted.IndexOf("import b.x", StringComparison.Ordinal) < formatted.IndexOf(
-                "import a.y",
-                StringComparison.Ordinal
-            )
+            formatted.IndexOf("import b.x", StringComparison.Ordinal) <
+                formatted.IndexOf("import a.y", StringComparison.Ordinal)
         )
     }
 
@@ -146,10 +142,8 @@ Console.WriteLine(` + "$arguments" + `)
         let formatted = result.Text!!.ToString()
         Assert.Empty(result.Diagnostics)
         Assert.True(
-            formatted.IndexOf("import b.x", StringComparison.Ordinal) < formatted.IndexOf(
-                "import a.y",
-                StringComparison.Ordinal
-            )
+            formatted.IndexOf("import b.x", StringComparison.Ordinal) <
+                formatted.IndexOf("import a.y", StringComparison.Ordinal)
         )
     }
 

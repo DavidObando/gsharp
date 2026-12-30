@@ -1429,9 +1429,9 @@ internal shared class UnionTypeMetadata {
                 return false
             }
             len = (int32(first & 0x1F) << 24) |
-            (int32(blob[pos + 1]) << 16) |
-            (int32(blob[pos + 2]) << 8) |
-            int32(blob[pos + 3])
+                (int32(blob[pos + 1]) << 16) |
+                (int32(blob[pos + 2]) << 8) |
+                int32(blob[pos + 3])
             pos += 4
         } else {
             return false

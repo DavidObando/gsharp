@@ -352,7 +352,7 @@ internal shared class MissingAssemblyReferenceInspector {
                 return false
             }
             if ClrOverloadResolution.ClassifyImplicit(param0, receiverClrType) !=
-            ClrOverloadResolution.ImplicitConversionKind.None {
+                ClrOverloadResolution.ImplicitConversionKind.None {
                 return false
             }
             return !TryFindMissingHierarchyReference(receiverClrType, references, out _)

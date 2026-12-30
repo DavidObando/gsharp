@@ -741,9 +741,8 @@ partial class CSharpToGSharpTranslator {
             for designation in isPattern.Pattern.DescendantNodesAndSelf().OfType[SingleVariableDesignationSyntax]() {
                 if this.context.GetDeclaredSymbol(designation) is not ILocalSymbol local ||
                     TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch) == nil ||
-                    TranslationContext
-                        .GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
-                        .TypeKind == TypeKind.Error ||
+                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch).TypeKind ==
+                        TypeKind.Error ||
                     TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch).IsRefLikeType {
                     return false
                 }
@@ -1163,8 +1162,9 @@ partial class CSharpToGSharpTranslator {
                 case parenthesized is ParenthesizedPatternSyntax {
                     return IsNativelyExpressiblePattern(parenthesized.Pattern, topLevel)
                 }
-                case binary is BinaryPatternSyntax when binary.OperatorToken.IsKind(SyntaxKind.AndKeyword) ||
-                    binary.OperatorToken.IsKind(SyntaxKind.OrKeyword) {
+                case binary is BinaryPatternSyntax
+                    when binary.OperatorToken.IsKind(SyntaxKind.AndKeyword) ||
+                        binary.OperatorToken.IsKind(SyntaxKind.OrKeyword) {
                     if binary.OperatorToken.IsKind(SyntaxKind.OrKeyword) && PatternIntroducesBinding(binary) {
                         return false
                     }
@@ -1180,9 +1180,9 @@ partial class CSharpToGSharpTranslator {
                             if (
                                 slice.Pattern is nil or
                                     VarPatternSyntax and
-                                    {Designation: SingleVariableDesignationSyntax or DiscardDesignationSyntax} or
+                                        {Designation: SingleVariableDesignationSyntax or DiscardDesignationSyntax} or
                                     DeclarationPatternSyntax and
-                                    {Designation: SingleVariableDesignationSyntax or DiscardDesignationSyntax}
+                                        {Designation: SingleVariableDesignationSyntax or DiscardDesignationSyntax}
                             ) {
                                 continue
                             }
@@ -1731,8 +1731,9 @@ partial class CSharpToGSharpTranslator {
                             root = prefix
                             continue
                         }
-                        case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.LogicalAndExpression) ||
-                            binary.IsKind(SyntaxKind.LogicalOrExpression) {
+                        case binary is BinaryExpressionSyntax
+                            when binary.IsKind(SyntaxKind.LogicalAndExpression) ||
+                                binary.IsKind(SyntaxKind.LogicalOrExpression) {
                             root = binary
                             continue
                         }

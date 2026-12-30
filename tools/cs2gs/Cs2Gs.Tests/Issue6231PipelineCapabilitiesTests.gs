@@ -50,7 +50,7 @@ class Issue6231PipelineCapabilitiesTests {
                     .GetDiagnostics()
                     .Where(
                         (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity ==
-                        Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                            Microsoft.CodeAnalysis.DiagnosticSeverity.Error
                     )
             )
             let resolvedCompiler = WriteCompiler(root, "resolved", supported)
@@ -77,7 +77,7 @@ class Issue6231PipelineCapabilitiesTests {
                 Assert.Contains(
                     outcome.Artifacts,
                     (artifact TriageArtifact) -> artifact.Diagnostic?.Id ==
-                    CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId
+                        CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId
                 )
             }
         } finally {

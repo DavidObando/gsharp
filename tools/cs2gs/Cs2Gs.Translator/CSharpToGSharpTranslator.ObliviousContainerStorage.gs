@@ -1000,10 +1000,9 @@ partial class CSharpToGSharpTranslator {
             // already projects. A whole-member initializer write takes the member's contract.
             let wholeParent = initializerValue.Parent
             let model = this.context.SemanticModel
-            let fillsSlot = wholeParent is InitializerExpressionSyntax or
-                ExpressionElementSyntax ||
+            let fillsSlot = wholeParent is InitializerExpressionSyntax or ExpressionElementSyntax ||
                 wholeParent is ArgumentSyntax{Parent: BaseArgumentListSyntax} argument &&
-                model.GetOperation(argument) is not IArgumentOperation{ArgumentKind: ArgumentKind.Explicit}
+                    model.GetOperation(argument) is not IArgumentOperation{ArgumentKind: ArgumentKind.Explicit}
             if !fillsSlot &&
                 this.ResolveValueSink(creation) is {} sink &&
                 (
@@ -1111,9 +1110,8 @@ partial class CSharpToGSharpTranslator {
                     case parenthesized is ParenthesizedExpressionSyntax: parenthesized
                     case castExpression is CastExpressionSyntax: castExpression
                     case checkedExpression is CheckedExpressionSyntax: checkedExpression
-                    case suppression is PostfixUnaryExpressionSyntax when suppression.IsKind(
-                        SyntaxKind.SuppressNullableWarningExpression
-                    ): suppression
+                    case suppression is PostfixUnaryExpressionSyntax
+                        when suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression): suppression
                     case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
                     case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression): {
                         let sibling ExpressionSyntax = if coalesce.Left == whole {
@@ -1139,7 +1137,8 @@ partial class CSharpToGSharpTranslator {
                         }
                         coalesce
                     }
-                    case arm is SwitchExpressionArmSyntax when arm.Expression == whole: arm.Parent as SwitchExpressionSyntax
+                    case arm is SwitchExpressionArmSyntax
+                        when arm.Expression == whole: arm.Parent as SwitchExpressionSyntax
                     default: default(ExpressionSyntax?)
                 }
                 if next == nil {
@@ -1598,24 +1597,25 @@ partial class CSharpToGSharpTranslator {
                     activeModel.GetDeclaredSymbol(property),
                     ""
                 )
-                case assignment is AssignmentExpressionSyntax when assignment.IsKind(
-                    SyntaxKind.SimpleAssignmentExpression
-                ) &&
-                    assignment.Right == whole: if activeModel.GetSymbolInfo(assignment.Left).Symbol is {} assigned &&
-                        assigned is not IFieldSymbol{ContainingType: {IsTupleType: true}} {
-                        (assigned, "")
-                    } else if ObliviousNullabilityAnalyzer.TryResolveTupleContainerSource(
-                        assignment.Left,
-                        activeModel,
-                        out var containerOwner,
-                        out _,
-                        out var containerPrefix,
-                        unwrapSuppressions: true
-                    ) {
-                        (containerOwner, containerPrefix)
-                    } else {
-                        (default(ISymbol?), "")
-                    }
+                case assignment is AssignmentExpressionSyntax
+                    when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
+                        assignment.Right == whole: if activeModel
+                            .GetSymbolInfo(assignment.Left)
+                            .Symbol is {} assigned &&
+                            assigned is not IFieldSymbol{ContainingType: {IsTupleType: true}} {
+                            (assigned, "")
+                        } else if ObliviousNullabilityAnalyzer.TryResolveTupleContainerSource(
+                            assignment.Left,
+                            activeModel,
+                            out var containerOwner,
+                            out _,
+                            out var containerPrefix,
+                            unwrapSuppressions: true
+                        ) {
+                            (containerOwner, containerPrefix)
+                        } else {
+                            (default(ISymbol?), "")
+                        }
                 case argument is ArgumentSyntax: ArgumentDestination(argument, activeModel)
                 case returnStatement is ReturnStatementSyntax: (
                     activeModel.GetEnclosingSymbol(returnStatement.SpanStart) as IMethodSymbol,
@@ -1769,11 +1769,13 @@ partial class CSharpToGSharpTranslator {
             let receiver ExpressionSyntax? = if symbol is IMethodSymbol{MethodKind: MethodKind.DelegateInvoke} &&
                 call is InvocationExpressionSyntax delegateCall {
                 switch delegateCall.Expression {
-                    case target is MemberAccessExpressionSyntax when target.Name.Identifier.ValueText == "Invoke" &&
-                        model.GetSymbolInfo(target).Symbol is IMethodSymbol{MethodKind: MethodKind.DelegateInvoke}:
+                    case target is MemberAccessExpressionSyntax
+                        when target.Name.Identifier.ValueText == "Invoke" &&
+                            model.GetSymbolInfo(target).Symbol is IMethodSymbol{MethodKind: MethodKind.DelegateInvoke}:
                     target.Expression
-                    case binding is MemberBindingExpressionSyntax when binding.Name.Identifier.ValueText == "Invoke" &&
-                        model.GetSymbolInfo(binding).Symbol is IMethodSymbol{MethodKind: MethodKind.DelegateInvoke}:
+                    case binding is MemberBindingExpressionSyntax
+                        when binding.Name.Identifier.ValueText == "Invoke" &&
+                            model.GetSymbolInfo(binding).Symbol is IMethodSymbol{MethodKind: MethodKind.DelegateInvoke}:
                     ConditionalReceiver(binding)
                     default: delegateCall.Expression
                 }
@@ -2431,10 +2433,8 @@ partial class CSharpToGSharpTranslator {
                     } else if element is SpreadElementSyntax spread {
                         let spreadExpr = Unparenthesize(spread.Expression)
                         if spreadExpr != nil {
-                            if this
-                                .ObliviousPositionsOf(spreadExpr, model, activeFlow)
-                                ?.Nullable
-                                .Contains("0") == true {
+                            if this.ObliviousPositionsOf(spreadExpr, model, activeFlow)?.Nullable.Contains("0") ==
+                                true {
                                 return true
                             }
                             let spreadType ITypeSymbol? = TranslationContext.GetRawCSharpExpressionType(
@@ -2748,8 +2748,8 @@ partial class CSharpToGSharpTranslator {
                         slotType = NestedTupleElementType(StorageType(storage?.OriginalDefinition), indices)
                     }
                 }
-                case result is SyntaxNode when result is ReturnStatementSyntax ||
-                    result is ArrowExpressionClauseSyntax {
+                case result is SyntaxNode
+                    when result is ReturnStatementSyntax || result is ArrowExpressionClauseSyntax {
                     if !this.ResultSlotProvesNonNull(rootExpression) ||
                         model.GetEnclosingSymbol(rootExpression.SpanStart) is not IMethodSymbol method ||
                         method.IsAsync ||
@@ -3163,17 +3163,15 @@ partial class CSharpToGSharpTranslator {
                 }
                 let next ExpressionSyntax? = switch whole.Parent {
                     case parenthesized is ParenthesizedExpressionSyntax: parenthesized
-                    case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
-                        SyntaxKind.SuppressNullableWarningExpression
-                    ): suppress
-                    case castExpr is CastExpressionSyntax when this.IsTransparentDelegateCast(
-                        castExpr,
-                        activeModel
-                    ): castExpr
+                    case suppress is PostfixUnaryExpressionSyntax
+                        when suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression): suppress
+                    case castExpr is CastExpressionSyntax
+                        when this.IsTransparentDelegateCast(castExpr, activeModel): castExpr
                     case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
                     case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression):
                     coalesce
-                    case arm is SwitchExpressionArmSyntax when arm.Expression == whole: arm.Parent as SwitchExpressionSyntax
+                    case arm is SwitchExpressionArmSyntax
+                        when arm.Expression == whole: arm.Parent as SwitchExpressionSyntax
                     default: default(ExpressionSyntax?)
                 }
                 if next == nil {
@@ -3194,17 +3192,15 @@ partial class CSharpToGSharpTranslator {
                     }
                     let next ExpressionSyntax? = switch whole.Parent {
                         case parenthesized is ParenthesizedExpressionSyntax: parenthesized
-                        case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
-                            SyntaxKind.SuppressNullableWarningExpression
-                        ): suppress
-                        case castExpr is CastExpressionSyntax when this.IsTransparentDelegateCast(
-                            castExpr,
-                            activeModel
-                        ): castExpr
+                        case suppress is PostfixUnaryExpressionSyntax
+                            when suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression): suppress
+                        case castExpr is CastExpressionSyntax
+                            when this.IsTransparentDelegateCast(castExpr, activeModel): castExpr
                         case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
                         case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression):
                         coalesce
-                        case arm is SwitchExpressionArmSyntax when arm.Expression == whole: arm.Parent as SwitchExpressionSyntax
+                        case arm is SwitchExpressionArmSyntax
+                            when arm.Expression == whole: arm.Parent as SwitchExpressionSyntax
                         default: default(ExpressionSyntax?)
                     }
                     if next == nil {
@@ -3247,12 +3243,13 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     switch whole.Parent {
                         case argument is ArgumentSyntax: ArgumentDestination(argument, activeModel).Parameter
-                        case assignment is AssignmentExpressionSyntax when(
-                            assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
-                                assignment.IsKind(SyntaxKind.AddAssignmentExpression) ||
-                                assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
-                        ) &&
-                            assignment.Right == whole: activeModel.GetSymbolInfo(assignment.Left).Symbol
+                        case assignment is AssignmentExpressionSyntax
+                            when(
+                                assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                                    assignment.IsKind(SyntaxKind.AddAssignmentExpression) ||
+                                    assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
+                            ) &&
+                                assignment.Right == whole: activeModel.GetSymbolInfo(assignment.Left).Symbol
                         case EqualsValueClauseSyntax{
                             Parent: VariableDeclaratorSyntax declarator
                         }: activeModel.GetDeclaredSymbol(declarator)
@@ -3514,9 +3511,10 @@ partial class CSharpToGSharpTranslator {
                 let whole ExpressionSyntax? = switch parent {
                     case parenthesized is ParenthesizedExpressionSyntax: parenthesized
                     case conditional is ConditionalExpressionSyntax when conditional.Condition != written: conditional
-                    case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) &&
-                        coalesce.Right == written: coalesce
-                    case arm is SwitchExpressionArmSyntax when arm.Expression == written: arm.Parent as SwitchExpressionSyntax
+                    case coalesce is BinaryExpressionSyntax
+                        when coalesce.IsKind(SyntaxKind.CoalesceExpression) && coalesce.Right == written: coalesce
+                    case arm is SwitchExpressionArmSyntax
+                        when arm.Expression == written: arm.Parent as SwitchExpressionSyntax
                     default: default(ExpressionSyntax?)
                 }
                 if whole == nil || this.context.SemanticModel.GetConversion(written).IsUserDefined {
@@ -4384,15 +4382,13 @@ partial class CSharpToGSharpTranslator {
                     }
                     let next ExpressionSyntax? = switch whole.Parent {
                         case parenthesized is ParenthesizedExpressionSyntax: parenthesized
-                        case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
-                            SyntaxKind.SuppressNullableWarningExpression
-                        ): suppress
+                        case suppress is PostfixUnaryExpressionSyntax
+                            when suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression): suppress
                         case castExpression is CastExpressionSyntax: castExpression
                         case checkedExpression is CheckedExpressionSyntax: checkedExpression
                         case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
-                        case coalesce is BinaryExpressionSyntax when coalesce.IsKind(
-                            SyntaxKind.CoalesceExpression
-                        ): coalesce
+                        case coalesce is BinaryExpressionSyntax
+                            when coalesce.IsKind(SyntaxKind.CoalesceExpression): coalesce
                         case arm is SwitchExpressionArmSyntax when arm.Expression == whole:
                         arm.Parent as SwitchExpressionSyntax
                         default: default(ExpressionSyntax?)
@@ -5396,9 +5392,8 @@ partial class CSharpToGSharpTranslator {
                     let next ExpressionSyntax? = switch whole.Parent {
                         case parenthesized is ParenthesizedExpressionSyntax: parenthesized
                         case checkedExpression is CheckedExpressionSyntax: checkedExpression
-                        case suppression is PostfixUnaryExpressionSyntax when suppression.IsKind(
-                            SyntaxKind.SuppressNullableWarningExpression
-                        ): suppression
+                        case suppression is PostfixUnaryExpressionSyntax
+                            when suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression): suppression
                         case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
                         case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression):
                         coalesce
@@ -7506,14 +7501,14 @@ partial class CSharpToGSharpTranslator {
                                 includeOblivious: true
                             ) ||
                             position != "" &&
-                            IsPromotablePosition(
-                                TranslationContext.GetRawCSharpParameterType(
-                                    lambdaParameter,
-                                    RawRoslynTypeReason.PrePassAnalysis
-                                ),
-                                position,
-                                includeOblivious: true
-                            ) {
+                                IsPromotablePosition(
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        lambdaParameter,
+                                        RawRoslynTypeReason.PrePassAnalysis
+                                    ),
+                                    position,
+                                    includeOblivious: true
+                                ) {
                             paramPositions.Add(position)
                         }
                     }
@@ -8141,8 +8136,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T ||
-                named.OriginalDefinition.Name is "Span" or
-                "ReadOnlySpan" {
+                named.OriginalDefinition.Name is "Span" or "ReadOnlySpan" {
                 return true
             }
             for iface in named.AllInterfaces {
@@ -9570,14 +9564,14 @@ partial class CSharpToGSharpTranslator {
                     positions,
                     compilation
                 ) |
-                this.AddAliasedSourcePositions(
-                    flow,
-                    conditional.WhenFalse,
-                    model,
-                    destinationType,
-                    positions,
-                    compilation
-                )
+                    this.AddAliasedSourcePositions(
+                        flow,
+                        conditional.WhenFalse,
+                        model,
+                        destinationType,
+                        positions,
+                        compilation
+                    )
             }
             if read is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
                 return this.AddAliasedSourcePositions(
@@ -9587,8 +9581,7 @@ partial class CSharpToGSharpTranslator {
                     destinationType,
                     positions,
                     compilation
-                ) |
-                this.AddAliasedSourcePositions(flow, coalesce.Right, model, destinationType, positions, compilation)
+                ) | this.AddAliasedSourcePositions(flow, coalesce.Right, model, destinationType, positions, compilation)
             }
             if read is SwitchExpressionSyntax switchExpression {
                 var changed = false
@@ -10829,10 +10822,8 @@ partial class CSharpToGSharpTranslator {
                         return false
                     }
                     if isDict &&
-                        mutMethod
-                            .ContainingType
-                            ?.ContainingNamespace
-                            ?.ToDisplayString() == "System.Collections.Generic" &&
+                        mutMethod.ContainingType?.ContainingNamespace?.ToDisplayString() ==
+                            "System.Collections.Generic" &&
                         mutMethod.ContainingType?.OriginalDefinition.Name is ("Dictionary" or "IDictionary") &&
                         methodName == "Add" &&
                         mutMethod.Parameters.Length == 2 {
@@ -11065,14 +11056,14 @@ partial class CSharpToGSharpTranslator {
                                 includeOblivious: true
                             ) ||
                             position != "" &&
-                            IsPromotablePosition(
-                                TranslationContext.GetRawCSharpParameterType(
-                                    lambdaParameter,
-                                    RawRoslynTypeReason.PrePassAnalysis
-                                ),
-                                position,
-                                includeOblivious: true
-                            ) {
+                                IsPromotablePosition(
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        lambdaParameter,
+                                        RawRoslynTypeReason.PrePassAnalysis
+                                    ),
+                                    position,
+                                    includeOblivious: true
+                                ) {
                             positions.Add(position)
                         }
                     }
@@ -13512,7 +13503,7 @@ partial class CSharpToGSharpTranslator {
             private func HasInternalsVisibleTo(assembly IAssemblySymbol) bool {
                 for attr in assembly.GetAttributes() {
                     if attr.AttributeClass?.ToDisplayString() ==
-                    "System.Runtime.CompilerServices.InternalsVisibleToAttribute" {
+                        "System.Runtime.CompilerServices.InternalsVisibleToAttribute" {
                         return true
                     }
                 }

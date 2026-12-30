@@ -46,16 +46,12 @@ class Issue2519SourceClassConstraintOrderingPipelineTests {
         Assert.Contains("AMultipartFilterBase.gs", project, StringComparison.Ordinal)
         Assert.Contains("ZEntry.gs", project, StringComparison.Ordinal)
         Assert.True(
-            project.IndexOf("AHolder.gs", StringComparison.Ordinal) < project.IndexOf(
-                "ZEntry.gs",
-                StringComparison.Ordinal
-            )
+            project.IndexOf("AHolder.gs", StringComparison.Ordinal) <
+                project.IndexOf("ZEntry.gs", StringComparison.Ordinal)
         )
         Assert.True(
-            project.IndexOf("AMultipartFilterBase.gs", StringComparison.Ordinal) < project.IndexOf(
-                "ZEntry.gs",
-                StringComparison.Ordinal
-            )
+            project.IndexOf("AMultipartFilterBase.gs", StringComparison.Ordinal) <
+                project.IndexOf("ZEntry.gs", StringComparison.Ordinal)
         )
         Assert.True(
             appResult.Succeeded,

@@ -412,9 +412,7 @@ internal partial class MethodBodyEmitter {
             let partner = if to is PointerTypeSymbol { from } else { to }
             if partner == TypeSymbol.NInt ||
                 partner == TypeSymbol.NUInt ||
-                partner is PointerTypeSymbol or
-                FunctionPointerTypeSymbol or
-                MetadataFunctionPointerTypeSymbol {
+                partner is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
                 return
             }
             if to is PointerTypeSymbol {
@@ -1342,7 +1340,7 @@ internal partial class MethodBodyEmitter {
                 to.ReferenceNullability == ReferenceNullabilityKind.NotNull
         ) &&
             MethodBodyHandleQueries.IsValueType(from.StripReferenceNullability(deep: false)) ==
-        MethodBodyHandleQueries.IsValueType(to.StripReferenceNullability(deep: false)) &&
+                MethodBodyHandleQueries.IsValueType(to.StripReferenceNullability(deep: false)) &&
             from.IsValueTypeNullable == to.IsValueTypeNullable &&
             Conversion.TryRelatePlatformContainer(from, to, out var isImplicit, out _) &&
             isImplicit

@@ -799,10 +799,11 @@ shared class ClrNullability {
     internal func HasNotNullConstraint(parameter Type) bool {
         let attrs = parameter.GenericParameterAttributes & GenericParameterAttributes.SpecialConstraintMask
         if (
-            attrs & (
-                GenericParameterAttributes.ReferenceTypeConstraint |
-                GenericParameterAttributes.NotNullableValueTypeConstraint
-            )
+            attrs &
+                (
+                    GenericParameterAttributes.ReferenceTypeConstraint |
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                )
         ) != 0 {
             return false
         }
@@ -1736,7 +1737,11 @@ shared class ClrNullability {
             return nil
         }
         try {
-            const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
+            const All = BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.Instance |
+                BindingFlags.Static |
+                BindingFlags.DeclaredOnly
             return ClrTypeUtilities.FindMetadataDefinition(
                 declaringType.GetGenericTypeDefinition(),
                 member,

@@ -1218,24 +1218,10 @@ class GsStubRenderer {
         private func DefinitionOf(type StructSymbol?) StructSymbol? -> type!!.Definition ?? type
 
         private func EscapeCSharpIdentifier(name string?) string? -> if (
-            Microsoft
-                .CodeAnalysis
-                .CSharp
-                .SyntaxFacts
-                .GetKeywordKind(name!!) != Microsoft
-                .CodeAnalysis
-                .CSharp
-                .SyntaxKind
-                .None ||
-                Microsoft
-                    .CodeAnalysis
-                    .CSharp
-                    .SyntaxFacts
-                    .GetContextualKeywordKind(name!!) != Microsoft
-                    .CodeAnalysis
-                    .CSharp
-                    .SyntaxKind
-                    .None
+            Microsoft.CodeAnalysis.CSharp.SyntaxFacts.GetKeywordKind(name!!) !=
+                Microsoft.CodeAnalysis.CSharp.SyntaxKind.None ||
+                Microsoft.CodeAnalysis.CSharp.SyntaxFacts.GetContextualKeywordKind(name!!) !=
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
         ) {
             "@$name"
         } else {
@@ -1273,9 +1259,9 @@ class GsStubRenderer {
             case '\r': "\\r"
             case '\t': "\\t"
             case '\u000B': "\\v"
-            case _ when char.IsControl(c) ||
-                (c == ' ' || c == ' '): "\\u" +
-                (int32(c)).ToString("x4", CultureInfo.InvariantCulture)
+            case _
+                when char.IsControl(c) ||
+                    (c == ' ' || c == ' '): "\\u" + (int32(c)).ToString("x4", CultureInfo.InvariantCulture)
             default: c.ToString()
         }
     }

@@ -771,10 +771,8 @@ class FunctionSymbol : Symbol {
     /// Gets a value indicating whether a fieldless direct-call host needs no enclosing generic slots.
     internal prop HasNonGenericLexicalOwner bool -> LexicalEnclosingType is {} owner &&
         (
-            owner is StructSymbol and
-                {TypeParameters: {IsEmpty: true}} or
-                InterfaceSymbol and
-                {TypeParameters: {IsEmpty: true}}
+            owner is StructSymbol and {TypeParameters: {IsEmpty: true}} or
+                InterfaceSymbol and {TypeParameters: {IsEmpty: true}}
         ) &&
         StructSymbol.CollectEnclosingTypeParameters(owner).IsEmpty
 

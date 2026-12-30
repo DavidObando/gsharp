@@ -591,7 +591,8 @@ shared class SemanticLookup {
                             let receiverType = this.ResolveReceiverTypeSymbol(tree, withExpr.Receiver)
                             return LookupTypeMember(receiverType, fi.FieldIdentifier.Text)
                         }
-                        case memberElem is MemberCollectionElementSyntax when memberElem.Parent is CollectionInitializerExpressionSyntax collection {
+                        case memberElem is MemberCollectionElementSyntax
+                            when memberElem.Parent is CollectionInitializerExpressionSyntax collection {
                             if SemanticLookup.GetInitializerTarget(collection) is {} target {
                                 let receiverType = this.ResolveReceiverTypeSymbol(tree, target)
                                 return LookupTypeMember(receiverType, fi.FieldIdentifier.Text)
@@ -889,10 +890,8 @@ shared class SemanticLookup {
                         memberName = call.Identifier.Text
                         return true
                     }
-                    case structLiteral is StructLiteralExpressionSyntax when TokenMatches(
-                        structLiteral.TypeIdentifier,
-                        token
-                    ) {
+                    case structLiteral is StructLiteralExpressionSyntax
+                        when TokenMatches(structLiteral.TypeIdentifier, token) {
                         receiverExpression = receiver
                         memberName = structLiteral.TypeIdentifier.Text
                         return true

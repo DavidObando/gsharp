@@ -35,7 +35,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                 let a = program.GetMethod("A") ?? throw XunitException("A not emitted")
                 let b = program.GetMethod("B") ?? throw XunitException("B not emitted")
                 Assert.Equal("a", a.Invoke(nil, nil))
-                Assert.Equal("b!", b.Invoke(nil, []object? {"b"}))
+                Assert.Equal("b!", b.Invoke(nil, []object?{"b"}))
             } finally {
                 context.Unload()
             }
@@ -75,8 +75,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     .SectionHeaders
                     .Single(
                         (s SectionHeader) -> a.RelativeVirtualAddress >= s.VirtualAddress &&
-                            a.RelativeVirtualAddress < s.VirtualAddress +
-                            s.SizeOfRawData
+                            a.RelativeVirtualAddress < s.VirtualAddress + s.SizeOfRawData
                     )
                 let headerOffset = a.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let headerSize = (int32(bytes[headerOffset + 1]) >> 4) * 4 // fat header (method has EH)
@@ -154,8 +153,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     .SectionHeaders
                     .Single(
                         (s SectionHeader) -> a.RelativeVirtualAddress >= s.VirtualAddress &&
-                            a.RelativeVirtualAddress < s.VirtualAddress +
-                            s.SizeOfRawData
+                            a.RelativeVirtualAddress < s.VirtualAddress + s.SizeOfRawData
                     )
                 let headerOffset = a.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let headerSize = (int32(originalBytes[headerOffset + 1]) >> 4) * 4
@@ -213,8 +211,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     .SectionHeaders
                     .Single(
                         (s SectionHeader) -> c.RelativeVirtualAddress >= s.VirtualAddress &&
-                            c.RelativeVirtualAddress < s.VirtualAddress +
-                            s.SizeOfRawData
+                            c.RelativeVirtualAddress < s.VirtualAddress + s.SizeOfRawData
                     )
                 cHeaderOffset = c.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let headerSize = (int32(originalBytes[cHeaderOffset + 1]) >> 4) * 4

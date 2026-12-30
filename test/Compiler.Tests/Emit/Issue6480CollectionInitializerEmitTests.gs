@@ -104,8 +104,7 @@ Console.WriteLine(objs[0].ToString() + "," + objs[1].ToString())`
         let expected = string.Join(
             Environment.NewLine,
             []string{"ui:A(a),A(t),A(s0)", "ui:B(b),B(f),C(sd)", "ui:C(c),B(f),C(sd)", "A(la),B(lb)", "1,two"}
-        ) +
-            Environment.NewLine
+        ) + Environment.NewLine
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
@@ -329,8 +328,7 @@ Console.WriteLine(viaInTrue + "|" + viaInFalse)`
         let expected = string.Join(
             Environment.NewLine,
             []string{"base:SA(sa)", "base:SB(sb)", "SA(la),SB(lb)", "in:SA(ia)|in:SB(ib)"}
-        ) +
-            Environment.NewLine
+        ) + Environment.NewLine
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
@@ -525,8 +523,7 @@ Console.WriteLine(RunSource(false))`
         let expected = string.Join(
             Environment.NewLine,
             []string{"A(pa),SB(sb)", "B(pb),SA(sa)", "A(pa),SB(sb)", "B(pb),SA(sa)"}
-        ) +
-            Environment.NewLine
+        ) + Environment.NewLine
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
@@ -963,8 +960,7 @@ Console.WriteLine(Build(true, ImpA{TextA: "a"}, nil, nil).Summary())`
         let expected = string.Join(
             Environment.NewLine,
             []string{"cr:SA(ra),SA(la)", "cr:SB(rb),SB(lb)", "cr:A(a),C(fb)"}
-        ) +
-            Environment.NewLine
+        ) + Environment.NewLine
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
@@ -1111,8 +1107,7 @@ Console.WriteLine(Run(false, false))`
         let expected = string.Join(
             Environment.NewLine,
             []string{"A(a),null,null,null", "null,A(ba),null,A(na)", "null,B(bb),null,B(nb)"}
-        ) +
-            Environment.NewLine
+        ) + Environment.NewLine
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
@@ -1140,8 +1135,7 @@ Console.WriteLine(Run(false))`
         let expected = string.Join(
             Environment.NewLine,
             []string{"val:base|in:base|params:base|src:base|var:base", "val:base|in:base|params:base|src:base|var:base"}
-        ) +
-            Environment.NewLine
+        ) + Environment.NewLine
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 

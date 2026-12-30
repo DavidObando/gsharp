@@ -196,7 +196,7 @@ await for x in gen() {
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object? {Array.Empty[string]()}
+                            []object?{Array.Empty[string]()}
                         }
                     )
                 } finally {
@@ -207,7 +207,10 @@ await for x in gen() {
                     .SelectMany(
                         func(t Type) IEnumerable[FieldInfo] {
                             return t.GetFields(
-                                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+                                BindingFlags.Public |
+                                    BindingFlags.NonPublic |
+                                    BindingFlags.Static |
+                                    BindingFlags.Instance
                             )
                         }
                     )

@@ -529,13 +529,11 @@ internal class IlVerifyFilterInFinallyRule {
             if firstOp != uint8(0x75) && firstOp != uint8(0x74) {
                 return 0
             }
-            if filterOffset +
-                5 > handlerOffset ||
+            if filterOffset + 5 > handlerOffset ||
                 !IsValidTypeToken(reader, BitConverter.ToInt32(il, filterOffset + 1)) {
                 return 0
             }
-            if filterOffset +
-                6 <= handlerOffset &&
+            if filterOffset + 6 <= handlerOffset &&
                 il[filterOffset + 5] == uint8(0x00) &&
                 !allBranchTargets.Contains(filterOffset + 5) {
                 return 6
@@ -865,8 +863,7 @@ internal class IlVerifyFilterInFinallyRule {
                 // Handler ranges nest properly, so the smallest enclosing one is
                 // the innermost (the block's HandlerIndex in ILVerify).
                 if offset >= region.HandlerOffset &&
-                    offset < region.HandlerOffset +
-                    region.HandlerLength &&
+                    offset < region.HandlerOffset + region.HandlerLength &&
                     (innermostHandler == nil || region.HandlerLength < innermostHandler.HandlerLength) {
                     innermostHandler = region
                 }

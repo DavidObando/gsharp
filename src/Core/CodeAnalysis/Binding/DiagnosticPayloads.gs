@@ -467,7 +467,7 @@ internal shared class DiagnosticPayloads {
         }
         if calleeMethod.IsConstructor {
             let flags = BindingFlags.Public |
-            (if calleeMethod.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
+                (if calleeMethod.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
             for ctor in ClrTypeUtilities.SafeGetConstructors(ownerClr, flags) {
                 let sig = FormatMethodBaseSignature(ctor, declaringType, default(ImmutableArray[TypeSymbol?]))
                 if seen.Add(sig) {
@@ -477,7 +477,7 @@ internal shared class DiagnosticPayloads {
             return
         }
         let flags = BindingFlags.Public |
-        (if calleeMethod.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
+            (if calleeMethod.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
         for candidate in ClrTypeUtilities.SafeGetMethods(ownerClr, flags) {
             if !string.Equals(candidate.Name, calleeMethod.Name, StringComparison.Ordinal) {
                 continue
@@ -789,9 +789,8 @@ internal shared class DiagnosticPayloads {
                 AppendRefKindPrefix(builder, parameter.RefKind)
                 let paramType TypeSymbol? = switch owner {
                     case ownerStruct is StructSymbol: ownerStruct.SubstituteMemberType(parameter.Type)
-                    case ownerInterface is InterfaceSymbol when parameter.Type != nil: ownerInterface.SubstituteMemberType(
-                        parameter.Type
-                    )
+                    case ownerInterface is InterfaceSymbol
+                        when parameter.Type != nil: ownerInterface.SubstituteMemberType(parameter.Type)
                     default: parameter.Type
                 }
                 builder.Append(if paramType != nil { FormatTypeDisplay(paramType) } else { "?" })

@@ -85,10 +85,8 @@ class ManagedReferenceSpillTests {
             Assert.Single(declarations, (d BoundVariableDeclaration) -> d.Variable == savedIndex.Variable).Initializer
         )
         Assert.True(
-            Array.IndexOf(declarations, selected) < Array.FindIndex(
-                declarations,
-                (d BoundVariableDeclaration) -> d.Variable == savedIndex.Variable
-            )
+            Array.IndexOf(declarations, selected) <
+                Array.FindIndex(declarations, (d BoundVariableDeclaration) -> d.Variable == savedIndex.Variable)
         )
         Assert.True(retained.IsReadOnly)
     }

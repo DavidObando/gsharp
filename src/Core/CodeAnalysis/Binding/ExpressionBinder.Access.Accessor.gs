@@ -4898,19 +4898,26 @@ internal partial class ExpressionBinder {
     /// @returns Whether the segment is a pure namespace/package prefix.
     private func IsNamespacePrefixSegment(segment string, isLeadingSegment bool = true) bool -> !isLeadingSegment ||
         !($scope.TryLookupSymbol(segment) is VariableSymbol) &&
-        !(
-            $scope.TryLookupImport(segment, out var import_) &&
-                import_.IsAlias &&
-                !$scope.TryMatchSourcePackagePrefix(import_.Target, out _)
-        ) &&
-        (
-            if !(import_ is ImportSymbol aliasImport && aliasImport.IsAlias) {
-                lookupType(segment) == nil
-            } else {
-                !binderCtx.TryLookupSourceType($scope, segment, preferredArity: -1, getCurrentFunction(), out _, out _)
-            }
-        ) &&
-        !$scope.TryLookupImportedClass(segment, declaration: nil, out _)
+            !(
+                $scope.TryLookupImport(segment, out var import_) &&
+                    import_.IsAlias &&
+                    !$scope.TryMatchSourcePackagePrefix(import_.Target, out _)
+            ) &&
+            (
+                if !(import_ is ImportSymbol aliasImport && aliasImport.IsAlias) {
+                    lookupType(segment) == nil
+                } else {
+                    !binderCtx.TryLookupSourceType(
+                        $scope,
+                        segment,
+                        preferredArity: -1,
+                        getCurrentFunction(),
+                        out _,
+                        out _
+                    )
+                }
+            ) &&
+            !$scope.TryLookupImportedClass(segment, declaration: nil, out _)
 
     private func IsQualifiedSourceTypeBoundary(
         peeledSegments List[string],
@@ -6395,8 +6402,8 @@ internal partial class ExpressionBinder {
                     headArity = generic.TypeArgumentList.Arguments.Count
                     return true
                 }
-                case index is IndexExpressionSyntax when !index.IsNullConditional &&
-                    index.Target is NameExpressionSyntax indexName {
+                case index is IndexExpressionSyntax
+                    when !index.IsNullConditional && index.Target is NameExpressionSyntax indexName {
                     headName = indexName.IdentifierToken.ValueText
                     headArity = index.Indices.Count
                     return true
@@ -6780,10 +6787,11 @@ internal partial class ExpressionBinder {
                     )
                     return true
                 }
-                case generic is GenericNameExpressionSyntax when !generic.Identifier.IsMissing &&
-                    generic.ReadOnlySliceModifier == nil &&
-                    generic.ReadOnlySpanModifier == nil &&
-                    generic.ReadOnlyManagedModifier == nil {
+                case generic is GenericNameExpressionSyntax
+                    when !generic.Identifier.IsMissing &&
+                        generic.ReadOnlySliceModifier == nil &&
+                        generic.ReadOnlySpanModifier == nil &&
+                        generic.ReadOnlyManagedModifier == nil {
                     segments.Add(
                         (
                             generic.Identifier,

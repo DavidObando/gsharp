@@ -831,8 +831,7 @@ internal partial class DeclarationBinder {
                     // overflow.
                     if unary.OperatorToken.Kind == SyntaxKind.MinusToken &&
                         unary.Operand is LiteralExpressionSyntax{Value: uint32 negatedLiteral} &&
-                        negatedLiteral <= uint32(int32.MaxValue) +
-                        uint32(1) {
+                        negatedLiteral <= uint32(int32.MaxValue) + uint32(1) {
                         value = unchecked(int32(-int64(negatedLiteral)))
                         return true
                     }

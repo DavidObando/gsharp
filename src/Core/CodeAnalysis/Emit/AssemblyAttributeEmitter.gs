@@ -124,7 +124,7 @@ internal class AssemblyAttributeEmitter {
             .AssemblyAttributes
             .FirstOrDefault(
                 (attribute BoundAttribute) -> GetAttributeFullName(attribute.AttributeType) ==
-                "System.Reflection.AssemblyVersionAttribute"
+                    "System.Reflection.AssemblyVersionAttribute"
             )
         let declaredVersion string? = versionAttribute?.GetConstructorArgument(0, "version")?.Value as string
         var versionStr = declaredVersion ?? this.emitCtx.AssemblyVersionOverride

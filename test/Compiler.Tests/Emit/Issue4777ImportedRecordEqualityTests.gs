@@ -836,7 +836,7 @@ public func Check() bool {
             return (
                 assemblies[2].GetType("Consumer")?.GetMethod("Run") ??
                     throw InvalidOperationException("Missing native consumer.")
-            ).Invoke(nil, []object? {difference})
+            ).Invoke(nil, []object?{difference})
         }
 
         private func EqualityRows(path string, expectedCount int32 = 3) []string {
@@ -893,9 +893,8 @@ public func Check() bool {
                 )
                 .Select((handle MethodImplementationHandle) -> metadata.GetMethodImplementation(handle))
                 .Where(
-                    (implementation MethodImplementation) -> implementation
-                        .MethodDeclaration
-                        .Kind == HandleKind.MemberReference
+                    (implementation MethodImplementation) -> implementation.MethodDeclaration.Kind ==
+                        HandleKind.MemberReference
                 )
                 .Select(
                     (implementation MethodImplementation) -> metadata.GetMemberReference(

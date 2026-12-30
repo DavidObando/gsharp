@@ -1652,8 +1652,7 @@ shared class CSharpProjectLoader {
         let token = tokens[index]
         if token.Item1 == "val" &&
             string.Equals(token.Item2, "Exists", StringComparison.OrdinalIgnoreCase) &&
-            index +
-            1 < tokens.Count &&
+            index + 1 < tokens.Count &&
             tokens[index + 1].Item1 == "(" {
             index += 2
             var pathArg = string.Empty

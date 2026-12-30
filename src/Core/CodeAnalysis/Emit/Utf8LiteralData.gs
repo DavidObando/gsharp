@@ -105,7 +105,10 @@ internal class Utf8LiteralData {
         let afterFields = MetadataTokens.FieldDefinitionHandle(this.firstFieldRow + this.blobs.Count)
         for size in sizes {
             let type = metadata.AddTypeDefinition(
-                TypeAttributes.NestedPrivate | TypeAttributes.ExplicitLayout | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
+                TypeAttributes.NestedPrivate |
+                    TypeAttributes.ExplicitLayout |
+                    TypeAttributes.Sealed |
+                    TypeAttributes.BeforeFieldInit,
                 default(StringHandle),
                 metadata.GetOrAddString("__Utf8Bytes_" + size.ToString(CultureInfo.InvariantCulture)),
                 valueType,
@@ -121,7 +124,10 @@ internal class Utf8LiteralData {
             let signature = BlobBuilder()
             BlobEncoder(signature).FieldSignature().Type(sizeTypes[entry.Value.Length + 1], isValueType: true)
             let field = metadata.AddFieldDefinition(
-                FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly | FieldAttributes.HasFieldRVA,
+                FieldAttributes.Private |
+                    FieldAttributes.Static |
+                    FieldAttributes.InitOnly |
+                    FieldAttributes.HasFieldRVA,
                 metadata.GetOrAddString("__Utf8_" + ordinal.ToString(CultureInfo.InvariantCulture)),
                 metadata.GetOrAddBlob(signature)
             )

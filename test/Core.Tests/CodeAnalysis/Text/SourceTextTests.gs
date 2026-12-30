@@ -121,9 +121,8 @@ open class SourceTextTests {
             let cdiHandle = reader
                 .GetCustomDebugInformation(docHandle)
                 .Single(
-                    (h CustomDebugInformationHandle) -> reader.GetGuid(
-                        reader.GetCustomDebugInformation(h).Kind
-                    ) == embeddedKind
+                    (h CustomDebugInformationHandle) -> reader.GetGuid(reader.GetCustomDebugInformation(h).Kind) ==
+                        embeddedKind
                 )
             let blob = reader.GetBlobBytes(reader.GetCustomDebugInformation(cdiHandle).Value)
             Assert.Equal(bytes, blob.Skip(4).ToArray())

@@ -216,7 +216,7 @@ shared class ImportedSymbolQueries {
     /// @returns `true` for a static imported method.
     func IsStaticImportedMethod(symbol Symbol?) bool -> switch symbol {
         case constructed is ConstructedMetadataMethodSymbol: (constructed.Definition.Flags & MethodAttributes.Static) !=
-        0
+            0
         case method is MetadataMethodSymbol: (method.Flags & MethodAttributes.Static) != 0
         case function is ImportedFunctionSymbol: function.Method.IsStatic
         default: false
@@ -227,7 +227,8 @@ shared class ImportedSymbolQueries {
     /// @returns `true` for a source or imported extension method.
     func IsExtensionMember(symbol Symbol?) bool -> switch symbol {
         case constructed is ConstructedMetadataMethodSymbol: (constructed.Definition.Flags & MethodAttributes.Static) !=
-        0 && constructed.Definition.IsExtension
+            0 &&
+            constructed.Definition.IsExtension
         case method is MetadataMethodSymbol: (method.Flags & MethodAttributes.Static) != 0 && method.IsExtension
         case function is ImportedFunctionSymbol: HasExtensionAttribute(function.Method)
         case function is FunctionSymbol: function.IsExtension
@@ -809,7 +810,7 @@ shared class ImportedSymbolQueries {
                 .GetCustomAttributesData()
                 .Any(
                     (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.ExtensionAttribute"
+                        "System.Runtime.CompilerServices.ExtensionAttribute"
                 )
         } catch (Exception) {
             return false
@@ -828,15 +829,13 @@ shared class ImportedSymbolQueries {
             let suffix = if rank > 1 { "[${String(',', rank - 1)}]" } else { "[]" }
             return (
                 if element != nil { SpellLegacyClrType(element, fallbackType, recordAnonymous) } else { fallbackType }
-            ) +
-                suffix
+            ) + suffix
         }
         if clrType.IsPointer {
             let element = clrType.GetElementType()
             return (
                 if element != nil { SpellLegacyClrType(element, fallbackType, recordAnonymous) } else { fallbackType }
-            ) +
-                "*"
+            ) + "*"
         }
         if clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
             let definition = clrType.GetGenericTypeDefinition()

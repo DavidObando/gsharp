@@ -41,10 +41,8 @@ internal shared class VariadicCarriers {
     }
 
     internal func IsSpanInferencePair(targetName string?, sourceName string?) bool ->
-    (targetName is "System.Span`1" or "System.ReadOnlySpan`1") &&
-        sourceName == "[]" ||
-        targetName == "System.ReadOnlySpan`1" &&
-        sourceName == "System.Span`1"
+    (targetName is "System.Span`1" or "System.ReadOnlySpan`1") && sourceName == "[]" ||
+        targetName == "System.ReadOnlySpan`1" && sourceName == "System.Span`1"
 
     // A writable span must use the exact element type. A read-only span can use a covariant array view.
     internal func GetImplicitArraySpanOperand(source TypeSymbol, target TypeSymbol) TypeSymbol? {
@@ -219,11 +217,12 @@ internal shared class VariadicCarriers {
             case array is ArrayTypeSymbol: array.ElementType
             case metaArray is MetadataArrayTypeSymbol: metaArray.ElementType
             case ImportedTypeSymbol{TypeArguments: [var symbolicElement]}: symbolicElement
-            case _ when BindingAuxHandleQueries.TryGetVariadicCarrierElementType(
-                carrierType,
-                stripped,
-                out var resolvedElement
-            ): resolvedElement
+            case _
+                when BindingAuxHandleQueries.TryGetVariadicCarrierElementType(
+                    carrierType,
+                    stripped,
+                    out var resolvedElement
+                ): resolvedElement
             default: TypeSymbol.Error
         }
     }
@@ -616,7 +615,7 @@ internal shared class VariadicCarriers {
             }
             let selected = ClrOverloadResolution.Resolve[MethodInfo](
                 candidates,
-                []Type? {projectedClr},
+                []Type?{projectedClr},
                 projectTypeArgument: conversions.References?.MapClrTypeToReferences,
                 interpolatedStringArgs: []bool{GetInterpolationSyntax(value) != nil},
                 recoverTypeArgSymbols: recover,

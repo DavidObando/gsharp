@@ -70,9 +70,7 @@ open class Issue6186TypeArgumentsOnNonGenericCallTests {
 
     @Theory
     @InlineData("let ok = Type.FilterName[int32](nil, nil)") // an imported static delegate field
-    @InlineData(
-        "let ok = HttpClientHandler().ServerCertificateCustomValidationCallback[int32](nil, nil, nil, default)"
-    ) // an imported instance delegate property
+    @InlineData("let ok = HttpClientHandler().ServerCertificateCustomValidationCallback[int32](nil, nil, nil, default)") // an imported instance delegate property
     func ImportedDelegateMembers_ReportTheArity(statement string) {
         let source = "package P\n\nimport System\nimport System.Net.Http\n\nfunc F() {\n    " + statement + "\n}\n"
         Assert.Contains("GS0643 [int32]", Errors(source))

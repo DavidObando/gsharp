@@ -44,8 +44,7 @@ internal shared class TupleElementNameValidation {
             if name.StartsWith("Item", StringComparison.Ordinal) &&
                 int32.TryParse(name.Substring(4), out var oneBased) &&
                 oneBased >= 1 &&
-                oneBased != i +
-                1 {
+                oneBased != i + 1 {
                 diagnostics.ReportReservedTupleElementName(
                     locationOf(i),
                     name,

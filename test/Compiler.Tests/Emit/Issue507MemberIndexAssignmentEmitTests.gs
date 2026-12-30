@@ -405,11 +405,7 @@ public var result = 7`
             let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
+                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
             )
             return int32(resultField!!.GetValue(nil)!!)
         }
@@ -428,11 +424,7 @@ public var result = 7`
             let second FieldInfo? = program.GetField(secondField, BindingFlags.Public | BindingFlags.Static)
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
+                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
             )
             return (int32(first!!.GetValue(nil)!!), int32(second!!.GetValue(nil)!!))
         }

@@ -741,7 +741,7 @@ System.IndexOutOfRangeException`)
 
         private func AssertClosureRan(assembly Assembly, typeName string) {
             let closure = assembly.GetType("Oahu.Core.UI.Avalonia.Views." + typeName)!!
-            let result = closure.GetMethod("Build_1")!!.Invoke(nil, []object? {nil})!!
+            let result = closure.GetMethod("Build_1")!!.Invoke(nil, []object?{nil})!!
             Assert.True(bool(result.GetType().GetField("BeginCalled")!!.GetValue(result)!!))
             Assert.True(bool(result.GetType().GetField("EndCalled")!!.GetValue(result)!!))
         }

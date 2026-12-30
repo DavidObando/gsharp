@@ -171,8 +171,9 @@ internal shared class ConversionMetadataHelpers {
                     imageSet = nil
                     return false
                 }
-                case sourceStruct is StructSymbol when sourceStruct.ImportedBaseType == nil &&
-                    sourceStruct.ImplementedClrInterfaces.IsDefaultOrEmpty {
+                case sourceStruct is StructSymbol
+                    when sourceStruct.ImportedBaseType == nil &&
+                        sourceStruct.ImplementedClrInterfaces.IsDefaultOrEmpty {
                     imageSet = nil
                     return false
                 }
@@ -3239,8 +3240,11 @@ internal shared class ConversionMetadataHelpers {
     ) bool {
         methodInfo = nil
         let targetToken = MetadataTokens.GetToken(method.Handle)
-        let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance |
-        BindingFlags.DeclaredOnly
+        let flags = BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Static |
+            BindingFlags.Instance |
+            BindingFlags.DeclaredOnly
         let bareOwner = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(ownerType)
         if bareOwner is ConstructedMetadataTypeSymbol constructedOwner &&
             RequiresOpenSymbolicOperatorBridge(constructedOwner, references) {
@@ -3528,7 +3532,7 @@ internal shared class ConversionMetadataHelpers {
             let returnOk = if isLifted {
                 Conversion.ClassifyNonStructural(narrowedReturn, target).IsImplicit ||
                     target.TryGetStatedNullableUnderlying(out var targetUnderlying) &&
-                    Conversion.ClassifyNonStructural(narrowedReturn, targetUnderlying).IsImplicit
+                        Conversion.ClassifyNonStructural(narrowedReturn, targetUnderlying).IsImplicit
             } else {
                 Conversion.ClassifyNonStructural(narrowedReturn, target).IsImplicit
             }

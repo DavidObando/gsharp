@@ -56,7 +56,7 @@ internal shared class BodyFacts {
                     Flags |= BodyFactFlags.ContainsYieldInOwnScope
                     if blockExpressionDepth > 0 {
                         Flags |= BodyFactFlags.ContainsYieldInBlockExpressionInOwnScope |
-                        BodyFactFlags.ContainsControlFlowInBlockExpressionInOwnScope
+                            BodyFactFlags.ContainsControlFlowInBlockExpressionInOwnScope
                     }
                 }
                 case BoundNodeKind.LabelStatement {

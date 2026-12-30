@@ -65,8 +65,7 @@ shared class HtmlReportWriter {
         ".stage-list th,.stage-list td{border:1px solid var(--line);padding:.3rem .6rem;text-align:left;}",
         ".meta-line .k,.artifact-h{font-weight:600;color:var(--skip);}",
         ".empty{color:var(--skip);}"
-    ) +
-        Newline
+    ) + Newline
     private let Js string = string.Join(
         Newline,
         "(function(){",
@@ -82,8 +81,7 @@ shared class HtmlReportWriter {
         "    });",
         "  }",
         "})();"
-    ) +
-        Newline
+    ) + Newline
 
     /// Renders the model to a self-contained HTML document. Triage-artifact
     /// links are resolved relative to [`outputDir`](paramref) (defaulting

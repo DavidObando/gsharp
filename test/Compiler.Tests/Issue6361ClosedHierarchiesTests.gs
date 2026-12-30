@@ -1488,7 +1488,10 @@ namespace ClosedFixture6361 {
             )
             let baseBody = EmitChainingCtor(objCtorRef)
             let baseCtorDef = metadata.AddMethodDefinition(
-                MethodAttributes.Family | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodAttributes.Family |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 metadata.GetOrAddString(".ctor"),
                 voidCtorSigHandle,
@@ -1517,7 +1520,10 @@ namespace ClosedFixture6361 {
 
             let leafABody = EmitChainingCtor(baseCtorDef)
             let leafACtorDef = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 metadata.GetOrAddString(".ctor"),
                 voidCtorSigHandle,
@@ -1535,7 +1541,10 @@ namespace ClosedFixture6361 {
 
             let leafBBody = EmitChainingCtor(baseCtorDef)
             let leafBCtorDef = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 metadata.GetOrAddString(".ctor"),
                 voidCtorSigHandle,

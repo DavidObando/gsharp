@@ -64,7 +64,9 @@ internal class MvidPEBuilder : ManagedPEBuilder {
         builder.Add(
             PEBuilder.Section(
                 MvidSectionName,
-                SectionCharacteristics.MemRead | SectionCharacteristics.ContainsInitializedData | SectionCharacteristics.MemDiscardable
+                SectionCharacteristics.MemRead |
+                    SectionCharacteristics.ContainsInitializedData |
+                    SectionCharacteristics.MemDiscardable
             )
         )
         return builder.MoveToImmutable()

@@ -123,7 +123,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                 let inner Type? = context
                     .LoadFromStream(MemoryStream(image))
                     .GetType("Demo.Outer+Inner", throwOnError: true)
-                Assert.Equal("x", inner!!.GetMethod("Run")!!.Invoke(nil, []object? {"x", 1}))
+                Assert.Equal("x", inner!!.GetMethod("Run")!!.Invoke(nil, []object?{"x", 1}))
             } finally {
                 context.Unload()
             }
@@ -224,8 +224,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     .SectionHeaders
                     .Single(
                         (h SectionHeader) -> method.RelativeVirtualAddress >= h.VirtualAddress &&
-                            method.RelativeVirtualAddress < h.VirtualAddress +
-                            h.SizeOfRawData
+                            method.RelativeVirtualAddress < h.VirtualAddress + h.SizeOfRawData
                     )
                 let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 code = header + ((int32(bytes[header + 1]) >> 4) * 4)
@@ -470,8 +469,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                 .SectionHeaders
                 .Single(
                     (h SectionHeader) -> method.RelativeVirtualAddress >= h.VirtualAddress &&
-                        method.RelativeVirtualAddress < h.VirtualAddress +
-                        h.SizeOfRawData
+                        method.RelativeVirtualAddress < h.VirtualAddress + h.SizeOfRawData
                 )
             let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
             let tiny = (int32(bytes[header]) & 0x3) == 0x2

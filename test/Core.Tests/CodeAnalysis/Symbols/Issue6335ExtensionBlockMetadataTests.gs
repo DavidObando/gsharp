@@ -64,13 +64,17 @@ class Issue6335ExtensionBlockMetadataTests {
             Assert.True(basicMembers.InstanceIndexers.Length >= 3)
             Assert.Contains(
                 basicMembers.InstanceIndexers,
-                (idx ImportedExtensionIndexer) -> idx.Name == "Item" && idx.IndexParameterCount == 1 && idx.Getter !=
-                nil && idx.Setter != nil
+                (idx ImportedExtensionIndexer) -> idx.Name == "Item" &&
+                    idx.IndexParameterCount == 1 &&
+                    idx.Getter != nil &&
+                    idx.Setter != nil
             )
             Assert.Contains(
                 basicMembers.InstanceIndexers,
-                (idx ImportedExtensionIndexer) -> idx.Name == "Item" && idx.IndexParameterCount == 2 && idx.Getter !=
-                nil && idx.Setter != nil
+                (idx ImportedExtensionIndexer) -> idx.Name == "Item" &&
+                    idx.IndexParameterCount == 2 &&
+                    idx.Getter != nil &&
+                    idx.Setter != nil
             )
             Assert.Contains(basicMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "StaticAdder")
 

@@ -135,7 +135,11 @@ internal class ConstructorBodyEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
+                attributes: MethodAttributes.Private |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName |
+                    MethodAttributes.Static,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(cctorSig),
@@ -185,7 +189,11 @@ internal class ConstructorBodyEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
+                attributes: MethodAttributes.Private |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName |
+                    MethodAttributes.Static,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(signature),

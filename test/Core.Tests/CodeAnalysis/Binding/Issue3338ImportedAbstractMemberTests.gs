@@ -102,7 +102,10 @@ public abstract class RestrictedRenderer
                 libraryPath,
                 "RestrictedRenderer",
                 "Prepare",
-                MethodAttributes.FamANDAssem | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodAttributes.FamANDAssem |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot,
                 MethodAttributes.Final
             )
             let external = CompileGSharp(`package Issue3338.PrivateProtectedConsumer

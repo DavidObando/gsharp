@@ -217,7 +217,11 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
                     (pars ParametersEncoder) -> encodeRankOneNonSzArray(pars.AddParameter().Type())
                 )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodAttributes.Public |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 metadata.GetOrAddBlob(instanceSig),
@@ -231,7 +235,11 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
                 (pars ParametersEncoder) -> { }
             )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodAttributes.Public |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("R"),
                 metadata.GetOrAddBlob(returnSig),
@@ -247,7 +255,11 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
                     (pars ParametersEncoder) -> encodeRankOneNonSzArray(pars.AddParameter().Type())
                 )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Static |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("MS"),
                 metadata.GetOrAddBlob(staticSig),
@@ -273,7 +285,11 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
                     (pars ParametersEncoder) -> encodeNestedRankOneNonSzArray(pars.AddParameter().Type())
                 )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodAttributes.Public |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("MNested"),
                 metadata.GetOrAddBlob(nestedInstanceSig),
@@ -287,7 +303,11 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
                 (pars ParametersEncoder) -> { }
             )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodAttributes.Public |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("RNested"),
                 metadata.GetOrAddBlob(nestedReturnSig),
@@ -296,7 +316,11 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
             )
             let nullableReturnParam = metadata.AddParameter(ParameterAttributes.None, default(StringHandle), 0)
             metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodAttributes.Public |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("RNullable"),
                 metadata.GetOrAddBlob(returnSig),
@@ -480,14 +504,21 @@ Console.WriteLine("ran")`, appPath, "/target:exe")
             getNestedIl.OpCode(ILOpCode.Ret)
             let getNestedRva = bodyStream.AddMethodBody(getNestedIl)
             metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString(".ctor"),
                 metadata.GetOrAddBlob(voidInstanceSig),
                 ctorRva,
                 MetadataTokens.ParameterHandle(2)
             )
-            let implMethodAttrs = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.HideBySig | MethodAttributes.NewSlot
+            let implMethodAttrs = MethodAttributes.Public |
+                MethodAttributes.Virtual |
+                MethodAttributes.Final |
+                MethodAttributes.HideBySig |
+                MethodAttributes.NewSlot
             metadata.AddMethodDefinition(
                 implMethodAttrs,
                 MethodImplAttributes.IL,

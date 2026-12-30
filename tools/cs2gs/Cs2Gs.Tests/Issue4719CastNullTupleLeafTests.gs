@@ -1476,9 +1476,8 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (
-                    diagnostic TranslationDiagnostic
-                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
+                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         if genericParameter {
@@ -1529,9 +1528,8 @@ public static class Obj {
         Assert.DoesNotContain("Text!!", printed)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (
-                diagnostic TranslationDiagnostic
-            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
+                CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
         )
     }
 
@@ -1572,9 +1570,8 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (
-                    diagnostic TranslationDiagnostic
-                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
+                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         Assert.Equal(2, sites.Length)
@@ -1791,10 +1788,8 @@ public static class Obj {
         )
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),
-            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity == Microsoft
-                .CodeAnalysis
-                .DiagnosticSeverity
-                .Error
+            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity ==
+                Microsoft.CodeAnalysis.DiagnosticSeverity.Error
         )
         let document = Assert.Single(project.Documents)
         let model = compilation.GetSemanticModel(document.SyntaxTree)
@@ -2512,9 +2507,8 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (
-                    diagnostic TranslationDiagnostic
-                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
+                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         if strictInput {
@@ -3605,9 +3599,8 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (
-                    diagnostic TranslationDiagnostic
-                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
+                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         if strictInput {
@@ -3824,7 +3817,7 @@ public static class Obj {
         let output = Assert.IsAssignableFrom[IMethodSymbol](
             remapper!!.Invoke(
                 nil,
-                []object? {(if targetSource { source.Compilation } else { consumer.Compilation }), input}
+                []object?{(if targetSource { source.Compilation } else { consumer.Compilation }), input}
             )
         )
         Assert.Equal(source.Compilation.Assembly.Identity, output.ContainingAssembly.Identity)
@@ -3902,9 +3895,8 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (
-                    site TranslationDiagnostic
-                ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (site TranslationDiagnostic) -> site.DiagnosticId ==
+                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         if strictInput {
@@ -3947,16 +3939,14 @@ public static class Obj {
         if !unboxing {
             Assert.DoesNotContain(
                 context.Diagnostics,
-                (
-                    site TranslationDiagnostic
-                ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (site TranslationDiagnostic) -> site.DiagnosticId ==
+                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
         } else {
             let resultSite = Assert.Single(
                 context.Diagnostics,
-                (
-                    site TranslationDiagnostic
-                ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (site TranslationDiagnostic) -> site.DiagnosticId ==
+                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             Assert.Equal(
                 "\"miss\"",
@@ -4037,7 +4027,7 @@ public sealed class Consumer { public Rows<` + "$argument" + `> Value; }`))}, CS
             BindingFlags.NonPublic | BindingFlags.Static
         )
         let output = Assert.IsAssignableFrom[INamedTypeSymbol](
-            remapper!!.Invoke(nil, []object? {target.Compilation, input})
+            remapper!!.Invoke(nil, []object?{target.Compilation, input})
         )
         AssertAnnotations(input, output)
     }
@@ -4120,7 +4110,7 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
             BindingFlags.NonPublic | BindingFlags.Static
         )
         let output = Assert.IsAssignableFrom[IMethodSymbol](
-            remapper!!.Invoke(nil, []object? {target.Compilation, input})
+            remapper!!.Invoke(nil, []object?{target.Compilation, input})
         )
         AssertAnnotations(input.ContainingType, output.ContainingType)
         AssertAnnotations(input.ReturnType, output.ReturnType)

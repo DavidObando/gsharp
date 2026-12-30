@@ -181,9 +181,8 @@ partial class Binder {
                     type = expressionStatement.Expression.Type
                     return IsCapturableEchoType(type)
                 }
-                case declaration is BoundVariableDeclaration when !(
-                    declaration.Initializer is BoundAddressOfExpression
-                ) {
+                case declaration is BoundVariableDeclaration
+                    when !(declaration.Initializer is BoundAddressOfExpression) {
                     type = declaration.Variable.Type
                     return IsCapturableEchoType(type)
                 }
@@ -200,11 +199,12 @@ partial class Binder {
                     type = nil
                     return false
                 }
-                case switchStatement is BoundPatternSwitchStatement when switchStatement.Arms.Length > 0 &&
-                    (
-                        switchStatement.IsExhaustive ||
-                            switchStatement.Arms.Any((a BoundPatternSwitchArm) -> a.IsDefault && a.Guard == nil)
-                    ) {
+                case switchStatement is BoundPatternSwitchStatement
+                    when switchStatement.Arms.Length > 0 &&
+                        (
+                            switchStatement.IsExhaustive ||
+                                switchStatement.Arms.Any((a BoundPatternSwitchArm) -> a.IsDefault && a.Guard == nil)
+                        ) {
                     var common TypeSymbol? = nil
                     for arm in switchStatement.Arms {
                         if !TryInferTrailingCaptureType(arm.Body, out var armType) ||

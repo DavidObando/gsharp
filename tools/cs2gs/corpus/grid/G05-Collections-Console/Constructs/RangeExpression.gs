@@ -21,7 +21,7 @@ shared class RangeExpressionFixture {
         Console.WriteLine("RangeExpression: allButLast=${string.Join(",", allButLast)}")
         let all = a[..]
         Console.WriteLine("RangeExpression: allLen=${all.Length}")
-        let sliced = "gsharp" [1 .. 4]
+        let sliced = "gsharp"[1 .. 4]
         Console.WriteLine("RangeExpression: sliced=$sliced")
         // ADR-0187 / issue #4350: reusable System.Range values, including a
         // leading from-end bound, round-trip as readable G# range values.

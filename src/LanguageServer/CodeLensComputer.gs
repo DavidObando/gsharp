@@ -222,7 +222,7 @@ shared class CodeLensComputer {
         let title = if refCount == 1 { "1 reference" } else { "$refCount references" }
         return CodeLens{
             Range: $range,
-            Command: Command{Title: title, Name: "gsharp.showReferences", Arguments: []object? {uri, $range.Start}}
+            Command: Command{Title: title, Name: "gsharp.showReferences", Arguments: []object?{uri, $range.Start}}
         }
     }
 

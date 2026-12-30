@@ -29,10 +29,8 @@ open class Issue4985NarrowedExpressionAssignmentTests {
         Assert.Contains(
             result.Diagnostics,
             (d Diagnostic) -> d.Id == expectedDiagnosticId &&
-                d.Location.StartLine +
-                1 == expectedLine &&
-                d.Location.StartCharacter +
-                1 == expectedCharacter
+                d.Location.StartLine + 1 == expectedLine &&
+                d.Location.StartCharacter + 1 == expectedCharacter
         )
     }
 

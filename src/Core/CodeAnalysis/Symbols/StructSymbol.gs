@@ -1329,15 +1329,15 @@ class StructSymbol : TypeSymbol {
                 } else {
                     HasExplicitParameterlessLiteralConstructor ||
                         !InstanceFieldInitializers.IsEmpty &&
-                        (
-                            IsGenericDefinition ||
-                                HasPrimaryConstructor ||
-                                !CollectEnclosingTypeParameters(this).IsDefaultOrEmpty ||
-                                InstanceFieldInitializers.Keys.Any(
-                                    (member FieldSymbol) -> member.Accessibility != Accessibility.Public ||
-                                        member.IsReadOnly
-                                )
-                        )
+                            (
+                                IsGenericDefinition ||
+                                    HasPrimaryConstructor ||
+                                    !CollectEnclosingTypeParameters(this).IsDefaultOrEmpty ||
+                                    InstanceFieldInitializers.Keys.Any(
+                                        (member FieldSymbol) -> member.Accessibility != Accessibility.Public ||
+                                            member.IsReadOnly
+                                    )
+                            )
                 }
             )
     }
@@ -1400,8 +1400,7 @@ class StructSymbol : TypeSymbol {
                     } else {
                         ExplicitConstructors.Max((constructor ConstructorSymbol) -> constructor.Parameters.Length)
                     }
-                ) +
-                    1
+                ) + 1
             } else {
                 0
             }

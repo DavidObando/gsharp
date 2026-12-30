@@ -324,7 +324,7 @@ Console.WriteLine(doubleIt(in useA ? a : b))
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object? {Array.Empty[string]()}
+                            []object?{Array.Empty[string]()}
                         }
                     )
                 } finally {

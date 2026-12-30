@@ -576,9 +576,8 @@ public static class C
             .DescendantNodes()
             .OfType[PostfixUnaryExpressionSyntax]()
             .Count(
-                (postfix PostfixUnaryExpressionSyntax) -> postfix.RawKind == int32(
-                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                ) &&
+                (postfix PostfixUnaryExpressionSyntax) -> postfix.RawKind ==
+                    int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) &&
                     UnwrapCSharpParentheses(postfix.Operand) is Microsoft
                         .CodeAnalysis
                         .CSharp

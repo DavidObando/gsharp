@@ -3286,8 +3286,7 @@ internal partial class DeclarationBinder {
     /// user code or may be, so it counts (ADR-0208 R11 and R15 read it through
     /// `DeclaresNonLiteralSharedFieldInitializer`). The answer reads only the syntax and the declared field type.
     private func IsLiteralInitializerSyntax(initializer ExpressionSyntax, fieldType TypeSymbol) bool ->
-    TryInferLiteralInitializerType(initializer) != nil &&
-        IsBuiltInLiteralTarget(fieldType) ||
+    TryInferLiteralInitializerType(initializer) != nil && IsBuiltInLiteralTarget(fieldType) ||
         (IsParenthesizedNilLiteral(initializer) && (fieldType.IsStatedNullable || !fieldType.IsValueType))
 
     private func IsParenthesizedNilLiteral(initializer ExpressionSyntax) bool {

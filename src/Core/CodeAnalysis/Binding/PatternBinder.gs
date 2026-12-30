@@ -1487,8 +1487,7 @@ internal class PatternBinder {
 
         private func HasDirectDesignation(pattern PatternSyntax) bool -> pattern is TypePatternSyntax &&
             pattern.Designation != nil ||
-            pattern is PropertyPatternSyntax &&
-            pattern.Designation != nil
+            pattern is PropertyPatternSyntax && pattern.Designation != nil
 
         private func IsNilPattern(syntax PatternSyntax) bool {
             var syntax = syntax
@@ -1518,18 +1517,20 @@ internal class PatternBinder {
         // deliberately excluded — only literal labels participate in adaptation.
         private func TryGetConstantIntegerLiteralValue(expression BoundExpression, out value object) bool {
             switch expression {
-                case lit is BoundLiteralExpression when lit.Value != nil &&
-                    ExpressionBinder.IsIntegerLiteralValue(lit.Value) {
+                case lit is BoundLiteralExpression
+                    when lit.Value != nil && ExpressionBinder.IsIntegerLiteralValue(lit.Value) {
                     value = lit.Value
                     return true
                 }
-                case unary is BoundUnaryExpression when unary.Op.Kind == BoundUnaryOperatorKind.Identity &&
-                    TryGetConstantIntegerLiteralValue(unary.Operand, out var positive) {
+                case unary is BoundUnaryExpression
+                    when unary.Op.Kind == BoundUnaryOperatorKind.Identity &&
+                        TryGetConstantIntegerLiteralValue(unary.Operand, out var positive) {
                     value = positive
                     return true
                 }
-                case unary is BoundUnaryExpression when unary.Op.Kind == BoundUnaryOperatorKind.Negation &&
-                    TryGetConstantIntegerLiteralValue(unary.Operand, out var operand) {
+                case unary is BoundUnaryExpression
+                    when unary.Op.Kind == BoundUnaryOperatorKind.Negation &&
+                        TryGetConstantIntegerLiteralValue(unary.Operand, out var operand) {
                     return TryNegateIntegerLiteral(operand, out value)
                 }
             }

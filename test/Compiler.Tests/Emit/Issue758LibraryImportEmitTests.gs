@@ -201,10 +201,8 @@ func MyGetPid() int32;`
             Assert.Equal(0, int32(suppressValue.ReadUInt16()))
             let searchPaths = Assert.Single(
                 inner.GetCustomAttributes().Select(md.GetCustomAttribute),
-                (attribute CustomAttribute) -> AttributeTypeName(
-                    md,
-                    attribute
-                ) == "DefaultDllImportSearchPathsAttribute"
+                (attribute CustomAttribute) -> AttributeTypeName(md, attribute) ==
+                    "DefaultDllImportSearchPathsAttribute"
             )
             var value = md.GetBlobReader(searchPaths.Value)
             Assert.Equal(0x0001, int32(value.ReadUInt16()))

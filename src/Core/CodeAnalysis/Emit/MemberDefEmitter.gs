@@ -299,22 +299,25 @@ internal class MemberDefEmitter {
         flags MethodAttributes,
         attributes ImmutableArray[BoundAttribute]
     ) MethodAttributes ->
-    flags | MethodAttributes(
-        KnownAttributes.GetPseudoAttributeFlags(
-            attributes,
-            AttributeTargetKind.Method,
-            PseudoAttributeMetadataKind.Method
+    flags |
+        MethodAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.Method
+            )
         )
-    )
 
     private func WithPseudoMethodImplFlags(attributes ImmutableArray[BoundAttribute]) MethodImplAttributes ->
-    MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
-        KnownAttributes.GetPseudoAttributeFlags(
-            attributes,
-            AttributeTargetKind.Method,
-            PseudoAttributeMetadataKind.MethodImpl
+    MethodImplAttributes.IL |
+        MethodImplAttributes.Managed |
+        MethodImplAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.MethodImpl
+            )
         )
-    )
 
     /// Issue #4988: mints an accessor MethodDef's `Param` rows — the
     /// sequence-0 return row when the signature needs one, then one row per
@@ -544,7 +547,9 @@ internal class MemberDefEmitter {
             } else {
                 AccessibilityMap.ToMethodVisibility(prop.GetterAccessibility)
             }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig
         // Issue #2870: `IsVirtual` (declared `open`) and `IsOverride` are
         // INDEPENDENT — an `open override prop` is both — so the override test
         // has to come first. An override reuses the base virtual slot and must
@@ -679,7 +684,9 @@ internal class MemberDefEmitter {
             } else {
                 AccessibilityMap.ToMethodVisibility(prop.SetterAccessibility)
             }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig
         // Issue #2870: see the matching comment in EmitPropertyGetter — the
         // override test must precede the virtual test, since an
         // `open override prop` is both.
@@ -776,9 +783,11 @@ internal class MemberDefEmitter {
             }
         )
         let accessibility = if isGetter { prop.GetterAccessibility } else { prop.SetterAccessibility }
-        var methodAttrs = AccessibilityMap.ToMethodVisibility(
-            accessibility
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract
+        var methodAttrs = AccessibilityMap.ToMethodVisibility(accessibility) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig |
+            MethodAttributes.Virtual |
+            MethodAttributes.Abstract
         if !prop.IsOverride || (isGetter && MethodInfoHelpers.IsCovariantPropertyGetter(prop)) {
             methodAttrs |= MethodAttributes.NewSlot
         }
@@ -912,7 +921,10 @@ internal class MemberDefEmitter {
             } else {
                 AccessibilityMap.ToMethodVisibility(prop.GetterAccessibility)
             }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig |
+            MethodAttributes.Static
         let getterName = if prop.HasExplicitInterfaceClause {
             "get_" +
                 ExplicitInterfaceMetadataNaming.GetMetadataName(
@@ -962,7 +974,10 @@ internal class MemberDefEmitter {
             } else {
                 AccessibilityMap.ToMethodVisibility(prop.SetterAccessibility)
             }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig |
+            MethodAttributes.Static
         let setterName = if prop.HasExplicitInterfaceClause {
             "set_" +
                 ExplicitInterfaceMetadataNaming.GetMetadataName(
@@ -1106,7 +1121,10 @@ internal class MemberDefEmitter {
             )
         let methodAttrs = (
             if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig |
+            MethodAttributes.Static
         let addName = if ev.HasExplicitInterfaceClause {
             "add_" +
                 ExplicitInterfaceMetadataNaming.GetMetadataName(
@@ -1171,7 +1189,10 @@ internal class MemberDefEmitter {
             )
         let methodAttrs = (
             if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Static
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig |
+            MethodAttributes.Static
         let removeName = if ev.HasExplicitInterfaceClause {
             "remove_" +
                 ExplicitInterfaceMetadataNaming.GetMetadataName(
@@ -1474,7 +1495,9 @@ internal class MemberDefEmitter {
         // this, so this fallback only needs to cover the field-like case.
         var methodAttrs = (
             if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig
         if ev.IsOverride {
             methodAttrs |= MethodAttributes.Virtual
         } else if ev.IsVirtual {
@@ -1556,7 +1579,9 @@ internal class MemberDefEmitter {
         // ADR-0149: see the matching visibility comment in EmitEventAddAccessor.
         var methodAttrs = (
             if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig
         if ev.IsOverride {
             methodAttrs |= MethodAttributes.Virtual
         } else if ev.IsVirtual {
@@ -1650,7 +1675,9 @@ internal class MemberDefEmitter {
         // accessor body — a raise accessor is always user-provided).
         var methodAttrs = (
             if ev.HasExplicitInterfaceClause { MethodAttributes.Private } else { MethodAttributes.Public }
-        ) | MethodAttributes.SpecialName | MethodAttributes.HideBySig
+        ) |
+            MethodAttributes.SpecialName |
+            MethodAttributes.HideBySig
         if isStatic {
             methodAttrs |= MethodAttributes.Static
         } else if ev.IsOverride {
@@ -1827,7 +1854,12 @@ internal class MemberDefEmitter {
                     }
                 }
             )
-            var attrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+            var attrs = MethodAttributes.Public |
+                MethodAttributes.HideBySig |
+                MethodAttributes.Virtual |
+                MethodAttributes.Abstract |
+                MethodAttributes.NewSlot |
+                MethodAttributes.SpecialName
             if prop.IsStatic {
                 attrs |= MethodAttributes.Static
             }
@@ -1881,7 +1913,12 @@ internal class MemberDefEmitter {
                     this.encodeTypeSymbol(ps.AddParameter().Type(), prop.Type)
                 }
             )
-            var attrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+            var attrs = MethodAttributes.Public |
+                MethodAttributes.HideBySig |
+                MethodAttributes.Virtual |
+                MethodAttributes.Abstract |
+                MethodAttributes.NewSlot |
+                MethodAttributes.SpecialName
             if prop.IsStatic {
                 attrs |= MethodAttributes.Static
             }
@@ -1932,7 +1969,12 @@ internal class MemberDefEmitter {
                         (r ReturnTypeEncoder) -> r.Void(),
                         (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
                     )
-                let addAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+                let addAttrs = MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.SpecialName
                 let addRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.EventAccessorParameters(ev))
                 emittedAdd = this
                     .emitCtx
@@ -1963,7 +2005,12 @@ internal class MemberDefEmitter {
                         (r ReturnTypeEncoder) -> r.Void(),
                         (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
                     )
-                let removeAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+                let removeAttrs = MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.SpecialName
                 let removeRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.EventAccessorParameters(ev))
                 emittedRemove = this
                     .emitCtx
@@ -2030,7 +2077,12 @@ internal class MemberDefEmitter {
                         }
                     }
                 )
-                let raiseAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+                let raiseAttrs = MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.SpecialName
                 let raiseRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.RaiseParameters(raiseShape))
                 let emittedRaise = this
                     .emitCtx

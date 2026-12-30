@@ -1200,9 +1200,8 @@ class AnalyzerAssemblyLoader : IDisposable {
                     let namedAttribute = type
                         .GetCustomAttributesData()
                         .Any(
-                            (attribute CustomAttributeData) -> attribute
-                                .AttributeType
-                                .Name == "GSharpDiagnosticAnalyzerAttribute"
+                            (attribute CustomAttributeData) -> attribute.AttributeType.Name ==
+                                "GSharpDiagnosticAnalyzerAttribute"
                         )
                     let analyzerBase Type? = FindAnalyzerBase(type, hostBase.FullName)
                     if !namedAttribute && analyzerBase == nil {

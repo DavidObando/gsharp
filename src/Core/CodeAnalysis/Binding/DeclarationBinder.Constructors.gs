@@ -1323,8 +1323,7 @@ internal partial class DeclarationBinder {
                     continue
                 }
                 if (
-                    boundArguments[i] is BoundAddressOfExpression and
-                        {IsUnmanaged: false} or
+                    boundArguments[i] is BoundAddressOfExpression and {IsUnmanaged: false} or
                         BoundConditionalAddressExpression
                 ) {
                     applicable = false

@@ -805,7 +805,7 @@ internal class MetadataCustomAttributeEncoder {
         if effectiveValue is BoundAttributeArgument argument {
             let unwrappedArgType = UnwrapAttributeType(argument.Type)
             let paramIsObject = MetadataTypeSubstitution.TryGetSpecialType(this.imageSet, unwrappedParam) ==
-            SpecialType.Object
+                SpecialType.Object
             if paramIsObject && this.TryGetEnumUnderlyingType(unwrappedArgType, out var boxedEnumUnderlying) {
                 bb.WriteByte(0x55)
                 bb.WriteSerializedString(this.GetSerializedTypeName(unwrappedArgType))

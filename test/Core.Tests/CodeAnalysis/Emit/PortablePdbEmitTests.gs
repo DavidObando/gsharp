@@ -98,9 +98,8 @@ func main() {}
         let metadata = pe.GetMetadataReader()
         let method = Assert.Single(
             metadata.MethodDefinitions,
-            (handle MethodDefinitionHandle) -> metadata.GetString(
-                metadata.GetMethodDefinition(handle).Name
-            ) == "MoveNext"
+            (handle MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(handle).Name) ==
+                "MoveNext"
         )
         pdbStream.Position = 0
         using let provider = MetadataReaderProvider.FromPortablePdbStream(pdbStream)
@@ -521,9 +520,8 @@ func main() {
             let metadata = pe.GetMetadataReader()
             let method = Assert.Single(
                 metadata.MethodDefinitions,
-                (handle MethodDefinitionHandle) -> metadata.GetString(
-                    metadata.GetMethodDefinition(handle).Name
-                ) == methodName
+                (handle MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(handle).Name) ==
+                    methodName
             )
             let body = pe.GetMethodBody(metadata.GetMethodDefinition(method).RelativeVirtualAddress)
             Assert.NotEmpty(body.ExceptionRegions)
@@ -551,8 +549,7 @@ func main() {
                         .Where(
                             (point MetadataSequencePoint) -> !point.IsHidden &&
                                 point.Offset >= region.HandlerOffset &&
-                                point.Offset < region.HandlerOffset +
-                                region.HandlerLength
+                                point.Offset < region.HandlerOffset + region.HandlerLength
                         )
                         .Take(1)
                 )
@@ -898,7 +895,7 @@ open class PortablePdbLocalConstantTests {
             BindingFlags.Instance | BindingFlags.NonPublic
         )
         Assert.NotNull(method)
-        let nullHandle = BlobHandle(method!!.Invoke(emitter, []object? {nil}))
+        let nullHandle = BlobHandle(method!!.Invoke(emitter, []object?{nil}))
         // The pre-fix code matched `case string str:` (which never matches
         // null) and fell through to `default: return default`, producing a
         // nil BlobHandle that the caller then dropped — so the LocalConstant
@@ -911,13 +908,13 @@ open class PortablePdbLocalConstantTests {
         // A sibling non-null string still produces its own distinct blob —
         // confirms the null path didn't accidentally collapse onto the
         // empty-string encoding.
-        let emptyHandle = BlobHandle(method!!.Invoke(emitter, []object? {string.Empty}))
+        let emptyHandle = BlobHandle(method!!.Invoke(emitter, []object?{string.Empty}))
         Assert.False(emptyHandle.IsNil)
         Assert.NotEqual(nullHandle, emptyHandle)
         // Equal blobs deduplicate through GetOrAddBlob, so two null encodings
         // must round-trip to the same handle — i.e. the encoder is
         // deterministic, not accidentally emitting per-call garbage.
-        let secondNullHandle = BlobHandle(method!!.Invoke(emitter, []object? {nil}))
+        let secondNullHandle = BlobHandle(method!!.Invoke(emitter, []object?{nil}))
         Assert.Equal(nullHandle, secondNullHandle)
     }
 
@@ -1042,9 +1039,10 @@ open class PortablePdbPhase6Tests {
             Assert.Equal(0x00, int32(blob[1]))
             Assert.Equal(0x00, int32(blob[2]))
             Assert.Equal(0x00, int32(blob[3]))
-            let unsignedMarker = uint32(blob[0]) | (uint32(blob[1]) << 8) | (uint32(blob[2]) << 16) | (
-                uint32(blob[3]) << 24
-            )
+            let unsignedMarker = uint32(blob[0]) |
+                (uint32(blob[1]) << 8) |
+                (uint32(blob[2]) << 16) |
+                (uint32(blob[3]) << 24)
             Assert.Equal(0u, unsignedMarker)
         }
     }

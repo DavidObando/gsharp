@@ -66,7 +66,10 @@ internal partial class ExpressionBinder {
     }
 
     private func TryGetInheritedClrEvent(inheritedBaseClr Type?, name string, receiver BoundExpression?) EventInfo? {
-        const DeclaredInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+        const DeclaredInstance = BindingFlags.Instance |
+            BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.DeclaredOnly
         var inaccessibleCandidate EventInfo? = nil
         for var level Type? = inheritedBaseClr; level != nil; level = level!!.BaseType {
             let includeInternal = CanAccessInternalsOf(level)
@@ -171,9 +174,10 @@ internal partial class ExpressionBinder {
         // Walk the declared members level by level: reflection never returns
         // a base class's private members through a derived type.
         let name = eventName.IdentifierToken.ValueText
-        let declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly | (
-            if receiver == nil { BindingFlags.Static } else { BindingFlags.Instance }
-        )
+        let declared = BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.DeclaredOnly |
+            (if receiver == nil { BindingFlags.Static } else { BindingFlags.Instance })
         var hidden EventInfo? = nil
         for var level Type? = receiverClrType;
             level != nil && hidden == nil;
@@ -1505,9 +1509,10 @@ internal partial class ExpressionBinder {
             block.Statements,
             GetReadOnlyBranchStorage(block.Expression)
         ){CapturedIndexExpression = block.CapturedIndexExpression, IsSyntheticCapture = block.IsSyntheticCapture}
-        case _ when RefCapabilities.IsConstantRead(branch): conversions
-            .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
-            .Operand
+        case _
+            when RefCapabilities.IsConstantRead(branch): conversions
+                .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
+                .Operand
         default: branch
     }
 
@@ -1756,8 +1761,7 @@ internal partial class ExpressionBinder {
             }
             let isNilableHandler = handler.Type.IsStatedNullable ||
                 handler.Type == TypeSymbol.Null ||
-                handler is BoundLiteralExpression &&
-                handler.Value == nil
+                handler is BoundLiteralExpression && handler.Value == nil
             return if isNilableHandler {
                 cast[TypeSymbol](NullableTypeSymbol.Get(targetDelegateType))
             } else {

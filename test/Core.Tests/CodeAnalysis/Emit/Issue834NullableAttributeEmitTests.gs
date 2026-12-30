@@ -477,9 +477,8 @@ class Tests {
             let type = asm.GetTypes().Single((t Type) -> t.Name == "Tests")
             Assert.Contains(
                 type.GetCustomAttributesData(),
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .FullName == typeof(CollectionAttribute).FullName
+                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                    typeof(CollectionAttribute).FullName
             )
         } finally {
             context.Unload()
@@ -512,9 +511,8 @@ class SerialCollection {
             let type = asm.GetTypes().Single((t Type) -> t.Name == "SerialCollection")
             let attribute = Assert.Single(
                 type.GetCustomAttributesData(),
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .FullName == typeof(CollectionDefinitionAttribute).FullName
+                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                    typeof(CollectionDefinitionAttribute).FullName
             )
             Assert.Equal("DisableParallelization", Assert.Single(attribute.NamedArguments).MemberName)
             Assert.Equal(true, attribute.NamedArguments[0].TypedValue.Value)

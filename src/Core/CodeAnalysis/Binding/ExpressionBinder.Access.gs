@@ -671,12 +671,12 @@ internal partial class ExpressionBinder {
             case index is IndexExpressionSyntax when index.Target is not NameExpressionSyntax {
                 return BindPostfix(BindQualifiedSourceTypeRemainder(index.Target, sourceType), index)
             }
-            case accessor is AccessorExpressionSyntax when accessor.LeftPart is CallExpressionSyntax or
-                StructLiteralExpressionSyntax or
-                ObjectCreationExpressionSyntax or
-                CollectionInitializerExpressionSyntax or
-                IndexExpressionSyntax and
-                {Target: not NameExpressionSyntax} {
+            case accessor is AccessorExpressionSyntax
+                when accessor.LeftPart is CallExpressionSyntax or
+                    StructLiteralExpressionSyntax or
+                    ObjectCreationExpressionSyntax or
+                    CollectionInitializerExpressionSyntax or
+                    IndexExpressionSyntax and {Target: not NameExpressionSyntax} {
                 return BindPostfix(BindQualifiedSourceTypeRemainder(accessor.LeftPart, sourceType), accessor)
             }
             case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {

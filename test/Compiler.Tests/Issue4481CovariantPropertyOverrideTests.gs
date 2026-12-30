@@ -181,12 +181,8 @@ Console.WriteLine(a.Property.Name)`
             let libSrc = Path.Combine(tempDir, "lib.gs")
             let libDll = Path.Combine(tempDir, "impl", "I4481Lib.dll")
             let libRef = Path.Combine(tempDir, "ref", "I4481Lib.dll")
-            Directory.CreateDirectory(
-                Path.GetDirectoryName(libDll)!!
-            ) // Path.Combine of a directory and a file name has a directory.
-            Directory.CreateDirectory(
-                Path.GetDirectoryName(libRef)!!
-            ) // Path.Combine of a directory and a file name has a directory.
+            Directory.CreateDirectory(Path.GetDirectoryName(libDll)!!) // Path.Combine of a directory and a file name has a directory.
+            Directory.CreateDirectory(Path.GetDirectoryName(libRef)!!) // Path.Combine of a directory and a file name has a directory.
             File.WriteAllText(libSrc, library)
             let (libExit, libDiagnostics) = RunGsc(
                 []string{"/out:" + libDll, "/refout:" + libRef, "/target:library", "/targetframework:net10.0", libSrc}
@@ -533,10 +529,8 @@ Console.WriteLine(n.Property!!.Name)
                         .GetCustomAttributes()
                         .Select(reader.GetCustomAttribute)
                         .Count(
-                            (attribute CustomAttribute) -> AttributeTypeName(
-                                reader,
-                                attribute
-                            ) == "PreserveBaseOverridesAttribute"
+                            (attribute CustomAttribute) -> AttributeTypeName(reader, attribute) ==
+                                "PreserveBaseOverridesAttribute"
                         )
                     return (method.Attributes, methodImplCount, preserveCount)
                 }

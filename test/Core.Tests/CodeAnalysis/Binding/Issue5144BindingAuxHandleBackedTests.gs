@@ -865,7 +865,7 @@ open class Issue5144BindingAuxHandleBackedTests {
             )
         )
         let dummySyntax = SyntaxTree.Parse(SourceText.From("package Closed5144\n", "closed5144.gs")).Root
-        let coveredArr = []BoundPattern? {
+        let coveredArr = []BoundPattern?{
             BoundTypePattern(dummySyntax, closedOfIntSlice, arrLeafInt, LocalVariableSymbol("_", true, arrLeafInt))
         }
         Assert.True(
@@ -876,7 +876,7 @@ open class Issue5144BindingAuxHandleBackedTests {
         let outerClosed = RequireType(mod, "ClosedHier5144.OuterClosed")
         let publicLeaf = RequireType(mod, "ClosedHier5144.OuterClosed+PublicLeaf")
         let grandChild = RequireType(mod, "ClosedHier5144.OuterClosed+ProtectedGrandChild")
-        let coveredOuter = []BoundPattern? {
+        let coveredOuter = []BoundPattern?{
             BoundTypePattern(dummySyntax, outerClosed, publicLeaf, LocalVariableSymbol("_", true, publicLeaf)),
             BoundTypePattern(dummySyntax, outerClosed, grandChild, LocalVariableSymbol("_", true, grandChild))
         }
@@ -2180,7 +2180,10 @@ open class Issue5144BindingAuxHandleBackedTests {
                     (p ParametersEncoder) -> p.AddParameter().Type().Type(markedProto, isValueType: false)
                 )
             let mMarkedInvoke = mb.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.Virtual,
                 MethodImplAttributes.Runtime,
                 mb.GetOrAddString("Invoke"),
                 mb.GetOrAddBlob(markedInvokeSig),
@@ -2206,7 +2209,10 @@ open class Issue5144BindingAuxHandleBackedTests {
                     (p ParametersEncoder) -> p.AddParameter().Type().Int32()
                 )
             let mPlainInvoke = mb.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.Virtual,
                 MethodImplAttributes.Runtime,
                 mb.GetOrAddString("Invoke"),
                 mb.GetOrAddBlob(plainInvokeSig),
@@ -2348,7 +2354,11 @@ open class Issue5144BindingAuxHandleBackedTests {
                 (p ParametersEncoder) -> { }
             )
             let mExecute = mb.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodAttributes.Public |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Execute"),
                 mb.GetOrAddBlob(voidSig),

@@ -758,7 +758,7 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.DoesNotContain(
             liveParams[0].GetCustomAttributesData(),
             (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-            "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                "System.Runtime.CompilerServices.IsReadOnlyAttribute"
         )
         for var i = 0; i < liveParams.Length; i++ {
             Assert.Equal(delRefKinds[i], RefCapabilities.GetParameterRefKind(liveParams[i]))
@@ -3782,7 +3782,10 @@ open class Issue5144ConversionHandleBackedTests {
             invokeSig.WriteByte(0x08) // ELEMENT_TYPE_I4
 
             let invokeHandle = mb.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.Virtual,
                 MethodImplAttributes.Runtime,
                 mb.GetOrAddString("Invoke"),
                 mb.GetOrAddBlob(invokeSig),

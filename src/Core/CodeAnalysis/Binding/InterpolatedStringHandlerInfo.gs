@@ -791,9 +791,8 @@ class InterpolatedStringHandlerInfo {
                             nil
                         }
                         if deferredArgClr == nil ||
-                            ClrOverloadResolution.ClassifyImplicit(paramType, deferredArgClr) == ClrOverloadResolution
-                                .ImplicitConversionKind
-                                .None {
+                            ClrOverloadResolution.ClassifyImplicit(paramType, deferredArgClr) ==
+                                ClrOverloadResolution.ImplicitConversionKind.None {
                             if !allowOpenDeferredLambdaPlaceholder ||
                                 effectiveCandidate == nil ||
                                 !effectiveCandidate.ContainsGenericParameters ||
@@ -823,9 +822,8 @@ class InterpolatedStringHandlerInfo {
                         break
                     }
                     if argType != nil {
-                        if ClrOverloadResolution.ClassifyImplicit(paramType, argType) == ClrOverloadResolution
-                            .ImplicitConversionKind
-                            .None &&
+                        if ClrOverloadResolution.ClassifyImplicit(paramType, argType) ==
+                            ClrOverloadResolution.ImplicitConversionKind.None &&
                             !(
                                 !argType.ContainsGenericParameters &&
                                     !paramType.ContainsGenericParameters &&

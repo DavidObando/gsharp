@@ -637,10 +637,8 @@ namespace GsgenTestGenerators
                 let errors = string.Join(
                     "\n",
                     emit.Diagnostics.Where(
-                        (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
-                            .CodeAnalysis
-                            .DiagnosticSeverity
-                            .Error
+                        (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity ==
+                            Microsoft.CodeAnalysis.DiagnosticSeverity.Error
                     )
                 )
                 throw InvalidOperationException("Failed to compile test generator DLL:\n" + errors)

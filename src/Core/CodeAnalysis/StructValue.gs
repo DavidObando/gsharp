@@ -282,13 +282,16 @@ class StructValue {
 
             private func Create(symbol StructSymbol) LayoutRuntime {
                 let metadata = symbol.LayoutMetadata
-                let attributes = TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit | (
-                    if metadata?.Layout == LayoutKind.Explicit {
-                        TypeAttributes.ExplicitLayout
-                    } else {
-                        TypeAttributes.SequentialLayout
-                    }
-                )
+                let attributes = TypeAttributes.Public |
+                    TypeAttributes.Sealed |
+                    TypeAttributes.BeforeFieldInit |
+                    (
+                        if metadata?.Layout == LayoutKind.Explicit {
+                            TypeAttributes.ExplicitLayout
+                        } else {
+                            TypeAttributes.SequentialLayout
+                        }
+                    )
                 let resolvedFields = List[(Field FieldSymbol, HostType Type)]()
                 var needsCollectible = false
                 for field in symbol.Fields {

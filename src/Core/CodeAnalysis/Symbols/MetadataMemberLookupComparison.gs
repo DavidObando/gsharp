@@ -16,10 +16,10 @@ import System.Reflection.Metadata.Ecma335
 /// @remarks Runs under `GSHARP_METADATA_MODEL=compare` without incrementing `references.extension-holders`.
 internal shared class MetadataMemberLookupComparison {
     private let AllDeclared BindingFlags = BindingFlags.DeclaredOnly |
-    BindingFlags.Instance |
-    BindingFlags.Static |
-    BindingFlags.Public |
-    BindingFlags.NonPublic
+        BindingFlags.Instance |
+        BindingFlags.Static |
+        BindingFlags.Public |
+        BindingFlags.NonPublic
 
     private const NonFriendProbe string = "__NonFriend5144__"
     private const MissingMemberProbe string = "__MissingMember5144__"

@@ -43,9 +43,8 @@ open class Issue4770NullableClassifierCoalescingTests {
         let testSource = if File.Exists(testPath) { File.ReadAllText(testPath) } else { FrozenParamsElementTestSource }
         let original = Assert.Single(
             CSharpSyntaxTree.ParseText(testSource).GetRoot().DescendantNodes().OfType[MethodDeclarationSyntax](),
-            (method MethodDeclarationSyntax) -> method
-                .Identifier
-                .ValueText == "ParamsElement_ClassifiesExpandedElementsOnly"
+            (method MethodDeclarationSyntax) -> method.Identifier.ValueText ==
+                "ParamsElement_ClassifiesExpandedElementsOnly"
         )
         let source = `using System;
 using System.Collections.Generic;
@@ -202,15 +201,13 @@ public static class Probe
         let resolver = CSharpSyntaxTree.ParseText(resolverSource).GetRoot()
         let callback = Assert.Single(
             resolver.DescendantNodes().OfType[DelegateDeclarationSyntax](),
-            (declaration DelegateDeclarationSyntax) -> declaration
-                .Identifier
-                .ValueText == "TryGetFunctionLiteralDelegate"
+            (declaration DelegateDeclarationSyntax) -> declaration.Identifier.ValueText ==
+                "TryGetFunctionLiteralDelegate"
         )
         let assignment StatementSyntax = Assert.Single(
             resolver.DescendantNodes().OfType[ExpressionStatementSyntax](),
-            (
-                statement ExpressionStatementSyntax
-            ) -> statement.ToString() == "this.tryGetFunctionLiteral = tryGetFunctionLiteral ?? throw new ArgumentNullException(nameof(tryGetFunctionLiteral));"
+            (statement ExpressionStatementSyntax) -> statement.ToString() ==
+                "this.tryGetFunctionLiteral = tryGetFunctionLiteral ?? throw new ArgumentNullException(nameof(tryGetFunctionLiteral));"
         )
         let implementation = Assert.Single(
             CSharpSyntaxTree
@@ -265,13 +262,13 @@ public static class Probe
                 let method = assembly.GetType("Issue4770.Helper")!!.GetMethod("TryGetFunctionLiteral")
                 Assert.NotNull(method)
                 let callbackValue = method!!.CreateDelegate(callbackType!!)
-                Assert.NotNull(holderConstructor.Invoke([]object? {callbackValue}))
-                let arguments []object? = []object? {nil, nil}
+                Assert.NotNull(holderConstructor.Invoke([]object?{callbackValue}))
+                let arguments []object? = []object?{nil, nil}
                 Assert.Equal(false, callbackValue.DynamicInvoke(arguments))
                 Assert.Null(arguments[1])
                 Assert.Equal(
                     "member",
-                    key!!.GetProperty("StableMemberId")!!.GetValue(constructor.Invoke([]object? {"member", "hash"}))
+                    key!!.GetProperty("StableMemberId")!!.GetValue(constructor.Invoke([]object?{"member", "hash"}))
                 )
             }
         )

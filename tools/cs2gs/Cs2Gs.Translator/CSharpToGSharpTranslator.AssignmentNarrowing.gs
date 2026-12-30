@@ -470,9 +470,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     if object.ReferenceEquals(body, $scope) ||
                         this.IsClosureBoundary(parent) ||
-                        parent is StatementSyntax or
-                        BaseMethodDeclarationSyntax or
-                        AccessorDeclarationSyntax {
+                        parent is StatementSyntax or BaseMethodDeclarationSyntax or AccessorDeclarationSyntax {
                         break
                     }
                     body = parent
@@ -1378,8 +1376,7 @@ partial class CSharpToGSharpTranslator {
                 .FirstOrDefault()
                 ?.GetSyntax()
             return declaration != nil &&
-                symbol is ILocalSymbol{RefKind: RefKind.None} or
-                IParameterSymbol{RefKind: RefKind.None} &&
+                symbol is ILocalSymbol{RefKind: RefKind.None} or IParameterSymbol{RefKind: RefKind.None} &&
                 this.IsSymbolReassigned(
                     symbol,
                     this.EnclosingFlowScope(declaration) ?? declaration.SyntaxTree.GetRoot()

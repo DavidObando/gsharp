@@ -315,8 +315,8 @@ internal shared class NullabilitySyntax {
         }
         for node in tree.Root.DescendantNodesAndSelf() {
             switch node {
-                case v is VariableDeclarationSyntax when v.Identifier?.Text == name &&
-                    EndsWithQuestion(tree, v.TypeClause) {
+                case v is VariableDeclarationSyntax
+                    when v.Identifier?.Text == name && EndsWithQuestion(tree, v.TypeClause) {
                     return true
                 }
                 case p is ParameterSyntax when p.Identifier?.Text == name && EndsWithQuestion(tree, p.Type) {
@@ -649,16 +649,16 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                         return false
                     }
                 }
-                case indexAssign is IndexAssignmentExpressionSyntax when indexAssign.TargetIdentifier.ValueText ==
-                parameter.Name {
+                case indexAssign is IndexAssignmentExpressionSyntax
+                    when indexAssign.TargetIdentifier.ValueText == parameter.Name {
                     let sym = model.GetSymbolInfo(indexAssign.TargetIdentifier, ct).Symbol ??
                         model.GetSymbolInfo(indexAssign, ct).Symbol
                     if sym == nil || object.ReferenceEquals(sym, parameter) {
                         return false
                     }
                 }
-                case fieldAssign is FieldAssignmentExpressionSyntax when fieldAssign.Receiver.ValueText ==
-                parameter.Name {
+                case fieldAssign is FieldAssignmentExpressionSyntax
+                    when fieldAssign.Receiver.ValueText == parameter.Name {
                     // `GetSymbolInfo(fieldAssign)` returns the written property/field, not the receiver (#6479).
                     let sym = model.GetSymbolInfo(fieldAssign.Receiver, ct).Symbol
                     if sym == nil || object.ReferenceEquals(sym, parameter) {

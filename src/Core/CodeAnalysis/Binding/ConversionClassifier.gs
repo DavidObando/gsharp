@@ -214,9 +214,7 @@ internal class ConversionClassifier {
         }
         if isTree &&
             (
-                result.StripToBareShape() is TupleTypeSymbol or
-                    ByRefTypeSymbol or
-                    PointerTypeSymbol ||
+                result.StripToBareShape() is TupleTypeSymbol or ByRefTypeSymbol or PointerTypeSymbol ||
                     TypeSymbol.IsByRefLike(result)
             ) {
             return nil
@@ -2630,9 +2628,8 @@ internal class ConversionClassifier {
                             argument,
                             inPointee,
                             parameter: nil,
-                            importedRefReadonly: RefCapabilities.GetParameterRefKind(
-                                parameters[paramIndex]
-                            ) == RefKind.RefReadOnly
+                            importedRefReadonly: RefCapabilities.GetParameterRefKind(parameters[paramIndex]) ==
+                                RefKind.RefReadOnly
                         )
                     }
                 } else if parameterType.IsByRef &&
@@ -3054,7 +3051,7 @@ internal class ConversionClassifier {
                         let projectedConversion = ClassifyArgumentConversion(argument, rejectionTargetType)
                         if projectedConversion.IsImplicit ||
                             (!parameterConversion.Exists || argument is BoundFunctionLiteralExpression) &&
-                            projectedConversion.Exists {
+                                projectedConversion.Exists {
                             effectiveTargetType = rejectionTargetType
                             parameterConversion = projectedConversion
                         }
@@ -3925,12 +3922,8 @@ internal class ConversionClassifier {
                     !deferGenericParameterChecks && !candidateParameterType.IsSameAs(invokeParameterTypes[i])
                 } else {
                     !deferGenericParameterChecks &&
-                        ClrOverloadResolution.ClassifyImplicit(
-                            candidateParameterType,
-                            invokeParameterTypes[i]
-                        ) == ClrOverloadResolution
-                            .ImplicitConversionKind
-                            .None
+                        ClrOverloadResolution.ClassifyImplicit(candidateParameterType, invokeParameterTypes[i]) ==
+                            ClrOverloadResolution.ImplicitConversionKind.None
                 } {
                     if targetParameterRefKinds[i] == RefKind.None &&
                         missingCandidateArgRef == nil &&
@@ -5278,9 +5271,8 @@ internal class ConversionClassifier {
                         argument,
                         pointeeType,
                         parameter: nil,
-                        importedRefReadonly: RefCapabilities.GetParameterRefKind(
-                            parameters[paramIndex]
-                        ) == RefKind.RefReadOnly
+                        importedRefReadonly: RefCapabilities.GetParameterRefKind(parameters[paramIndex]) ==
+                            RefKind.RefReadOnly
                     )
                 }
             } else if paramIndex < parameters.Length &&
@@ -5661,7 +5653,8 @@ internal class ConversionClassifier {
     ) bool {
         var resolved Type? = nil
         if binderCtx.References?.TryResolveType(interfaceFullName, requireExternalVisibility: false, out resolved) !=
-        true || resolved == nil {
+            true ||
+            resolved == nil {
             resolved = fallbackHostType
         }
         let found = resolved.GetMethod(
@@ -6465,10 +6458,11 @@ internal class ConversionClassifier {
             case switchExpression is SwitchExpressionSyntax: switchExpression.Arms.Any(
                 (arm SwitchExpressionArmSyntax) -> ContainsNestedLambdaSyntax(arm.Result)
             )
-            case binary is BinaryExpressionSyntax when binary
-                .OperatorToken
-                .Kind == SyntaxKind.QuestionQuestionToken: ContainsNestedLambdaSyntax(binary.Left) ||
-                ContainsNestedLambdaSyntax(binary.Right)
+            case binary is BinaryExpressionSyntax
+                when binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken: ContainsNestedLambdaSyntax(
+                    binary.Left
+                ) ||
+                    ContainsNestedLambdaSyntax(binary.Right)
             case tupleLiteral is TupleLiteralExpressionSyntax: tupleLiteral.Elements.Any(
                 (element ExpressionSyntax) -> ContainsNestedLambdaSyntax(
                     if element is NamedTupleElementSyntax named { named.Expression } else { element }
@@ -6718,8 +6712,8 @@ internal class ConversionClassifier {
                     type
                 )
             }
-            case coalesce is BoundBinaryExpression when coalesce.Op.Kind == BoundBinaryOperatorKind.NullCoalesce &&
-                coalesce.Left.Type == TypeSymbol.Null {
+            case coalesce is BoundBinaryExpression
+                when coalesce.Op.Kind == BoundBinaryOperatorKind.NullCoalesce && coalesce.Left.Type == TypeSymbol.Null {
                 let right = BindConversion(diagnosticLocation, coalesce.Right, type, allowExplicit)
                 return if StatementBinder.IsNilLiteral(coalesce.Left) {
                     right
@@ -6886,8 +6880,7 @@ internal class ConversionClassifier {
         let usesPrimaryConstruction = ownsDataInitialization || resolvedPlan.Construction.UserType is {IsClass: true}
         // Check collection omissions before applying optional-call defaults.
         let usesPrimaryZero = ownsDataInitialization ||
-            usesPrimaryConstruction &&
-            constructionSyntax is StructLiteralExpressionSyntax
+            usesPrimaryConstruction && constructionSyntax is StructLiteralExpressionSyntax
         if ownsDataInitialization &&
             !BoundStructLiteralExpression.ValidateDataConstructor(
                 resolvedPlan.Construction.UserType!!,
@@ -7578,9 +7571,10 @@ internal class ConversionClassifier {
             }
             declaredRead = switch expression {
                 case unwrap is BoundUnaryExpression when unwrap.IsNarrowingUnwrap: unwrap.Operand
-                case variable is BoundVariableExpression when variable.NarrowedType != nil: cast[BoundExpression](
-                    BoundVariableExpression(variable.Syntax, variable.Variable)
-                )
+                case variable is BoundVariableExpression
+                    when variable.NarrowedType != nil: cast[BoundExpression](
+                        BoundVariableExpression(variable.Syntax, variable.Variable)
+                    )
                 case field is BoundFieldAccessExpression: cast[BoundExpression](
                     BoundFieldAccessExpression(
                         field.Syntax,

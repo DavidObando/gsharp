@@ -277,7 +277,7 @@ func Main() {
                 .Diagnostics
                 .Where(
                     (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity ==
-                    GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error
+                        GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error
                 )
         )
     }
@@ -306,7 +306,7 @@ func Run() int32 {
         let quickFix = Assert.Single(
             actions,
             (a CommandOrCodeAction) -> a.CodeAction.Title ==
-            "Copy elements to match nullable element type (does not alias)"
+                "Copy elements to match nullable element type (does not alias)"
         )
         Assert.Equal(CodeActionKind.QuickFix, quickFix.CodeAction.Kind)
         let edits = quickFix.CodeAction.Edit!!.Changes!![uri].ToList()

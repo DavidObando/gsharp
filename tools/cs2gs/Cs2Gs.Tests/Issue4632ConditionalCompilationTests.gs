@@ -29,9 +29,8 @@ open class Issue4632ConditionalCompilationTests {
         let diagnostics = Translate(Source, CSharpToGSharpTranslator())
         let reported = diagnostics
             .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.ConditionalCompilationDiagnosticId
+                (d TranslationDiagnostic) -> d.DiagnosticId ==
+                    CSharpToGSharpTranslator.ConditionalCompilationDiagnosticId
             )
             .ToList()
         Assert.Equal(
@@ -76,9 +75,8 @@ open class Issue4632ConditionalCompilationTests {
         Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.IsUnsupported)
         let reported = diagnostics
             .Where(
-                (
-                    d TranslationDiagnostic
-                ) -> d.DiagnosticId == CSharpToGSharpTranslator.ConditionalCompilationDiagnosticId
+                (d TranslationDiagnostic) -> d.DiagnosticId ==
+                    CSharpToGSharpTranslator.ConditionalCompilationDiagnosticId
             )
             .ToList()
         Assert.Equal(4, reported.Count)
@@ -147,9 +145,8 @@ open class Issue4632ConditionalCompilationTests {
             translator.TranslateDocument(document, context)
             reported.AddRange(
                 context.Diagnostics.Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.ConditionalCompilationDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.ConditionalCompilationDiagnosticId
                 )
             )
         }

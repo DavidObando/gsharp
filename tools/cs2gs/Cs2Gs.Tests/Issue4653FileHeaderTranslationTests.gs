@@ -179,10 +179,8 @@ package Demo
         Assert.Equal(1, Occurrences(printed, "// Header line."))
         Assert.Equal(1, Occurrences(printed, "// About the class."))
         Assert.True(
-            printed.IndexOf("// About the class.", StringComparison.Ordinal) > printed.IndexOf(
-                "// Header line.",
-                StringComparison.Ordinal
-            ),
+            printed.IndexOf("// About the class.", StringComparison.Ordinal) >
+                printed.IndexOf("// Header line.", StringComparison.Ordinal),
             printed
         )
     }

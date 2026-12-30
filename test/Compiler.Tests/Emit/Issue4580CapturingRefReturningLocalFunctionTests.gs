@@ -371,8 +371,7 @@ Console.WriteLine(sb.RunRef([]int32{1}))`
             "dep-c",
             "1",
             "35"
-        ) +
-            Environment.NewLine
+        ) + Environment.NewLine
         Assert.Equal(expected, CompileVerifyAndRun(Source))
     }
 

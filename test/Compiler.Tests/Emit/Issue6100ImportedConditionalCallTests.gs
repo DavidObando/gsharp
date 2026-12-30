@@ -225,7 +225,7 @@ Consumer.Run()`
             let assemblies = EmittedFixture.LoadTogether(runtimeDirectory, frozenBytes, image.ToArray())
             let consumer = assemblies[1].GetTypes().Single((t Type) -> t.Name == "Consumer")
             let entry = assemblies[1].EntryPoint!!
-            entry.Invoke(nil, if entry.GetParameters().Length == 0 { nil } else { []object? {Array.Empty[string]()} })
+            entry.Invoke(nil, if entry.GetParameters().Length == 0 { nil } else { []object?{Array.Empty[string]()} })
             Assert.Equal(if enabled { 7 } else { 0 }, cast[int32](consumer.GetMethod("ReadResult")!!.Invoke(nil, nil)))
             Assert.Equal(
                 if asyncCaller { typeof(Task) } else if enabled { typeof(ValueTask) } else { typeof(void) },

@@ -132,7 +132,8 @@ func Run() {
                 .OfType[BoundImportedCallExpression]()
                 .Where(
                     (c BoundImportedCallExpression) -> c.Function.Method.DeclaringType?.FullName ==
-                    "Gsharp.Concurrency.Blocking" && c.Function.Method.Name == "Wait"
+                        "Gsharp.Concurrency.Blocking" &&
+                        c.Function.Method.Name == "Wait"
                 )
         )
         Assert.Null(authored.LogicalCompletionOperand)
@@ -707,7 +708,8 @@ class HolderOWNER_GENERIC {
         Assert.DoesNotContain(
             compilation.BoundProgram.Functions[run].DescendantsAndSelf().OfType[BoundImportedCallExpression](),
             (c BoundImportedCallExpression) -> c.Function.Method.DeclaringType?.FullName ==
-            "Gsharp.Concurrency.Blocking" && c.Function.Method.Name == "Wait"
+                "Gsharp.Concurrency.Blocking" &&
+                c.Function.Method.Name == "Wait"
         )
         let call = Assert.IsType[BoundCallExpression](completion.Expression)
         let syntax = Assert.IsType[CallExpressionSyntax](Assert.IsType[IndexExpressionSyntax](root.RightPart).Target)

@@ -1346,9 +1346,8 @@ func Main() { let adapted = adapt[IControl](ControlSource()) }`, "supported-modi
         Assert.NotNull(importedGetter)
         Assert.Contains(
             importedGetter!!.ReturnParameter.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute
-                .AttributeType
-                .FullName == "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute"
+            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute"
         )
         let reference = Path.Combine(fixture.Directory, "RefPropertyAdapterApi.ref.dll")
         let valid = fixture.Compile(`package RefPropertyAdapterApi
@@ -1561,7 +1560,12 @@ func Bad() {
                 name,
                 TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract
             )
-            let methodAttributes = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot
+            let methodAttributes = MethodAttributes.Public |
+                MethodAttributes.HideBySig |
+                MethodAttributes.SpecialName |
+                MethodAttributes.Virtual |
+                MethodAttributes.Abstract |
+                MethodAttributes.NewSlot
             let byRefInt = typeof(int32).MakeByRefType()
             let getter = type.DefineMethod("get_RefValue", methodAttributes)
             getter.SetSignature(
@@ -1585,9 +1589,8 @@ func Bad() {
         }
 
         private func DefineModifierPropertyType(module ModuleBuilder, name string, isInterface bool, useModifier bool) {
-            let attributes = TypeAttributes.Public | (
-                if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class }
-            )
+            let attributes = TypeAttributes.Public |
+                (if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class })
             let type = module.DefineType(name, attributes)
             if !isInterface {
                 type.DefineDefaultConstructor(MethodAttributes.Public)
@@ -1619,9 +1622,8 @@ func Bad() {
         }
 
         private func DefineModifierMethodType(module ModuleBuilder, name string, isInterface bool) {
-            let attributes = TypeAttributes.Public | (
-                if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class }
-            )
+            let attributes = TypeAttributes.Public |
+                (if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class })
             let type = module.DefineType(name, attributes)
             if !isInterface {
                 type.DefineDefaultConstructor(MethodAttributes.Public)
@@ -1647,9 +1649,8 @@ func Bad() {
         }
 
         private func DefineModifierEventType(module ModuleBuilder, name string, isInterface bool) {
-            let attributes = TypeAttributes.Public | (
-                if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class }
-            )
+            let attributes = TypeAttributes.Public |
+                (if isInterface { TypeAttributes.Interface | TypeAttributes.Abstract } else { TypeAttributes.Class })
             let type = module.DefineType(name, attributes)
             if !isInterface {
                 type.DefineDefaultConstructor(MethodAttributes.Public)
@@ -1702,7 +1703,11 @@ func Bad() {
         }
 
         private func DefineEventAccessor(owner TypeBuilder, name string, hasBody bool) MethodBuilder {
-            var attributes = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.SpecialName | MethodAttributes.HideBySig
+            var attributes = MethodAttributes.Public |
+                MethodAttributes.Virtual |
+                MethodAttributes.NewSlot |
+                MethodAttributes.SpecialName |
+                MethodAttributes.HideBySig
             if !hasBody {
                 attributes |= MethodAttributes.Abstract
             }

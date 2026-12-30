@@ -710,9 +710,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 let hasGSharpOnly = inner.HasProjection(
                     EffectiveTypeProjectionKind.AnalyzerApiRemapping |
-                    EffectiveTypeProjectionKind.ParamsArrayStorage |
-                    EffectiveTypeProjectionKind.SharedCaptureCell |
-                    EffectiveTypeProjectionKind.ObliviousContainerStorage
+                        EffectiveTypeProjectionKind.ParamsArrayStorage |
+                        EffectiveTypeProjectionKind.SharedCaptureCell |
+                        EffectiveTypeProjectionKind.ObliviousContainerStorage
                 )
                 let baselineGSharp = if hasGSharpOnly {
                     this.typeMapper.MapForInspection(baseline, this.context)
@@ -789,7 +789,7 @@ partial class CSharpToGSharpTranslator {
                     candidateKinds = candidateKinds | memberDecl.ProjectionKinds
                     if memberDecl.HasProjection(
                         EffectiveTypeProjectionKind.AnalyzerApiRemapping |
-                        EffectiveTypeProjectionKind.ObliviousContainerStorage
+                            EffectiveTypeProjectionKind.ObliviousContainerStorage
                     ) {
                         baselineGSharp = this.typeMapper.MapForInspection(baseline, this.context)
                         emitted = memberDecl.EmittedGSharpType
@@ -1179,9 +1179,9 @@ partial class CSharpToGSharpTranslator {
             }
             let hasGSharpOnly = exprType.HasProjection(
                 EffectiveTypeProjectionKind.AnalyzerApiRemapping |
-                EffectiveTypeProjectionKind.ParamsArrayStorage |
-                EffectiveTypeProjectionKind.SharedCaptureCell |
-                EffectiveTypeProjectionKind.ObliviousContainerStorage
+                    EffectiveTypeProjectionKind.ParamsArrayStorage |
+                    EffectiveTypeProjectionKind.SharedCaptureCell |
+                    EffectiveTypeProjectionKind.ObliviousContainerStorage
             )
             let baselineGSharp = if hasGSharpOnly {
                 this.typeMapper.MapForInspection(baseline, this.context)
@@ -1291,9 +1291,9 @@ partial class CSharpToGSharpTranslator {
             }
             let hasGSharpOnly = declContract.HasProjection(
                 EffectiveTypeProjectionKind.AnalyzerApiRemapping |
-                EffectiveTypeProjectionKind.ObliviousContainerStorage |
-                EffectiveTypeProjectionKind.ParamsArrayStorage |
-                EffectiveTypeProjectionKind.SharedCaptureCell
+                    EffectiveTypeProjectionKind.ObliviousContainerStorage |
+                    EffectiveTypeProjectionKind.ParamsArrayStorage |
+                    EffectiveTypeProjectionKind.SharedCaptureCell
             )
             let baselineGSharp = if hasGSharpOnly {
                 this.typeMapper.MapForInspection(originalSlotType, this.context)

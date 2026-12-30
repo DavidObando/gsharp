@@ -5221,10 +5221,10 @@ internal shared class StatementBinderHandleQueries {
         // 2. Vector arrays implementing generic collection interfaces (e.g. IEnumerable<T>).
         if openDef.IsInterface &&
             openDef.FullName is GenericIEnumerableFullName or
-            "System.Collections.Generic.IReadOnlyList`1" or
-            "System.Collections.Generic.IReadOnlyCollection`1" or
-            "System.Collections.Generic.IList`1" or
-            "System.Collections.Generic.ICollection`1" {
+                "System.Collections.Generic.IReadOnlyList`1" or
+                "System.Collections.Generic.IReadOnlyCollection`1" or
+                "System.Collections.Generic.IList`1" or
+                "System.Collections.Generic.ICollection`1" {
             if candidate is MetadataArrayTypeSymbol{IsVector: true} mdVec {
                 actualArgs = ImmutableArray.Create(MetadataModifiers.Strip(mdVec.ElementType))
                 return true
@@ -5249,8 +5249,8 @@ internal shared class StatementBinderHandleQueries {
         }
         if candidate is MapTypeSymbol mapType &&
             openDef.FullName is GenericDictionaryFullName or
-            GenericIDictionaryFullName or
-            GenericIReadOnlyDictionaryFullName {
+                GenericIDictionaryFullName or
+                GenericIReadOnlyDictionaryFullName {
             actualArgs = ImmutableArray.Create(mapType.KeyType, mapType.ValueType)
             return true
         }

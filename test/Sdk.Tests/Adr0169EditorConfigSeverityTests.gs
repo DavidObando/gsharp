@@ -86,7 +86,7 @@ dotnet_diagnostic.GSA0001.severity = error
     @Fact
     func NullLine_StopsTheReadWithADistinctFailure() {
         let severities = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
-        let lines = []string? {
+        let lines = []string?{
             "[*] # comment",
             "dotnet_diagnostic.GSA0001.severity = error",
             nil,

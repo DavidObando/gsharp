@@ -70,8 +70,8 @@ internal shared class GSharpSourceSyntax {
     /// @param expression The expression.
     /// @returns The name, or an empty string.
     internal func SimpleName(expression SyntaxNode?) string -> switch expression {
-        case call is CallExpressionSyntax when call.Callee == nil &&
-            call.ConversionTypeClause == nil: call.Identifier.Text
+        case call is CallExpressionSyntax
+            when call.Callee == nil && call.ConversionTypeClause == nil: call.Identifier.Text
         case access is AccessorExpressionSyntax: SimpleName(access.RightPart)
         case name is NameExpressionSyntax: name.IdentifierToken.Text
         default: string.Empty

@@ -1130,9 +1130,8 @@ open class Program {
                 if inWorker &&
                     (
                         analyzerDiagnostics.Any((d Diagnostic) -> d.Id == "GS9300" || d.Id == "GS9301") ||
-                            AnalyzerAssemblyLoader
-                                .Shared
-                                .RetirementCapabilityLoadCount != retirementCapabilitiesBefore ||
+                            AnalyzerAssemblyLoader.Shared.RetirementCapabilityLoadCount !=
+                                retirementCapabilitiesBefore ||
                             AnalyzerAssemblyLoader.Shared.RequiresWorkerRetirement(args.GsAnalyzerPaths)
                     ) {
                     workerCanReuse = false

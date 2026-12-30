@@ -544,7 +544,7 @@ Translated G#:
 
         private func InvokeUseMethod(assembly Assembly, methodName string) string {
             let useType = assembly.GetTypes().Single((type Type) -> type.Name == "Use")
-            let value = useType.GetMethod(methodName)!!.Invoke(nil, []object? {"ab"})
+            let value = useType.GetMethod(methodName)!!.Invoke(nil, []object?{"ab"})
             return value?.ToString() ?? "null"
         }
 

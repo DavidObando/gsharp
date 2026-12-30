@@ -126,8 +126,10 @@ for item in Items() {
                 baseType
             )
             let constructor = twice.DefineConstructor(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName,
                 CallingConventions.Standard,
                 Type.EmptyTypes
             )

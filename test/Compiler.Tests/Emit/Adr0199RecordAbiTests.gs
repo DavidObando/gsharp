@@ -68,14 +68,14 @@ open class Adr0199RecordAbiTests {
     }
 
     @Theory
-    @InlineData("SealedRoot", []object? {1, nil})
+    @InlineData("SealedRoot", []object?{1, nil})
     @InlineData("OpenDerived", []object{2})
     @InlineData("SealedDerived", []object{5})
     @InlineData("RS", []object{3, 4})
     @InlineData("EmptyC", []object{})
     @InlineData("EmptyS", []object{})
     @InlineData("Order", []object{})
-    @InlineData("Prices", []object? {1.5, nil, nil})
+    @InlineData("Prices", []object?{1.5, nil, nil})
     func ToString_MatchesRoslynRecordFormat_UnderTheCurrentCulture(name string, arguments []object?) {
         Roslyn.Value.GetTypes().Single((t Type) -> t.Name == name)
         let Render = func(assembly Assembly) string {
@@ -130,7 +130,7 @@ open class Adr0199RecordAbiTests {
     func ToString_OfGenericType_PrintsTheSimpleName() {
         let generic = GSharp.Value.GetTypes().Single((t Type) -> t.Name == "Gen`1").MakeGenericType(typeof(string))
         Assert.Equal("Gen { Value = a }", Activator.CreateInstance(generic, "a")!!.ToString())
-        let empty = Activator.CreateInstance(generic, []object? {nil})!!
+        let empty = Activator.CreateInstance(generic, []object?{nil})!!
         Assert.Equal("Gen { Value =  }", empty.ToString())
     }
 
@@ -736,9 +736,9 @@ func Run() string {
                 using let outLoadStream = MemoryStream(outBytes)
                 let asm = alc.LoadFromStream(outLoadStream)
                 let declared = BindingFlags.Instance |
-                BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.DeclaredOnly
+                    BindingFlags.Public |
+                    BindingFlags.NonPublic |
+                    BindingFlags.DeclaredOnly
                 for typeName in[]string{"W.CustomLeaf", "W.PassThroughLeaf", "W.GenericLeaf"} {
                     let leafType = asm.GetType(typeName, throwOnError: true)!!
                     let slot = Assert.Single(leafType.GetMethods(declared), (m MethodInfo) -> m.Name == "PrintMembers")
@@ -1248,7 +1248,10 @@ class ProtSetSibling : ClrProtSetBase {
             )
             Assert.NotEqual(0, badReceiverExit)
             let outBytes = File.ReadAllBytes(outPath)
-            let declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+            let declared = BindingFlags.Instance |
+                BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.DeclaredOnly
             let alc = System
                 .Runtime
                 .Loader

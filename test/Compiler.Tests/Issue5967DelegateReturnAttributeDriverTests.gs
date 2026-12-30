@@ -299,8 +299,8 @@ public delegate Callback(@MarshalAs(UnmanagedType.U1) value bool) bool;`, "callb
         let callback = Delegate.CreateDelegate(delegateType, host.GetMethod("Flip")!!)
         let pointer = Marshal.GetFunctionPointerForDelegate(callback)
         let invoke = host.GetMethod("Invoke")!!
-        Assert.Equal(uint8(1), cast[uint8](invoke.Invoke(nil, []object? {pointer, uint8(0)})!!))
-        Assert.Equal(uint8(0), cast[uint8](invoke.Invoke(nil, []object? {pointer, uint8(1)})!!))
+        Assert.Equal(uint8(1), cast[uint8](invoke.Invoke(nil, []object?{pointer, uint8(0)})!!))
+        Assert.Equal(uint8(0), cast[uint8](invoke.Invoke(nil, []object?{pointer, uint8(1)})!!))
         GC.KeepAlive(callback)
     }
 
