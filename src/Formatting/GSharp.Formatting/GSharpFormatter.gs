@@ -43,8 +43,8 @@ shared class GSharpFormatter {
         // The starts of the links and the comments of the chains that hold a line comment between their links, by
         // position, with the position of the first of them. Each such link begins a line.
         private let commentedChains Dictionary[int32, int32] = Dictionary[int32, int32]()
-        // The positions of the first comments after a comma or an operand separator whose width does not count
-        // for a one-line if-expression before them, wherever the source has its newlines.
+        // The positions of the first comments behind code whose width does not count for a one-line if-expression
+        // before them; after a comma or an operand separator, wherever the source has its newlines.
         private let uncountedComments HashSet[int32] = HashSet[int32]()
         // The start positions of the constructs that blocks and condition continuations indent from.
         private let anchorStarts HashSet[int32] = HashSet[int32]()
@@ -108,10 +108,11 @@ shared class GSharpFormatter {
 
         private func IsBlock(node SyntaxNode?) bool -> (node is BlockStatementSyntax or BlockExpressionSyntax)
 
-        // The construct whose header contains an operand separator: the nearest enclosing owner of a
-        // block (`if`, `if let`, `switch`, a function literal, …), so every construct whose blocks
-        // anchor at its line also anchors its broken condition there. -1 when none. Each node is resolved once (`separatorAnchorCache`), so the
-        // separators of a long left-associated expression take O(n) in total, not O(n²).
+        // The construct whose header contains an operand separator: the `when` of a guard, or the nearest enclosing
+        // owner of a block (`if`, `if let`, `switch`, a function literal, …), so every construct whose blocks anchor
+        // at its line also anchors its broken condition there. -1 when none. Each node is resolved once
+        // (`separatorAnchorCache`), so the separators of a long left-associated expression take O(n) in total, not
+        // O(n²).
         private func SeparatorAnchor(token LayoutToken) int32 {
             let visited = List[SyntaxNode]()
             var node = token.Parent
@@ -119,6 +120,10 @@ shared class GSharpFormatter {
             while node != nil {
                 if separatorAnchorCache.TryGetValue(node, out var cached) {
                     anchor = cached
+                    break
+                }
+                if GuardKeyword(node) is {} keyword {
+                    anchor = keyword.Position
                     break
                 }
                 if anchorOwners.Contains(node) {
@@ -150,9 +155,7 @@ shared class GSharpFormatter {
                 // after its one-line text.
                 if columns.TryGetValue(candidate.Key, out var column) &&
                     ends.TryGetValue(EndProbe(candidate.Key), out var endOffset) &&
-                    column +
-                    candidate.Value.Length +
-                    LineEnd(broken, endOffset, codeEnds) - endOffset <= width {
+                    column + candidate.Value.Length + LineEnd(broken, endOffset, codeEnds) - endOffset <= width {
                     flatIfs[candidate.Key] = candidate.Value
                 }
             }
@@ -316,12 +319,13 @@ shared class GSharpFormatter {
         ) Doc {
             let completed = List[Doc]()
             let segment = List[Doc]()
-            let operandSeparators = List[int32]()
-            let separatorAnchors = List[int32]()
+            let operandBreaks = List[OperandBreak]()
             var previous LayoutToken? = nil
             var separatorAlreadyEmitted = false
-            // Whether the tokens since the last comma or operand separator are comments that stay behind it.
+            // Whether the current token is one of the comments that stay behind the code on their line.
             var staysBehind = false
+            // Whether the current token stands in the body of a function before its first break.
+            var startsBody = false
             // The operand separator before the current run of comments; see OperatorBeforeComment.
             var commentOperator = -1
             // The clause groups of a `for init; cond; post` header, wrapped in one group at its end.
@@ -348,32 +352,56 @@ shared class GSharpFormatter {
                     GetBreakCount(previous, current, suppressLeadingBreak && index == start)
                 }
                 if breakCount > 0 {
-                    FlushSegment(output, segment, operandSeparators, separatorAnchors, groupSegments)
+                    FlushSegment(output, segment, operandBreaks, groupSegments)
                     CloseClauses(completed, clauses, clauseSeparators)
                     output = completed
                     AddLines(completed, LineBefore(index), breakCount)
                     previous = nil
+                    startsBody = false
                 } else if previous != nil && !separatorAlreadyEmitted {
                     if isUncounted {
                         uncountedComments.Add(current.Token.Position)
                         segment.Add(Doc.Probe(current.Token.Position))
                     }
                     if staysBehind {
-                        // A comment stays behind the comma or the operator on its line, also in a
+                        // A comment stays behind the code on its line, also behind a comma or an operator in a
                         // broken expression: the line break after the comment ends the operand, and the comment
                         // branch nests the operand after it. A break here would move the comment to the next
                         // operand's line.
                         segment.Add(Doc.Comment(" "))
+                    } else if isUncounted && IsOperandSeparator(previous) {
+                        // A line comment on a line of its own keeps that line, at the indentation of the operand
+                        // after it. Behind the operator its width would not count, so a second pass could join what
+                        // the first one broke.
+                        FlushSegment(output, segment, operandBreaks, groupSegments)
+                        output.Add(Doc.Align(SeparatorAnchor(previous), Doc.Nest(4, Doc.HardLine)))
                     } else {
-                        if IsOperandSeparator(previous) {
-                            operandSeparators.Add(segment.Count)
-                            separatorAnchors.Add(SeparatorAnchor(previous))
+                        if EndsGuard(previous) {
+                            // The value is laid out apart from a comparison before it, and indents from the line
+                            // on which the guard ends. A wide value still breaks the guard behind `&&` first,
+                            // because it then often fits.
+                            segment.Add(Doc.Mark(current.Token.Position))
+                            operandBreaks.Add(OperandBreak(segment.Count, current.Token.Position, ComparisonLevel - 1))
                         }
-                        segment.Add(Separator(previous, current))
+                        let level = BreakLevel(previous, current)
+                        if level > 0 {
+                            let anchor = SeparatorAnchor(if IsGuardKeyword(current) { current } else { previous })
+                            operandBreaks.Add(OperandBreak(segment.Count, anchor, level))
+                        }
+                        // The parameter list breaks before the first comparison of the body does:
+                        // `) bool -> left.Name == right.Name &&`.
+                        startsBody = IsBodyArrow(previous) || startsBody && (level == 0 || level == ComparisonLevel)
+                        segment.Add(
+                            if startsBody && level == ComparisonLevel {
+                                Doc.LateLine(" ")
+                            } else {
+                                Separator(previous, current)
+                            }
+                        )
                     }
                 }
                 separatorAlreadyEmitted = false
-                if anchorStarts.Contains(current.Token.Position) {
+                if anchorStarts.Contains(current.Token.Position) || IsGuardKeyword(current) {
                     segment.Add(Doc.Mark(current.Token.Position))
                 }
                 // An if-expression stays on one line when it fits: `if c { a } else { b }` (#6584). Each is
@@ -399,8 +427,7 @@ shared class GSharpFormatter {
                         }
                     }
                     if flatIfs.TryGetValue(position, out var flat) ||
-                        trialDepth > 0 &&
-                        flatIfCandidates.TryGetValue(position, out flat) {
+                        trialDepth > 0 && flatIfCandidates.TryGetValue(position, out flat) {
                         segment.Add(Doc.Probe(position))
                         segment.Add(Doc.Text(flat))
                         previous = tokens[last]
@@ -426,15 +453,14 @@ shared class GSharpFormatter {
                 // stray space or a blank line in front of the brace.
                 if groupElements &&
                     current.Token.Kind == SyntaxKind.CommaToken &&
-                    index +
-                    1 < end &&
+                    index + 1 < end &&
                     !matchingDelimiters.ContainsKey(index) {
                     segment.Add(Doc.Text(current.Text))
                     // A line comment on the comma's line stays behind its element: the line break
                     // after the comment ends the element, as the break after the comma would.
                     separatorAlreadyEmitted = tokens[index + 1].NewlinesBefore > 0 || !EndsWithLineComment(index + 1)
                     if separatorAlreadyEmitted {
-                        FlushSegment(output, segment, operandSeparators, separatorAnchors, group: true)
+                        FlushSegment(output, segment, operandBreaks, group: true)
                         output.Add(Doc.Line)
                     }
                     previous = current
@@ -453,13 +479,7 @@ shared class GSharpFormatter {
                             segment.Add(Doc.Text(" "))
                             segment.Add(Doc.Text(tokens[close].Text))
                         } else {
-                            FlushSegment(
-                                output,
-                                segment,
-                                operandSeparators,
-                                separatorAnchors,
-                                groupSegments || clauses.Count > 0
-                            )
+                            FlushSegment(output, segment, operandBreaks, groupSegments || clauses.Count > 0)
                             CloseClauses(completed, clauses, clauseSeparators)
                             output = completed
                             let inner = BuildRange(index + 1, close, suppressLeadingBreak: true, groupSegments: true)
@@ -512,7 +532,7 @@ shared class GSharpFormatter {
                         // while an over-wide short chain can still break at `.`.
                         // The arguments of a grouped prefix nest only when that prefix breaks at its dots.
                         if ShouldGroupMemberCallPrefix(index, close) && segment.Count > 0 {
-                            let prefix = GroupMemberCallPrefix(output, segment, operandSeparators)
+                            let prefix = GroupMemberCallPrefix(output, segment, operandBreaks)
                             segment.Add(
                                 if LinkChain(current) is {} chain && Breaks(chain) {
                                     Doc.NestIfBroken(prefix, 4, delimited)
@@ -535,7 +555,7 @@ shared class GSharpFormatter {
                 // condition does not break the operators of the next clause; the last clause gets
                 // its group at the body's `{`.
                 if current.Token.Kind == SyntaxKind.SemicolonToken && index + 1 < end {
-                    FlushSegment(clauses, segment, operandSeparators, separatorAnchors, group: true)
+                    FlushSegment(clauses, segment, operandBreaks, group: true)
                     output = clauses
                     // The break between clauses belongs to neither clause's group. CloseClauses
                     // nests it together with the clause after it.
@@ -552,15 +572,15 @@ shared class GSharpFormatter {
                     commentOperator = OperatorBeforeComment(start, index, commentOperator)
                 }
                 if current.IsLineComment {
-                    FlushSegment(output, segment, operandSeparators, separatorAnchors, groupSegments)
+                    FlushSegment(output, segment, operandBreaks, groupSegments)
                     // The code that closes the range supplies the newline after a final comment.
                     if index + 1 < end {
                         if commentOperator >= 0 {
                             // The operand after the comment nests as a whole, as after the operator's own break.
-                            let anchor = SeparatorAnchor(tokens[commentOperator])
+                            let operator_ = tokens[commentOperator]
+                            let anchor = SeparatorAnchor(operator_)
                             output.Add(Doc.Align(anchor, Doc.Nest(4, Doc.HardLine)))
-                            operandSeparators.Add(segment.Count)
-                            separatorAnchors.Add(anchor)
+                            operandBreaks.Add(OperandBreak(segment.Count, anchor, OperatorLevel(operator_)))
                             segment.Add(continuedOperand)
                         } else {
                             output.Add(LineBefore(index + 1))
@@ -575,13 +595,7 @@ shared class GSharpFormatter {
             if probing && end > start && ifEnds.TryGetValue(end - 1, out var lastEnded) {
                 segment.Add(Doc.Probe(EndProbe(lastEnded)))
             }
-            FlushSegment(
-                output,
-                segment,
-                operandSeparators,
-                separatorAnchors,
-                groupSegments || groupElements || clauses.Count > 0
-            )
+            FlushSegment(output, segment, operandBreaks, groupSegments || groupElements || clauses.Count > 0)
             CloseClauses(completed, clauses, clauseSeparators)
             return Doc.Concat(completed)
         }
@@ -610,11 +624,15 @@ shared class GSharpFormatter {
             return if IsOperandSeparator(before) { index - 1 } else { -1 }
         }
 
-        // IsBeforeLineComment reports whether previous is a comma or an operand separator, at which the layout
-        // may break, and the token at index begins the comments up to a line comment. O(c) time for c comments.
-        private func IsBeforeLineComment(previous LayoutToken, index int32) bool -> (
-            previous.Token.Kind == SyntaxKind.CommaToken || IsOperandSeparator(previous)
-        ) &&
+        // IsBeforeLineComment reports whether the token at index begins the comments up to a line comment, on the
+        // line of previous or after a comma or an operand separator, where the layout decides about the newline.
+        // A comment after another one belongs to the comments that the first one began. O(c) time for c comments.
+        private func IsBeforeLineComment(previous LayoutToken, index int32) bool -> !previous.IsComment &&
+            (
+                tokens[index].NewlinesBefore == 0 ||
+                    previous.Token.Kind == SyntaxKind.CommaToken ||
+                    IsOperandSeparator(previous)
+            ) &&
             EndsWithLineComment(index)
 
         // EndsWithLineComment reports whether the line of the token at index has only comments from that token on
@@ -866,8 +884,7 @@ shared class GSharpFormatter {
         private func LinkChain(token LayoutToken) MemberChainInfo? {
             if token.Token.Kind != SyntaxKind.OpenParenthesisToken ||
                 !(token.Parent is CallExpressionSyntax{Parent: AccessorExpressionSyntax accessor} call) ||
-                object.ReferenceEquals(accessor.LeftPart, call) &&
-                !(accessor.Parent is AccessorExpressionSyntax) {
+                object.ReferenceEquals(accessor.LeftPart, call) && !(accessor.Parent is AccessorExpressionSyntax) {
                 return nil
             }
             return if memberChains.TryGetValue(accessor.DotToken.Position, out var chain) { chain } else { nil }
@@ -886,7 +903,7 @@ shared class GSharpFormatter {
                 !(token.Parent is IfExpressionSyntax{ElseExpression: {}} ifExpression) ||
                 ifExpression.Parent is BlockExpressionSyntax ||
                 ifExpression.Parent is IfExpressionSyntax{ElseExpression: {} chain} &&
-                object.ReferenceEquals(chain, ifExpression) {
+                    object.ReferenceEquals(chain, ifExpression) {
                 return nil
             }
             var last = index
@@ -918,7 +935,7 @@ shared class GSharpFormatter {
             if left == SyntaxKind.CommaToken {
                 return Doc.Line
             }
-            if IsOperandSeparator(previous) {
+            if BreakLevel(previous, current) > 0 {
                 return Doc.OwnLine(" ")
             }
             // A header clause separator `;` behaves like `,`: a wrap point that
@@ -971,8 +988,7 @@ shared class GSharpFormatter {
                         left == SyntaxKind.CloseParenthesisToken ||
                         left == SyntaxKind.CloseSquareBracketToken ||
                         left == SyntaxKind.BangBangToken ||
-                        left == SyntaxKind.FuncKeyword &&
-                        current.Parent is FunctionLiteralExpressionSyntax
+                        left == SyntaxKind.FuncKeyword && current.Parent is FunctionLiteralExpressionSyntax
                 ) {
                 return Doc.Empty
             }
@@ -1010,7 +1026,9 @@ shared class GSharpFormatter {
                 ) {
                 return Doc.Empty
             }
-            if right == SyntaxKind.QuestionOpenBracketToken {
+            // The `[` of an index follows any receiver, also a literal: `"abc"[0]`.
+            if right == SyntaxKind.QuestionOpenBracketToken ||
+                current.Parent is IndexExpressionSyntax && !previous.IsComment {
                 return Doc.Empty
             }
             if left == SyntaxKind.CloseSquareBracketToken &&
@@ -1025,7 +1043,8 @@ shared class GSharpFormatter {
             if right == SyntaxKind.OpenBraceToken && !IsStructuralBrace(current.Parent) {
                 return if left == SyntaxKind.IdentifierToken ||
                     left == SyntaxKind.CloseParenthesisToken ||
-                    left == SyntaxKind.CloseSquareBracketToken {
+                    left == SyntaxKind.CloseSquareBracketToken ||
+                    IsNullableMarker(previous) {
                     Doc.Empty
                 } else {
                     Doc.Text(" ")
@@ -1066,6 +1085,10 @@ shared class GSharpFormatter {
             MemberChainInfo
         ] { }
 
+        // A possible line break in a segment: the index of its document, the construct from which the operand after
+        // it indents, and how tightly it binds, as BreakLevel returns it.
+        private data struct OperandBreak(Index int32, Anchor int32, Level int32) : IEquatable[OperandBreak] { }
+
         private class LayoutToken {
             init(token SyntaxToken, parent SyntaxNode?, newlinesBefore int32, isLineComment bool, text string) {
                 Token = token
@@ -1104,6 +1127,15 @@ shared class GSharpFormatter {
 
         shared {
             private const MemberChainBreakThreshold int32 = 2
+            // The level of `??`, whose precedence is 0 because the parser reads it apart from the other operators.
+            private const CoalesceLevel int32 = 3
+            // The level of `?` and `:` of a conditional expression, which bind looser than every operator.
+            private const ConditionalLevel int32 = 2
+            // The level of the break before the `when` of a guard.
+            private const GuardLevel int32 = 1
+            private let ComparisonLevel int32 = PrecedenceLevel(SyntaxKind.EqualsEqualsToken)
+            // Above the level of every operator.
+            private const PatternLevel int32 = 100
 
             private func BindTrivia(tree SyntaxTree) List[LayoutToken] {
                 let parsedTokens = EnumerateTokens(tree.Root)
@@ -1229,10 +1261,12 @@ shared class GSharpFormatter {
                 !(node is PackageSyntax) &&
                 !(node is ImportSyntax)
 
-            private func IsContinuationBoundary(left LayoutToken, right LayoutToken) bool -> IsPatternCombinator(
-                left
-            ) ||
+            private func IsContinuationBoundary(left LayoutToken, right LayoutToken) bool -> BreakLevel(
+                left,
+                right
+            ) > 0 ||
                 IsHeaderClauseSeparator(left) ||
+                IsConditionalOperator(right) ||
                 IsContinuationBoundary(left.Token.Kind, right.Token.Kind)
 
             // The `;` separating a for-clause header's init/condition/post, or
@@ -1265,11 +1299,79 @@ shared class GSharpFormatter {
                         string.Equals(token.Token.Text, "and", StringComparison.Ordinal)
                 )
 
-            private func IsOperandSeparator(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.PlusToken ||
-                token.Token.Kind == SyntaxKind.AmpersandAmpersandToken ||
-                token.Token.Kind == SyntaxKind.PipePipeToken ||
-                token.Token.Kind == SyntaxKind.QuestionQuestionToken ||
-                IsPatternCombinator(token)
+            // The `when` of a `case`, a contextual identifier like `or` and `and`.
+            private func IsGuardKeyword(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.IdentifierToken &&
+                string.Equals(token.Token.Text, "when", StringComparison.Ordinal) &&
+                (token.Parent is SwitchCaseSyntax or SwitchExpressionArmSyntax)
+
+            // The `:` between the guard of an arm and its value. No line break may follow it, but the value is no part
+            // of the guard's last operand, so a wide value does not break a short comparison: `when a != nil: value`.
+            private func EndsGuard(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.ColonToken &&
+                token.Parent is SwitchExpressionArmSyntax arm &&
+                arm.Guard != nil
+
+            // The `?` or `:` of a conditional expression. A line breaks behind it, and not before it.
+            private func IsConditionalOperator(token LayoutToken) bool -> (
+                token.Token.Kind is SyntaxKind.QuestionToken or SyntaxKind.ColonToken
+            ) &&
+                (token.Parent is ConditionalExpressionSyntax or ConditionalRefArgumentExpressionSyntax)
+
+            // The `->` before the body of a function, which the tree does not hold, unlike the one of a lambda.
+            private func IsBodyArrow(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.RightArrowToken &&
+                token.Parent == nil
+
+            private func IsOperandSeparator(token LayoutToken) bool -> OperatorLevel(token) > 0
+
+            // BreakLevel returns how tightly the code on both sides of the line break between two tokens belongs
+            // together, or 0 when the layout may not break there. The break with the lowest level is taken first:
+            // before the guard of a `case`, then behind an operator by its precedence, then in a pattern.
+            private func BreakLevel(left LayoutToken, right LayoutToken) int32 -> if IsGuardKeyword(right) {
+                GuardLevel
+            } else {
+                OperatorLevel(left)
+            }
+
+            // PrecedenceLevel returns the level of an operator by its precedence. The level below each one is free.
+            private func PrecedenceLevel(operator_ SyntaxKind) int32 -> 2 * operator_.GetBinaryOperatorPrecedence() +
+                CoalesceLevel
+
+            // IsBindingValue reports whether an expression is the value of an `if let` binding, or an operand of it.
+            // The `&&` before the guard ends the value, so a `??` in it binds tighter than `&&`.
+            // O(d) time for d operators around the expression.
+            private func IsBindingValue(expression BinaryExpressionSyntax) bool {
+                var parent = expression.Parent
+                while parent is BinaryExpressionSyntax {
+                    parent = parent.Parent
+                }
+                return parent is IfLetBindingClauseSyntax
+            }
+
+            // GuardKeyword returns the `when` of the guard that an expression is, or nil for any other node.
+            private func GuardKeyword(node SyntaxNode) SyntaxToken? -> switch node.Parent {
+                case switchCase is SwitchCaseSyntax
+                    when object.ReferenceEquals(switchCase.Guard, node): switchCase.WhenKeyword
+                case arm is SwitchExpressionArmSyntax when object.ReferenceEquals(arm.Guard, node): arm.WhenKeyword
+                default: nil
+            }
+
+            // OperatorLevel returns the level of the line break behind an operator, or 0 for any other token. The
+            // conditions of an `if let` are joined by `&&` without a binary expression.
+            private func OperatorLevel(token LayoutToken) int32 {
+                if IsPatternCombinator(token) {
+                    return if token.Token.Text == "or" { PatternLevel } else { PatternLevel + 1 }
+                }
+                if IsConditionalOperator(token) {
+                    return ConditionalLevel
+                }
+                if token.Token.Kind == SyntaxKind.QuestionQuestionToken &&
+                    token.Parent is BinaryExpressionSyntax coalesce &&
+                    IsBindingValue(coalesce) {
+                    return ComparisonLevel - 1
+                }
+                let isOperator = token.Parent is BinaryExpressionSyntax ||
+                    (token.Token.Kind is SyntaxKind.AmpersandAmpersandToken or SyntaxKind.PipePipeToken)
+                return if isOperator { PrecedenceLevel(token.Token.Kind) } else { 0 }
+            }
 
             private func IsContinuationBoundary(
                 previous SyntaxKind,
@@ -1278,10 +1380,6 @@ shared class GSharpFormatter {
                 previous == SyntaxKind.OpenSquareBracketToken ||
                 previous == SyntaxKind.QuestionOpenBracketToken ||
                 previous == SyntaxKind.CommaToken ||
-                previous == SyntaxKind.PlusToken ||
-                previous == SyntaxKind.AmpersandAmpersandToken ||
-                previous == SyntaxKind.PipePipeToken ||
-                previous == SyntaxKind.QuestionQuestionToken ||
                 current == SyntaxKind.CloseParenthesisToken ||
                 current == SyntaxKind.CloseSquareBracketToken ||
                 current == SyntaxKind.DotToken ||
@@ -1383,8 +1481,7 @@ shared class GSharpFormatter {
                 parts.Target.Span.Start < parts.OperatorToken.Position
 
             private func IsNullableMarker(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.QuestionToken &&
-                token.Parent is TypeClauseSyntax or
-                TypeParameterSyntax
+                token.Parent is TypeClauseSyntax or TypeParameterSyntax
 
             // The `?` of `callee?(args)` (null-conditional invocation) and of
             // `int32?(n)` (nullable conversion call). Token kind alone cannot
@@ -1402,62 +1499,96 @@ shared class GSharpFormatter {
             // after the comment as a whole. It renders nothing.
             private let continuedOperand Doc = Doc.Nest(4, Doc.Empty)
 
-            private func FlushSegment(
-                completed List[Doc],
-                segment List[Doc],
-                operandSeparators List[int32],
-                separatorAnchors List[int32],
-                group bool
-            ) {
+            private func FlushSegment(completed List[Doc], segment List[Doc], breaks List[OperandBreak], group bool) {
                 if segment.Count == 0 {
                     return
                 }
-                var document = if group { Doc.GroupLinks(segment) } else { Doc.Concat(segment) }
-                if operandSeparators.Count > 0 {
-                    // Keep operand groups inside the enclosing line or list-element group.
-                    // Each right operand nests when the break before it is used, so a chain that breaks inside
-                    // the operand indents its links from the operand, not from the statement.
-                    let bounds = operandSeparators.Append(segment.Count).ToList()
-                    let operands = List[Doc](bounds.Count)
-                    operands.Add(Doc.GroupLinks(segment.GetRange(0, bounds[0])))
-                    for var i = 0; i < operandSeparators.Count; i++ {
-                        let separator = bounds[i]
-                        let operand = Doc.GroupLinks(segment.GetRange(separator + 1, bounds[i + 1] - separator - 1))
-                        // The operand nests only when the break before it is used; the line break of a comment
-                        // behind the operator is always used.
-                        let lineBreak = segment[separator]
-                        operands.Add(
-                            Doc.Align(
-                                separatorAnchors[i],
-                                if object.ReferenceEquals(lineBreak, continuedOperand) {
-                                    Doc.Nest(4, operand)
-                                } else {
-                                    Doc.Concat(Doc.Nest(4, lineBreak), Doc.NestIfBroken(lineBreak, 4, operand))
-                                }
-                            )
-                        )
+                completed.Add(
+                    if breaks.Count > 0 {
+                        // Keep operand groups inside the enclosing line or list-element group.
+                        let operands = Operands(segment, breaks, 0, segment.Count)
+                        if group {
+                            Doc.Group(operands)
+                        } else {
+                            operands
+                        }
+                    } else if group {
+                        Doc.GroupLinks(segment)
+                    } else {
+                        Doc.Concat(segment)
                     }
-                    document = if group { Doc.Group(Doc.Concat(operands)) } else { Doc.Concat(operands) }
-                }
-                completed.Add(document)
+                )
                 segment.Clear()
-                operandSeparators.Clear()
-                separatorAnchors.Clear()
+                breaks.Clear()
+            }
+
+            // Operands lays out the documents of segment from start to end, which hold breaks: the breaks of the
+            // lowest level divide them into operands, and each operand with breaks of its own is a group, so
+            // `a <= b && c` breaks behind `&&` before it breaks behind `<=`.
+            // O(l * n) time for n documents and breaks of l levels, of which there are at most ten.
+            private func Operands(segment List[Doc], breaks List[OperandBreak], start int32, end int32) Doc {
+                let level = breaks.Min((item OperandBreak) -> item.Level)
+                let operands = List[Doc]()
+                let inner = List[OperandBreak]()
+                var begin = start
+                var before OperandBreak? = nil
+                for item in breaks {
+                    if item.Level > level {
+                        inner.Add(item)
+                        continue
+                    }
+                    operands.Add(Operand(segment, before, inner, begin, item.Index, isSingle: false))
+                    inner.Clear()
+                    before = item
+                    begin = item.Index + 1
+                }
+                operands.Add(Operand(segment, before, inner, begin, end, isSingle: operands.Count == 1))
+                return Doc.Concat(operands)
+            }
+
+            // Operand lays out one operand with the break before it. A right operand nests when that break is used,
+            // so a chain that breaks inside the operand indents its links from the operand, not from the statement.
+            private func Operand(
+                segment List[Doc],
+                before OperandBreak?,
+                breaks List[OperandBreak],
+                start int32,
+                end int32,
+                isSingle bool
+            ) Doc {
+                let operand = if breaks.Count > 0 {
+                    Doc.InnerGroup(Operands(segment, breaks, start, end))
+                } else {
+                    Doc.GroupLinks(segment.GetRange(start, end - start))
+                }
+                if before is not OperandBreak used {
+                    return operand
+                }
+                // The line break of a comment behind the operator is always used.
+                let lineBreak = segment[used.Index]
+                let nested = Doc.Align(
+                    used.Anchor,
+                    if object.ReferenceEquals(lineBreak, continuedOperand) {
+                        Doc.Nest(4, operand)
+                    } else {
+                        Doc.Concat(Doc.Nest(4, lineBreak), Doc.NestIfBroken(lineBreak, 4, operand))
+                    }
+                )
+                // The right operand of a single operator stays behind it when it fits there, also after a left
+                // operand of several lines: `) != nil`. The breaks of a chain are used together, and the ones
+                // behind `&&`, `||` and `??` always are, so that each condition starts a line.
+                return if isSingle && used.Level >= ComparisonLevel { Doc.InnerGroup(nested) } else { nested }
             }
 
             // GroupMemberCallPrefix puts the member-call prefix in its own group. In an operand after a
             // separator, the group stays in the segment, so that the argument list belongs to the same
             // nested operand as its callee. It returns the prefix group.
-            private func GroupMemberCallPrefix(
-                completed List[Doc],
-                segment List[Doc],
-                operandSeparators List[int32]
-            ) Doc {
-                if operandSeparators.Count == 0 {
-                    FlushSegment(completed, segment, operandSeparators, List[int32](), group: true)
+            private func GroupMemberCallPrefix(completed List[Doc], segment List[Doc], breaks List[OperandBreak]) Doc {
+                if breaks.Count == 0 {
+                    FlushSegment(completed, segment, breaks, group: true)
                     return completed[completed.Count - 1]
                 }
-                let start = operandSeparators[operandSeparators.Count - 1] + 1
+                let start = breaks[breaks.Count - 1].Index + 1
                 let prefix = Doc.GroupLinks(segment.GetRange(start, segment.Count - start))
                 segment.RemoveRange(start, segment.Count - start)
                 segment.Add(prefix)
@@ -1538,11 +1669,8 @@ shared class GSharpFormatter {
             return FormatResult(nil, ImmutableArray[TextEdit].Empty, validationDiagnostics, Changed: false)
         }
         let originalString = original.ToString()
-        if formatted.Replace("\r\n", "\n", StringComparison.Ordinal) == originalString.Replace(
-            "\r\n",
-            "\n",
-            StringComparison.Ordinal
-        ) {
+        if formatted.Replace("\r\n", "\n", StringComparison.Ordinal) ==
+            originalString.Replace("\r\n", "\n", StringComparison.Ordinal) {
             return FormatResult(
                 if span == nil { formattedText } else { original },
                 ImmutableArray[TextEdit].Empty,

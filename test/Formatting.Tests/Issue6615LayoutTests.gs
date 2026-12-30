@@ -465,15 +465,12 @@ var greet Action = func() {
 }
 `, `func Matches(ready bool) bool {
     return ready &&
-        Compare(
-            "a fairly long literal argument number one",
-            "a fairly long literal argument number two",
-            "three"
-        ) == Service.Check(
-            "a fairly long literal argument number four",
-            "a fairly long literal argument number five",
-            "six"
-        )
+        Compare("a fairly long literal argument number one", "a fairly long literal argument number two", "three") ==
+            Service.Check(
+                "a fairly long literal argument number four",
+                "a fairly long literal argument number five",
+                "six"
+            )
 }
 `)
     }
@@ -483,7 +480,7 @@ var greet Action = func() {
     func Format_NestsTheGuardOfAnIfLetOperandUnderTheIfLet() {
         FormatterAssertions.Formats(`class C {
     init() {
-        ResultSlot = resultSlot ?? if let underlying = type.TryGetStatedNullableUnderlyingTypeSymbol() && underlying is TypeParameterSymbol {
+        ResultSlot = resultSlot ?? if let underlying = type.TryGetStatedNullableUnderlyingTypeSymbol() && underlying is TypeParameterSymbol && underlying.IsReferenceType {
             LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
         } else {
             default(VariableSymbol?)
@@ -494,7 +491,8 @@ var greet Action = func() {
     init() {
         ResultSlot = resultSlot ??
             if let underlying = type.TryGetStatedNullableUnderlyingTypeSymbol() &&
-                underlying is TypeParameterSymbol {
+                underlying is TypeParameterSymbol &&
+                underlying.IsReferenceType {
                 LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
             } else {
                 default(VariableSymbol?)
