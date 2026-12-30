@@ -5457,12 +5457,13 @@ internal partial class ExpressionBinder {
                     TypeSymbol.ContainsSameCompilationUserType(sourceType) {
                     let symbolicConversion = Conversion.ClassifyNonStructural(sourceType, nativeTarget)
                     if TypeSymbol.ContainsSameCompilationUserType(nativeTarget) {
+                        // Explicit and inferred closures can use different CLR surrogates for the same nominal slot.
                         if symbolicConversion.IsIdentity ||
                             (
-                                symbolicConversion.IsImplicit &&
-                                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                        sourceType,
-                                        nativeTarget
+                                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceType, nativeTarget) &&
+                                    (
+                                        symbolicConversion.IsImplicit ||
+                                            Conversion.CanUseObliviousClrArgumentView(sourceType, nativeTarget)
                                     )
                             ) {
                             return ClrOverloadResolution.ImplicitConversionKind.Identity
