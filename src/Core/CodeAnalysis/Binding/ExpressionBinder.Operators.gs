@@ -5392,36 +5392,66 @@ internal partial class ExpressionBinder {
                     TypeSymbol.ContainsTypeParameter(nativeTarget)
                 let ownerHasTypeArguments = receiverType != nil &&
                     Conversion.IsConstructedImportedReferenceTarget(receiverType)
-                // Use the symbolic type when reflection erases a constructor slot to object.
-                let erasedNominalConstructorSlot = parameter.Member is ConstructorInfo &&
-                    !clrParameterType.IsByRef &&
-                    Conversion.IsReferenceLikeTarget(bareNativeTarget) &&
+                // Use the symbolic type when reflection erases a generic slot to object.
+                let erasedNominalParameterSlot = !clrParameterType.IsByRef &&
+                    (
+                        parameter.Member is ConstructorInfo &&
+                            (
+                                bareNativeTarget is TypeParameterSymbol ||
+                                    Conversion.IsReferenceLikeTarget(bareNativeTarget)
+                            ) ||
+                            bareNativeTarget is TypeParameterSymbol &&
+                            sourceType is FunctionTypeSymbol
+                    ) &&
                     Conversion.NeedsSymbolicNominalProof(bareNativeTarget) &&
                     sourceType != TypeSymbol.Null &&
-                    ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericParameter
-                // Compare signatures by type symbols when reflection erases a collection slot.
+                    (
+                        if isExpandedParams {
+                            ClrNullability
+                                .GetOpenParameterDefinition(parameter)
+                                .ParameterType
+                                .GetElementType()
+                                ?.IsGenericParameter == true
+                        } else {
+                            ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericParameter
+                        }
+                    )
+                // Compare signatures by type symbols when reflection erases a slot.
                 if !clrParameterType.IsByRef &&
-                    sourceType is FunctionTypeSymbol &&
+                    sourceType is FunctionTypeSymbol sourceSignature &&
                     ClrTypeUtilities.IsDelegateType(clrParameterType) &&
                     MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var slotSignature) &&
-                    slotSignature
-                        .ParameterTypes
-                        .Add(slotSignature.ReturnType)
-                        .Any(
-                            (slot TypeSymbol) -> Conversion.NeedsSymbolicNominalProof(slot) &&
-                                slot.StripToBareShape() is MapTypeSymbol or
-                                ChannelTypeSymbol or
-                                SliceTypeSymbol or
-                                ArrayTypeSymbol
-                        ) &&
-                    nativeConversions
+                    (
+                        TypeSymbol.ContainsTypeParameter(slotSignature) ||
+                            slotSignature.ParameterTypes.Add(slotSignature.ReturnType).Any(ContainsErasedCollection)
+                    ) {
+                    // A stored function with a result is not a void delegate.
+                    if !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
+                        FunctionTypeSymbol.IsVoidReturn(sourceSignature.ReturnType) !=
+                    FunctionTypeSymbol.IsVoidReturn(slotSignature.ReturnType) {
+                        return ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                    if nativeConversions
                         ?.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
                         .IsImplicit == true {
-                    return ClrOverloadResolution.ImplicitConversionKind.DelegateStructuralMatch
+                        return if TypeSymbol.ContainsTypeParameter(slotSignature) &&
+                            MemberLookup.IsNaturalStructuralDelegateTarget(sourceSignature, bareNativeTarget) {
+                            ClrOverloadResolution.ImplicitConversionKind.Identity
+                        } else {
+                            ClrOverloadResolution.ImplicitConversionKind.DelegateStructuralMatch
+                        }
+                    }
+                    if TypeSymbol.ContainsTypeParameter(slotSignature) {
+                        return ClassifySubstitutedCallArgument(
+                            boundArguments[argIndex],
+                            nativeTarget,
+                            nativeConversions
+                        )
+                    }
                 }
                 if (
                     requireSubstitutedParameter ||
-                        erasedNominalConstructorSlot ||
+                        erasedNominalParameterSlot ||
                         (
                             (targetIsArray || Conversion.IsConstructedImportedReferenceTarget(bareNativeTarget)) &&
                                 !(
@@ -5589,6 +5619,18 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
+        }
+
+        private func ContainsErasedCollection(type TypeSymbol) bool {
+            let bare = type.StripToBareShape()
+            if !Conversion.NeedsSymbolicNominalProof(bare) {
+                return false
+            }
+            return bare is MapTypeSymbol or
+                ChannelTypeSymbol or
+                SliceTypeSymbol or
+                ArrayTypeSymbol ||
+                TypeSymbol.GetWrappedTypes(bare).Any(ContainsErasedCollection)
         }
 
         private func RequiresSymbolicCallSlot(type TypeSymbol) bool ->
