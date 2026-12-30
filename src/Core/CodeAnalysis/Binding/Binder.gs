@@ -17073,29 +17073,11 @@ partial class Binder {
             type TypeSymbol,
             substitution Dictionary[TypeParameterSymbol, TypeSymbol],
             mapClrType((Type) -> Type)?
-        ) TypeSymbol -> SubstituteTypeCore(type, substitution, mapClrType, releasedRanking: false)
-
-        // Use the pre-#6801 backing only to select an overload, never to bind an argument.
-        internal func SubstituteTypeForReleasedRanking(
-            type TypeSymbol,
-            substitution Dictionary[TypeParameterSymbol, TypeSymbol]
-        ) TypeSymbol -> SubstituteTypeCore(type, substitution, nil, releasedRanking: true)
-
-        private func SubstituteTypeCore(
-            type TypeSymbol,
-            substitution Dictionary[TypeParameterSymbol, TypeSymbol],
-            mapClrType((Type) -> Type)?,
-            releasedRanking bool
         ) TypeSymbol {
             if type is TypeParameterSymbol tp {
                 return if substitution.TryGetValue(tp, out var concrete) { concrete } else { type }
             }
-            let SubstituteNested = (nested TypeSymbol) -> SubstituteTypeCore(
-                nested,
-                substitution,
-                mapClrType,
-                releasedRanking
-            )
+            let SubstituteNested = (nested TypeSymbol) -> SubstituteType(nested, substitution, mapClrType)
             if TypeSymbol.TrySubstituteCompositeType(type, SubstituteNested, out var composite) {
                 return composite
             }
@@ -17255,8 +17237,7 @@ partial class Binder {
                 // projection, MakeGenericType rejected the mix and the nested
                 // closure fell back to an `object`-erased CLR type, so
                 // `List[List[T]]` over `T = int32` became `List[List[object]]`.
-                let projectClr((Type) -> Type)? = mapClrType ??
-                    (if releasedRanking { nil } else { DefaultClrProjection(it.OpenDefinition) })
+                let projectClr((Type) -> Type)? = mapClrType ?? DefaultClrProjection(it.OpenDefinition)
                 if !anyFree && it.OpenDefinition != nil {
                     let clrArgs = [substitutedArgs.Length]Type
                     var allClr = true
@@ -17334,8 +17315,7 @@ partial class Binder {
                             // Issue #6801: a load-context mismatch is not a constraint
                             // violation. The erased form below would silently stand
                             // `object` in for these concrete arguments, so fail closed.
-                            if !releasedRanking &&
-                                ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs) {
+                            if ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs) {
                                 throw UnprojectableArgument(assertMessage, clrArgs)
                             }
                         }

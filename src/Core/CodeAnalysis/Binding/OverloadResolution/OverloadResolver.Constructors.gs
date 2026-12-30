@@ -17,6 +17,17 @@ import System.Linq
 import System.Reflection
 
 internal partial class OverloadResolver {
+    // The constructor packer needs every fixed argument; it does not fill defaults before packing.
+    private func CanPackReleasedConstructorArguments(
+        candidate FunctionSymbol,
+        argumentCount int32,
+        argumentNames ImmutableArray[string]
+    ) bool ->
+    candidate.Name != ".ctor" ||
+        candidate.Parameters.IsEmpty ||
+        !candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic ||
+        (argumentNames.IsDefault && argumentCount >= candidate.Parameters.Length - 1)
+
     func SelectBestConstructor(
         constructors ImmutableArray[ConstructorSymbol],
         constructedType StructSymbol,

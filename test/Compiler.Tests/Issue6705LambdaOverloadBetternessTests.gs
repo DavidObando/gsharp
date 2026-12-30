@@ -13,8 +13,10 @@ import Xunit
 // Issue #6705: C#'s better conversion from a lambda compares the delegate return types
 // (better conversion target, including nullable underlying types; non-void beats void).
 open class Issue6705LambdaOverloadBetternessTests {
-    @Fact
-    func ReleasedRankingKeepsGenericExpandedDelegateOverload() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ReleasedRankingKeepsGenericExpandedDelegateOverload(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
 import System.Collections.Generic
@@ -27,12 +29,49 @@ let small uint8 = 1
 Console.WriteLine(Pick(1, () -> values))
 Console.WriteLine(Pick(small, () -> values))
 Console.WriteLine(IntPick(1, () -> values))
-`, "ReleasedExpandedDelegate", true)
+`, "ReleasedExpandedDelegate", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("expanded\nexpanded\nexpanded\n", fixture.Run(program))
     }
 
-    @Fact
-    func ReleasedChoiceChecksTheActualPackedLambda() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ExpandedTaskLambdaKeepsTheCurrentWinnerForAReleasedTie(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+func Pick[T](a ...Func[Task[T]]) string -> "task"
+func Pick[T](a ...Func[T]) string -> "value"
+class Api {
+    func Pick[T](x int32, a ...Func[T]) string -> "value"
+    func Pick[T](x int32, a ...Func[Task[T]]) string -> "task"
+}
+Console.WriteLine(Pick(async () -> 5))
+Console.WriteLine(Api().Pick(1, async () -> 5, async () -> 6))
+`, "ReleasedExpandedTask", true, fixture.ReferencePackArguments(explicitReferences))
+        Assert.Equal("task\ntask\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ReleasedConstructorChoiceRequiresItsVariadicFixedPrefix(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+class Api {
+    var Result string
+    init(a Func[bool?]) { Result = "fixed" }
+    init(a Func[object], b float64 = 7, c ...int32?) { Result = "expanded" }
+}
+Console.WriteLine(Api(() -> true).Result)
+`, "ReleasedConstructorPrefix", true, fixture.ReferencePackArguments(explicitReferences))
+        Assert.Equal("fixed\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ReleasedChoiceChecksTheActualPackedLambda(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
 func Pick(a Action, b ...int32) string -> "fixed"
@@ -44,12 +83,14 @@ class Api {
 }
 Console.WriteLine(Pick(() -> nil))
 Console.WriteLine(Api(() -> nil).Result)
-`, "ReleasedPackedLambda", true)
+`, "ReleasedPackedLambda", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("fixed\nfixed\n", fixture.Run(program))
     }
 
-    @Fact
-    func SourceTrialIgnoresInapplicableTreesAndRejectsUntargetedNil() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func SourceTrialIgnoresInapplicableTreesAndRejectsUntargetedNil(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
 import System.Collections.Generic
@@ -70,7 +111,7 @@ Console.WriteLine(Pick(List[int32](), () -> 5))
 Console.WriteLine(Rank(() -> 5))
 Console.WriteLine(Nil(() -> nil))
 Console.WriteLine(Maybe(() -> n))
-`, "ReleasedSourceTrials", true)
+`, "ReleasedSourceTrials", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("list\ndelegate\ndelegate\nnullable\n", fixture.Run(program))
     }
 
@@ -178,8 +219,10 @@ Console.WriteLine(H(List[int32](), 0, wide))
         Assert.Equal("List 5\nIEnumerable 256\nint 5\nvalue\nlist\n", fixture.Run(consumer))
     }
 
-    @Fact
-    func SourceOverloadsKeepReleasedSelectionsForNestedAndDiscardedResults() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func SourceOverloadsKeepReleasedSelectionsForNestedAndDiscardedResults(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let consumer = fixture.Compile(`import System
 class Svc {
@@ -197,13 +240,15 @@ Console.WriteLine(Svc().Run("job", () -> n))
 Console.WriteLine(Nested((x) -> () -> x))
 Console.WriteLine(Discard(() -> () -> 5))
 Console.WriteLine(Variadic(() -> 300, default))
-`, "source-released-contextual-lambdas", executable: true)
+`, "source-released-contextual-lambdas", true, fixture.ReferencePackArguments(explicitReferences))
         IlVerifier.Verify(consumer)
         Assert.Equal("func\nnested\nobject\nparams\n", fixture.Run(consumer))
     }
 
-    @Fact
-    func SourceConstructorBindsThrowOnlyBlockToSelectedValueReturningDelegate() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func SourceConstructorBindsThrowOnlyBlockToSelectedValueReturningDelegate(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let consumer = fixture.Compile(`import System
 class C {
@@ -225,7 +270,7 @@ let c = C(f: () -> { throw InvalidOperationException("threw") }, empty: default)
 Console.WriteLine(c.Selected)
 Console.WriteLine(c.Empty == nil)
 try { let _ = c.F() } catch (e InvalidOperationException) { Console.WriteLine(e.Message) }
-`, "source-released-throwing-constructor", executable: true)
+`, "source-released-throwing-constructor", true, fixture.ReferencePackArguments(explicitReferences))
         IlVerifier.Verify(consumer)
         Assert.Equal("exact\nTrue\nthrew\n", fixture.Run(consumer))
     }
@@ -245,14 +290,16 @@ Console.WriteLine(C.M(() -> "a"))
         Assert.Equal("generic\n", fixture.Run(consumer))
     }
 
-    @Fact
-    func SourceOverloadsKeepReleasedWinnerWithConflictingConversions() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func SourceOverloadsKeepReleasedWinnerWithConflictingConversions(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let consumer = fixture.Compile(`import System
 func F(a object, b Func[int64]) string -> "object"
 func F(a int32, b Func[float64]) string -> "int"
 Console.WriteLine(F(3, () -> 5))
-`, "source-return-conflict", executable: true)
+`, "source-return-conflict", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("int\n", fixture.Run(consumer))
     }
 
@@ -338,14 +385,16 @@ let selected int32 = r`, "betterness6705sourceexpr", true)
         Assert.True(code == 0, output)
     }
 
-    @Fact
-    func SourceOverloadsKeepReleasedNullableNumericWinner() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func SourceOverloadsKeepReleasedNullableNumericWinner(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let consumer = fixture.Compile(`import System
 func F(f Func[uint32, float32?]) string -> "float?"
 func F(f Func[uint32, decimal?]) string -> "decimal?"
 Console.WriteLine(F((x uint32) -> x))
-`, "source-return-nullable-numeric", executable: true)
+`, "source-return-nullable-numeric", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("decimal?\n", fixture.Run(consumer))
     }
 

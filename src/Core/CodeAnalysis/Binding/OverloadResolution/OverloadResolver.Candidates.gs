@@ -1559,7 +1559,7 @@ internal partial class OverloadResolver {
                 }
             }
             let paramType = if combinedSubstitution != nil {
-                SubstituteSourceRankingType(rawParamType, combinedSubstitution, releasedRanking)
+                substituteType(rawParamType, combinedSubstitution)
             } else {
                 rawParamType
             }
@@ -2242,6 +2242,7 @@ internal partial class OverloadResolver {
         let CanCommit = (candidate FunctionSymbol) -> !releasedRanking ||
             (
                 (explicitTypeArgCount == 0 || candidate.TypeParameters.Length == explicitTypeArgCount) &&
+                    CanPackReleasedConstructorArguments(candidate, argumentCount, argumentNames) &&
                     HasMatchingExpressionTreeArity(candidate, argumentNames, boundArguments) &&
                     IsApplicable(candidate, false, false)
             )
@@ -2554,7 +2555,7 @@ internal partial class OverloadResolver {
             // is ever consulted, so an expanded tail slot can misrank without
             // the reference "better conversion target" tie-break participating.
             if elementType != nil && candSubstitution != nil {
-                elementType = SubstituteSourceRankingType(elementType, candSubstitution, releasedRanking)
+                elementType = substituteType(elementType, candSubstitution)
             }
             // Issue #3880: a single trailing argument that already IS the
             // variadic carrier (`F(existingArray)` against `F(xs ...string)`)
@@ -2581,11 +2582,7 @@ internal partial class OverloadResolver {
                 default(TypeSymbol?)
             }
             if variadicCarrierType != nil && candSubstitution != nil {
-                variadicCarrierType = SubstituteSourceRankingType(
-                    variadicCarrierType,
-                    candSubstitution,
-                    releasedRanking
-                )
+                variadicCarrierType = substituteType(variadicCarrierType, candSubstitution)
             }
             let singleVariadicArgument = if isVariadic {
                 GetSingleVariadicArgumentIndex(cand, argumentNames, Math.Min(argumentCount, boundArguments.Count))
@@ -2665,12 +2662,7 @@ internal partial class OverloadResolver {
                 openParamTypes[i] = openParamType
                 var paramType = openParamType
                 if candSubstitution != nil {
-                    paramType = SubstituteSourceRankingType(
-                        paramType,
-                        candSubstitution,
-                        releasedRanking,
-                        boundArguments[i]?.Type
-                    )
+                    paramType = substituteType(paramType, candSubstitution)
                 }
                 paramTypes[i] = paramType
                 var lambdaBodyFails = false
@@ -3096,7 +3088,7 @@ internal partial class OverloadResolver {
                 let targetSlot = if expanded { fixedParamCount } else { slot }
                 var target = candidate.Parameters[targetSlot + parameterOffset].Type
                 if substitution != nil {
-                    target = SubstituteSourceRankingType(target, substitution, releasedRanking, natural)
+                    target = substituteType(target, substitution)
                 }
                 if expanded {
                     target = VariadicCarriers.GetElementType(target)
@@ -3157,7 +3149,7 @@ internal partial class OverloadResolver {
                 if (!RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) || hasAddress) &&
                     ByRefStorageMatching.TryGetStorageType(boundArguments[i], parameter.RefKind) is {} storageType {
                     let byRefParameterType = if substitution != nil {
-                        SubstituteSourceRankingType(parameter.Type, substitution, releasedRanking, storageType)
+                        substituteType(parameter.Type, substitution)
                     } else {
                         parameter.Type
                     }
@@ -3190,7 +3182,7 @@ internal partial class OverloadResolver {
             let argType TypeSymbol? = boundArguments[i]?.Type
             var paramType TypeSymbol? = parameter.Type
             if substitution != nil {
-                paramType = SubstituteSourceRankingType(paramType!!, substitution, releasedRanking, argType)
+                paramType = substituteType(paramType!!, substitution)
             }
             if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(boundArguments[i], out _) {
                 if !ExpressionBinder.CanDeferredBranchyArgumentConvertTo(boundArguments[i], paramType!!, conversions) {
@@ -3379,11 +3371,7 @@ internal partial class OverloadResolver {
             TypeSymbol.Error
         }
         if substitution != nil {
-            carrierType = if releasedRanking {
-                SubstituteSourceRankingType(carrierType, substitution, releasedRanking)
-            } else {
-                substituteType(carrierType, substitution)
-            }
+            carrierType = substituteType(carrierType, substitution)
         }
         if isVariadic &&
             VariadicCarriers.GetElementType(carrierType) is {} variadicTailElement &&
@@ -3568,19 +3556,6 @@ internal partial class OverloadResolver {
     ) bool ->
     ExpressionBinder.TryAdaptConstantInteger(argument, target, out _, out var integerType) &&
         (!releasedRanking || ExpressionBinder.IsIntegerType(integerType))
-
-    private func SubstituteSourceRankingType(
-        type TypeSymbol,
-        substitution Dictionary[TypeParameterSymbol, TypeSymbol],
-        releasedRanking bool,
-        argumentType TypeSymbol? = nil
-    ) TypeSymbol -> if releasedRanking &&
-        // Keep the #6801 correction for an argument with the same nominal definition.
-    (argumentType == nil || !Conversion.ShareImportedGenericDefinition(type, argumentType)) {
-        GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteTypeForReleasedRanking(type, substitution)
-    } else {
-        GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(type, substitution)
-    }
 
     private func HasExpressionTreeOverloadPair(
         candidates List[FunctionSymbol],

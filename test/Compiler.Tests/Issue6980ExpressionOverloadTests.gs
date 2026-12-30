@@ -13,8 +13,10 @@ import System.Text
 import Xunit
 
 class Issue6980ExpressionOverloadTests {
-    @Fact
-    func InapplicableHistoricalQuotationDoesNotHideAnApplicableContextualCall() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func InapplicableHistoricalQuotationDoesNotHideAnApplicableContextualCall(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
 import System.Linq.Expressions
@@ -27,12 +29,14 @@ class Api { shared {
 } }
 Console.WriteLine(Api.Pick(() -> 5, x -> x, x -> x))
 Console.WriteLine(Api.Late((x) -> x, () -> 5))
-`, "HistoricalContextualTree", true)
+`, "HistoricalContextualTree", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("5:11:19\n11:5\n", fixture.Run(program))
     }
 
-    @Fact
-    func HistoricalTreeChoiceCannotDependOnANewReturnConversion() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func HistoricalTreeChoiceCannotDependOnANewReturnConversion(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
 import System.Linq.Expressions
@@ -47,12 +51,14 @@ class Api {
 Console.WriteLine(Pick(e: () -> 5))
 Console.WriteLine(Pack((x int32) -> x + 1))
 Console.WriteLine(Api().Nested(e: () -> () -> 5))
-`, "HistoricalTreeReturnConversion", true)
+`, "HistoricalTreeReturnConversion", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("natural\nfixed\nnested\n", fixture.Run(program))
     }
 
-    @Fact
-    func HistoricalInstanceTreeChoiceChecksTheActualAdaptedReturn() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func HistoricalInstanceTreeChoiceChecksTheActualAdaptedReturn(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
 import System.Linq.Expressions
@@ -62,12 +68,14 @@ class Api[Owner] {
 }
 Console.WriteLine(Api[int32]().Pick(3, () -> 5))
 Console.WriteLine(Api[int32]().Pick(3, () -> 300))
-`, "HistoricalInstanceTreeReturn", true)
+`, "HistoricalInstanceTreeReturn", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("5\n-1\n", fixture.Run(program))
     }
 
-    @Fact
-    func GenericMethodRebindsThrowOnlyArgumentBeforeAdaptingItsDelegate() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func GenericMethodRebindsThrowOnlyArgumentBeforeAdaptingItsDelegate(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
 import System.Collections.Generic
@@ -78,7 +86,7 @@ class Api[Owner] {
 }
 let items = []int32{ 1, 2 }
 Console.WriteLine(Api[int32]().Pick(items, () -> { throw Exception() }, () -> 5))
-`, "ThrowOnlyInstanceLambda", true)
+`, "ThrowOnlyInstanceLambda", true, fixture.ReferencePackArguments(explicitReferences))
         Assert.Equal("5\n", fixture.Run(program))
     }
 
@@ -467,8 +475,10 @@ func Pick(f Func[int32]) int32 -> 1`
         Assert.Equal(depth, binds)
     }
 
-    @Fact
-    func NestedFailedSourceTrialsReuseLambdaBodies() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func NestedFailedSourceTrialsReuseLambdaBodies(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let depth = 12
         var expression = "missingName"
@@ -486,7 +496,7 @@ func Pick(f Func[int32]) int32 -> 1`
             let (code, output) = fixture.TryCompile(`import System
 func Pick(f Func[int32,int32]) int32 -> 1
 func Pick(f Func[int32,object]) int32 -> 2
-` + "Console.WriteLine($expression)\n", "FailedTrials", true)
+` + "Console.WriteLine($expression)\n", "FailedTrials", true, fixture.ReferencePackArguments(explicitReferences))
             Assert.NotEqual(0, code)
             Assert.Contains("(4,19,4,23): error GS0160:", output, StringComparison.Ordinal)
         } finally {
@@ -496,9 +506,11 @@ func Pick(f Func[int32,object]) int32 -> 2
     }
 
     @Theory
-    @InlineData(true)
-    @InlineData(false)
-    func NestedMethodTrialsReuseLambdaBodies(sharedMethod bool) {
+    @InlineData(true, false)
+    @InlineData(false, false)
+    @InlineData(true, true)
+    @InlineData(false, true)
+    func NestedMethodTrialsReuseLambdaBodies(sharedMethod bool, explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let depth = 12
         let overloads = `func Pick(x int32, f Action[int32]) int32 -> 2
@@ -524,7 +536,8 @@ func Pick[T](x int32, f Func[int32, T]) int32 -> 1`
                     expression +
                     ")\n",
                 "MethodTrials",
-                true
+                true,
+                fixture.ReferencePackArguments(explicitReferences)
             )
             Assert.Equal(if sharedMethod { "2\n" } else { "1\n" }, fixture.Run(program))
         } finally {
