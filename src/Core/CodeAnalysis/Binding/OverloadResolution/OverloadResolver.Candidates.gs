@@ -2555,7 +2555,7 @@ internal partial class OverloadResolver {
             // is ever consulted, so an expanded tail slot can misrank without
             // the reference "better conversion target" tie-break participating.
             if elementType != nil && candSubstitution != nil {
-                elementType = substituteType(elementType, candSubstitution)
+                elementType = SubstituteSourceRankingType(elementType, candSubstitution, releasedRanking)
             }
             // Issue #3880: a single trailing argument that already IS the
             // variadic carrier (`F(existingArray)` against `F(xs ...string)`)
@@ -2582,7 +2582,11 @@ internal partial class OverloadResolver {
                 default(TypeSymbol?)
             }
             if variadicCarrierType != nil && candSubstitution != nil {
-                variadicCarrierType = substituteType(variadicCarrierType, candSubstitution)
+                variadicCarrierType = SubstituteSourceRankingType(
+                    variadicCarrierType,
+                    candSubstitution,
+                    releasedRanking
+                )
             }
             let singleVariadicArgument = if isVariadic {
                 GetSingleVariadicArgumentIndex(cand, argumentNames, Math.Min(argumentCount, boundArguments.Count))
@@ -2662,7 +2666,12 @@ internal partial class OverloadResolver {
                 openParamTypes[i] = openParamType
                 var paramType = openParamType
                 if candSubstitution != nil {
-                    paramType = substituteType(paramType, candSubstitution)
+                    paramType = SubstituteSourceRankingType(
+                        paramType,
+                        candSubstitution,
+                        releasedRanking,
+                        boundArguments[i]?.Type
+                    )
                 }
                 paramTypes[i] = paramType
                 var lambdaBodyFails = false
@@ -3236,6 +3245,14 @@ internal partial class OverloadResolver {
                 bindLambdaWithTarget != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out var contextualTarget) &&
                 !TypeSymbol.ContainsTypeParameter(contextualTarget) {
+                if verifyContextualLambdaBodies &&
+                    adaptsQuotedResult &&
+                    candidate.IsGeneric &&
+                    !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) &&
+                    argType is FunctionTypeSymbol naturalLiteral &&
+                    NeedsNestedNumericDelegateConversion(naturalLiteral.ReturnType, contextualTarget.ReturnType) {
+                    return false
+                }
                 // A contextual body on a generic quoted call can contain output
                 // inference that the released selector could not perform.
                 if verifyContextualLambdaBodies &&
@@ -3549,6 +3566,29 @@ internal partial class OverloadResolver {
         return conversions.IsLambdaApplicableToTarget(lambda, target, parameterType, argument)
     }
 
+    // The released generic instance adapter could emit invalid IL for a nested numeric result conversion.
+    private func NeedsNestedNumericDelegateConversion(source TypeSymbol, target TypeSymbol) bool {
+        var source = source
+        var target = target
+        var nested = false
+        while MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(source, out var sourceDelegate) &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out var targetDelegate) {
+            nested = true
+            source = sourceDelegate.ReturnType
+            target = targetDelegate.ReturnType
+        }
+        return nested &&
+            CallBindingHandleQueries.TryGetNumericPrimitiveFullNameUnwrappingValueNullable(
+                source,
+                out var sourceName
+            ) &&
+            CallBindingHandleQueries.TryGetNumericPrimitiveFullNameUnwrappingValueNullable(
+                target,
+                out var targetName
+            ) &&
+            sourceName != targetName
+    }
+
     private func IsUserConstantNarrowingApplicable(
         argument BoundExpression?,
         target TypeSymbol?,
@@ -3556,6 +3596,18 @@ internal partial class OverloadResolver {
     ) bool ->
     ExpressionBinder.TryAdaptConstantInteger(argument, target, out _, out var integerType) &&
         (!releasedRanking || ExpressionBinder.IsIntegerType(integerType))
+
+    private func SubstituteSourceRankingType(
+        type TypeSymbol,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+        releasedRanking bool,
+        argumentType TypeSymbol? = nil
+    ) TypeSymbol -> if releasedRanking &&
+        (argumentType == nil || !Conversion.ShareImportedGenericDefinition(type, argumentType)) {
+        GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteTypeForReleasedRanking(type, substitution)
+    } else {
+        substituteType(type, substitution)
+    }
 
     private func HasExpressionTreeOverloadPair(
         candidates List[FunctionSymbol],

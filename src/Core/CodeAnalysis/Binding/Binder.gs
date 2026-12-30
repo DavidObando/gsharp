@@ -17073,11 +17073,29 @@ partial class Binder {
             type TypeSymbol,
             substitution Dictionary[TypeParameterSymbol, TypeSymbol],
             mapClrType((Type) -> Type)?
+        ) TypeSymbol -> SubstituteTypeCore(type, substitution, mapClrType, releasedRanking: false)
+
+        // The released backing representation is comparison-only.
+        internal func SubstituteTypeForReleasedRanking(
+            type TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        ) TypeSymbol -> SubstituteTypeCore(type, substitution, nil, releasedRanking: true)
+
+        private func SubstituteTypeCore(
+            type TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            releasedRanking bool
         ) TypeSymbol {
             if type is TypeParameterSymbol tp {
                 return if substitution.TryGetValue(tp, out var concrete) { concrete } else { type }
             }
-            let SubstituteNested = (nested TypeSymbol) -> SubstituteType(nested, substitution, mapClrType)
+            let SubstituteNested = (nested TypeSymbol) -> SubstituteTypeCore(
+                nested,
+                substitution,
+                mapClrType,
+                releasedRanking
+            )
             if TypeSymbol.TrySubstituteCompositeType(type, SubstituteNested, out var composite) {
                 return composite
             }
@@ -17237,7 +17255,8 @@ partial class Binder {
                 // projection, MakeGenericType rejected the mix and the nested
                 // closure fell back to an `object`-erased CLR type, so
                 // `List[List[T]]` over `T = int32` became `List[List[object]]`.
-                let projectClr((Type) -> Type)? = mapClrType ?? DefaultClrProjection(it.OpenDefinition)
+                let projectClr((Type) -> Type)? = mapClrType ??
+                    (if releasedRanking { nil } else { DefaultClrProjection(it.OpenDefinition) })
                 if !anyFree && it.OpenDefinition != nil {
                     let clrArgs = [substitutedArgs.Length]Type
                     var allClr = true
@@ -17285,7 +17304,11 @@ partial class Binder {
                         }
                         clrArgs[i] = if projectClr != nil { projectClr(clr) } else { clr }
                     }
-                    if allClr {
+                    if allClr &&
+                        !(
+                            releasedRanking &&
+                                ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs)
+                        ) {
                         try {
                             let closed = it.OpenDefinition!!.MakeGenericType(clrArgs)
                             // CLR reconstruction also loses unnamed tuple identity in reference slots (#6039).
@@ -17331,7 +17354,11 @@ partial class Binder {
                         }
                         erasedArgs[i] = if projectClr != nil { projectClr(erased) } else { erased }
                     }
-                    if allErased {
+                    if allErased &&
+                        !(
+                            releasedRanking &&
+                                ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, erasedArgs)
+                        ) {
                         try {
                             let erasedClosed = it.OpenDefinition!!.MakeGenericType(erasedArgs)
                             return ImportedTypeSymbol.GetConstructed(erasedClosed, it.OpenDefinition, substitutedArgs)

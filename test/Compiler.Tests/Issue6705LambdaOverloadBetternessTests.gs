@@ -14,6 +14,47 @@ import Xunit
 // (better conversion target, including nullable underlying types; non-void beats void).
 open class Issue6705LambdaOverloadBetternessTests {
     @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ExplicitReferencesKeepReleasedGenericDelegateRanking(mode MetadataModelMode) {
+        using let model = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Threading.Tasks
+func Run[T](f Func[T]) T -> f()
+func Run[T](f Func[Task[T]]) T -> f().Result
+func Pick[T](a Func[int32, List[T]]) string -> "0"
+func Pick[T](a ...(T) -> List[T]) string -> "1"
+func Fixed[T](a Func[int32, List[T]]) string -> "0"
+func Fixed[T](a (T) -> List[T]) string -> "1"
+let t Task[int32] = Run(async () -> 5)
+Console.WriteLine(t.Result)
+Console.WriteLine(Pick((x int32) -> List[int32]()))
+Console.WriteLine(Fixed((x int32) -> List[int32]()))
+`, "ReleasedGenericDelegateRanking", true, fixture.ReferencePackArguments(true))
+        Assert.Equal("5\n0\n0\n", fixture.Run(program))
+    }
+
+    @Fact
+    func ExplicitReferencesRejectInvalidReleasedNestedDelegateAdapter() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp("namespace ApiContract; public class Value { }", "NestedDelegateContract")
+        let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + library}).ToArray()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+import ApiContract
+class Api[Owner] {
+    func Pick[T](x T, f Func[Func[int64]], tail ...Expression[Func[int32, int32]]) string -> "adapter"
+    func Pick[T](x Value, f Func[T]) string -> "current"
+}
+Console.WriteLine(Api[int32]().Pick(Value(), () -> () -> 5))
+`, "InvalidReleasedNestedDelegateAdapter", true, references)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("current\n", fixture.Run(program))
+    }
+
+    @Theory
     @InlineData(false)
     @InlineData(true)
     func ReleasedRankingKeepsGenericExpandedDelegateOverload(explicitReferences bool) {
