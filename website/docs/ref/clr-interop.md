@@ -272,6 +272,10 @@ Event accessors on user types are declared with the G# `event` member form; impo
 
 ## Operator overloads and conversions
 
+Implicit conversions between imported generic types compare the actual type
+arguments, including open type parameters and nested generic arguments. Sharing
+the same reflection representation does not make two type arguments compatible.
+
 Imported CLR operator overloads and conversion operators participate in binding. User-defined G# operator declarations use receiver or in-body syntax and map to CLR `op_*` names for emit and interop. Compound-assignment operators (`operator +=`, `-=`, `*=`, and related forms) are void instance members with exactly one parameter; they mutate the receiver in place and interoperate with the corresponding C# operator metadata.
 
 An applicable conversion from a non-nullable value `Token` to a reference

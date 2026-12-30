@@ -363,6 +363,8 @@ internal partial class DeclarationBinder {
             argTypes[i] = t
         }
         var bestCtor ConstructorInfo? = nil
+        var rejectedCtor ConstructorInfo? = nil
+        var rejectedExpanded = false
         var isExpanded = false
         if argsAllTyped {
             // Issue #1812: a `: base($"...")` argument to an imported CLR base
@@ -372,7 +374,7 @@ internal partial class DeclarationBinder {
             // interpolated-string literals (base-ctor arguments are always
             // positional, never named).
             let interpolatedStringArgs = ComputeInterpolatedStringArgFlags(argSyntax, boundArguments.Count)
-            let resolution = ClrOverloadResolution.Resolve[ConstructorInfo](
+            let ResolveBaseConstructor = (requireSubstitution bool) -> ClrOverloadResolution.Resolve[ConstructorInfo](
                 ctors,
                 argTypes,
                 interpolatedStringArgs: interpolatedStringArgs,
@@ -386,7 +388,8 @@ internal partial class DeclarationBinder {
                 symbolicArgumentConversionClassifier: ExpressionBinder.MakeSymbolicArgumentConversionClassifier(
                     boundArguments,
                     nativeConversions: conversions,
-                    receiverType: importedBaseType
+                    receiverType: importedBaseType,
+                    requireSubstitutedParameter: requireSubstitution
                 ),
                 symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> if importedBaseType != nil {
                     MemberLookup.GetClrMethodParameterTypeSymbol(importedBaseType, method, index)
@@ -396,6 +399,7 @@ internal partial class DeclarationBinder {
                 anonymousFunctionArgumentCheck: ExpressionBinder.MakeAnonymousFunctionArgumentCheck(boundArguments),
                 boundArguments: boundArguments
             )
+            let resolution = ResolveBaseConstructor(true)
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
                     bestCtor = resolution.Best as ConstructorInfo
@@ -410,7 +414,14 @@ internal partial class DeclarationBinder {
                     )
                     return nil
                 }
-                default { }
+                default {
+                    if importedBaseType != nil {
+                        // The erased candidate supplies a diagnostic target only.
+                        let erased = ResolveBaseConstructor(false)
+                        rejectedCtor = erased.Best as ConstructorInfo
+                        rejectedExpanded = rejectedCtor != nil && erased.IsExpanded
+                    }
+                }
             }
         }
         if bestCtor == nil {
@@ -443,9 +454,15 @@ internal partial class DeclarationBinder {
                                 parameters[index].ParameterType.ContainsGenericParameters {
                                 continue
                             }
+                            let slot = if importedBaseType != nil {
+                                MemberLookup.GetClrMethodParameterTypeSymbol(importedBaseType, ctor, index)
+                            } else {
+                                ClrNullability.GetParameterTypeSymbol(parameters[index])
+                            }
+                            let pointee = if slot is ByRefTypeSymbol reference { reference.PointeeType } else { slot }
                             let expectedType = ByRefStorageMatching.PreserveNominalClrPointeeType(
                                 parameters[index].ParameterType,
-                                ClrNullability.GetParameterTypeSymbol(parameters[index])
+                                pointee
                             )
                             if ByRefStorageMatching.AreSameStorageType(storage, expectedType, out _, out _, out _) {
                                 continue
@@ -503,6 +520,60 @@ internal partial class DeclarationBinder {
             // ordinary imported-constructor probe reports as GS0267, so the
             // two positions now name the same problem the same way.
             if argsAllTyped && ctors.Any((ctor ConstructorInfo) -> AcceptsArgumentCount(ctor, boundArguments.Count)) {
+                if importedBaseType != nil {
+                    let matching = ctors
+                        .Where((ctor ConstructorInfo) -> AcceptsArgumentCount(ctor, boundArguments.Count))
+                        .Take(2)
+                        .ToArray()
+                    let diagnosticCtor = rejectedCtor ?? (if matching.Length == 1 { matching[0] } else { nil })
+                    if diagnosticCtor != nil {
+                        let parameters = diagnosticCtor.GetParameters()
+                        let limit = if rejectedExpanded {
+                            boundArguments.Count
+                        } else {
+                            Math.Min(boundArguments.Count, parameters.Length)
+                        }
+                        for var index = 0; index < limit; index++ {
+                            let slot = Math.Min(index, parameters.Length - 1)
+                            let parameter = parameters[slot]
+                            let argument = boundArguments[index]
+                            let isParams = ClrOverloadResolution.IsParamsArrayParameter(parameter)
+                            let parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                                importedBaseType,
+                                diagnosticCtor,
+                                slot
+                            )
+                            let target = if isParams && rejectedExpanded {
+                                VariadicCarriers.GetElementType(parameterType)
+                            } else {
+                                parameterType
+                            }
+                            if !parameter.ParameterType.IsByRef &&
+                                (!isParams || rejectedExpanded) &&
+                                (
+                                    Conversion.NeedsSymbolicNominalProof(argument.Type) ||
+                                        Conversion.NeedsSymbolicNominalProof(target)
+                                ) &&
+                                target != TypeSymbol.Error {
+                                let conversion = conversions.ClassifyArgumentConversion(argument, target)
+                                if !conversion.IsImplicit &&
+                                    !ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, target) &&
+                                    !conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, target) {
+                                    if conversion.IsExplicit {
+                                        Diagnostics.ReportCannotConvertImplicitly(
+                                            argLocation(index),
+                                            argument.Type,
+                                            target
+                                        )
+                                    } else {
+                                        Diagnostics.ReportCannotConvert(argLocation(index), argument.Type, target)
+                                    }
+                                    return nil
+                                }
+                            }
+                        }
+                    }
+                }
                 Diagnostics.ReportNoApplicableOverload(location, clrBase.Name)
             } else {
                 Diagnostics.ReportNoMatchingBaseConstructor(location, clrBase.Name, boundArguments.Count)
