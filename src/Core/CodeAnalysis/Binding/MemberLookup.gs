@@ -527,6 +527,16 @@ internal class MemberLookup {
                             for var i = 0; i < boundArguments.Length; i++ {
                                 let source = boundArguments[i]
                                 let target = candidate.ParameterTypes[i]
+                                let lambda = OverloadResolver.GetLambdaArgumentSyntax(source.Syntax as ExpressionSyntax)
+                                if lambda != nil &&
+                                    lambda.Parameters.Any(parameter -> parameter.Type == nil) &&
+                                    (
+                                        !TryGetLambdaTargetFunctionTypeFromSymbol(target, out var function) ||
+                                            function == nil ||
+                                            function.Arity != lambda.Parameters.Count
+                                    ) {
+                                    return false
+                                }
                                 let sourceClr = NullableLifting.GetEffectiveClrType(source.Type)
                                 let targetClr = NullableLifting.GetEffectiveClrType(target)
                                 if sourceClr != nil &&
@@ -554,20 +564,33 @@ internal class MemberLookup {
                     )
                     .ToList()
                 // The released symbolic path compares both forms of array indexers.
-                var releasedWinner PropertyInfo? = nil
-                if !boundArguments.Any(ClrOverloadResolution.RequiresContextualOverloadRanking) {
-                    releasedWinner = Rank(releasedApplicable)
-                    // The released binder could not materialize this expanded form.
-                    if releasedWinner != nil &&
-                        releasedApplicable.Any(
-                            candidate -> candidate.IsExpanded &&
-                                object.ReferenceEquals(candidate.Property, releasedWinner) &&
-                                ClrOverloadResolution.IsUnsupportedReleasedIndexerCarrier(
-                                    candidate.Property.GetIndexParameters()[^1].ParameterType
-                                )
-                        ) {
-                        releasedWinner = nil
+                // This path ranks symbol views rather than CLR conversion kinds. Leave
+                // a new array-to-span view to the modern ranker instead of guessing
+                // which of the symbolic candidates could materialize it in the release.
+                let hasSpanArrayView = applicable.Any(
+                    candidate -> {
+                        for var i = 0; i < boundArguments.Length; i++ {
+                            if VariadicCarriers.GetImplicitArraySpanOperand(
+                                boundArguments[i].Type,
+                                candidate.ParameterTypes[i]
+                            ) != nil {
+                                return true
+                            }
+                        }
+                        return false
                     }
+                )
+                var releasedWinner = if hasSpanArrayView { default(PropertyInfo?) } else { Rank(releasedApplicable) }
+                // The released binder could not materialize this expanded form.
+                if releasedWinner != nil &&
+                    releasedApplicable.Any(
+                        candidate -> candidate.IsExpanded &&
+                            object.ReferenceEquals(candidate.Property, releasedWinner) &&
+                            ClrOverloadResolution.IsUnsupportedReleasedIndexerCarrier(
+                                candidate.Property.GetIndexParameters()[^1].ParameterType
+                            )
+                    ) {
+                    releasedWinner = nil
                 }
                 let winnerProperty = releasedWinner ?? Rank(applicable)
                 if winnerProperty != nil {

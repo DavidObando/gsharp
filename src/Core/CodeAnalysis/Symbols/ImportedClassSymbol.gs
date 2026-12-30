@@ -649,9 +649,7 @@ class ImportedClassSymbol : Symbol {
             } else {
                 nil
             },
-            contextualProbe: callExpression != nil &&
-                ClrOverloadResolution.CallRequiresContextualOverloadRanking(callExpression) ||
-                arguments.Any(ClrOverloadResolution.RequiresContextualOverloadRanking)
+            contextualCall: callExpression
         )
         switch result.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {

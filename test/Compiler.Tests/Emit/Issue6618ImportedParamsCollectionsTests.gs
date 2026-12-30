@@ -303,11 +303,11 @@ Console.WriteLine(Contracts.NullableSecond(nil, "ok"))
         }
     }
 
-    private func AssertRuntime(source string, expected string) {
+    private func AssertRuntime(source string, expected string, referencePack bool = false) {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
             using let metadata = MetadataModel.Override(mode)
-            let (exit, log) = fixture.Compile(source)
+            let (exit, log) = fixture.Compile(source, referencePack: referencePack)
             Assert.True(exit == 0, "$mode: $log")
             IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
             Assert.Equal(Encoding.UTF8.GetBytes(expected), fixture.Run())
@@ -784,6 +784,43 @@ func Value() uint32 {
 Console.WriteLine(Contracts.ReleasedCarrier(Value()))
 Console.WriteLine(Contracts.CarrierBreaksArrayTie(Value()))
 `, "value\narray\nvalue\nspan\n")
+    }
+
+    @Fact
+    func ImportedStorageTargetsPreferMatchingNonGenericOverloads() {
+        AssertRuntime(`import System
+import Probe
+var value int32 = 3
+Console.WriteLine(Contracts.RefChoice(&value, 5))
+Console.WriteLine(Contracts.OutChoice("key", &value))
+Console.WriteLine(Contracts.OutChoice("key", out var inferred))
+Console.WriteLine("key".RefChoice(&value))
+let small uint8 = 3
+Console.WriteLine(Contracts.ReadonlyConstraintChoice(1, in value, small))
+`, "concrete\nconcrete\nconcrete\nconcrete\nconstrained\n")
+    }
+
+    @Fact
+    func ContextualLambdasKeepReleasedScalarPreferences() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.ContextualOptional(5, (x) -> x))
+Console.WriteLine(Contracts.ContextualAsync(DateTime.Now, async () -> 5))
+let callback Func[int32] = () -> 1
+Console.WriteLine(Contracts.ContextualDelegate(callback, (x) -> { }))
+`, "optional\noptional\nmulticast\n")
+    }
+
+    @Fact
+    func ReleasedStageRequiresAnEmittableSpanConversion() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import Probe
+let strings = []string{"a"}
+Console.WriteLine(Contracts.SpanTail(strings, 1, 2))
+Console.WriteLine(SpanReceiver().Pick(strings))
+Console.WriteLine(Contracts.SpanAgainstEnumerable([]int32{1}, List[int32]{1}))
+`, "array\nspan\nspan\n", referencePack: true)
     }
 
     @Fact
@@ -1664,7 +1701,31 @@ namespace Probe {
   public string this[object type, object other = null, params int?[] items] => "array";
  }
  public enum SpanChoice { A }
+ public class SpanReceiver {
+  public string Pick(ReadOnlySpan<string> items) => "span";
+  public string Pick(object items) => "object";
+ }
  public static class Contracts {
+  public static string RefChoice(ref int value, int addend) => "concrete";
+  public static string RefChoice<T>(ref T value, T addend) => "generic";
+  public static string RefChoice(this string receiver, ref int value) => "concrete";
+  public static string RefChoice<T>(this string receiver, ref T value) => "generic";
+  public static string OutChoice(string key, out int value) { value = 1; return "concrete"; }
+  public static string OutChoice<T>(string key, out T value) { value = default; return "generic"; }
+  public static string ReadonlyConstraintChoice<T>(short? value, in T storage, long tail) => "unconstrained";
+  public static string ReadonlyConstraintChoice<T>(T? value, in T storage, uint tail) where T : struct => "constrained";
+  public static string ContextualOptional(int? value, Func<int, int> callback, int tail = 7) => "optional";
+  public static string ContextualOptional(double value, Func<int, int> callback, params object[] tail) => "params";
+  public static string ContextualAsync(DateTime? value, Func<System.Threading.Tasks.Task<int>> callback, int tail = 7) => "optional";
+  public static string ContextualAsync(object value, Func<System.Threading.Tasks.Task<int>> callback, params object[] tail) => "params";
+  public static string ContextualDelegate(MulticastDelegate value, Action<int> callback) => "multicast";
+  public static string ContextualDelegate(Delegate value, Action<int> callback) => "delegate";
+#nullable disable
+  public static string SpanTail(string[] items, params ReadOnlySpan<int> tail) => "array";
+  public static string SpanTail(ReadOnlySpan<string> items, params int[] tail) => "span";
+#nullable enable
+  public static string SpanAgainstEnumerable(Span<int> items, in List<int> values) => "span";
+  public static string SpanAgainstEnumerable<T>(IEnumerable<int> items, IEnumerable<T> values) => "enumerable";
   public static string ArrayOrSpan<T>(T value, params object[] items) => "array";
   public static string ArrayOrSpan<T>(ReadOnlySpan<T> value, System.Threading.CancellationToken token = default) => "span";
   public static string BoxedCallback(Func<int> callback, object value, object tail = null) => "exact";
