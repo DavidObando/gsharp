@@ -1098,6 +1098,8 @@ A function declared `func f(name ...T)` is **variadic**: the source-level elemen
 
 Imported CLR params collections support expanded calls for spans, `List[T]`, the five generic collection interfaces, imported collection builders, and Add-based enumerable classes and structs. A single argument convertible to the carrier uses normal form. Expanded calls create array-backed spans, arrays for read-only interfaces, and lists for mutable interfaces. For Add-based carriers, G# checks each element against the iteration type, selects `Add` using the original argument, and evaluates the constructor followed by each argument and `Add` call in source order. When two imported params overloads tie on their other parameters, two array carriers with reference element types rank by CLR array covariance, as in C#: `[]List[T]` beats `[]IEnumerable[T]`, and `[][]string` beats `[][]object`. Elements count as related only through identity, inheritance or interface implementation; value-type and type-parameter elements are excluded. This rule only ranks imported overloads. G# arrays remain invariant (#2516), and no conversion changes.
 
+A one-dimensional array or slice argument can use `Span[T]` with its exact element type or `ReadOnlySpan[T]` with an exact or covariant reference element type. An exact array parameter wins over a span conversion, including when reference element annotations differ or the argument is a fixed array passed to a CLR array parameter. Otherwise the span conversion ranks above a non-span conversion, and `ReadOnlySpan[T]` wins over `Span[T]` for the same element type. Array-to-span conversions do not participate in expression trees; there a covariant conversion to `[]object` ranks above a generic enumeration conversion.
+
 List/span variadic carriers support source-declared elements and in-scope generic type parameters. Their constructors retain symbolic type arguments until emission. Explicit nullable elements, such as `...List[Node?]`, keep their nullable contract.
 
 In expanded form, a bare `default` takes the element type, not the carrier type.
@@ -1129,13 +1131,17 @@ collide with arrow lambdas (`(x int32) -> x + 1`).
 
 The binder picks a callee in three steps: (1) collect every name- and arity-compatible candidate (instance methods, extension methods with a matching receiver type, and free functions); (2) filter to the **applicable** subset whose parameter types accept the supplied arguments after standard conversions; (3) rank the applicable set and pick the unique most-specific candidate, otherwise report `GS0160` (ambiguous overload).
 
+Argument conversions use the parameter type after substituting the receiver and method type arguments. This applies even when the substituted type still refers to an enclosing type parameter. Matching erased CLR types does not make an otherwise invalid argument conversion applicable.
+
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
 
 A G# type parameter can satisfy an imported non-generic base-class or interface constraint through its declared bounds, including bounds inherited through other type parameters. A top-level platform annotation on the argument does not prevent this check. For a constructed generic bound, nested reference annotations still participate in constraint comparison. An oblivious declaration does not relax the CLR's `class`, `struct`, or `new()` requirements.
 
-When multiple candidates survive parameter-shape ranking, the binder applies a final tie-break that prefers the candidate with the more specific generic-parameter constraints. The per-parameter ordering is `where T : struct` > `where T : class` > (no constraint); a candidate dominates another iff every type-parameter slot's score is greater-or-equal and at least one is strictly greater. Mutually-incomparable candidates remain ambiguous and report `GS0160`. An **explicitly-implemented interface member is not part of the implementing type's own surface** and is therefore not collected as a candidate for an ordinary call on that type: reaching it requires an interface-typed receiver (`cast[IList](xs).Add(v)`), as in C#. A **default-interface method** the type does not re-declare IS collected, since the type need not implement it at all; and on an *interface* receiver the members of its base interfaces are collected, being members of the derived interface. The same holds for a **collection literal**, whose synthesized `Add` binds through the ordinary call path: a member of a non-generic interface such as `System.Collections.IList.Add(object)` is reachable there only where the argument or the receiver has no CLR identity of its own and the widening is repairing that erasure, so `List[int32]{"x"}` is a compile-time error exactly as `List[int32]().Add("x")` is. A member of a *generic* interface is closed over the receiver's own type arguments and cannot widen, so it is unaffected.
+When multiple candidates survive parameter-shape ranking, the binder applies a final tie-break that prefers the candidate with the more specific generic-parameter constraints. The per-parameter ordering is `where T : struct` > `where T : class` > (no constraint); a candidate dominates another iff every type-parameter slot's score is greater-or-equal and at least one is strictly greater. Mutually-incomparable candidates remain ambiguous and report `GS0160`. An **explicitly-implemented interface member is not part of the implementing type's own surface** and is therefore not collected as a candidate for an ordinary call on that type: reaching it requires an interface-typed receiver (`cast[IList](xs).Add(v)`), as in C#. A **default-interface method** the type does not re-declare IS collected, since the type need not implement it at all; and on an *interface* receiver the members of its base interfaces are collected, being members of the derived interface. The same holds for a **collection literal**, whose synthesized `Add` checks the collection's declared element or key/value types. Neither a literal nor an ordinary call on a collection class can bypass those types through an explicit non-generic `IList.Add` or `IDictionary.Add` implementation. A generic interface member, such as `ICollection[KeyValuePair[K,V]].Add` for dictionary spreads, uses the receiver's own type arguments.
 
 This rule lets `Gsharp.Extensions.Optional.Map` carry two overloads — `where T : class` and `where T : struct` — under one name, with the binder picking the right one based on the receiver type.
+
+An explicit `IList`, `IDictionary`, or `ICollection` implementation is not an alternative to a class member of the same name. An interface-typed receiver can still call the interface member.
 
 ### Type declarations
 
@@ -1857,6 +1863,11 @@ The same conversion works from anonymous objects and in target-typed arguments
 and returns. It constructs a new value; it is not a cast, does not use runtime
 reflection, and never reads non-public state or writes non-public target
 storage.
+
+Object projection does not copy collection elements and is not available
+between imported collection types. Use a collection initializer or a
+constructor that consumes the elements. Convert the elements explicitly when
+their types differ.
 
 A named target literal makes the projection explicit with one leading spread:
 
