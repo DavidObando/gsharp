@@ -54,6 +54,7 @@ internal shared class ClrOverloadResolution {
         ContextualLambdaApplicability,
         MixedNilLambdaApplicability,
         ArrayToSpan,
+        ArrayToSpanBeforeSuspension,
         ExpressionTreeArrayReference,
         ContainerNullabilityConversionBase = 32
     }
@@ -973,6 +974,7 @@ internal shared class ClrOverloadResolution {
             for var i = normalStart; i < applicable.Count; i++ {
                 if !HasDelegateRefKindMismatch(applicable[i].Conversions) &&
                     !HasUserDefinedConversionNullabilityMismatch(applicable[i].Conversions) &&
+                    !applicable[i].Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension) &&
                     !applicable[i].Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
                     hasUsableNormalForm = true
                     break
@@ -1302,6 +1304,27 @@ internal shared class ClrOverloadResolution {
             if matched.Count > 0 && matched.Count < applicable.Count {
                 applicable.Clear()
                 applicable.AddRange(matched)
+            }
+        }
+        // Keep the span candidates if all applicable forms need one. Liveness then reports the error.
+        if applicable.Any(
+            candidate -> candidate.Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension)
+        ) {
+            if applicable.Any(
+                candidate -> (!staticRecoveryContext || candidate.Method.IsStatic) &&
+                    !candidate.Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension)
+            ) {
+                applicable.RemoveAll(
+                    candidate -> candidate.Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension)
+                )
+            } else {
+                for candidate in applicable {
+                    for var i = 0; i < candidate.Conversions.Length; i++ {
+                        if candidate.Conversions[i] == ImplicitConversionKind.ArrayToSpanBeforeSuspension {
+                            candidate.Conversions[i] = ImplicitConversionKind.ArrayToSpan
+                        }
+                    }
+                }
             }
         }
         // Collection Add hides applicable base methods before comparing conversions.
@@ -7174,8 +7197,11 @@ internal shared class ClrOverloadResolution {
                 // pay that walk for every argument of every candidate on every
                 // constructed generic class — `List[T].Add`, `Dictionary[K,
                 // V].TryGetValue` — on the hot path.
-                if conv != ImplicitConversionKind.None &&
-                    conv != ImplicitConversionKind.ArrayToSpan &&
+                if conv is not(
+                    ImplicitConversionKind.None or
+                        ImplicitConversionKind.ArrayToSpan or
+                        ImplicitConversionKind.ArrayToSpanBeforeSuspension
+                ) &&
                     erasedArgumentMismatchCheck != nil &&
                     erasedArgumentMismatchCheck(i, paramTypes[i]) &&
                     (
@@ -7810,8 +7836,11 @@ internal shared class ClrOverloadResolution {
             // A `params object[]` slot is the common shape here, and it is a
             // genuine `object` element rather than an erased one, so the top-
             // level-`object` narrowing inside the callback keeps it applicable.
-            if conv != ImplicitConversionKind.None &&
-                conv != ImplicitConversionKind.ArrayToSpan &&
+            if conv is not(
+                ImplicitConversionKind.None or
+                    ImplicitConversionKind.ArrayToSpan or
+                    ImplicitConversionKind.ArrayToSpanBeforeSuspension
+            ) &&
                 erasedArgumentMismatchCheck != nil &&
                 erasedArgumentMismatchCheck(i, target) &&
                 !IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
