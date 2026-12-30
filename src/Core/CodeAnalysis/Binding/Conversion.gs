@@ -1445,10 +1445,10 @@ class Conversion {
                     }
                     return Conversion.None
                 }
-                if ClassifyNonStructural(
-                    Invariant.Required(from, "conversion classification has a source type", expression: "from"),
-                    toNullableUnderlying
-                ).IsIdentity {
+                // Reference widening changes only the outer annotation. Value lifting uses its own rules.
+                let referenceTarget = IsReferenceLikeTarget(toNullableUnderlying)
+                let liftingSource = if referenceTarget { annotatedFrom ?? from } else { from }
+                if ClassifyNonStructural(liftingSource, toNullableUnderlying).IsIdentity {
                     return Conversion.Implicit
                 }
                 if from is TupleTypeSymbol fromTupleToNullable &&
@@ -1463,9 +1463,9 @@ class Conversion {
                     ClassifyNonStructural(fromTupleToNullable, toNullableUnderlying).IsImplicit {
                     return Conversion.Implicit
                 }
-                if IsReferenceLikeTarget(toNullableUnderlying) {
+                if referenceTarget {
                     let underlyingConversion = ClassifyCore(
-                        Invariant.Required(from, "conversion classification has a source type", expression: "from"),
+                        liftingSource,
                         toNullableUnderlying,
                         allowStructuralProjection,
                         allowExplicitReference
