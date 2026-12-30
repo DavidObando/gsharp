@@ -252,6 +252,36 @@ Console.WriteLine(Memory[List[A]](items).Span[0][0].N)
     @Theory
     @InlineData("mlc")
     @InlineData("handles")
+    func CompositeArrayIndexOfUsesTheApplicableExtension(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Linq
+class Id : IEquatable[Id] {
+    var X int32
+    func Equals(other Id?) bool -> other != nil && other.X == X
+}
+func Find(items [](Id, int32), value (Id, int32)) int32 -> items.IndexOf(value)
+func FindNested(items [][]Id, value []Id) int32 -> items.IndexOf(value)
+let items = [](Id, int32){(Id{X: 1}, 1)}
+let equal = (Id{X: 1}, 1)
+Console.WriteLine(items.Contains(equal))
+Console.WriteLine(Find(items, equal))
+let inner = []Id{Id{X: 1}}
+Console.WriteLine(FindNested([][]Id{inner}, inner))
+`, "tuple-array-index", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\n0\n0\n", fixture.Run(dll))
+        Assert.Equal(typeof(MemoryExtensions), Assert.Single(ReadNamedCalls(dll, "Find", "IndexOf")).DeclaringType)
+        Assert.Equal(
+            typeof(MemoryExtensions),
+            Assert.Single(ReadNamedCalls(dll, "FindNested", "IndexOf")).DeclaringType
+        )
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
     func ExpressionTreeCollectionInitializersUseNominalAdd(mode string) {
         using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -1090,6 +1120,62 @@ Console.WriteLine(Mk.Count(map[string, Entry]{"k": Entry()}))`, "oblivious-gener
             lib)
         IlVerifier.Verify(dll, []string{lib})
         Assert.Equal("True\nTrue\nTrue\n1\n1\n", fixture.Run(dll))
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func ExplicitObliviousNestedArgumentsUseNominalSubstitution(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let lib = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Collections.Generic;
+namespace NestedOblivious;
+public static class Api {
+    public static int Count<T>(List<List<T>> x) => x.Count;
+    public static int Arrays<T>(List<T[]> x) => x.Count;
+    public static int Factories<T>(List<Func<T>> x) => x.Count;
+    public static int Entries<T>(List<KeyValuePair<string, T>> x) => x.Count;
+    public static int LazyValues<T>(List<Lazy<T>> x) => x.Count;
+#nullable enable
+    public static int Strict<T>(List<List<T>> x) => x.Count;
+}`, "NestedOblivious")
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import NestedOblivious
+enum Kind { First }
+class Entry {}
+class EntryList : List[Entry] {}
+let values = List[List[Kind]]{List[Kind]{Kind.First}}
+Console.WriteLine(Api.Count[Kind](values))
+Console.WriteLine(Api.Count(values))
+Console.WriteLine(Api.Arrays[Kind](List[[]Kind]()))
+Console.WriteLine(Api.Factories[Kind](List[() -> Kind]()))
+Console.WriteLine(Api.Entries[EntryList](List[KeyValuePair[string, EntryList]]()))
+Console.WriteLine(Api.LazyValues[[]Entry](List[Lazy[[]Entry]]()))
+Console.WriteLine(Api.Count[chan[Entry]](List[List[chan[Entry]]]()))
+`, "compatible-oblivious-nested-arguments", executable: true, "/r:" + lib)
+        IlVerifier.Verify(dll, []string{lib})
+        Assert.Equal("1\n1\n0\n0\n0\n0\n0\n", fixture.Run(dll))
+
+        let (code, diagnostics) = fixture.TryCompile(`import System.Collections.Generic
+import NestedOblivious
+enum Kind { First }
+enum Other { First }
+class Entry {}
+func WrongEnum(x List[List[Other]]) { Api.Count[Kind](x) }
+func WrongArray(x List[[]Other]) { Api.Arrays[Kind](x) }
+func WrongNullContract(x List[List[Entry]?]) { Api.Strict[Entry](x) }
+`, "incompatible-oblivious-nested-arguments", executable: false, "/r:" + lib)
+        Assert.NotEqual(0, code)
+        Assert.Equal(3, diagnostics.Split(": error ").Length - 1)
+        for var line = 6; line <= 8; line++ {
+            Assert.Matches(
+                "incompatible-oblivious-nested-arguments\\.gs\\(${line},[0-9]+,${line},[0-9]+\\): error GS015[459]:",
+                diagnostics
+            )
+        }
     }
 
     @Fact
