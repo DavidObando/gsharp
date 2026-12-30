@@ -540,14 +540,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
         /// @param type The operand type to classify.
         /// @returns `true` when the type participates in reference equality.
         internal func IsReferenceEqualityOperand(type TypeSymbol) bool {
-            let underlying TypeSymbol = if type.TryGetStatedNullableUnderlying(out var nullable) {
-                nullable
-            } else {
-                type
-            }
-            if underlying == nil {
-                return false
-            }
+            let underlying = type.StripTopLevelReferenceNullability()
             if underlying is TypeParameterSymbol tp {
                 return tp.HasReferenceTypeConstraint || tp.ClassConstraint != nil
             }
@@ -555,7 +548,9 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 underlying is DelegateTypeSymbol ||
                 underlying is FunctionTypeSymbol ||
                 underlying is SequenceTypeSymbol ||
-                underlying is AsyncSequenceTypeSymbol {
+                underlying is AsyncSequenceTypeSymbol ||
+                underlying is MapTypeSymbol ||
+                underlying is ChannelTypeSymbol {
                 return true
             }
             if underlying is StructSymbol structSymbol {

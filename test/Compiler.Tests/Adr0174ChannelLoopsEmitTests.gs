@@ -149,6 +149,27 @@ Console.WriteLine(boxed.GetType().BaseType == typeof(chan[List[A]]))
 Console.WriteLine(boxed is chan[List[A]])
 let restored = cast[chan[List[A]]](boxed)
 useViews(restored, restored, List[A]{A()})`, []string{"True", "True", "True", "True", "True", "True"}}
+            yield []object{"symbolic-channel-equality-and-constraints", `package P
+import System
+import System.Collections.Generic
+import System.Threading.Channels
+
+class A {}
+
+func Constrained[T Channel[List[A]]](value T) bool -> value is object
+func Pick(value object) string -> "object"
+func Pick(value Channel[List[A]]) string -> "channel"
+
+let c chan[List[A]] = chan[List[A]](1)
+let other chan[List[A]] = chan[List[A]](1)
+let bcl Channel[List[A]] = c
+let r1 in chan[List[A]] = c
+let r2 in chan[List[A]] = c
+let w1 out chan[List[A]] = c
+let w2 out chan[List[A]] = c
+Console.WriteLine(c == bcl && c != other && r1 == r2 && w1 == w2)
+Console.WriteLine(Constrained(c))
+Console.WriteLine(Pick(c))`, []string{"True", "True", "channel"}}
         }
 
         private func RunDotnet(assemblyPath string)(Exit int32, Output string) {
