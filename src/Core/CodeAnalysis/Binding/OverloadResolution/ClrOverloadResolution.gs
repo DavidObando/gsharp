@@ -1033,7 +1033,7 @@ internal shared class ClrOverloadResolution {
         ]? = nil
         var requiresSpanLifetimeRanking = false
         var hasSuspensionSyntax bool? = nil
-        let blockCallSlots = GetReleasedBlockCallSlots(
+        let blockStatementSlots = GetReleasedBlockStatementSlots(
             applicable,
             argTypes,
             contextualCall,
@@ -1068,7 +1068,7 @@ internal shared class ClrOverloadResolution {
                 symbolicArgTypes,
                 symbolicParameterType,
                 symbolicSpanArguments,
-                blockCallSlots,
+                blockStatementSlots,
                 contextualCall,
                 boundArguments,
                 boundArgumentOffset,
@@ -1118,7 +1118,7 @@ internal shared class ClrOverloadResolution {
         let contextualLambda = contextualProbe ||
             !releasedOnly &&
             !asyncValueLiteral &&
-            blockCallSlots == nil &&
+            blockStatementSlots == nil &&
             !hasParamsCandidate &&
             !argTypes.Any(type -> object.ReferenceEquals(type, InlineOutVarArgumentType)) &&
             HasLaterFixedTargetRanking(applicable, argTypes, anonymousFunctionArgumentCheck)
@@ -1655,7 +1655,7 @@ internal shared class ClrOverloadResolution {
         symbolicSources IReadOnlyList[TypeSymbol]?,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
         symbolicSpanArguments []?bool,
-        blockCallSlots []?bool,
+        blockStatementSlots []?bool,
         contextualCall CallExpressionSyntax?,
         boundArguments IReadOnlyList[BoundExpression]?,
         boundArgumentOffset int32,
@@ -1744,7 +1744,7 @@ internal shared class ClrOverloadResolution {
                     (expandedElement || constantNarrowingArgumentCheck?(i, target) != true) {
                     return false
                 }
-                if blockCallSlots?[i] == true &&
+                if blockStatementSlots?[i] == true &&
                     (
                         conversions[i] == ImplicitConversionKind.Reference ||
                             conversions[i] == ImplicitConversionKind.Boxing
@@ -1796,7 +1796,7 @@ internal shared class ClrOverloadResolution {
 
     // The released ranker prefers the void target to an adapted block result.
     // An exact result still wins, including the task overloads.
-    private func GetReleasedBlockCallSlots[T MethodBase](
+    private func GetReleasedBlockStatementSlots[T MethodBase](
         candidates List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ],
@@ -1811,7 +1811,7 @@ internal shared class ClrOverloadResolution {
                 IsAsync: false,
                 Body: BlockExpressionSyntax{Expression: {} tail}
             } &&
-                AssignmentTargetSyntaxFacts.IsCallResult(tail) &&
+                AssignmentTargetSyntaxFacts.IsDiscardableBlockTail(tail) &&
                 candidates.Any(candidate -> candidate.Conversions[i] == ImplicitConversionKind.LambdaToVoidDelegate) {
                 slots ??= [sources.Count]bool
                 slots[i] = true

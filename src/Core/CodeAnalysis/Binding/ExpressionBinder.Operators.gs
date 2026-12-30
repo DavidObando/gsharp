@@ -5021,10 +5021,7 @@ internal partial class ExpressionBinder {
                     effectiveParameterType,
                     NullabilityFreeReason.IdentityComparison
                 )
-                if argument is BoundFunctionLiteralExpression{
-                    Syntax: LambdaExpressionSyntax{IsAsync: false} lambda
-                } literal &&
-                    lambda.Body is not BlockExpressionSyntax &&
+                if argument is BoundFunctionLiteralExpression{Syntax: LambdaExpressionSyntax{IsAsync: false}} literal &&
                     literal.FunctionType.ParameterTypes.IsEmpty &&
                     literal.Body.Statements.Length == 1 &&
                     literal.Body.Statements[0] is BoundReturnStatement{Expression: {} result} &&

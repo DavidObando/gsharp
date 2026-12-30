@@ -3610,7 +3610,16 @@ internal partial class ExpressionBinder {
                                 methodName
                             )
                         }
-                        var effectiveDelegateCandidateParams = delegateTargetCandidateParams!!
+                        var effectiveDelegateCandidateParams = if argumentNames.IsDefault {
+                            delegateTargetCandidateParams!!
+                        } else {
+                            delegateTargetCandidateParams!!
+                                .Where(
+                                    (parameters []ParameterInfo) ->
+                                    ClrOverloadResolution.TryMapSourceArgumentsToParameters(parameters, ce, 0, out _)
+                                )
+                                .ToList()
+                        }
                         var hasClosedTarget = TryResolveDelegateTargetFromCandidates(
                             effectiveDelegateCandidateParams,
                             paramOffset: 0,

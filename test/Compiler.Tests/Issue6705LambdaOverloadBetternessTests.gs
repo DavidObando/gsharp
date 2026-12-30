@@ -63,6 +63,8 @@ open class Issue6705LambdaOverloadBetternessTests {
         public static string NarrowWithTail(params IEnumerable<object> values) => "enumerable";
         public static string NarrowUnsigned(Func<uint> f) => "uint " + f();
         public static string NarrowUnsigned(params ReadOnlySpan<object> values) => "span";
+        public static string NamedNarrow(Func<byte> a, int b = 2) => "named " + a() + " " + b;
+        public static string NamedNarrow(params IEnumerable<object> a) => "enumerable";
         public static string BlockObject(Action f) { f(); return "action"; }
         public static string BlockObject(Func<object> f) => "object";
         public static string BlockTask(Action f) { f(); return "action"; }
@@ -73,6 +75,16 @@ open class Issue6705LambdaOverloadBetternessTests {
         public static int Number() => 5;
         public static Task<int> TaskNumber() => Task.FromResult(5);
         public static Task ExactTask() => Task.CompletedTask;
+        public static Mutation State { get; } = new Mutation();
+        public static int Count;
+        public static void Tick() => Count++;
+        public class Mutation {
+            public int Field;
+            public int Property { get; set; }
+            public string? Text;
+            public event Action? Changed;
+            public void Raise() => Changed?.Invoke();
+        }
     }
     public class Base { }
     public class Derived : Base { }
@@ -89,9 +101,11 @@ Console.WriteLine(Api.Narrow(() -> 5))
 Console.WriteLine(Api.Narrow(() -> 256))
 Console.WriteLine(Api.NarrowWithTail(() -> 5, "short"))
 Console.WriteLine(Api.NarrowUnsigned(() -> 5))
+Console.WriteLine(Api.NamedNarrow(b: 1, a: () -> 5))
+Console.WriteLine(Api.NamedNarrow(() -> { 5 }, 1))
 `, "released-params-lambda", true, "/r:" + producer)
         IlVerifier.Verify(consumer, []string{producer})
-        Assert.Equal("byte 5\nspan\nshort 5\nuint 5\n", fixture.Run(consumer))
+        Assert.Equal("byte 5\nspan\nshort 5\nuint 5\nnamed 5 1\nnamed 5 1\n", fixture.Run(consumer))
     }
 
     @Fact
@@ -127,9 +141,22 @@ Console.WriteLine(Api.BlockTask(() -> { Api.TaskNumber() }))
 Console.WriteLine(Api.BlockTask(() -> { Api.ExactTask() }))
 Console.WriteLine(Api.BlockInt(() -> { Api.Number() }))
 Console.WriteLine(Task.Run(() -> { Api.TaskNumber() }).GetType().Name)
+let xs = []int32{1}
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Field++ }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Property-- }))
+Console.WriteLine(Api.BlockObject(() -> { xs[0]++ }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Field += 1 }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Property = 1 }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Text ??= "text" }))
+Console.WriteLine(Api.BlockObject(() -> { Api.State.Changed += Api.Tick }))
+Api.State.Raise()
+Console.WriteLine(Api.Count)
 `, "released-block-lambda", true, "/r:" + producer)
         IlVerifier.Verify(consumer, []string{producer})
-        Assert.Equal("action\naction\ntask\nint 5\nUnwrapPromise`1\n", fixture.Run(consumer))
+        Assert.Equal(
+            "action\naction\ntask\nint 5\nUnwrapPromise`1\naction\naction\naction\naction\naction\naction\naction\n1\n",
+            fixture.Run(consumer)
+        )
     }
 
     @Theory
