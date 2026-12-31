@@ -2306,11 +2306,16 @@ internal partial class ExpressionBinder {
             // the explicit numeric conversion back to the LHS type. Keep this
             // narrowly on char so ADR-0044's existing small-integer compound
             // semantics are unchanged.
-            return if targetUnderlying == TypeSymbol.Char && binary.Type != targetType {
-                conversions.BindConversion(rhsLocation, binary, targetType, allowExplicit: true)
-            } else {
-                cast[BoundExpression](binary)
+            if targetUnderlying == TypeSymbol.Char && binary.Type != targetType {
+                if baseOperatorKind is SyntaxKind.ShiftLeftToken or
+                    SyntaxKind.ShiftRightToken or
+                    SyntaxKind.UnsignedShiftRightToken {
+                    using let _ = binderCtx.PushCheckedContext(false)
+                    return conversions.BindConversion(rhsLocation, binary, targetType, allowExplicit: true)
+                }
+                return conversions.BindConversion(rhsLocation, binary, targetType, allowExplicit: true)
             }
+            return binary
         }
         // Issue #1554: fall back to user-defined / CLR operator resolution,
         // exactly as the equivalent binary expression `lhs op rhs` does.

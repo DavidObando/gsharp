@@ -230,11 +230,7 @@ internal partial class MethodBodyEmitter {
             }
             this.EmitUnwrappedNullableValue(slot, operandNullable)
             this.il.OpCode(ILOpCode.Sub_ovf)
-            if underlying == TypeSymbol.Int8 {
-                this.il.OpCode(ILOpCode.Conv_ovf_i1)
-            } else if underlying == TypeSymbol.Int16 {
-                this.il.OpCode(ILOpCode.Conv_ovf_i2)
-            }
+            this.EmitSubI4Truncation(underlying, isChecked: true)
         } else {
             this.EmitUnwrappedNullableValue(slot, operandNullable)
             switch u.Op.Kind {
@@ -297,11 +293,7 @@ internal partial class MethodBodyEmitter {
         }
         this.EmitExpression(u.Operand)
         this.il.OpCode(ILOpCode.Sub_ovf)
-        if operandType == TypeSymbol.Int8 {
-            this.il.OpCode(ILOpCode.Conv_ovf_i1)
-        } else if operandType == TypeSymbol.Int16 {
-            this.il.OpCode(ILOpCode.Conv_ovf_i2)
-        }
+        this.EmitSubI4Truncation(operandType, isChecked: true)
     }
 
     private func EmitBinary(b BoundBinaryExpression) {
@@ -886,7 +878,7 @@ internal partial class MethodBodyEmitter {
                 throw NotSupportedException("Binary operator '${b.Op.Kind}' is not yet supported by the emitter.")
             }
         }
-        EmitNarrowingTruncationIfNeeded(b.Op.Kind, b.Type)
+        EmitNarrowingTruncationIfNeeded(b.Op.Kind, b.Type, b.IsChecked)
     }
 
     // Issue #1298: returns true when this binary node is a nullable
@@ -991,7 +983,7 @@ internal partial class MethodBodyEmitter {
         this.il.OpCode(ILOpCode.Throw)
     }
 
-    private func EmitNarrowingTruncationIfNeeded(kind BoundBinaryOperatorKind, resultType TypeSymbol) {
+    private func EmitNarrowingTruncationIfNeeded(kind BoundBinaryOperatorKind, resultType TypeSymbol, isChecked bool) {
         // IL evaluation-stack quirk: arithmetic, bitwise, and shift
         // opcodes on sub-i4 operands produce an i4 result that is not
         // truncated to the operand's natural width. For correctness of
@@ -1003,8 +995,10 @@ internal partial class MethodBodyEmitter {
             case BoundBinaryOperatorKind.Sum,
             BoundBinaryOperatorKind.Difference,
             BoundBinaryOperatorKind.Product,
-            BoundBinaryOperatorKind.Quotient,
-            BoundBinaryOperatorKind.Remainder,
+            BoundBinaryOperatorKind.Quotient {
+                EmitSubI4Truncation(resultType, isChecked)
+            }
+            case BoundBinaryOperatorKind.Remainder,
             BoundBinaryOperatorKind.ShiftLeft,
             BoundBinaryOperatorKind.ShiftRight,
             BoundBinaryOperatorKind.UnsignedShiftRight,
@@ -1024,26 +1018,37 @@ internal partial class MethodBodyEmitter {
     /// sub-i4. This keeps the evaluation-stack value in the correct range
     /// after arithmetic, bitwise, or shift opcodes that always produce
     /// an i4 result.
-    private func EmitSubI4Truncation(resultType TypeSymbol) {
-        // Fast path: check built-in primitive types first.
-        if resultType == TypeSymbol.Int8 {
-            this.il.OpCode(ILOpCode.Conv_i1)
-        } else if resultType == TypeSymbol.UInt8 {
-            this.il.OpCode(ILOpCode.Conv_u1)
-        } else if resultType == TypeSymbol.Int16 {
-            this.il.OpCode(ILOpCode.Conv_i2)
-        } else if resultType == TypeSymbol.UInt16 || resultType == TypeSymbol.Char {
-            this.il.OpCode(ILOpCode.Conv_u2)
-        } else if MethodBodyHandleQueries.TryGetEnumUnderlyingSpecialType(resultType, out var underlyingSpecial) {
-            if underlyingSpecial == SpecialType.SByte {
-                this.il.OpCode(ILOpCode.Conv_i1)
-            } else if underlyingSpecial == SpecialType.Byte {
-                this.il.OpCode(ILOpCode.Conv_u1)
-            } else if underlyingSpecial == SpecialType.Int16 {
-                this.il.OpCode(ILOpCode.Conv_i2)
-            } else if underlyingSpecial == SpecialType.UInt16 {
-                this.il.OpCode(ILOpCode.Conv_u2)
+    private func EmitSubI4Truncation(resultType TypeSymbol, isChecked bool = false) {
+        var target = switch resultType {
+            case _ when resultType == TypeSymbol.Int8: SpecialType.SByte
+            case _ when resultType == TypeSymbol.UInt8: SpecialType.Byte
+            case _ when resultType == TypeSymbol.Int16: SpecialType.Int16
+            case _ when resultType == TypeSymbol.UInt16: SpecialType.UInt16
+            case _ when resultType == TypeSymbol.Char: SpecialType.Char
+            default: SpecialType.None
+        }
+        if target == SpecialType.None {
+            _ = MethodBodyHandleQueries.TryGetEnumUnderlyingSpecialType(resultType, out target)
+        }
+        let truncate ILOpCode? = switch target {
+            case SpecialType.SByte: ILOpCode.Conv_i1
+            case SpecialType.Byte: ILOpCode.Conv_u1
+            case SpecialType.Int16: ILOpCode.Conv_i2
+            case SpecialType.UInt16, SpecialType.Char: ILOpCode.Conv_u2
+            default: nil
+        }
+        if truncate == nil {
+            return
+        }
+        if isChecked {
+            let source = if MethodBodyHandleQueries.IsUnsignedSpecialType(target) {
+                SpecialType.UInt32
+            } else {
+                SpecialType.Int32
             }
+            _ = this.TryEmitCheckedNumericConversion(source, target)
+        } else {
+            this.il.OpCode(truncate)
         }
     }
 
@@ -1456,7 +1461,7 @@ internal partial class MethodBodyEmitter {
                 throw NotSupportedException("EmitUnderlyingArithmetic: unexpected kind '$kind'.")
             }
         }
-        EmitNarrowingTruncationIfNeeded(kind, underlying)
+        EmitNarrowingTruncationIfNeeded(kind, underlying, isChecked)
     }
 
     private func EmitClrBinaryOperator(op BoundClrBinaryOperatorExpression) {

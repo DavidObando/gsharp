@@ -364,7 +364,8 @@ internal shared class ConstantExpressionEvaluator {
             (
                 binary.Op.Kind is BoundBinaryOperatorKind.Sum or
                     BoundBinaryOperatorKind.Difference or
-                    BoundBinaryOperatorKind.Product
+                    BoundBinaryOperatorKind.Product or
+                    BoundBinaryOperatorKind.Quotient
             )
         return TryConvert(operation, binary.Type, checkedResult, out built)
     }
