@@ -2965,10 +2965,25 @@ internal partial class StatementBinder {
         private func ReadLocalStorageScope(local LocalVariableSymbol, syntax SyntaxNode?) EscapeScope ->
         EscapeScope{
             Depth: if syntax != nil && local.DeclaringSyntax == nil && ConversionClassifier.IsImplicitInTemp(local) {
-                SyntaxDepth(syntax.Parent)
+                ImplicitInTemporaryDepth(syntax.Parent)
             } else {
                 SlotDepth(local)
             }
+        }
+
+        private func ImplicitInTemporaryDepth(node SyntaxNode?) int32 {
+            var current = node
+            // A value arm does not own the temporary that supplies its result.
+            while current != nil &&
+                (
+                    !IsSlotScope(current) ||
+                        current.Kind is SyntaxKind.BlockExpression or
+                        SyntaxKind.SwitchExpressionArm or
+                        SyntaxKind.IfLetExpression
+                ) {
+                current = current.Parent
+            }
+            return SyntaxDepth(current)
         }
 
         private func IsFunctionScopedLocal(local LocalVariableSymbol) bool ->
@@ -6778,7 +6793,7 @@ internal partial class StatementBinder {
                     } &&
                     ConversionClassifier.IsImplicitInTemp(temp) {
                     // An omitted argument has no syntax of its own.
-                    slotDepths[temp] = SyntaxDepth(callExpression.Syntax)
+                    slotDepths[temp] = ImplicitInTemporaryDepth(callExpression.Syntax)
                 }
                 let argPointeeType = UnwrapByRefType(argOperand.Type)
                 let argValScoped = EvaluateExpression(argOperand, state, emitDiagnostics, visited)

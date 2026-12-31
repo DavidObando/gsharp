@@ -118,6 +118,7 @@ Console.Write(span[0])
     @InlineData("ReadOnlySpan[int32](i + 5)")
     @InlineData("Borrowing.Api.Take(i + 5)")
     @InlineData("Borrowing.Api.Optional()")
+    @InlineData("if i == 7 { Borrowing.Api.Take(i + 5) } else { span }")
     func ImplicitInTemporaryCannotEscapeItsBlock(call string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = fixture.CompileCSharp(`namespace Borrowing;
@@ -158,6 +159,21 @@ func Probe() int32 {
 Console.WriteLine(Probe())
 `, "SameBlockTemporaryBorrow", true, fixture.ReferencePackArguments(true))
         Assert.Equal("25\n", fixture.Run(assembly))
+    }
+
+    @Fact
+    func ValueArmsKeepSeparateTemporarySlotsInTheirStatementBlock() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+for i in []int32{7, 8} {
+    let a = if i == 7 { ReadOnlySpan[int32](i + 5) } else { ReadOnlySpan[int32](i + 6) }
+    let b = switch i { case 7: ReadOnlySpan[int32](i + 15) default: ReadOnlySpan[int32](i + 16) }
+    let c = ReadOnlySpan[int32](i + 25)
+    Console.WriteLine("${a[0]}:${b[0]}:${c[0]}")
+}
+`, "ValueArmTemporaryBorrow", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(assembly)
+        Assert.Equal("12:22:32\n14:24:33\n", fixture.Run(assembly))
     }
 
     private func Reject(source string, diagnostic string, target string) {
