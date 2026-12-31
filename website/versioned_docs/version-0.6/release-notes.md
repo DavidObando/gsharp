@@ -35,7 +35,7 @@ This snapshot is grounded in [`v0.6.385`](https://github.com/DavidObando/gsharp/
 - **Array conversions inside functions and list literals are explicit.** A `Func[[]string]` no longer converts to `Func[[]object]`, and `List[[]object]{names}` needs a converted array.
 - **More code gives an error.** Examples are a `catch` type that is not an exception, a conversion between unrelated types in `??`, and calls that are ambiguous in C# too.
 - **New warning GS0702** for empty `if`, `else`, `for`, `while`, `catch` and `finally` blocks. Add a comment that says why the block is empty.
-- **No native compiler package for Intel Macs.** The SDK uses the portable compiler there, which starts more slowly.
+- **Intel Macs are no longer supported.** G# is not built, tested or released for macOS on x64. The SDK falls back to the portable compiler there.
 
 ### Known issue
 
