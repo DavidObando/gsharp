@@ -330,6 +330,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     internal func ReportDefinedExpressionInvalid(location TextLocation) ->
     Report(location, DiagnosticDescriptors.DefinedExpressionInvalid)
 
+    internal func ReportObliviousMetadataAnnotationInvalid(location TextLocation, problem string) ->
+    Report(location, DiagnosticDescriptors.ObliviousMetadataAnnotationInvalid, problem)
+
     /// ADR-0055: reports an interpolation hole whose alignment clause
     /// (`${expr,alignment}`) is not a constant integer.
     /// @param location The text location of the offending hole.
