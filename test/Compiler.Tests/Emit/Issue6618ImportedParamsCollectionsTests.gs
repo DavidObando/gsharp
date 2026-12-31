@@ -304,7 +304,7 @@ Console.WriteLine(Contracts.NullableSecond(nil, "ok"))
     }
 
     private func AssertRuntime(source string, expected string, referencePack bool = false) {
-        using let fixture = Fixture()
+        using let fixture = Fixture(referencePack: referencePack)
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
             using let metadata = MetadataModel.Override(mode)
             let (exit, log) = fixture.Compile(source, referencePack: referencePack)

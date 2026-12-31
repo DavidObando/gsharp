@@ -19,7 +19,7 @@ class Issue7119NullableArrayReferenceTests {
     ) {
         using let metadata = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let producer = fixture.CompileCSharp(`using System;
+        const source = `using System;
 using System.Collections.Generic;
 using System.Linq;
 namespace VariadicReferenceInterop {
@@ -34,7 +34,12 @@ namespace VariadicReferenceInterop {
     public static class Api {
         public static int Count<T>(IEnumerable<T> values) => values.Count();
     }
-}`, "VariadicReferenceInterop")
+}`
+        let producer = if explicitReferences {
+            fixture.CompileCSharpAgainst(source, "VariadicReferenceInterop", ReferenceClosure.RefPackAssemblies())
+        } else {
+            fixture.CompileCSharp(source, "VariadicReferenceInterop")
+        }
         let program = fixture.Compile(`import System
 import System.Collections.Generic
 import VariadicReferenceInterop
