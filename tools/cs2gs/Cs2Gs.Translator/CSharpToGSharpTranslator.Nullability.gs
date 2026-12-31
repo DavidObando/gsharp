@@ -197,7 +197,7 @@ partial class CSharpToGSharpTranslator {
             )
 
         private func IsPinnedObliviousProperty(symbol ISymbol?, requireLiteralWrite bool = true) bool {
-            if symbol is not IPropertySymbol{IsStatic: false, IsIndexer: false} property {
+            if symbol is not IPropertySymbol{IsStatic: false} property || (requireLiteralWrite && property.IsIndexer) {
                 return false
             }
             var owner CSharpCompilation? = this.context.Compilation
@@ -212,7 +212,8 @@ partial class CSharpToGSharpTranslator {
                     TranslationContext.GetRawCSharpPropertyType(sourceProperty, RawRoslynTypeReason.PrePassAnalysis)
                 ) &&
                 sourceProperty.DeclaringSyntaxReferences.Any(
-                    (reference SyntaxReference) -> reference.GetSyntax() is PropertyDeclarationSyntax
+                    (reference SyntaxReference) -> reference.GetSyntax() is PropertyDeclarationSyntax or
+                        IndexerDeclarationSyntax
                 ) &&
                 (
                     if requireLiteralWrite {

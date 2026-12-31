@@ -4739,7 +4739,13 @@ partial class CSharpToGSharpTranslator {
             let resultSource = StripParentheses(value)
             if (
                 IsNullOrSuppressedNull(resultSource) ||
-                    resultSource?.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) == true
+                    resultSource?.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) == true ||
+                    this.IsSyntacticallyNullableResultShape(resultSource) ||
+                    resultSource is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switched &&
+                    switched.Arms.Any(
+                        (arm Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax) ->
+                        this.IsSyntacticallyNullableConditionalArm(arm.Expression)
+                    )
             ) &&
                 this.PreservePinnedObliviousGetterResult(value, translated, targetSymbol) is {} directGetterResult {
                 return directGetterResult

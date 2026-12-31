@@ -100,6 +100,10 @@ A write-only scalar field/property seeded only by its own null initializer has
 no observed nullable consumer and keeps its declared contract and existing value
 bridges. Parameter-forwarded stores, positional aliases and source hierarchies
 still join the closure.
+An oblivious getter whose external contract fixes the reference type can
+return null without asserting it. This includes computed indexers and
+nullable results from conditional access, conditional expressions, and
+switch expressions.
 Collection storage and propagation consult that same decision; local aliases and
 indexers cannot independently widen an unapproved null-flow position. Approved
 null-flow seeds and established CLR/provider/covariant projections are separate
