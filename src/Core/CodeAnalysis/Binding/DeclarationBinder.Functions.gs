@@ -2334,15 +2334,16 @@ internal partial class DeclarationBinder {
             isAsync bool,
             isAsyncVoid bool
         ) bool {
-            return SignaturesMatch(
-                InheritedMethod(derived, baseMethod),
-                parameters,
-                returnType,
-                returnRefKind,
-                TryBuildMethodTypeParameterMap(baseMethod.TypeParameters, typeParameters),
-                isAsync,
-                isAsyncVoid
-            )
+            return TryBuildMethodTypeParameterMap(baseMethod.TypeParameters, typeParameters) is {} typeParameterMap &&
+                SignaturesMatch(
+                    InheritedMethod(derived, baseMethod),
+                    parameters,
+                    returnType,
+                    returnRefKind,
+                    typeParameterMap,
+                    isAsync,
+                    isAsyncVoid
+                )
         }
 
         /// Whether a base method is the same overload as a new method of its name (ADR-0063 §1): the number of type
@@ -2401,7 +2402,7 @@ internal partial class DeclarationBinder {
             for var i = 0; i < overridden.Length; i++ {
                 var bound TypeSymbol? = overridden[i]
                 while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(bound) is TypeParameterSymbol parameter &&
-                    overridden.Contains(parameter) {
+                    substitution.ContainsKey(parameter) {
                     overriding[i].HasUnknownInheritedBound |= parameter.HasInvalidConstraint ||
                         parameter.HasUnknownInheritedBound
                     bound = parameter.Bound

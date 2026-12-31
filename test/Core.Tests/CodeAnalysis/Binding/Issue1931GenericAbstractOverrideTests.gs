@@ -134,6 +134,22 @@ class BrokenShower() : MaybeShower {
         Assert.Equal(if id == nil { "" } else { id }, string.Join(",", ids))
     }
 
+    /// Methods with another number of type parameters are different methods, also when their parameters are the same.
+    @Theory
+    @InlineData("B", "override func R(a int32) { }", "GS0185")
+    @InlineData("B", "func R(a int32) { }", nil)
+    @InlineData("Outer[int32].B", "override func R(a int32) { }", "GS0185")
+    @InlineData("Outer[int32].B", "func R(a int32) { }", nil)
+    @InlineData("Outer[int32].B", "override func R[T, U](a int32) { }", "GS0185")
+    @InlineData("Outer[int32].B", "override func R[T](a int32) { }", nil)
+    func MethodWithAnotherNumberOfTypeParameters_IsNoOverride(baseClass string, method string, id string?) {
+        let source = "open class B { open func R[T](a int32) { } }\n" +
+            "open class Outer[E] { open class B { open func R[T](a E) { } } }\n" +
+            "class D : ${baseClass} { ${method} }\nlet d = D()"
+        let ids = Evaluate(source).Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id)
+        Assert.Equal(if id == nil { "" } else { id }, string.Join(",", ids))
+    }
+
     /// `E` is the parameter of `Outer[E]` around `C` in the new method, and `int32` in the method of the base class.
     @Theory
     @InlineData("override func R(a E) { }", "GS0185")
