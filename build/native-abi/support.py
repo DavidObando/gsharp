@@ -46,14 +46,14 @@ def native_library(directory: Path, source: str) -> Path:
     return directory / name
 
 
-def project(directory: Path, source: str, *, unsafe: bool = False) -> Path:
+def project(directory: Path, source: str, *, unsafe: bool = False, library: bool = False) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     for file in ("Directory.Build.props", "Directory.Build.targets"):
         (directory / file).write_text("<Project />\n", encoding="utf-8")
     path = directory / "Probe.csproj"
     path.write_text(
         '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
-        '<TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType>'
+        f'<TargetFramework>net11.0</TargetFramework><OutputType>{"Library" if library else "Exe"}</OutputType>'
         f'<AllowUnsafeBlocks>{str(unsafe).lower()}</AllowUnsafeBlocks>'
         '<TreatWarningsAsErrors>true</TreatWarningsAsErrors>'
         '</PropertyGroup></Project>\n',

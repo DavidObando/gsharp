@@ -356,6 +356,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   method public Boolean get_RecordMemberGroups()
   method public Boolean get_RuntimeAsync()
   method public Boolean get_WarnOnMissingDocumentation()
+  method public Boolean get_WindowsInteropTarget()
   method public GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzers WithAnalyzers(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> analyzers, GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions options = null)
   method public GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap get_DiagnosticSuppressions()
   method public GSharp.Core.CodeAnalysis.Binding.BoundGlobalScope get_GlobalScope()
@@ -416,6 +417,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   method public Void set_SeverityOptions(GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions value)
   method public Void set_Submission(GSharp.Core.CodeAnalysis.Binding.SubmissionBindingOptions value)
   method public Void set_WarnOnMissingDocumentation(Boolean value)
+  method public Void set_WindowsInteropTarget(Boolean value)
   method public Void set_WorkBudget(GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget value)
   method public sealed Void Dispose()
   method public static GSharp.Core.CodeAnalysis.Diagnostic CreateInternalErrorDiagnostic(System.Exception ex)
@@ -431,6 +433,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   property public Boolean RecordMemberGroups { get; set; }
   property public Boolean RuntimeAsync { get; set; }
   property public Boolean WarnOnMissingDocumentation { get; set; }
+  property public Boolean WindowsInteropTarget { get; set; }
   property public GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap DiagnosticSuppressions { get; }
   property public GSharp.Core.CodeAnalysis.Binding.BoundGlobalScope GlobalScope { get; }
   property public GSharp.Core.CodeAnalysis.Binding.BoundProgram BoundProgram { get; }

@@ -5,6 +5,11 @@ on:
     paths:
       - 'build/native-abi/**'
       - '.github/workflows/native-abi-evidence.yml'
+      - 'src/Core/CodeAnalysis/Binding/BlittableDetector.gs'
+      - 'src/Core/CodeAnalysis/Binding/FormattedPInvokeAggregate.gs'
+      - 'src/Core/CodeAnalysis/Binding/PInvokeBinder.gs'
+      - 'src/Core/CodeAnalysis/Binding/StructLayoutBinder.gs'
+      - 'src/Core/CodeAnalysis/Symbols/MetadataStructLayout.gs'
   workflow_dispatch:
 
 permissions:

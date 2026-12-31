@@ -84,7 +84,7 @@ internal shared class ClrSignatureMetadata {
         return read
     }
 
-    private func TryOpenSignatureMetadata(
+    internal func TryOpenSignatureMetadata(
         assembly Assembly,
         @NotNullWhen(true) out metadata ReferenceResolver.AssemblyMetadataImage?
     ) bool {

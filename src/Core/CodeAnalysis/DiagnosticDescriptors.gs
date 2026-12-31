@@ -1344,6 +1344,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Type '{0}' does not have a supported P/Invoke layout: {1}."
     )
+    internal let PInvokeIgnoredFieldMarshalAs DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0710",
+        DiagnosticSeverity.Warning,
+        "DisableRuntimeMarshalling ignores the MarshalAs descriptor on field '{1}' of '{0}'."
+    )
     internal let FieldOffsetInvalidValue DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0350",
         DiagnosticSeverity.Error,

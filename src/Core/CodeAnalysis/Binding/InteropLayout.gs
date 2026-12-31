@@ -14,11 +14,24 @@ import System.Reflection.Metadata
 import System.Runtime.InteropServices
 
 internal shared class InteropLayout {
+    private enum Search {
+        Auto,
+        Placeholder,
+        ExcludedFramework,
+        UnsupportedNoConversion
+    }
+
     internal func FindAutoLayout(type TypeSymbol) TypeSymbol? ->
-    Find(type, false, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0)
+    Find(type, Search.Auto, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0)
 
     internal func HasPlaceholderLayout(type TypeSymbol) bool ->
-    Find(type, true, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0) != nil
+    Find(type, Search.Placeholder, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0) != nil
+
+    internal func FindExcludedFrameworkLayout(type TypeSymbol) TypeSymbol? ->
+    Find(type, Search.ExcludedFramework, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0)
+
+    internal func FindUnsupportedNoConversionLayout(type TypeSymbol) TypeSymbol? ->
+    Find(type, Search.UnsupportedNoConversion, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0)
 
     internal func IsAutoLayout(type TypeSymbol) bool {
         if !type.IsValueType || MetadataStructLayout.GetBuiltInSpecialType(type) != SpecialType.None {
@@ -37,26 +50,7 @@ internal shared class InteropLayout {
         LayoutKind.Auto
     }
 
-    private func IsFrameworkAutoLayout(type TypeSymbol) bool {
-        let name = type.Name
-        return if name == "DateTime" || name == "System.DateTime" {
-            DeclarationBinderHandleQueries.MatchesKnownAttributeType(
-                type,
-                typeof(DateTime),
-                requireRuntimeIdentity: true
-            )
-        } else if name == "DateTimeOffset" || name == "System.DateTimeOffset" {
-            DeclarationBinderHandleQueries.MatchesKnownAttributeType(
-                type,
-                typeof(DateTimeOffset),
-                requireRuntimeIdentity: true
-            )
-        } else {
-            false
-        }
-    }
-
-    private func Find(type TypeSymbol, placeholders bool, seen HashSet[TypeSymbol], depth int32) TypeSymbol? {
+    private func Find(type TypeSymbol, search Search, seen HashSet[TypeSymbol], depth int32) TypeSymbol? {
         let type = MetadataModifiers.Strip(type.StripTopLevelReferenceNullability())
         if !seen.Add(type) {
             return nil
@@ -64,17 +58,33 @@ internal shared class InteropLayout {
         if depth >= 64 {
             return type
         }
-        if !placeholders && (IsAutoLayout(type) || IsFrameworkAutoLayout(type)) {
+        if search == Search.Auto &&
+            IsAutoLayout(type) ||
+            search == Search.ExcludedFramework &&
+            FormattedPInvokeAggregate.IsExcludedFrameworkStruct(type, disabled: false) {
+            return type
+        }
+        if search == Search.UnsupportedNoConversion &&
+            FormattedPInvokeAggregate.IsExcludedFrameworkStruct(type, disabled: true) {
             return type
         }
         if TypeSymbol.TryGetPointeeType(type, out var pointee) {
-            return if placeholders { nil } else { Find(pointee, false, seen, depth + 1) }
+            return if search is Search.Auto or Search.ExcludedFramework {
+                Find(pointee, search, seen, depth + 1)
+            } else {
+                nil
+            }
         }
-        if !placeholders && type is FunctionPointerTypeSymbol pointer && !pointer.IsManaged {
-            return FindSignature(pointer.ReturnType, pointer.ParameterTypes, seen, depth)
+        if search is Search.Auto or
+            Search.ExcludedFramework &&
+            type is FunctionPointerTypeSymbol pointer &&
+            !pointer.IsManaged {
+            return FindSignature(pointer.ReturnType, pointer.ParameterTypes, search, seen, depth)
         }
-        if !placeholders && type is MetadataFunctionPointerTypeSymbol metadataPointer {
-            return FindSignature(metadataPointer.ReturnType, metadataPointer.ParameterTypes, seen, depth)
+        if search is Search.Auto or
+            Search.ExcludedFramework &&
+            type is MetadataFunctionPointerTypeSymbol metadataPointer {
+            return FindSignature(metadataPointer.ReturnType, metadataPointer.ParameterTypes, search, seen, depth)
         }
         if MetadataStructLayout.GetBuiltInSpecialType(type) != SpecialType.None ||
             DeclarationBinderHandleQueries.IsEnumLikeType(type) {
@@ -82,20 +92,20 @@ internal shared class InteropLayout {
         }
         if !type.IsValueType &&
             type.BaseType is {} baseType &&
-            Find(baseType, placeholders, seen, depth + 1) is {} invalidBase {
+            Find(baseType, search, seen, depth + 1) is {} invalidBase {
             return invalidBase
         }
         if type is ConstructedMetadataTypeSymbol constructed {
-            return FindMetadataFields(constructed.Definition, constructed.TypeArguments, placeholders, seen, depth)
+            return FindMetadataFields(constructed.Definition, constructed.TypeArguments, search, seen, depth)
         }
         if type is MetadataTypeSymbol definition {
-            return FindMetadataFields(definition, ImmutableArray[TypeSymbol].Empty, placeholders, seen, depth)
+            return FindMetadataFields(definition, ImmutableArray[TypeSymbol].Empty, search, seen, depth)
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
             if !clr.IsValueType && !clr.IsLayoutSequential && !clr.IsExplicitLayout {
                 return nil
             }
-            let referenceAssembly = placeholders &&
+            let referenceAssembly = search == Search.Placeholder &&
                 clr
                     .Assembly
                     .GetCustomAttributesData()
@@ -109,7 +119,7 @@ internal shared class InteropLayout {
                 if referenceAssembly && IsPlaceholderField(field.Name) {
                     return type
                 }
-                if Find(MemberLookup.GetClrFieldTypeSymbol(type, field), placeholders, seen, depth + 1) is {} invalid {
+                if Find(MemberLookup.GetClrFieldTypeSymbol(type, field), search, seen, depth + 1) is {} invalid {
                     return invalid
                 }
             }
@@ -118,14 +128,14 @@ internal shared class InteropLayout {
         if type is StructSymbol source &&
             (!source.IsClass || source.LayoutMetadata?.Layout is LayoutKind.Sequential or LayoutKind.Explicit) {
             for field in source.Fields {
-                if !field.IsStatic && !field.IsConst && Find(field.Type, placeholders, seen, depth + 1) is {} invalid {
+                if !field.IsStatic && !field.IsConst && Find(field.Type, search, seen, depth + 1) is {} invalid {
                     return invalid
                 }
             }
             for property in source.Properties {
                 if !property.IsStatic &&
                     (property.IsAutoProperty || property.BackingField != nil) &&
-                    Find(property.Type, placeholders, seen, depth + 1) is {} invalid {
+                    Find(property.Type, search, seen, depth + 1) is {} invalid {
                     return invalid
                 }
             }
@@ -136,7 +146,7 @@ internal shared class InteropLayout {
     private func FindMetadataFields(
         definition MetadataTypeSymbol,
         arguments ImmutableArray[TypeSymbol],
-        placeholders bool,
+        search Search,
         seen HashSet[TypeSymbol],
         depth int32
     ) TypeSymbol? {
@@ -145,7 +155,7 @@ internal shared class InteropLayout {
             return nil
         }
         let reader = definition.Module.Reader
-        let referenceAssembly = placeholders &&
+        let referenceAssembly = search == Search.Placeholder &&
             reader.IsAssembly &&
             MetadataAttributes.HasAttribute(
                 reader,
@@ -165,7 +175,7 @@ internal shared class InteropLayout {
             } else {
                 MetadataTypeSubstitution.SubstituteFieldType(definition.Module.Set, field, arguments)
             }
-            if Find(fieldType, placeholders, seen, depth + 1) is {} invalid {
+            if Find(fieldType, search, seen, depth + 1) is {} invalid {
                 return invalid
             }
         }
@@ -175,14 +185,15 @@ internal shared class InteropLayout {
     private func FindSignature(
         result TypeSymbol,
         parameters ImmutableArray[TypeSymbol],
+        search Search,
         seen HashSet[TypeSymbol],
         depth int32
     ) TypeSymbol? {
-        if Find(result, false, seen, depth + 1) is {} invalid {
+        if Find(result, search, seen, depth + 1) is {} invalid {
             return invalid
         }
         for parameter in parameters {
-            if Find(parameter, false, seen, depth + 1) is {} invalid {
+            if Find(parameter, search, seen, depth + 1) is {} invalid {
                 return invalid
             }
         }

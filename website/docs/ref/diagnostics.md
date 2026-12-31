@@ -1908,9 +1908,10 @@ continue to apply for the surrounding signature.
 | GS0346 | Error | `@StructLayout(LayoutKind.{value})` is not supported; use `LayoutKind.Auto`, `LayoutKind.Sequential`, or `LayoutKind.Explicit`. |
 | GS0347 | Error | Field `{field}` of explicit-layout struct `{type}` is missing a `@FieldOffset(N)` annotation; every field of an `Explicit`-layout type must carry one. |
 | GS0348 | Error | `@FieldOffset` on field `{field}` of `{type}` is only valid inside an `Explicit`-layout type; declare `@StructLayout(LayoutKind.Explicit)` on the enclosing struct or drop the annotation. |
-| GS0349 | Error | Type `{type}` does not have a supported P/Invoke layout. Use a Sequential or Explicit layout for interop, including the pointee of a raw pointer. |
+| GS0349 | Error | Type `{type}` does not have a supported P/Invoke layout. Use a Sequential or Explicit layout with supported fields for this signature position, including the pointee of a raw pointer. |
 | GS0350 | Error | `@FieldOffset({value})` value is not a valid non-negative `int32`. |
 | GS0351 | Error | Class `{type}` cannot be used as the return type of a P/Invoke function; return a struct or `nint` instead. |
+| GS0710 | Warning | `DisableRuntimeMarshalling` ignores the indicated field's `@MarshalAs` descriptor. The call uses the unmanaged layout of the field. |
 
 Cause/fix:
 
@@ -1930,7 +1931,11 @@ Cause/fix:
   type is blittable iff every field is a primitive integer / float, a
   pointer (`*T`), or a blittable nested struct. `bool`, `char`,
   `string`, `decimal`, slices, sequences, and unannotated classes are
-  non-blittable. Fields with `@MarshalAs` are conservatively treated as non-blittable; formatted aggregate runtime marshalling is not yet supported.
+  non-blittable. With runtime marshalling enabled, `@DllImport` supports
+  formatted struct parameters with selected `bool` and `char` representations
+  and inline `ByValTStr` strings. A flat struct with one `bool` field marked
+  `U1` or one inline string can also be returned. This does not extend
+  `@LibraryImport` or unmanaged callback signatures.
 - **GS0350** — `@FieldOffset` accepts a non-negative `int32` literal
   (typically `0`, `4`, `8`, …); other forms (negative, non-integer,
   expression) are rejected.

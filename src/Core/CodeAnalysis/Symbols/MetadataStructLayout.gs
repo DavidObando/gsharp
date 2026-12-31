@@ -690,11 +690,16 @@ internal shared class MetadataStructLayout {
                 nativeType = int32(kind)
             }
         }
-        return ClassifyUnmanagedCallbackField(type, nativeType, charSet)
+        return ClassifyUnmanagedCallbackField(type, nativeType, charSet, field.Name)
     }
 
     /// Classifies a callback struct field, or returns nil when its value type needs recursive classification.
-    internal func ClassifyUnmanagedCallbackField(type TypeSymbol, nativeType int32, charSet CharSet) bool? {
+    internal func ClassifyUnmanagedCallbackField(
+        type TypeSymbol,
+        nativeType int32,
+        charSet CharSet,
+        fieldName string? = nil
+    ) bool? {
         let unwrapped = MetadataModifiers.Strip(type.StripTopLevelPlatform())
         // The legacy CLR type of a nullable symbol can be its underlying enum, not its emitted Nullable<T>.
         if unwrapped.IsStatedNullable || NullableLifting.IsAnyValueTypeNullable(unwrapped) {
@@ -725,9 +730,12 @@ internal shared class MetadataStructLayout {
         switch special {
             case SpecialType.Char {
                 // Auto depends on the runtime OS, which may differ from the build host (#6598).
+                if unspecified && charSet == CharSet.Auto && !InteropTarget.Windows && fieldName != nil {
+                    InteropTarget.ReportAutoChar(fieldName)
+                }
                 return nativeType == int32(UnmanagedType.I2) ||
                     nativeType == int32(UnmanagedType.U2) ||
-                    (unspecified && charSet == CharSet.Unicode)
+                    (unspecified && (charSet == CharSet.Unicode || (charSet == CharSet.Auto && InteropTarget.Windows)))
             }
             case SpecialType.SByte, SpecialType.Byte {
                 return unspecified || nativeType == int32(UnmanagedType.I1) || nativeType == int32(UnmanagedType.U1)
@@ -2009,7 +2017,8 @@ internal shared class MetadataStructLayout {
                             ClassifyUnmanagedCallbackField(
                                 property.Type,
                                 -1,
-                                KnownAttributes.GetSourceStructCharSet(structSym)
+                                KnownAttributes.GetSourceStructCharSet(structSym),
+                                property.Name
                             )
                         }
                         if callback && classification is {} fieldResult {
@@ -2121,6 +2130,9 @@ internal shared class MetadataStructLayout {
             if layout == nil || (layout.Kind != LayoutKind.Sequential && layout.Kind != LayoutKind.Explicit) {
                 return false
             }
+            if FormattedPInvokeAggregate.IsExcludedFrameworkStruct(definition, disabled: false) {
+                return false
+            }
         }
         if !visiting.Add(ownerSymbol) {
             return false
@@ -2174,7 +2186,12 @@ internal shared class MetadataStructLayout {
                             nativeType = int32(blob.ReadByte())
                         }
                     }
-                    if ClassifyUnmanagedCallbackField(fieldType, nativeType, definition.Layout!!.CharSet) is {} result {
+                    if ClassifyUnmanagedCallbackField(
+                        fieldType,
+                        nativeType,
+                        definition.Layout!!.CharSet,
+                        field.Name
+                    ) is {} result {
                         if !result {
                             return false
                         }

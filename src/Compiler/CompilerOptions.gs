@@ -48,6 +48,7 @@ internal shared class CompilerOptions {
         TextOption("lib", "<path>", "Accepted for csc compatibility (currently a no-op)."),
         BooleanOption("implicitimports", "Enable/disable the implicit System import.").WithAliases("implicit-imports"),
         FlagOption("noimplicitimports", "Disable the implicit System import.").WithAliases("no-implicit-imports"),
+        TextOption("targetos", "windows|any", "Declare a Windows-only or portable interop target (default: any)."),
         ChoiceOption(
             "nullability",
             "Nullability mode: platform-types (default, ADR-0186); oblivious also makes this compilation's own declarations oblivious (ADR-0186 §9).",

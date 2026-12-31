@@ -51,6 +51,30 @@ run()`, usesStackAlloc: true)
     }
 
     @Fact
+    func ManagedDateTimePointersStillRun() {
+        let output = CompileAndRun(`import System
+
+struct Entry {
+    var Value DateTime
+}
+
+unsafe func Day(value *DateTime) int32 -> value->Day
+unsafe func EntryDay(value *Entry) int32 -> value->Value.Day
+
+unsafe func run() {
+    let values = []DateTime{DateTime(2024, 1, 2)}
+    fixed p *DateTime = values {
+        Console.WriteLine(Day(p))
+    }
+    var entry = Entry{Value: DateTime(2024, 1, 5)}
+    Console.WriteLine(EntryDay(&entry))
+}
+
+run()`)
+        Assert.Equal("2${Environment.NewLine}5${Environment.NewLine}", output)
+    }
+
+    @Fact
     func StructPointer_DerefReadWrite_CompilesAndRuns() {
         let source = PointStruct + `unsafe func run() {
     var arr = []Point{Point{x: 1, y: 2}, Point{x: 3, y: 4}}

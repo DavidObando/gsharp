@@ -760,6 +760,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         reason
     )
 
+    internal func ReportPInvokeIgnoredFieldMarshalAs(
+        location TextLocation,
+        typeName string,
+        fieldName string
+    ) -> Report(location, DiagnosticDescriptors.PInvokeIgnoredFieldMarshalAs, typeName, fieldName)
+
     /// ADR-0093 / issue #759: GS0350 — the integer argument of
     /// `@FieldOffset(N)` is not a non-negative `int32` constant.
     /// @param location The argument location.

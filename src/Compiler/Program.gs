@@ -263,6 +263,7 @@ open class Program {
 
         /// Gets or sets whether eligible async methods emit .NET 11 Runtime Async IL (ADR-0232, #6340).
         prop RuntimeAsync bool
+        internal prop WindowsInteropTarget bool
 
         /// Gets or sets a value indicating whether an explicit /runtime-async switch was observed on the
         /// command line so test-harness defaults never override explicit switches (ADR-0232, #6400).
@@ -667,6 +668,7 @@ open class Program {
                         IsLibrary = parsed.Target == OutputTarget.Library,
                         Optimize = parsed.Optimize,
                         RuntimeAsync = runtimeAsync,
+                        WindowsInteropTarget = parsed.WindowsInteropTarget,
                         EnableTrimAnalyzer = parsed.EnableTrimAnalyzer,
                         EnableAotAnalyzer = parsed.EnableAotAnalyzer,
                         EnableSingleFileAnalyzer = parsed.EnableSingleFileAnalyzer,
@@ -1716,6 +1718,15 @@ open class Program {
                 case "runtime-async" {
                     result.RuntimeAsync = BooleanValue(use.Toggle, value)
                     result.RuntimeAsyncFlagSeen = true
+                }
+                case "targetos" {
+                    result.WindowsInteropTarget = switch value.Trim().ToLowerInvariant() {
+                        case "windows": true
+                        case "any": false
+                        default: throw CommandLineException(
+                            "/targetos: unknown value '$value'; expected windows or any."
+                        )
+                    }
                 }
                 case "trim-analyzer" {
                     result.EnableTrimAnalyzer = BooleanValue(use.Toggle, value)
