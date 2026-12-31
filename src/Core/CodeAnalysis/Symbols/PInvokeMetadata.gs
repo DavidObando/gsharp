@@ -130,4 +130,10 @@ data class PInvokeMetadata : IEquatable[PInvokeMetadata] {
     prop StringMarshalling StringMarshalling {
         get;
     }
+
+    internal func UsesGeneratedStringMarshalling(type TypeSymbol) bool ->
+    IsLibraryImport &&
+        type == TypeSymbol.String &&
+        StringMarshalling is StringMarshalling.Utf8 or
+        StringMarshalling.Utf16
 }
