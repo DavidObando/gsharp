@@ -7,6 +7,7 @@ package Cs2Gs.Tests
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
+import System.Linq
 import Xunit
 
 class Issue7067ReadonlyValueReceiversTests {
@@ -213,7 +214,7 @@ class Probe {
         Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-        CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
         let sites = context.Diagnostics.Where(
             (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-WIDE-ENUM-UPDATE"
         )
