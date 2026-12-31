@@ -71,20 +71,28 @@ internal partial class ExpressionBinder {
         // extension) keeps the narrowed binding and its diagnostics.
         let narrowingUnwrap = receiver as BoundUnaryExpression
         let headToken = AccessorHeadToken(rightPart, out var callSyntax)
-        if narrowingUnwrap != nil &&
-            narrowingUnwrap.IsNarrowingUnwrap &&
-            headToken != nil &&
-            NullableOnlyMemberNames.Contains(headToken.ValueText) &&
-            !NarrowedTypeMayHaveMember(narrowingUnwrap.Type, headToken.ValueText, callSyntax) {
-            return BindAccessorStepOnReceiver(
-                narrowingUnwrap.Operand,
-                classSymbol,
-                rightPart,
-                receiverSyntax,
-                receiverStart
-            )
+        let startedLiteralCache = callSyntax != nil &&
+            receiver?.Type.StripTopLevelPlatform() is StructSymbol owner &&
+            !MetadataTypeSymbolQueries.IsImportedAggregate(owner) &&
+            binderCtx.BeginCallLiteralCache(callSyntax)
+        try {
+            if narrowingUnwrap != nil &&
+                narrowingUnwrap.IsNarrowingUnwrap &&
+                headToken != nil &&
+                NullableOnlyMemberNames.Contains(headToken.ValueText) &&
+                !NarrowedTypeMayHaveMember(narrowingUnwrap.Type, headToken.ValueText, callSyntax) {
+                return BindAccessorStepOnReceiver(
+                    narrowingUnwrap.Operand,
+                    classSymbol,
+                    rightPart,
+                    receiverSyntax,
+                    receiverStart
+                )
+            }
+            return BindAccessorStepOnReceiver(receiver, classSymbol, rightPart, receiverSyntax, receiverStart)
+        } finally {
+            binderCtx.EndRetriedBindingCaches(startedLiteralCache)
         }
-        return BindAccessorStepOnReceiver(receiver, classSymbol, rightPart, receiverSyntax, receiverStart)
     }
 
     /// Issue #4986: whether [`type`](paramref), the narrowed type of a
@@ -3060,7 +3068,13 @@ internal partial class ExpressionBinder {
                     singleIndexSyntax: indexSyntax
                 )
                 return ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(nil, target, idxPropAnnot!!, convertedIdxArgsAnnot, elemTypeAnnot)
+                    BoundClrIndexExpression(
+                        nil,
+                        ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress),
+                        idxPropAnnot!!,
+                        convertedIdxArgsAnnot,
+                        elemTypeAnnot
+                    )
                 )
             }
             clrIndexerOutcome = outcome
@@ -3121,7 +3135,11 @@ internal partial class ExpressionBinder {
                     readView = declaredIndexer.View ?? target.Type
                 }
                 return BindUserIndexerRead(
-                    ViewIndexerReceiver(target, readView, targetLocation),
+                    ViewIndexerReceiver(
+                        ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress),
+                        readView,
+                        targetLocation
+                    ),
                     readIndexer,
                     readSubstitution,
                     (i int32, parameterType TypeSymbol) -> BindUserIndexerArgument(
@@ -3204,7 +3222,13 @@ internal partial class ExpressionBinder {
                     singleIndexSyntax: indexSyntax
                 )
                 return ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(nil, target, idxProp!!, convertedIdxArgs, elementType)
+                    BoundClrIndexExpression(
+                        nil,
+                        ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress),
+                        idxProp!!,
+                        convertedIdxArgs,
+                        elementType
+                    )
                 )
             }
             if !allowProtectedIndexer &&
@@ -3597,8 +3621,8 @@ internal partial class ExpressionBinder {
                 let indexLocal = DeclareRangeTemp("index", boundSystemIndex.Type, boundSystemIndex, statements)
                 sharedIndex = BoundVariableExpression(nil, indexLocal)
             }
-            // Keep `tempVar` as the snapshot read target so by-value indexers read the pre-index copy,
-            // while forwarding `capturedRefReceiver` only when a `ref`/`in` extension indexer is selected (#6335).
+            // Instance indexers and by-ref extensions use the captured location.
+            // A by-value extension uses the receiver value evaluated before its index.
             let tempRef = BoundVariableExpression(nil, tempVar)
             var indexRead = BindIndexAgainstTarget(
                 tempRef,

@@ -118,6 +118,71 @@ Console.WriteLine(a.FirstOr(99))`
         Assert.Equal("99${Environment.NewLine}", output)
     }
 
+    @Fact
+    func NativeCollectionReceiversInferNestedTypeArguments() {
+        let output = CompileAndRun(`package P
+import System
+import System.Collections.Generic
+
+func (q chan[List[T]]) ListElement[T]() string -> "list"
+func (q in chan[List[T]]) ReadElement[T]() string -> "in"
+func (q out chan[Action[T]]) WriteElement[T]() string -> "out"
+func (q chan[Action[T]]) DelegateElement[T]() string -> "action"
+func (q chan[T]) Element[T]() string -> "element"
+func (q chan[[]T]) SliceElement[T]() string -> "slice"
+func (m map[string, List[T]]) MapElement[T]() string -> "map"
+func (m map[T, string]) MapKey[T notnull]() string -> "key"
+
+func Open[T notnull]() string {
+    let lists = chan[List[T]](1)
+    let reader in chan[List[T]] = lists
+    let actions = chan[Action[T]](1)
+    let writer out chan[Action[T]] = actions
+    return lists.ListElement[T]() + "|" + lists.ListElement() + "|" + reader.ReadElement() + "|" +
+        writer.WriteElement[T]() + "|" + actions.DelegateElement() + "|" + chan[T](1).Element() + "|" +
+        chan[[]T](1).SliceElement() + "|" + map[string, List[T]]{}.MapElement() + "|" + map[T, string]{}.MapKey()
+}
+
+let lists = chan[List[int32]](1)
+let reader in chan[List[int32]] = lists
+let actions = chan[Action[int32]](1)
+let writer out chan[Action[int32]] = actions
+let slices chan[[]int32] = chan[[]int32](1)
+Console.WriteLine(Open[int32]())
+Console.WriteLine(lists.ListElement() + "|" + reader.ReadElement() + "|" + writer.WriteElement() + "|" +
+    actions.DelegateElement() + "|" + chan[int32](1).Element() + "|" + slices.SliceElement() + "|" +
+    map[string, List[int32]]{}.MapElement() + "|" + map[int32, string]{}.MapKey())`)
+        Assert.Equal(
+            "list|list|in|out|action|element|slice|map|key\nlist|in|out|action|element|slice|map|key\n"
+                .ReplaceLineEndings(Environment.NewLine),
+            output
+        )
+    }
+
+    @Fact
+    func ChannelReceiverOverloadsKeepTheSpecificMatch() {
+        let output = CompileAndRun(`package P
+import System
+import System.Collections.Generic
+
+func (q chan[List[T]]) PreferType[T]() string -> "channel"
+func (q T) PreferType[T]() string -> "type"
+func (q chan[List[T]]) PreferObject[T]() string -> "channel"
+func (q object) PreferObject() string -> "object"
+func (q chan[List[int32]]) ClosedType() string -> "channel"
+func (q T) ClosedType[T]() string -> "type"
+func (q chan[List[int32]]) ClosedObject() string -> "channel"
+func (q object) ClosedObject() string -> "object"
+
+func Open[T](q chan[List[T]]) string -> q.PreferType() + "|" + q.PreferObject()
+
+let q chan[List[int32]] = chan[List[int32]](1)
+Console.WriteLine(Open[int32](q))
+Console.WriteLine(q.ClosedType() + "|" + q.ClosedObject())
+Console.WriteLine("fallback".PreferType() + "|" + "fallback".PreferObject())`)
+        Assert.Equal("channel|channel\nchannel|channel\ntype|object\n".ReplaceLineEndings(Environment.NewLine), output)
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue773_emit_").FullName

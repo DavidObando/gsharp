@@ -64,6 +64,28 @@ class Holder {
     }
 
     @Fact
+    func Slices_RenderAsClrArraysWithElementAndArrayNullability() {
+        let stub = GsStubProjectionTests.Project(`
+package App
+
+class Item {}
+
+class Result {
+    prop Values []float64
+    prop Items []Item
+    prop Nested [][]int32
+    prop MaybeItems []?Item
+    prop OptionalElements []Item?
+}
+`)
+        Assert.Contains("double[] Values", stub)
+        Assert.Contains("global::App.Item[] Items", stub)
+        Assert.Contains("int[][] Nested", stub)
+        Assert.Contains("global::App.Item[]? MaybeItems", stub)
+        Assert.Contains("global::App.Item?[] OptionalElements", stub)
+    }
+
+    @Fact
     func GenericClass_RendersAngleBrackets() {
         let stub = GsStubProjectionTests.Project(`
 class Box[T] {

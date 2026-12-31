@@ -454,18 +454,33 @@ internal partial class StatementBinder {
             // ADR-0177 A: a bare `catch { … }` carries no type clause and means
             // `catch (System.Exception)`, exactly as in C#.
             var catchType = exceptionType
-            // An unresolved clause type already has GS0113. Its real type is
-            // unknown, so it takes no part in the GS0573 coverage check.
-            var catchTypeResolved = true
-            if catchSyntax.TypeClause != nil {
-                let declared TypeSymbol? = bindTypeClause(catchSyntax.TypeClause)
+            // A clause type that does not bind already has its error, such as
+            // GS0113 or GS0627, and gets no second one. A type that is no exception
+            // gets GS0706. Neither takes part in the GS0573 coverage check: the
+            // real type of the first is unknown, and the second already has its
+            // error, so a later clause that its type would cover gets none.
+            var catchTypeValid = true
+            if catchSyntax.TypeClause is {} typeClause {
+                let declared TypeSymbol? = bindTypeClause(typeClause)
                 if declared != nil {
                     catchType = declared
                 }
-                catchTypeResolved = declared != nil && declared != TypeSymbol.Error
+                // The type decides, not the errors reported for it: a lambda body
+                // can be bound twice, and its repeated errors are not added again.
+                catchTypeValid = declared != nil &&
+                    MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(declared) != TypeSymbol.Error
+                if catchTypeValid &&
+                    !StatementBinderHandleQueries.IsCatchableExceptionType(
+                        catchType,
+                        exceptionType,
+                        binderCtx.References
+                    ) {
+                    Diagnostics.ReportCatchTypeNotException(typeClause.Location, catchType)
+                    catchTypeValid = false
+                }
             }
             for covered in unfilteredCoverage {
-                if catchTypeResolved && IsCaughtBy(catchType, covered) {
+                if catchTypeValid && IsCaughtBy(catchType, covered) {
                     Diagnostics.ReportUnreachableCatchClause(
                         (catchSyntax.TypeClause ?? cast[SyntaxNode](catchSyntax.CatchKeyword)).Location,
                         covered,
@@ -522,7 +537,7 @@ internal partial class StatementBinder {
             AddBranchExits(joinExits, body)
             RestoreThenBranchConditionKills(catchOuterKills, catchEntry)
             $scope = $scope.Pop()
-            if filter == nil && catchTypeResolved {
+            if filter == nil && catchTypeValid {
                 unfilteredCoverage.Add(catchType)
             }
             if failedFilter != nil {
