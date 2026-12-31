@@ -870,13 +870,7 @@ internal class FunctionEmitter {
             // non-array collection carrier (`...List[T]`,
             // `...ReadOnlySpan[T]`, …) instead stamps C#13's
             // [ParamCollectionAttribute], matching `params X<T>`.
-            if p.IsVariadic {
-                if VariadicCarriers.GetCarrierKind(p.Type) == VariadicCarriers.CarrierKind.Array {
-                    this.outer.customAttrEncoder.EmitParamArrayAttributeOnParameter(paramHandle)
-                } else {
-                    this.outer.customAttrEncoder.EmitParamCollectionAttributeOnParameter(paramHandle)
-                }
-            }
+            this.outer.customAttrEncoder.EmitVariadicParameterAttribute(paramHandle, p)
             paramHandles.Add((p, paramHandle))
         }
         return FunctionParameterMetadata(firstParamHandle, returnParamHandle, paramHandles, nullability)
