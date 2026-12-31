@@ -61,7 +61,9 @@ ShowSpan()
 
 Declare span locals inside a function, not as top-level variables.
 
-Use existing CLR constructors and conversions.
+Use existing CLR constructors and conversions. In a `base(...)` initializer,
+pass a managed address to a `ref` parameter. A compatible array passed to a
+CLR `params` array parameter is forwarded without expanding it.
 The aliases add no collection allocation syntax or implicit conversions.
 A visible user type or callable named `span` keeps ordinary lookup precedence.
 `$span` uses ordinary lookup.

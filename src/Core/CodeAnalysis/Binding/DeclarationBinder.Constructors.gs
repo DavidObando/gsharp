@@ -861,6 +861,11 @@ internal partial class DeclarationBinder {
                     )
                     continue
                 }
+                if ConversionClassifier.IsPlainValueArgument(orderedArgs[i]) {
+                    Diagnostics.ReportArgumentMustBePassedByRef(argLoc, i + 1, clrBase.Name)
+                    convertedArgs.Add(BoundErrorExpression(orderedArgs[i].Syntax))
+                    continue
+                }
                 if !IsCompatibleExplicitByRefBaseArgument(orderedArgs[i], refKind, out var explicitClrRefKind) {
                     if explicitClrRefKind != RefKind.None && explicitClrRefKind != refKind {
                         Diagnostics.ReportRefKindMismatch(
@@ -974,6 +979,12 @@ internal partial class DeclarationBinder {
                     parameterType: symbolicTarget,
                     callerInfo: baseCtorCallerInfoForLoop
                 )
+            }
+            if !isExpanded &&
+                ClrOverloadResolution.IsParamsArrayParameter(ctorParams[i]) &&
+                VariadicCarriers.CanUseClrParamsArrayView(orderedArg.Type, targetType) {
+                convertedArgs.Add(orderedArg)
+                continue
             }
             if conversions.TryRejectClrPlatformContainerArgument(
                 orderedArg,
