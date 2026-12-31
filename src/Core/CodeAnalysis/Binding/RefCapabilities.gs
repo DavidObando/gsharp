@@ -58,8 +58,20 @@ internal shared class RefCapabilities {
             case BoundClrPropertyAccessExpression{Member: PropertyInfo property}: GetReturnRefKind(
                 property
             ) != RefKind.None
+            case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol}: true
             default: false
         }
+
+    // A class receiver has a fixed identity. In a constructor its original
+    // argument also identifies the object whose readonly fields can be written.
+    internal func IsFixedClassReceiver(
+        expression BoundExpression
+    ) bool -> expression is BoundVariableExpression receiver &&
+        IsImplicitThisParameter(receiver.Variable) &&
+        Binder.IsReferenceTypeForConstraint(receiver.Variable.Type)
+
+    internal func IsImplicitThisParameter(variable VariableSymbol?) bool ->
+    variable is ParameterSymbol{IsReceiverParameter: true, Name: "this", DeclaringSyntax: nil, RefKind: RefKind.None}
 
     // Heap owners and native slice values can be captured without keeping a managed address.
     internal func LocationNeedsBorrow(
@@ -2051,6 +2063,13 @@ internal shared class RefCapabilities {
         case BoundClrPropertyAccessExpression{Member: PropertyInfo property}: GetReturnRefKind(
             property
         ) == RefKind.RefReadOnly
+        case BoundClrPropertyAccessExpression{Member: FieldInfo field, Type: ByRefTypeSymbol}: field
+            .GetCustomAttributesData()
+            .Any(
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+            )
         case BoundClrPropertyAccessExpression{Member: FieldInfo field} access: field.IsInitOnly ||
             field.IsLiteral ||
             access.IsReadOnlySubmissionGlobal ||

@@ -184,6 +184,7 @@ Console.WriteLine(Defaults.H(1))
 Console.WriteLine(Defaults.X(1))
 Console.WriteLine(Defaults.Z(1, 2, 3))
 Console.WriteLine(Defaults.V(1))
+Console.WriteLine(Defaults.Cyc(1))
 Console.WriteLine(O2(1))
 Console.WriteLine(E(1))
 Console.WriteLine(F(1))
@@ -208,8 +209,9 @@ func V(a int32, b int32 = 0) string -> "V int"
 `)
             Assert.True(exit == 0, "$mode: $log")
             IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
-            let expected = "O2 generic\nE default\nF default\nH exact\nX params\nZ default+params\nV int\n"
-            Assert.Equal(Encoding.UTF8.GetBytes(expected + expected), fixture.Run())
+            let imported = "O2 generic\nE default\nF default\nH exact\nX generic\nZ params\nV int\ngeneric\n"
+            let source = "O2 generic\nE default\nF default\nH exact\nX params\nZ default+params\nV int\n"
+            Assert.Equal(Encoding.UTF8.GetBytes(imported + source), fixture.Run())
         }
     }
 
@@ -218,21 +220,18 @@ func V(a int32, b int32 = 0) string -> "V int"
     /// `Cyc(int, params int[])`, which beats `Cyc<T>(T)`). Roslyn reports
     /// CS0121, so the call stays ambiguous instead of falling through to a later
     /// phase.
-    @Theory
-    @InlineData("import Probe", "Defaults.Cyc(1)")
-    @InlineData("", "Cyc(1)")
-    func TiedTargets_CyclicFormRules_StayAmbiguous(header string, call string) {
+    @Fact
+    func SourceTiedTargets_CyclicFormRules_StayAmbiguous() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
             using let metadata = MetadataModel.Override(mode)
             let (exit, log) = fixture.Compile(`import System
-` + header + `
-Console.WriteLine(` + call + `)
+Console.WriteLine(Cyc(1))
 func Cyc[T](a T) string -> "generic"
 func Cyc[T](a T, b int32 = 0) string -> "generic default"
 func Cyc(a int32, r ...int32) string -> "params"
 `)
-            Assert.True(exit != 0, "$mode: expected ambiguity for $call")
+            Assert.True(exit != 0, "$mode: expected ambiguity")
             Assert.Contains("GS0160", log)
         }
     }

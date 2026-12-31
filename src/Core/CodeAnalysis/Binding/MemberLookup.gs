@@ -495,32 +495,104 @@ internal class MemberLookup {
                 return ClrIndexerResolutionOutcome.MissingAssemblyReference
             }
             if applicable.Count != 0 {
-                var winnerProperty PropertyInfo? = nil
-                for candidate in applicable {
-                    var betterThanAll = true
-                    for other in applicable {
-                        if object.ReferenceEquals(candidate.Property, other.Property) {
-                            continue
-                        }
-                        if !IsBetterSymbolicIndexerCandidate(
-                            targetType,
-                            candidate.Property,
-                            candidate.ParameterTypes,
-                            candidate.IsExpanded,
-                            other.Property,
-                            other.ParameterTypes,
-                            other.IsExpanded,
-                            boundArguments
+                let Rank = func(
+                    pool List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol], IsExpanded bool)]
+                ) PropertyInfo? {
+                    for candidate in pool {
+                        if pool.All(
+                            other -> object.ReferenceEquals(candidate.Property, other.Property) ||
+                                IsBetterSymbolicIndexerCandidate(
+                                    targetType,
+                                    candidate.Property,
+                                    candidate.ParameterTypes,
+                                    candidate.IsExpanded,
+                                    other.Property,
+                                    other.ParameterTypes,
+                                    other.IsExpanded,
+                                    boundArguments
+                                )
                         ) {
-                            betterThanAll = false
-                            break
+                            return candidate.Property
                         }
                     }
-                    if betterThanAll {
-                        winnerProperty = candidate.Property
-                        break
-                    }
+                    return nil
                 }
+                let releasedApplicable = applicable
+                    .Where(
+                        candidate -> {
+                            if candidate.IsExpanded &&
+                                !candidate.Property.GetIndexParameters()[^1].ParameterType.IsArray {
+                                return false
+                            }
+                            for var i = 0; i < boundArguments.Length; i++ {
+                                let source = boundArguments[i]
+                                let target = candidate.ParameterTypes[i]
+                                let lambda = OverloadResolver.GetLambdaArgumentSyntax(source.Syntax as ExpressionSyntax)
+                                if lambda != nil &&
+                                    lambda.Parameters.Any(parameter -> parameter.Type == nil) &&
+                                    (
+                                        !TryGetLambdaTargetFunctionTypeFromSymbol(target, out var function) ||
+                                            function == nil ||
+                                            function.Arity != lambda.Parameters.Count
+                                    ) {
+                                    return false
+                                }
+                                let sourceClr = NullableLifting.GetEffectiveClrType(source.Type)
+                                let targetClr = NullableLifting.GetEffectiveClrType(target)
+                                if sourceClr != nil &&
+                                    targetClr != nil &&
+                                    !ClrOverloadResolution.HasReleasedDelegateReturnConversion(
+                                        targetClr,
+                                        sourceClr,
+                                        candidate.IsExpanded,
+                                        ExpressionBinder.IsAnonymousFunctionArgument(source)
+                                    ) {
+                                    return false
+                                }
+                                let element = if target.TryGetValueNullableUnderlying(out var underlying) {
+                                    underlying
+                                } else {
+                                    target
+                                }
+                                if ConversionMetadataHelpers.TryGetEnumUnderlyingType(element, out _) &&
+                                    ExpressionBinder.IsImplicitConstantNarrowingArgument(source, target) {
+                                    return false
+                                }
+                            }
+                            return true
+                        }
+                    )
+                    .ToList()
+                // The released symbolic path compares both forms of array indexers.
+                // This path ranks symbol views rather than CLR conversion kinds. Leave
+                // a new array-to-span view to the modern ranker instead of guessing
+                // which of the symbolic candidates could materialize it in the release.
+                let hasSpanArrayView = applicable.Any(
+                    candidate -> {
+                        for var i = 0; i < boundArguments.Length; i++ {
+                            if VariadicCarriers.GetImplicitArraySpanOperand(
+                                boundArguments[i].Type,
+                                candidate.ParameterTypes[i]
+                            ) != nil {
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                )
+                var releasedWinner = if hasSpanArrayView { default(PropertyInfo?) } else { Rank(releasedApplicable) }
+                // The released binder could not materialize this expanded form.
+                if releasedWinner != nil &&
+                    releasedApplicable.Any(
+                        candidate -> candidate.IsExpanded &&
+                            object.ReferenceEquals(candidate.Property, releasedWinner) &&
+                            ClrOverloadResolution.IsUnsupportedReleasedIndexerCarrier(
+                                candidate.Property.GetIndexParameters()[^1].ParameterType
+                            )
+                    ) {
+                    releasedWinner = nil
+                }
+                let winnerProperty = releasedWinner ?? Rank(applicable)
                 if winnerProperty != nil {
                     indexer = winnerProperty
                     let winParams = indexer!!.GetIndexParameters()
@@ -620,7 +692,8 @@ internal class MemberLookup {
                     return byRefClassifier(argumentIndex, clrParameterType, parameter, inferredMethodTypeArguments)
                 }
             },
-            boundArguments: boundArguments
+            boundArguments: boundArguments,
+            releasedIndexerRanking: true
         )
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved {
             if resolution.MissingAssemblyReference is {} missingIndexerRef {
@@ -2013,6 +2086,9 @@ internal class MemberLookup {
             }
             return result
         }
+
+        internal func IsExplicitInterfaceMethod(receiver Type?, method MethodInfo) bool ->
+        receiver?.IsInterface == false && method.IsAbstract && method.DeclaringType?.IsInterface == true
 
         /// Issue #4013: the interface declaring an abstract instance member named
         /// [`name`](paramref) that [`clrType`](paramref) — a class —
@@ -3993,8 +4069,8 @@ internal class MemberLookup {
         /// Two things keep the member, and both are about the CALL rather than
         /// the member:
         ///
-        /// 1. The RECEIVER carries a same-compilation type, so its own members' parameter types are erasure
-        /// surrogates and cannot be trusted to judge anything. `List[System.Action[Mode]]` is built over the
+        /// 1. The receiver carries a same-compilation type and the argument needs contextual delegate binding.
+        /// `List[System.Action[Mode]]` is built over the
         /// flat `System.Object` placeholder of the generic-CONSTRUCTION path and presents as
         /// `List<Action<object>>`, while the lambda erases the enum and presents as `Action<int>`; the type's
         /// own `Add` is inapplicable for a reason that has nothing to do with the author's code
@@ -4004,9 +4080,8 @@ internal class MemberLookup {
         /// same-compilation struct has no CLR type while binding, so a `[]Celsius` spread into a
         /// `List[float64]` erases to `object` and cannot match `Add(double)` through its user-defined
         /// conversion — but the conversion exists, and asking the conversion classifier on the symbolic types
-        /// finds it (`Issue3096CollectionSpreadEmitTests.UserDefinedSpreadConversions…`). The receiver has no
-        /// erasure of its own in this branch, so its members' CLOSED parameter types ARE their real types and
-        /// no symbolic re-derivation is needed. Issue #4036: keeping the member is only half the answer — the
+        /// finds it (`Issue3096CollectionSpreadEmitTests.UserDefinedSpreadConversions…`). Compare against the
+        /// receiver's substituted parameter types. Issue #4036: keeping the member is only half the answer — the
         /// conversion this branch FINDS must also be APPLIED, or the kept member wins on the erased argument
         /// and the call throws. (cref:FindUserDefinedConversionRepairTargets) asks this same question a second
         /// time and names the parameter type to convert to, so the member stays reachable but stops winning.
@@ -4025,17 +4100,19 @@ internal class MemberLookup {
         /// An argument with no bound type at all (an un-inferred lambda, a
         /// method group) makes the whole judgement unavailable, so the candidates
         /// are returned untouched: this filter never removes on ignorance.
-        /// @param candidates The collected candidates, in candidate order.
+        /// @param inputCandidates The collected candidates, in candidate order.
         /// @param clrType The receiver's CLR type; an interface receiver is exempt.
         /// @param receiverType The receiver's symbolic type.
-        /// @param argumentTypes The bound arguments' symbolic types, in source order.
+        /// @param arguments The bound arguments, in source order.
+        /// @param conversions The expression-aware argument classifier.
         /// @param argumentNames The per-source-index argument names; null entries are positional.
         /// @returns The candidates, less any unreachable widening member.
         func ExcludeUnreachableNonGenericInterfaceCandidates(
-            candidates IReadOnlyList[MethodInfo]?,
+            inputCandidates IReadOnlyList[MethodInfo]?,
             clrType Type?,
             receiverType TypeSymbol?,
-            argumentTypes IReadOnlyList[TypeSymbol?],
+            arguments IReadOnlyList[BoundExpression],
+            conversions ConversionClassifier,
             argumentNames IReadOnlyList[string?]? = nil
         ) IReadOnlyList[MethodInfo] {
             // An abstract member of a NON-GENERIC interface: the kind a class can
@@ -4045,9 +4122,10 @@ internal class MemberLookup {
             let IsWidening = func(candidate MethodInfo) bool {
                 return candidate is {IsAbstract: true, DeclaringType: {IsInterface: true, IsGenericType: false}}
             }
-            if candidates == nil || candidates.Count == 0 || clrType == nil || clrType.IsInterface {
-                return candidates ?? cast[IReadOnlyList[MethodInfo]](Array.Empty[MethodInfo]())
+            if inputCandidates == nil || inputCandidates.Count == 0 || clrType == nil || clrType.IsInterface {
+                return inputCandidates ?? cast[IReadOnlyList[MethodInfo]](Array.Empty[MethodInfo]())
             }
+            let candidates = inputCandidates
             var hasWideningInterfaceCandidate = false
             for candidate in candidates {
                 if IsWidening(candidate) {
@@ -4058,12 +4136,17 @@ internal class MemberLookup {
             if !hasWideningInterfaceCandidate {
                 return candidates
             }
-            // (1) An erased receiver's own members are surrogates; judge nothing.
-            if receiverType != nil && TypeSymbol.ContainsSameCompilationUserType(receiverType) {
+            // An erased delegate argument still needs contextual binding (#2918).
+            if receiverType != nil &&
+                TypeSymbol.ContainsSameCompilationUserType(receiverType) &&
+                (
+                    !ConversionMetadataHelpers.IsCoreLibrarySymbol(receiverType) ||
+                        arguments.Any((argument BoundExpression) -> LambdaBinder.TryGetFunctionLiteral(argument, out _))
+                ) {
                 return candidates
             }
-            for argumentType in argumentTypes {
-                if argumentType == nil {
+            for argument in arguments {
+                if argument.Type == TypeSymbol.Error {
                     return candidates
                 }
             }
@@ -4074,7 +4157,7 @@ internal class MemberLookup {
                     continue
                 }
                 let parameters = own.GetParameters()
-                if parameters.Length != argumentTypes.Count {
+                if parameters.Length != arguments.Count {
                     continue
                 }
                 // Issue #4036 (review finding): the arguments arrive in SOURCE
@@ -4086,24 +4169,34 @@ internal class MemberLookup {
                 // and reported GS0159 for a call that is perfectly valid. Reorder
                 // through the resolver's OWN mapping, exactly as #4026 had to for
                 // symbolic type-argument recovery, so the two can never disagree.
-                if !TryMapSourceArgumentsToParameters(own, argumentTypes.Count, argumentNames, out var ownMapping) {
+                if !TryMapSourceArgumentsToParameters(own, arguments.Count, argumentNames, out var ownMapping) {
                     // The call names an argument this member does not declare, so
                     // this member genuinely cannot take the call.
                     continue
                 }
                 var accepts = true
                 for var i = 0; i < parameters.Length; i++ {
-                    let argumentType TypeSymbol? = argumentTypes[i]
+                    let argument = arguments[i]
+                    let argumentType = argument.Type
                     let parameterIndex = ownMapping?[i] ?? i
                     let parameterSymbol TypeSymbol? = if receiverType != nil {
                         GetClrMethodParameterTypeSymbol(receiverType, own, parameterIndex)
                     } else {
                         ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
                     }
-                    if argumentType == nil ||
-                        parameterSymbol == nil ||
+                    if parameterSymbol == nil ||
                         !(
-                            Conversion.Classify(argumentType, parameterSymbol).IsImplicit ||
+                            conversions.ClassifyArgumentConversion(argument, parameterSymbol).IsImplicit ||
+                                (
+                                    (
+                                        Conversion.NeedsSymbolicNominalProof(argumentType) ||
+                                            Conversion.NeedsSymbolicNominalProof(parameterSymbol)
+                                    ) &&
+                                        Conversion.IsCovariantArrayUpcast(
+                                            argumentType,
+                                            parameterSymbol.StripReferenceNullability(deep: false)
+                                        )
+                                ) ||
                                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
                                     argumentType,
                                     parameterSymbol
@@ -4875,7 +4968,7 @@ internal class MemberLookup {
                         typeof(object)
                     return true
                 }
-                case InterfaceSymbol {
+                case InterfaceSymbol, DelegateTypeSymbol {
                     erased = typeof(object)
                     return true
                 }
@@ -6570,6 +6663,9 @@ internal class MemberLookup {
                 openDefinition != nil {
                 let openField FieldInfo? = openDefinition.GetField(closedField.Name, AllFields)
                 if openField != nil {
+                    if openField.FieldType.IsByRef {
+                        return GetClrMemberValueTypeSymbol(openField, openDefinition, declaringTypeArguments)
+                    }
                     let mapped = MapOpenClrTypeToSymbolic(
                         ClrNullability.GetSignatureType(openField),
                         openDefinition,

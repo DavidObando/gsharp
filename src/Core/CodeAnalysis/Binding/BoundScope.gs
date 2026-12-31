@@ -103,6 +103,7 @@ partial class BoundScope {
     internal func CreateIndependentBodyScope() BoundScope -> BoundScope(this){
         independentBodyRoot = true,
         bindingServices = BindingServices(){
+            EntryPoint = GetBindingServices().EntryPoint,
             BodyBindingOptions = GetBindingServices().BodyBindingOptions,
             AttributeUseSiteOptions = GetBindingServices().AttributeUseSiteOptions,
             AttributeUseSiteInterceptors = GetBindingServices().AttributeUseSiteInterceptors,
@@ -123,6 +124,7 @@ partial class BoundScope {
     internal func CreateBodyPassBoundaryScope() BoundScope -> BoundScope(this){
         perPassStateBoundary = true,
         bindingServices = BindingServices(){
+            EntryPoint = GetBindingServices().EntryPoint,
             SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors
         }
     }
@@ -4430,6 +4432,15 @@ partial class BoundScope {
                 }
                 case aseq is AsyncSequenceTypeSymbol {
                     CollectTypeParameters(aseq.ElementType, sink, depth + 1)
+                    return
+                }
+                case channel is ChannelTypeSymbol {
+                    CollectTypeParameters(channel.ElementType, sink, depth + 1)
+                    return
+                }
+                case dictionary is MapTypeSymbol {
+                    CollectTypeParameters(dictionary.KeyType, sink, depth + 1)
+                    CollectTypeParameters(dictionary.ValueType, sink, depth + 1)
                     return
                 }
                 case f is FunctionTypeSymbol {

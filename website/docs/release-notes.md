@@ -10,11 +10,42 @@ G# is pre-1.0 and evolving rapidly. Each release below summarizes the user-facin
 
 ## Reading these notes
 
-The published **0.6** documentation snapshot and all current installation/download examples target **0.6.174**. Older **0.4** and **0.3** snapshots retain their own commands. Select **Next** only for development features.
+The published **0.6** documentation snapshot and all current installation/download examples target **0.6.385**. Older **0.4** and **0.3** snapshots retain their own commands. Select **Next** only for development features.
 
 ## Unreleased
 
 In-development changes on `main` are tracked directly through [merged pull requests](https://github.com/DavidObando/gsharp/pulls?q=is%3Apr+is%3Amerged) and [GitHub Releases](https://github.com/DavidObando/gsharp/releases). Editorial highlights for each release are generated automatically when a tag is published.
+
+## 0.6.385 (December 31, 2026)
+
+This snapshot is grounded in [`v0.6.385`](https://github.com/DavidObando/gsharp/releases/tag/v0.6.385), commit `40de9b0da6b557f2142a729d6a7b31985286dec6`, published December 31, 2026 at 01:18:28 UTC.
+
+### Highlights
+
+- **Trimmed publishing works again.** Publishing with `PublishTrimmed` no longer crashes the IL linker on the debug symbols that the compiler writes.
+- **Safer generics.** The compiler now rejects unrelated generic conversions, for example `List[Own]` to `List[object]`. Earlier versions could accept them and read wrong memory or crash at run time.
+- **Correct maps and channels of your own types.** `map[string, List[MyClass]]` and `chan[List[MyClass]]` now use your type in the compiled library.
+- **Better .NET interop.** You can call C# `params` collection methods (`Span`, `List`, `IEnumerable` and more), use expression trees in more places, and call libraries with nullable annotations more reliably.
+- **Multi-targeting.** A project can list several frameworks in `TargetFrameworks`, for building and for packing.
+- **Trim warnings while you build.** The compiler reports the direct IL2067, IL2070, IL2072 and IL2075 reflection warnings at build time, not only when you publish.
+- **Many cs2gs fixes.** Translated C# keeps its evaluation order, numeric behavior and null checks in many more cases.
+
+### Breaking changes
+
+- **`_` is reserved for discards.** It can no longer be the name of a variable you read, a function, a field or a type. Write `$_` for a real name. You can now write `_ = expression` to discard a value.
+- **Rebuild libraries together.** If a library exposes a `map` or `chan` that contains a generic type of its own classes, such as `map[string, List[MyClass]]`, rebuild the library and its consumers with this version.
+- **Overloads that take `Func[T]` and `Func[Task[T]]`.** `Run(() -> Work())`, where `Work` returns a `Task`, now calls the `Func[Task[T]]` version, as C# does. `Run(async () -> 5)` does not change. Check your own retry and wrapper helpers.
+- **String arrays in format calls.** `Console.WriteLine("{0}", names)` with a `[]string` now prints the first element, as C# does, not `System.String[]`.
+- **Array conversions inside functions and list literals are explicit.** A `Func[[]string]` no longer converts to `Func[[]object]`, and `List[[]object]{names}` needs a converted array.
+- **More code gives an error.** Examples are a `catch` type that is not an exception, a conversion between unrelated types in `??`, and calls that are ambiguous in C# too.
+- **New warning GS0702** for empty `if`, `else`, `for`, `while`, `catch` and `finally` blocks. Add a comment that says why the block is empty.
+- **Intel Macs are no longer supported.** G# is not built, tested or released for macOS on x64. The SDK falls back to the portable compiler there.
+
+### Known issue
+
+- Builds can take longer than with 0.6.174, because the source generator step analyzes the code a second time ([#7180](https://github.com/DavidObando/gsharp/issues/7180)). If your project does not use source generators, set `GsharpRunSourceGenerators` to `false`.
+
+Full categorized changelog: [GitHub Release `v0.6.385`](https://github.com/DavidObando/gsharp/releases/tag/v0.6.385).
 
 ## 0.6.174 (December 18, 2026)
 

@@ -8,6 +8,17 @@
 
 ## Context
 
+P/Invoke enum values, including by-reference parameters, use their declared
+underlying integer ABI. With runtime marshalling enabled, `@DllImport` also
+supports a by-value `object` parameter or return with an explicit
+`@MarshalAs` descriptor for `Interface`, `IUnknown`, `IDispatch`, or
+`CustomMarshaler`. `object` without a supported descriptor remains invalid.
+COM descriptors require a runtime platform with COM interop (Windows).
+The runtime manages interface references under its COM marshalling contract;
+the native callee must take its own reference if it retains one after the
+call. A custom marshaller defines the representation and is responsible for
+the allocation and cleanup implied by its `ICustomMarshaler` contract.
+
 G# until now rejected `@DllImport` outright with diagnostic GS0211 ("Attribute '[DllImport]' is recognised but not supported in v1.0; P/Invoke (extern function bodies) is a post-v1.0 feature."). Any G# program that needed to call native code therefore had to be wrapped by a hand-written C# shim, which is a hard interop block for anything below the BCL surface (libc, kernel32, custom native libraries, hardware/OS APIs, third-party C/C++ libraries).
 
 Issue #727 (under parent #706) requires that G# emit real CLR P/Invoke metadata so unmanaged functions can be called directly from G# source, matching C#'s `[DllImport]` semantics. The implementation must produce a `MethodAttributes.PinvokeImpl` method with an `ImplMap` row pointing at a `ModuleRef`, marshal the supported primitives correctly, and verify clean under `ilverify`.

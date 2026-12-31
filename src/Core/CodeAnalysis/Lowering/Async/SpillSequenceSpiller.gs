@@ -1322,13 +1322,7 @@ shared class SpillSequenceSpiller {
                             clrGroup.SymbolicMethodTypeArguments
                         ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
                     } else {
-                        BoundClrMethodGroupExpression(
-                            clrGroup.Syntax,
-                            spilledRecv.Value,
-                            clrGroup.DeclaringType,
-                            clrGroup.MethodName,
-                            clrGroup.Candidates
-                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                        clrGroup.WithUnresolvedReceiver(spilledRecv.Value, clrGroup.DeclaringTypeSymbol)
                     }
                     return BoundSpillSequenceExpression(nil, spilledRecv.Locals, spilledRecv.SideEffects, rebuilt)
                 }
@@ -1859,14 +1853,24 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillFieldAssignment(assign BoundFieldAssignmentExpression) BoundSpillSequenceExpression {
-            let receiver = assign.ReceiverExpression ??
-                (
-                    if includeControlFlowInBlockExpressions && assign.Receiver is {} variable {
-                        cast[BoundExpression](BoundVariableExpression(nil, variable))
-                    } else {
-                        default(BoundExpression?)
-                    }
-                )
+            let directReceiver = if assign.ReceiverExpression is BoundVariableExpression{NarrowedType: nil} variable {
+                variable.Variable
+            } else {
+                assign.Receiver
+            }
+            let isThis = RefCapabilities.IsImplicitThisParameter(directReceiver)
+            let receiver = if isThis {
+                default(BoundExpression?)
+            } else {
+                assign.ReceiverExpression ??
+                    (
+                        if includeControlFlowInBlockExpressions && assign.Receiver is {} variable {
+                            cast[BoundExpression](BoundVariableExpression(nil, variable))
+                        } else {
+                            default(BoundExpression?)
+                        }
+                    )
+            }
             if receiver != nil {
                 return SpillTwoOperand(
                     assign,
@@ -1907,7 +1911,7 @@ shared class SpillSequenceSpiller {
             } else {
                 BoundFieldAssignmentExpression(
                     nil,
-                    assign.Receiver,
+                    if isThis { directReceiver } else { assign.Receiver },
                     BoundNodeForm.DeclaringType(assign),
                     assign.Field,
                     spilled.Value,
@@ -4267,6 +4271,9 @@ shared class SpillSequenceSpiller {
                 sideEffects.Add(BoundExpressionStatement(nil, value))
                 return BoundThrowExpression(nil, BoundLiteralExpression(nil, value: nil))
             }
+            if RefCapabilities.IsFixedClassReceiver(value) {
+                return value
+            }
             if value is BoundAddressOfExpression{IsUnmanaged: false} address &&
                 SideEffectSpiller.IsInPlaceStorageWriteReceiver(address.Operand) &&
                 !RefCapabilities.LocationNeedsBorrow(address.Operand) {
@@ -4302,6 +4309,16 @@ shared class SpillSequenceSpiller {
             locals.Add(temp)
             sideEffects.Add(BoundVariableDeclaration(nil, temp, value))
             return BoundVariableExpression(nil, temp)
+        }
+
+        internal func SpillConstructorArguments(arguments ImmutableArray[BoundExpression])(
+            Prelude BoundBlockStatement,
+            Arguments ImmutableArray[BoundExpression]
+        ) {
+            let (locals, effects, values) = SpillArgumentList(arguments)
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            FlushSideEffects(locals.ToImmutable(), effects.ToImmutable(), statements)
+            return (BoundBlockStatement(nil, statements.ToImmutable()), values.ToImmutable())
         }
 
         private func MakeLabel() BoundLabel {
@@ -4462,7 +4479,8 @@ shared class SpillSequenceSpiller {
 
             private func CanDeferAcrossLift(expression BoundExpression) bool -> expression is BoundLiteralExpression ||
                 expression is BoundUtf8StringExpression ||
-                expression is BoundDefaultExpression
+                expression is BoundDefaultExpression ||
+                RefCapabilities.IsFixedClassReceiver(expression)
 
             private func Trivial(value BoundExpression) BoundSpillSequenceExpression {
                 return BoundSpillSequenceExpression(
@@ -4476,13 +4494,19 @@ shared class SpillSequenceSpiller {
             private func FlushSideEffects(
                 spill BoundSpillSequenceExpression,
                 builder ImmutableArray[BoundStatement].Builder
+            ) -> FlushSideEffects(spill.Locals, spill.SideEffects, builder)
+
+            private func FlushSideEffects(
+                locals ImmutableArray[LocalVariableSymbol],
+                effects ImmutableArray[BoundStatement],
+                builder ImmutableArray[BoundStatement].Builder
             ) {
                 // Emit variable declarations for the spill locals (they need IL slots).
-                for local in spill.Locals {
+                for local in locals {
                     // Only emit a declaration if the local isn't already declared as part
                     // of the side-effects (the await spill already uses BoundVariableDeclaration).
                     var alreadyDeclared = false
-                    for stmt in spill.SideEffects {
+                    for stmt in effects {
                         if stmt is BoundVariableDeclaration decl && decl.Variable == local {
                             alreadyDeclared = true
                             break
@@ -4492,9 +4516,7 @@ shared class SpillSequenceSpiller {
                         builder.Add(BoundVariableDeclaration(nil, local, BoundDefaultExpression(nil, local.Type)))
                     }
                 }
-                for stmt in spill.SideEffects {
-                    builder.Add(stmt)
-                }
+                builder.AddRange(effects)
             }
         }
     }
@@ -4560,6 +4582,11 @@ shared class SpillSequenceSpiller {
         }
         return result
     }
+
+    internal func RewriteConstructorArguments(arguments ImmutableArray[BoundExpression])(
+        Prelude BoundBlockStatement,
+        Arguments ImmutableArray[BoundExpression]
+    ) -> Spiller(includeControlFlowInBlockExpressions: true).SpillConstructorArguments(arguments)
 
     /// Issues #6885/#6886: the single placement decision for `stackalloc`,
     /// taken once per lowered body. Every node that

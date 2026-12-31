@@ -2618,6 +2618,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Invalid conditional symbol name '{0}'."
     )
+    internal let ObliviousMetadataAnnotationInvalid DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9313",
+        DiagnosticSeverity.Error,
+        "'@ObliviousMetadata' {0}."
+    )
     internal let SourceGeneratorExecutionFailure DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9996",
         DiagnosticSeverity.Error,

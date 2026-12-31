@@ -253,14 +253,17 @@ shared class ClrNullability {
     @NullabilityFunnel
     private func DecodeFieldTypeSymbol(field FieldInfo) TypeSymbol {
         let fieldType = GetSignatureType(field)
-        let baseSymbol = TypeSymbol.FromClrType(fieldType)
+        let valueType = if fieldType.IsByRef { fieldType.GetElementType()!! } else { fieldType }
+        let baseSymbol = TypeSymbol.FromClrType(valueType)
         // ADR-0172 Phase B: surface imported tuple element names.
-        let layoutType = GetOpenDefinition(field)?.FieldType
-        return TupleElementNamesReader.ApplyNames(
-            ApplyReferenceNullabilityFull(baseSymbol, fieldType, field, field.DeclaringType, layoutType),
+        let openFieldType = GetOpenDefinition(field)?.FieldType
+        let layoutType = if openFieldType?.IsByRef == true { openFieldType.GetElementType() } else { openFieldType }
+        let decorated = TupleElementNamesReader.ApplyNames(
+            ApplyReferenceNullabilityFull(baseSymbol, valueType, field, field.DeclaringType, layoutType),
             field,
             layoutType
         )
+        return if fieldType.IsByRef { cast[TypeSymbol](ByRefTypeSymbol.Get(decorated)) } else { decorated }
     }
 
     /// Returns the GSharp (cref:TypeSymbol) for a method's return

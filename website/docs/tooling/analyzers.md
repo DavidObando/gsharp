@@ -70,7 +70,7 @@ Limitations of the built-in .NET and xUnit rules:
 Analyzers ship as ordinary .NET assemblies. Wire one into a `.gsproj` with the `GsharpCodeAnalyzer` item:
 
 ```xml
-<Project Sdk="Gsharp.NET.Sdk/0.6.174">
+<Project Sdk="Gsharp.NET.Sdk/0.6.385">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>

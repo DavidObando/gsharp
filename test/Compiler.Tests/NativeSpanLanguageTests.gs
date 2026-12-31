@@ -1,5 +1,6 @@
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Tests
 import System
 import Xunit
@@ -420,6 +421,170 @@ async func Read(data []byte) Task[int32] {
                 (line string) ->
                 line.Contains("GS0219", StringComparison.Ordinal) && line.Contains(location, StringComparison.Ordinal)
             )
+        }
+    }
+
+    @Fact
+    func ArraySpanOverloadsUseSafeAlternativesAcrossSuspension() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+using System.Collections.Generic;
+namespace SpanLifetime;
+public static class Api {
+    public static string Pick(ReadOnlySpan<int> values, int item) => "span";
+    public static string Pick(IEnumerable<int> values, int item) => "sequence";
+}`, "SpanLifetimeContract")
+        let assembly = fixture.Compile(`import System
+import System.Linq
+import System.Threading.Tasks
+import SpanLifetime
+class Item : IEquatable[Item] {
+    var N int32
+    func Equals(other Item?) bool -> other != nil && other.N == N
+}
+async func Next() Task[int32] {
+    await Task.Yield()
+    return 2
+}
+async func Values() Task[[]int32] {
+    await Task.Yield()
+    return []int32{1, 2}
+}
+async func TupleValue() Task[(Item, int32)] {
+    await Task.Yield()
+    return (Item{N: 2}, 2)
+}
+func Inferred(ch chan[int32]) string {
+    return Api.Pick([]int32{1, 2}, <-ch)
+}
+async func Run(ch chan[int32]) Task {
+    let a = []int32{1, 2}
+    Console.WriteLine(a.Contains(await Next()))
+    Console.WriteLine(a.SequenceEqual(await Values()))
+    Console.WriteLine((await Values()).Contains(2))
+    Console.WriteLine(a.Reverse().Contains(await Next()))
+    Console.WriteLine(a.Contains(<-ch))
+    let items = [](Item, int32){(Item{N: 2}, 2)}
+    Console.WriteLine(items.Contains(await TupleValue()))
+    Console.WriteLine(Api.Pick(values: a, item: await Next()))
+    Console.WriteLine(Api.Pick(item: await Next(), values: a))
+    ch <- 2
+    lock Item() {
+        Console.WriteLine(Api.Pick(a, <-ch))
+    }
+}
+func Main() {
+    let ch = chan[int32](1)
+    ch <- 2
+    Run(ch).GetAwaiter().GetResult()
+    ch <- 2
+    Console.WriteLine(Inferred(ch))
+    ch <- 2
+    Console.WriteLine(Api.Pick([]int32{1, 2}, <-ch))
+}`, "array-span-safe-overloads", executable: true, "/r:" + contract)
+        IlVerifier.Verify(assembly, []string{contract})
+        Assert.Equal(
+            "True\nTrue\nTrue\nTrue\nTrue\nTrue\nsequence\nspan\nspan\nsequence\nspan\n",
+            fixture.Run(assembly)
+        )
+    }
+
+    @Fact
+    func ArraySpanOnlyOverloadStillReportsSuspension() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Threading.Tasks
+async func Read(a []int32, value Task[int32]) Task[int32] {
+    return MemoryExtensions.IndexOf(a, await value)
+}`, "array-span-only-overload", executable: false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0219:", output)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ArrayCallsRetainSafeOverloadsInInferredSuspensionContexts(mode MetadataModelMode) {
+        using let model = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Linq
+import System.Threading.Tasks
+class Item {}
+class Api {
+    shared {
+        func Main(ch chan[int32]) bool -> []int32{2}.Contains(<-ch)
+    }
+}
+func Send(result bool, done chan[bool]) { done <- result }
+func Spawn(ch chan[int32], done chan[bool]) { go Send([]int32{2}.Contains(<-ch), done) }
+func InScope(ch chan[int32]) bool {
+    var okay = false
+    scope {
+        okay = []int32{2}.Contains(<-ch)
+    }
+    return okay
+}
+func NestedIterator(ch chan[int32]) bool {
+    let iter = func() sequence[int32] {
+        yield 2
+    }
+    return []int32{2}.Contains(<-ch)
+}
+async func Next(item []Item) Task[[]Item] {
+    await Task.Yield()
+    return item
+}
+async func NestedArray() Task[int32] {
+    let item = []Item{Item()}
+    let values = [][]Item{item}
+    return values.IndexOf(await Next(item))
+}
+let ch = chan[int32](1)
+let done = chan[bool](1)
+ch <- 2
+Spawn(ch, done)
+Console.WriteLine(<-done)
+ch <- 2
+Console.WriteLine(InScope(ch))
+ch <- 2
+Console.WriteLine(NestedIterator(ch))
+ch <- 2
+Console.WriteLine(Api.Main(ch))
+Console.WriteLine(NestedArray().Result)
+`, "array-span-inferred-suspension", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(assembly)
+        Assert.Equal("True\nTrue\nTrue\nTrue\n0\n", fixture.Run(assembly))
+    }
+
+    @Fact
+    func SpanParamsNormalFormDoesNotExpandAcrossSuspension() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System;
+namespace SpanParamsLifetime;
+public static class A {
+    public static string PR(int a, params ReadOnlySpan<object> r) => "n" + r.Length;
+}`, "SpanParamsLifetimeContract")
+        let assembly = fixture.Compile(`import System
+import SpanParamsLifetime
+Console.WriteLine(A.PR(r: []object{1, 2, 3}, a: 1))
+`, "span-params-normal", executable: true, "/r:" + contract)
+        IlVerifier.Verify(assembly, []string{contract})
+        Assert.Equal("n3\n", fixture.Run(assembly))
+
+        for expression in[]string{"await gi()", "<-ch"} {
+            let (code, output) = fixture.TryCompile(`import System.Threading.Tasks
+import SpanParamsLifetime
+async func gi() Task[int32] {
+    await Task.Yield()
+    return 1
+}
+async func Read(ch chan[int32]) Task[string] {
+    return A.PR(r: []object{1, 2, 3}, a: ` + expression + `)
+}`, "span-params-suspension", executable: false, "/r:" + contract)
+            Assert.NotEqual(0, code)
+            Assert.Equal(2, output.Split(": error ").Length)
+            Assert.Contains("error GS0219:", output)
         }
     }
 

@@ -886,9 +886,16 @@ partial class SemanticModel {
     private func PeelConversions(node BoundExpression?, expression ExpressionSyntax) BoundExpression? {
         let receiverSyntax = AssignmentTargetSyntaxFacts.UnwrapParentheses(expression)
         var current = node
-        while current is BoundConversionExpression conversion &&
-            IsSynthesizedWrapper(conversion, conversion.Expression, receiverSyntax) {
-            current = conversion.Expression
+        while current != nil {
+            if current is BoundClrConversionCallExpression{ImplicitConversionOperand: {} operand} &&
+                IsSynthesizedWrapper(current, operand, receiverSyntax) {
+                current = operand
+            } else if current is BoundConversionExpression conversion &&
+                IsSynthesizedWrapper(conversion, conversion.Expression, receiverSyntax) {
+                current = conversion.Expression
+            } else {
+                break
+            }
         }
         return current
     }
@@ -978,7 +985,7 @@ partial class SemanticModel {
         inner BoundExpression,
         expression ExpressionSyntax? = nil
     ) bool -> (
-        wrapper is BoundConversionExpression &&
+        wrapper is (BoundConversionExpression or BoundClrConversionCallExpression) &&
             object.ReferenceEquals(wrapper.ImplicitConversionOperand, inner) &&
             (
                 expression == nil ||
@@ -1147,6 +1154,8 @@ partial class SemanticModel {
             )
         case block is BoundBlockExpression when TryFindCapturedRefExtensionGetter(block) is {} capturedRefGetter:
         ReferencedImportedSymbol(capturedRefGetter)
+        case BoundIndirectAssignmentExpression{Pointer: BoundClrPropertyAccessExpression{Member: FieldInfo} refField}:
+        ReferencedImportedSymbol(refField)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&
             (
                 extRefGetter.Function.AssociatedExtensionProperty != nil ||
@@ -1246,6 +1255,15 @@ partial class SemanticModel {
                 BoundImportedCallExpression or
                 BoundClrStaticCallExpression: call.CalledFunction
             case BoundConstrainedStaticCallExpression{ClrMethod: {}} constrained: constrained.CalledFunction
+            case BoundDereferenceExpression{Operand: BoundClrPropertyAccessExpression{Member: FieldInfo} refField}:
+            ReferencedImportedSymbol(refField)
+            case BoundDereferenceExpression{
+                Operand: BoundVariableExpression{
+                    Variable: LocalVariableSymbol{
+                        ManagedReferenceOrigin: BoundClrPropertyAccessExpression{Member: FieldInfo} refField
+                    }
+                }
+            }: ReferencedImportedSymbol(refField)
             case access is BoundClrPropertyAccessExpression: ImportedMemberSymbol(
                 access.ConstrainedInterfaceType ?? access.Receiver?.Type ?? access.StaticContainerType,
                 access.Member

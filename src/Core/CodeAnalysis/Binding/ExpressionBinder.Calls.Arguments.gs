@@ -230,7 +230,8 @@ internal partial class ExpressionBinder {
         typeArgSymbols ImmutableArray[TypeSymbol],
         hasUnresolvedTypeArguments bool,
         discardCallableMember() -> void,
-        @NotNullWhen(true) out result BoundExpression?
+        @NotNullWhen(true) out result BoundExpression?,
+        deferUnsafeSpanReceiver bool = false
     ) bool {
         result = nil
         if TryBindExtensionFunctionOverload(
@@ -260,7 +261,8 @@ internal partial class ExpressionBinder {
             out var importedExt,
             explicitTypeArgs,
             typeArgSymbols,
-            argumentNames
+            argumentNames,
+            deferUnsafeSpanReceiver
         ) {
             if !(importedExt is BoundErrorExpression) || Diagnostics.Count > mark {
                 discardCallableMember()
@@ -1605,6 +1607,13 @@ internal partial class ExpressionBinder {
         if memberClrType == nil {
             return false
         }
+        if memberClrType.IsByRef {
+            memberClrType = Invariant.Required(
+                memberClrType.GetElementType(),
+                "a byref callable member has a pointee",
+                expression: "memberClrType.GetElementType()"
+            )
+        }
         let memberTypeSymbol = if fromDerivedType {
             GetInheritedClrMemberType(receiver.Type, member)
         } else {
@@ -1615,8 +1624,8 @@ internal partial class ExpressionBinder {
             }
         }
         let prevSelectedCallablePropertyLoad = lastSelectedCallablePropertyLoad
-        var delegateLoad = ApplyCallableMemberNarrowing(
-            BoundClrPropertyAccessExpression(nil, receiver, member, memberTypeSymbol)
+        var delegateLoad = ConversionClassifier.AutoDereferenceRefReturn(
+            ApplyCallableMemberNarrowing(BoundClrPropertyAccessExpression(nil, receiver, member, memberTypeSymbol))
         )
         let calleeLoad = delegateLoad
         calleeLoad.CalleeIdentifier = ce.Identifier
@@ -2047,6 +2056,43 @@ internal partial class ExpressionBinder {
         return candidates
     }
 
+    private func CollectBareCallRecoveryMethods(
+        baseType Type,
+        name string,
+        wantStatic bool,
+        family bool,
+        bothKinds bool = false
+    ) List[MethodInfo] {
+        let candidates = List[MethodInfo]()
+        let flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
+        (
+            if bothKinds {
+                BindingFlags.Static | BindingFlags.Instance
+            } else if wantStatic {
+                BindingFlags.Static
+            } else {
+                BindingFlags.Instance
+            }
+        )
+        for var level Type? = baseType; level != nil; level = ClrTypeUtilities.SafeGetBaseType(level) {
+            for method in ClrTypeUtilities.SafeGetMethods(level, flags) {
+                let internals = CanAccessInternalsOf(method.DeclaringType)
+                if ClrTypeUtilities.EmittedMemberNameMatches(method, name) &&
+                    !ClrTypeUtilities.SafeIsOverride(method) &&
+                    (
+                        if family {
+                            ClrMemberVisibility.IsVisibleFromDerived(method, internals)
+                        } else {
+                            ClrMemberVisibility.IsVisible(method, internals)
+                        }
+                    ) {
+                    candidates.Add(method)
+                }
+            }
+        }
+        return candidates
+    }
+
     /// Issue #6794: binds the call syntax with [`receiver`](paramref) as its
     /// receiver through the member-call path when the receiver's G# class
     /// inherits an instance method of that name from an imported base, so its
@@ -2106,7 +2152,8 @@ internal partial class ExpressionBinder {
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
         mapEnumArgumentsToBaseClr bool = false,
-        allowProtectedInherited bool = false
+        allowProtectedInherited bool = false,
+        recoveryStatic bool? = nil
     ) bool {
         result = nil
         if receiver.Type is InterfaceSymbol &&
@@ -2117,10 +2164,11 @@ internal partial class ExpressionBinder {
                 arguments,
                 ce,
                 argumentNames,
-                out result,
+                out var interfaceCall,
                 explicitTypeArgs,
                 typeArgSymbols
             ) {
+            result = interfaceCall
             return true
         }
         if importedBaseClr == nil {
@@ -2142,8 +2190,21 @@ internal partial class ExpressionBinder {
         // implicit/explicit `this`). Otherwise `TryResolveAndBindClrInstanceCall`
         // below rejects the resolved protected candidate with a GS0379
         // accessibility diagnostic instead of silently binding it.
-        let candidates = CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
+        let candidates = if recoveryStatic is {} statics {
+            CollectBareCallRecoveryMethods(
+                importedBaseClr,
+                methodName,
+                statics,
+                allowProtectedInherited,
+                bothKinds: allowProtectedInherited
+            )
+        } else {
+            CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
+        }
         if candidates.Count == 0 {
+            if recoveryStatic != nil {
+                return false
+            }
             if TryReportMissingAssemblyReferenceForMember(
                 ce.Location,
                 importedBaseClr,
@@ -2161,20 +2222,25 @@ internal partial class ExpressionBinder {
             }
             return false
         }
-        return TryResolveAndBindClrInstanceCall(
+        let success = TryResolveAndBindClrInstanceCall(
             receiver,
             candidates,
             importedBaseClr,
             methodName,
             arguments,
             ce,
-            out result,
+            out var recoveredCall,
             explicitTypeArgs,
             typeArgSymbols,
             argumentNames,
             mapEnumArgumentsToBaseClr,
-            allowProtectedInherited: allowProtectedInherited
+            allowProtectedInherited: allowProtectedInherited,
+            recoverBareCall: recoveryStatic != nil,
+            preferRecoveredInstance: recoveryStatic is false,
+            staticRecoveryContext: recoveryStatic is true
         )
+        result = recoveredCall
+        return success
     }
 
     /// Issue #296 / #1181: shared overload-resolution + bound-call construction
@@ -2222,17 +2288,30 @@ internal partial class ExpressionBinder {
         allowProtectedInherited bool = true,
         callSyntax SyntaxNode? = nil,
         nonVirtualBaseTargetType TypeSymbol? = nil,
-        reportInterfaceAbstractAsGS0340 bool = false
+        reportInterfaceAbstractAsGS0340 bool = false,
+        recoverBareCall bool = false,
+        preferRecoveredInstance bool = false,
+        staticRecoveryContext bool = false
     ) bool {
         result = nil
+        var candidates = candidates
         let symbolicReceiverType = nonVirtualBaseTargetType ?? receiver.Type
         CallCandidateRecorder.RecordMethods(candidates, symbolicReceiverType)
         let argTypes = [arguments.Length]Type?
         let CheckUserClassInterface = func(source Type, target Type) bool {
             return IsUserClassAssignableToInterfaceFromArgs(arguments, argTypes, source, target)
         }
+        let deferredLambdas = List[int32]()
         var hasUserClassArg = false
         for var i = 0; i < arguments.Length; i++ {
+            if recoverBareCall && TryGetInlineOutVarArgument(ce, i, out _) {
+                argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
+                continue
+            }
+            if recoverBareCall && arguments[i] is BoundErrorExpression{Syntax: LambdaExpressionSyntax} {
+                deferredLambdas.Add(i)
+                continue
+            }
             // Issue #1218: when resolving an inherited call against System.Enum
             // (e.g. HasFlag(System.Enum)), an enum-typed argument is the boxed
             // System.Enum the parameter expects. The default mapping erases an
@@ -2263,6 +2342,30 @@ internal partial class ExpressionBinder {
                 hasUserClassArg = true
             }
             argTypes[i] = t
+        }
+        if deferredLambdas.Count > 0 {
+            let viable = List[MethodInfo]()
+            for candidate in candidates {
+                let parameters = candidate.GetParameters()
+                var acceptsLambdas = true
+                for index in deferredLambdas {
+                    let slot = MapSourceArgumentToParameter(parameters, ce, index, 0)
+                    if slot < 0 ||
+                        slot >= parameters.Length ||
+                        arguments[index].Syntax is not LambdaExpressionSyntax lambda ||
+                        !CanParameterReceiveLambdaOfArity(parameters[slot], lambda.Parameters.Count, out _) {
+                        acceptsLambdas = false
+                        break
+                    }
+                }
+                if acceptsLambdas {
+                    viable.Add(candidate)
+                }
+            }
+            if viable.Count == 0 {
+                return false
+            }
+            candidates = viable
         }
         // Issue #658 / #1634: supplementary interface check for user-class args,
         // threaded as a call-local parameter into Resolve instead of a shared
@@ -2316,6 +2419,21 @@ internal partial class ExpressionBinder {
             )
             return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(symbolicReceiverType, closed, recovered)
         }
+        let standardDelegateCheck = MakeDelegateArgumentCheck(arguments)
+        let checkReturnShape = recoverBareCall || Diagnostics.IsTrackingCallResolution(ce)
+        var rejectedLambdaShape = false
+        let inheritedDelegateCheck = (index int32, parameter Type) -> {
+            if checkReturnShape &&
+                index >= 0 &&
+                index < ce.Arguments.Count &&
+                OverloadResolver.GetLambdaArgumentSyntax(ce.Arguments[index]) is {} literal &&
+                MemberLookup.TryGetLambdaTargetFunctionType(parameter, out var target) &&
+                !overloads.IsLambdaReturnShapeCompatible(literal, target, arguments[index]) {
+                rejectedLambdaShape = true
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            return standardDelegateCheck?(index, parameter)
+        }
         let resolution = ClrOverloadResolution.Resolve(
             candidates,
             argTypes,
@@ -2355,7 +2473,7 @@ internal partial class ExpressionBinder {
                 nativeConversions: conversions
             ),
             erasedArgumentMismatchCheck: MakeErasedArgumentMismatchCheck(arguments),
-            delegateArgumentCheck: MakeDelegateArgumentCheck(arguments),
+            delegateArgumentCheck: inheritedDelegateCheck,
             methodGroupInference: MakeMethodGroupInference(arguments, GetEffectiveArgumentClrTypeForOverloadResolution),
             methodGroupArgumentCheck: MakeMethodGroupArgumentCheck(arguments),
             deferredInferenceArgs: BuildOpenLiteralInferenceFlags(arguments),
@@ -2370,11 +2488,16 @@ internal partial class ExpressionBinder {
                 explicitMethodTypeArguments: typeArgSymbols
             ),
             anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(arguments),
-            boundArguments: arguments
+            preferDerivedDeclaringType: recoverBareCall,
+            boundArguments: arguments,
+            staticRecoveryContext: staticRecoveryContext
         )
         switch resolution.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {
                 if resolution.Best is not{} best {
+                    return false
+                }
+                if preferRecoveredInstance && best.IsStatic {
                     return false
                 }
                 // Issue #1260: a `base.M(...)` into an abstract BCL member has no
@@ -2411,7 +2534,8 @@ internal partial class ExpressionBinder {
                 if !(
                     allowProtectedInherited &&
                         (
-                            IsCurrentThisReceiver(receiver) ||
+                            recoverBareCall ||
+                                IsCurrentThisReceiver(receiver) ||
                                 IsFamilyAccessibleClrMember(best.DeclaringType ?? importedBaseClr, receiver)
                         )
                 ) &&
@@ -2431,7 +2555,7 @@ internal partial class ExpressionBinder {
                         ce.Location,
                         importedBaseClr,
                         methodName,
-                        isStatic: false,
+                        isStatic: best.IsStatic,
                         callArgCount: arguments.Length,
                         explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
                         checkHierarchy: false,
@@ -2522,6 +2646,38 @@ internal partial class ExpressionBinder {
                 } else {
                     inheritedMapping
                 }
+                var selectedArguments = arguments
+                if recoverBareCall {
+                    let selected = RebindInlineOutVarArguments(
+                        ce,
+                        arguments,
+                        best,
+                        inheritedMapping,
+                        symbolicReceiverType,
+                        typeArgSymbols,
+                        inheritedTypeArgSymbolsForCall
+                    ).ToBuilder()
+                    for index in deferredLambdas {
+                        let slot = if inheritedMapping.IsDefault { index } else { inheritedMapping[index] }
+                        if arguments[index].Syntax is not LambdaExpressionSyntax lambda {
+                            return false
+                        }
+                        var target = MemberLookup.GetClrMethodParameterTypeSymbol(
+                            symbolicReceiverType,
+                            best,
+                            slot,
+                            inheritedTypeArgSymbolsForCall
+                        )
+                        if resolution.IsExpanded && slot == inheritedParameters.Length - 1 {
+                            target = VariadicCarriers.GetElementType(target)
+                        }
+                        if target == nil || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out _) {
+                            return false
+                        }
+                        selected[index] = BindExpression(lambda, target)
+                    }
+                    selectedArguments = selected.ToImmutable()
+                }
                 // Issue #1638: shared CLR call-argument-construction pipeline
                 // (interpolation rebind → handler args → delegate rebind →
                 // parameter conversions). Previously this inherited-instance
@@ -2553,11 +2709,11 @@ internal partial class ExpressionBinder {
                         )
                     )
                     inheritedConvertedArgs = BuildResolvedClrCallArguments(
-                        arguments,
+                        selectedArguments,
                         ce.Arguments,
                         inheritedParameters,
                         inheritedMapping,
-                        receiver,
+                        if best.IsStatic { nil } else { receiver },
                         ce.Location,
                         ce,
                         ClrCallDelegateRebindMode.Full,
@@ -2593,11 +2749,45 @@ internal partial class ExpressionBinder {
                     inheritedParameters
                 )
                 let inheritedCallReceiver = inheritedUpdatedReceiver ?? receiver
-                if TryReportByRefLikeInheritedCall(inheritedCallReceiver, best, ce.Location) {
+                if !best.IsStatic && TryReportByRefLikeInheritedCall(inheritedCallReceiver, best, ce.Location) {
                     result = BoundErrorExpression(nil)
                     return true
                 }
                 let effectiveSyntax SyntaxNode = callSyntax ?? ce
+                if best.IsStatic {
+                    let declaring = best.DeclaringType ?? importedBaseClr ?? typeof(object)
+                    let symbolicOwner = if declaring.IsGenericType &&
+                        symbolicReceiverType is StructSymbol source &&
+                        DeclarationBinderHandleQueries.GetNearestImportedBase(source) is {} importedBase &&
+                        TypeSymbol.RequiresSymbolicProjection(importedBase) {
+                        MemberLookup.GetClrMemberDeclaringTypeSymbol(importedBase, best)
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    let function = ImportedFunctionSymbol(
+                        methodName,
+                        $scope.CreateImportedClassSymbol(declaring, nil),
+                        best,
+                        ce,
+                        returnType
+                    )
+                    let staticCall = ConversionClassifier.AutoDereferenceRefReturn(
+                        BoundImportedCallExpression(
+                            effectiveSyntax,
+                            function,
+                            inheritedArguments,
+                            refKinds,
+                            inheritedTypeArgSymbolsForCall,
+                            symbolicOwner
+                        )
+                    )
+                    result = WrapWithHandlerPrelude(
+                        CompleteImportedSuspendingCall(staticCall, best, ce.Location),
+                        inheritedHandlerPrelude,
+                        effectiveSyntax
+                    )
+                    return true
+                }
                 var inheritedCall = ConversionClassifier.AutoDereferenceRefReturn(
                     BoundImportedInstanceCallExpression(
                         effectiveSyntax,
@@ -2624,10 +2814,21 @@ internal partial class ExpressionBinder {
                     resolution.Ambiguous.Length,
                     resolution.Ambiguous.Select(ClrOverloadResolution.FormatMethodSignature)
                 )
-                result = BoundErrorExpression(nil)
+                result = BoundErrorExpression(nil){IsRecoveredCallAmbiguity = recoverBareCall}
                 return true
             }
             default {
+                if recoverBareCall {
+                    return false
+                }
+                if rejectedLambdaShape {
+                    Diagnostics.ReportInapplicableCall(
+                        ce,
+                        () -> Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
                 if resolution.MissingAssemblyReference is {} inheritedMissingRef {
                     Diagnostics.ReportMissingAssemblyReference(
                         ce.Location,
@@ -2780,9 +2981,26 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?,
         explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-        argumentNames ImmutableArray[string] = default(ImmutableArray[string])
+        argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
+        deferUnsafeSpanReceiver bool = false
     ) bool {
         result = nil
+        if arguments.Any((argument BoundExpression) -> argument is BoundErrorExpression{InvalidLambdaReturns: true}) &&
+            argumentNames.IsDefault &&
+            CollectApplicableExtensionTypeArgumentCandidates(receiver.Type, methodName, explicitTypeArgs).Any(
+                (candidate MethodInfo) -> TryMatchClrCandidateArity(
+                    candidate,
+                    arguments.Length + 1,
+                    argumentNames,
+                    false,
+                    out _,
+                    out _,
+                    out _
+                )
+            ) {
+            result = BoundErrorExpression(ce)
+            return true
+        }
         var receiverClrType Type? = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
             receiver.Type,
             $scope.References,
@@ -3129,6 +3347,7 @@ internal partial class ExpressionBinder {
                 openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments, argumentOffset: 1),
                 symbolicArgTypes: extensionSymbolicArgs,
                 symbolicArgumentConversionClassifier: MakeExtensionReceiverAndArgumentClassifier(
+                    receiver,
                     receiver.Type,
                     arguments,
                     argumentOffset: 1,
@@ -3284,6 +3503,13 @@ internal partial class ExpressionBinder {
                     ImmutableArray.CreateRange[TypeSymbol?](typeArgSymbols)
                 }
             )
+        }
+        if deferUnsafeSpanReceiver &&
+            VariadicCarriers.GetImplicitArraySpanOperand(
+                receiver.Type,
+                MemberLookup.GetClrMethodParameterTypeSymbol(receiver.Type, best, 0, extensionTypeArgSymbolsForCall)
+            ) != nil {
+            return false
         }
         let returnOverride = ResolveImportedGenericReturnType(best, typeArgSymbols) ??
             MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(best, extensionSymbolicTypeArgs, receiver.Type)
@@ -3761,6 +3987,7 @@ internal partial class ExpressionBinder {
                         )
                 ) &&
                 !conversions.TryGetOpenNilLambda(argument, parameterTargetSymbol, out _, out _) &&
+                conversions.TryClassifyNestedNilLambda(argument, parameterTargetSymbol, out _) != true &&
                 literal.FunctionType != targetFunctionType {
                 targetFunctionType = Invariant.Required(
                     targetFunctionType,
@@ -3784,8 +4011,11 @@ internal partial class ExpressionBinder {
                     out var symbolicTarget
                 ) {
                     targetFunctionType = symbolicTarget
-                } else if TypeSymbol.ContainsTypeParameter(literal.FunctionType) ||
-                    TypeSymbol.ContainsSameCompilationUserType(literal.FunctionType) {
+                } else if call?.TypeArgumentList == nil &&
+                    (
+                        TypeSymbol.ContainsTypeParameter(literal.FunctionType) ||
+                            TypeSymbol.ContainsSameCompilationUserType(literal.FunctionType)
+                    ) {
                     // Issue #1502 (ctor path): no method-generic recovery applies
                     // (this is a constructor call, or a non-generic/erasure-free
                     // method), yet the literal's bound function type already
@@ -3819,17 +4049,17 @@ internal partial class ExpressionBinder {
                         () -> lambdas.BindLambdaExpression(asyncLambda, targetFunctionType)
                     )
                 } else if literal.FunctionType != targetFunctionType {
-                    rebound = if LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) {
-                        argument
+                    let adapterTarget = if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                        parameterTargetSymbol,
+                        out _
+                    ) {
+                        LambdaBinder.QuotedLambdaAdapterTarget(literal, targetFunctionType)
                     } else {
-                        let adapterTarget = if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
-                            parameterTargetSymbol,
-                            out _
-                        ) {
-                            LambdaBinder.QuotedLambdaAdapterTarget(literal, targetFunctionType)
-                        } else {
-                            targetFunctionType
-                        }
+                        targetFunctionType
+                    }
+                    rebound = if call?.TypeArgumentList != nil || TypeSymbol.ContainsTypeParameter(adapterTarget) {
+                        lambdas.AdaptFunctionLiteralToSourceTarget(literal, adapterTarget)
+                    } else {
                         lambdas.CreateErasedFunctionLiteralAdapter(literal, adapterTarget)
                     }
                 }

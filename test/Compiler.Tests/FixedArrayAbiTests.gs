@@ -3870,9 +3870,10 @@ public static class ExtNested65ConsumerApi {
         let ownerPath = Path.Combine(runnerDir, "Gsharp.Runtime.Values.dll")
         let ownerBPath = Path.Combine(fixture.Directory, "copy-dir", "Gsharp.Runtime.Values.dll")
         Directory.CreateDirectory(Path.GetDirectoryName(ownerBPath)!!)
-        let ownerABytes = File.ReadAllBytes(typeof(Gsharp.Values.FixedArrays.V1.Empty[int32]).Assembly.Location)
+        let owner = typeof(Gsharp.Values.FixedArrays.V1.Empty[int32]).Assembly
+        let ownerABytes = File.ReadAllBytes(owner.Location)
         let ownerBBytes = File.ReadAllBytes(fixture.CompileCSharp(`
-[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("` + FixedArrayAbi.ExpectedOwnerVersion.ToString() + `")]
 [assembly: System.Reflection.AssemblyMetadata("GSharp.FixedArrayAbi", "1")]
 namespace Gsharp.Values.FixedArrays.V1 {
     public struct Empty<T> { }

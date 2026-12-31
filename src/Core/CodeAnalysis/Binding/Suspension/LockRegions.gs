@@ -5,9 +5,25 @@
 package GSharp.Core.CodeAnalysis.Binding.Suspension
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Syntax
 
 /// Shape predicates the suspension passes share.
 internal shared class LockRegions {
+    internal func IsBlockingSyntaxRegion(node SyntaxNode?) bool {
+        var child = node
+        while child?.Parent is {} parent {
+            if parent is FunctionDeclarationSyntax or FunctionLiteralExpressionSyntax or LambdaExpressionSyntax {
+                return false
+            }
+            if (parent is LockStatementSyntax locked && object.ReferenceEquals(child, locked.Body)) ||
+                (parent is FixedStatementSyntax pinned && object.ReferenceEquals(child, pinned.Body)) {
+                return true
+            }
+            child = parent
+        }
+        return false
+    }
+
     /// Recognizes the binder's lowering of `lock`: a try whose finally calls `Monitor.Exit`.
     /// @param node A try statement.
     /// @returns `true` for a lock region.
