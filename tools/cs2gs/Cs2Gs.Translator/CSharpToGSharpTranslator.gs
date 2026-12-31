@@ -154,8 +154,48 @@ partial class CSharpToGSharpTranslator {
     // every cross-project use site).
     private let preserveEntryType bool
 
-    private let anonymousTypeRegistries Dictionary[object, AnonymousTypeRegistry] =
-    Dictionary[object, AnonymousTypeRegistry](ReferenceEqualityComparer.Instance)
+    private let anonymousTypeRegistriesByPackage Dictionary[object, Dictionary[string, AnonymousTypeRegistry]] =
+    Dictionary[object, Dictionary[string, AnonymousTypeRegistry]](ReferenceEqualityComparer.Instance)
+
+    /// Moves cross-package anonymous types into an unnamed companion after all units are translated.
+    func SplitSharedAnonymousDeclarations(unit CompilationUnit, context TranslationContext)(
+        Main CompilationUnit,
+        Companion CompilationUnit?
+    ) {
+        let package_ = unit.Package
+        if !this.emitPartialMethodPairs || package_ == nil {
+            return (unit, nil)
+        }
+        let sharedTypes = List[GNode]()
+        let remaining = List[GNode]()
+        let registry = context.PackageSplitAnonymousTypes
+        for member in unit.Members {
+            if member is TypeDeclaration declaration &&
+                registry.IsSharedDeclaration(declaration.Name) &&
+                declaration.Attributes.Any(
+                    (attribute AttributeUse) -> attribute.Name == "System.CodeDom.Compiler.GeneratedCode" &&
+                        attribute
+                            .Arguments
+                            .FirstOrDefault()
+                            ?.Value is LiteralExpression{Kind: LiteralKind.String, Value: "cs2gs:anonymous-type"}
+                ) {
+                sharedTypes.Add(member)
+            } else {
+                remaining.Add(member)
+            }
+        }
+        if sharedTypes.Count == 0 {
+            return (unit, nil)
+        }
+        let imports = List[ImportDirective]{ImportDirective(package_)}
+        imports.AddRange(
+            unit.Imports.Where((import_ ImportDirective) -> import_.Name != package_ || import_.Alias != nil)
+        )
+        return (
+            CompilationUnit(unit.Package, unit.Imports, remaining, unit.LeadingComments, unit.FileAttributes),
+            CompilationUnit(imports: imports, members: sharedTypes)
+        )
+    }
 
     /// Initializes a new instance of the (cref:CSharpToGSharpTranslator) class.
     /// @param preservePartialParts When `true` (default), each C# `partial`
@@ -400,20 +440,24 @@ partial class CSharpToGSharpTranslator {
         let imports = this.TranslateImports(root, extraUsingTrees, context, nameAllocator)
         let openBases = GetOrCollectSubclassedBaseTypes(context.Compilation)
         let staticUsingTargets = CollectStaticUsingTargets(root, context)
-        // Package-split migration translates all units of one compilation together.
-        // Other callers keep their independent translator sessions.
+        // Project migration can emit companion units. Standalone callers only return one unit.
+        let packageKey = package_ ?? string.Empty
         let anonymousTypeRegistry = if this.emitPartialMethodPairs {
             context.PackageSplitAnonymousTypes
-        } else if this.anonymousTypeRegistries.TryGetValue(context.DeclarationIdentity, out var existingRegistry) {
-            existingRegistry
         } else {
-            let registry = AnonymousTypeRegistry()
-            this.anonymousTypeRegistries.Add(context.DeclarationIdentity, registry)
+            if !this.anonymousTypeRegistriesByPackage.TryGetValue(context.DeclarationIdentity, out var registries) {
+                registries = Dictionary[string, AnonymousTypeRegistry](StringComparer.Ordinal)
+                this.anonymousTypeRegistriesByPackage.Add(context.DeclarationIdentity, registries)
+            }
+            if !registries.TryGetValue(packageKey, out var registry) {
+                registry = AnonymousTypeRegistry()
+                registries.Add(packageKey, registry)
+            }
             registry
         }
         let typeMapper = CSharpTypeMapper(anonymousTypeRegistry, nameAllocator){
             AnalyzerApiMode = this.analyzerApiMode,
-            AnonymousOutputPackage = package_ ?? string.Empty
+            AnonymousOutputPackage = packageKey
         }
         typeMapper.SetTopLevelStatementsEntryPoint(
             if keptTopLevelProgram == nil { default(IMethodSymbol?) } else { entryPoint }

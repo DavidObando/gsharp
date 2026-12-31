@@ -349,6 +349,7 @@ open class MigrationPipelineTests {
 {
     public sealed class DeepThing
     {
+        public object Read(int Split) => new { Value = Split };
     }
 }
 
@@ -356,6 +357,7 @@ namespace Split
 {
     public sealed class ShallowThing
     {
+        public object Read(int value) => new { Value = value };
     }
 }
 
@@ -388,7 +390,15 @@ public delegate void GlobalCallback();`)
             .GetFiles(projectDir, "Mixed*.gs")
             .OrderBy((path string) -> path, StringComparer.Ordinal)
             .ToArray()
-        Assert.Equal(2, units.Length)
+        Assert.Equal(3, units.Length)
+        let anonymousPath = Assert.Single(
+            units,
+            (path string) -> Path.GetFileName(path).Contains(".anonymous", StringComparison.Ordinal)
+        )
+        let anonymous = File.ReadAllText(anonymousPath)
+        Assert.DoesNotContain("package ", anonymous, StringComparison.Ordinal)
+        Assert.Contains("data class AnonymousType", anonymous, StringComparison.Ordinal)
+        Assert.Contains(RepositoryPaths.PathBelow(destinationRoot, anonymousPath), options.RepositoryAdditionalFiles!!)
         let primary = File.ReadAllText(Path.Combine(projectDir, "Mixed.gs"))
         Assert.StartsWith("package Split", primary, StringComparison.Ordinal)
         Assert.DoesNotContain("package Split.Deep", primary, StringComparison.Ordinal)

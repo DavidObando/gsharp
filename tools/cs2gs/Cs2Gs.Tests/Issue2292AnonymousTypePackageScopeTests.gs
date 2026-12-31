@@ -938,9 +938,12 @@ public class Producer {
 `
         let right = `
 public class Demo {
+    static object Previous() => LEFT.Make();
     public static string Run() {
-        var a = LEFT.Make();
-        var b = new { Value = new { X = 1 }, Label = "x" };
+        var a = Previous();
+        int Left = 1;
+        int LeftNamespace = Left;
+        var b = new { Value = new { X = LeftNamespace }, Label = "x" };
         var c = new { Label = "x", Value = new { X = 1 } };
         return $"{a.GetType() == b.GetType()}:{a.Equals(b)}:{a.Equals(c)}";
     }
@@ -968,7 +971,7 @@ public class Demo {
                 loader.LoadFromStream(roslynImage).GetType("Right.Demo")!!.GetMethod("Run")!!.Invoke(nil, nil)
             )
             Assert.Equal("True:True:False", expected)
-            let translator = CSharpToGSharpTranslator()
+            let translator = CSharpToGSharpTranslator(emitPartialMethodPairs: true)
             let first = project.Documents[0]
             let second = if split { first } else { project.Documents[1] }
             let leftUnit = if split {
@@ -981,9 +984,22 @@ public class Demo {
             } else {
                 translator
             }
-            let leftOutput = GSharpPrinter.Print(leftUnit.TranslateDocument(first))
-            let rightOutput = GSharpPrinter.Print(rightUnit.TranslateDocument(second))
-            let path = CompileFilesTogether(("Left.gs", leftOutput), ("Right.gs", rightOutput))
+            let leftContext = TranslationContext(project.Compilation, first.SemanticModel, first.FilePath)
+            let rightContext = TranslationContext(project.Compilation, second.SemanticModel, second.FilePath)
+            let leftTranslation = leftUnit.TranslateDocument(first, leftContext)
+            let rightTranslation = rightUnit.TranslateDocument(second, rightContext)
+            let (leftMain, sharedTypes) = leftUnit.SplitSharedAnonymousDeclarations(leftTranslation, leftContext)
+            let leftOutput = GSharpPrinter.Print(leftMain)
+            let rightOutput = GSharpPrinter.Print(rightTranslation)
+            let path = if sharedTypes != nil {
+                CompileFilesTogether(
+                    ("Left.gs", leftOutput),
+                    ("Right.gs", rightOutput),
+                    ("Anonymous.gs", GSharpPrinter.Print(sharedTypes))
+                )
+            } else {
+                CompileFilesTogether(("Left.gs", leftOutput), ("Right.gs", rightOutput))
+            }
             let runtimeLoader = System
                 .Runtime
                 .Loader

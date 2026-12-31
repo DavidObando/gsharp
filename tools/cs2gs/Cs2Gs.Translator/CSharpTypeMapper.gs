@@ -1566,11 +1566,15 @@ class CSharpTypeMapper {
         // the SAME translator (so its registry still holds this document's
         // shapes). The document that first declared a shape owns it and must
         // declare it again when it is re-translated — once per translation.
-        if this.anonymousTypeRegistry.TryGetExisting(shapeKey, this.AnonymousOutputPackage, out var existing) &&
+        if this.anonymousTypeRegistry.TryGetExisting(shapeKey, out var existing) &&
             (
                 !this.anonymousTypeRegistry.IsOwnedBy(shapeKey, context.FilePath, this.AnonymousOutputPackage) ||
                     this.declaredAnonymousShapes.Contains(shapeKey)
             ) {
+            if this.anonymousRegistrationSuppression == 0 &&
+                this.anonymousTypeRegistry.NeedsUnnamedDeclaration(shapeKey, this.AnonymousOutputPackage) {
+                this.anonymousTypeRegistry.MarkSharedDeclaration(existing.Name)
+            }
             return (existing, properties, mappedPropertyTypes)
         }
         let syntheticName = AnonymousTypeRegistry.SyntheticName(shapeKey, properties.Count)
@@ -1648,7 +1652,7 @@ class CSharpTypeMapper {
         let reference = NamedTypeReference(syntheticName)
         this.anonymousTypeRegistry.Register(shapeKey, reference, context.FilePath, this.AnonymousOutputPackage)
         if hasContractVariant {
-            this.anonymousTypeRegistry.RegisterContractVariant(reference, this.AnonymousOutputPackage)
+            this.anonymousTypeRegistry.RegisterContractVariant(reference)
         }
         this.declaredAnonymousShapes.Add(shapeKey)
         this.pendingAnonymousDataClasses.Add(declaration)
@@ -6347,7 +6351,7 @@ class CSharpTypeMapper {
                             registry.IsContractVariant(named.Name) ||
                                 inspectionContractVariants?.Contains(named.Name) == true
                         ) {
-                        "@" + named.Name.Substring(named.Name.LastIndexOf('.') + 1)
+                        "@" + named.Name
                     } else {
                         ""
                     }
@@ -6623,14 +6627,18 @@ class AnonymousTypeRegistry {
     Dictionary[string, (FilePath string?, Package string)](StringComparer.Ordinal)
     // Outer shapes must retain the actual contracts of generated types they contain.
     private let contractVariants HashSet[string] = HashSet[string](StringComparer.Ordinal)
+    private let sharedDeclarations HashSet[string] = HashSet[string](StringComparer.Ordinal)
+
+    internal func MarkSharedDeclaration(name string) {
+        this.sharedDeclarations.Add(name)
+    }
+
+    internal func IsSharedDeclaration(name string) bool -> this.sharedDeclarations.Contains(name)
 
     internal func IsContractVariant(name string) bool -> this.contractVariants.Contains(name)
 
-    internal func RegisterContractVariant(reference NamedTypeReference, package_ string) {
+    internal func RegisterContractVariant(reference NamedTypeReference) {
         this.contractVariants.Add(reference.Name)
-        if package_.Length > 0 {
-            this.contractVariants.Add(package_ + "." + reference.Name)
-        }
     }
 
     /// Looks up an already-synthesized data-class reference for
@@ -6638,20 +6646,13 @@ class AnonymousTypeRegistry {
     /// member-name+type shape), reused verbatim regardless of which file
     /// (sharing this registry) first synthesized it.
     /// @param shapeKey The structural shape key.
-    /// @param package_ The package that needs the reference.
-    /// @param existing The reused reference, qualified when necessary.
+    /// @param existing The reused reference, when found.
     /// @returns `true` when a data class already exists for this shape.
-    func TryGetExisting(shapeKey string, package_ string, out existing NamedTypeReference) bool {
-        if !this.byShape.TryGetValue(shapeKey, out existing) {
-            return false
-        }
-        let owner = this.ownerByShape[shapeKey]
-        // The compiler resolves declarations in an unnamed unit by simple name.
-        if owner.Package.Length > 0 && owner.Package != package_ {
-            existing = NamedTypeReference(owner.Package + "." + existing.Name)
-        }
-        return true
-    }
+    func TryGetExisting(shapeKey string, out existing NamedTypeReference) bool ->
+    this.byShape.TryGetValue(shapeKey, out existing)
+
+    internal func NeedsUnnamedDeclaration(shapeKey string, package_ string) bool ->
+    this.ownerByShape.TryGetValue(shapeKey, out var owner) && owner.Package.Length > 0 && owner.Package != package_
 
     /// Records that [`shapeKey`](paramref) now resolves to
     /// [`reference`](paramref), so any later file sharing this registry
