@@ -723,11 +723,16 @@ partial class CSharpToGSharpTranslator {
         ) GExpression {
             let mapped = this.typeMapper.Map(declared, this.context, source.GetLocation())
             // Convert to T? before casting to T. A direct cast from T! adds a nil check.
-            return ConversionExpression(
-                mapped,
-                ConversionExpression(MakeNullable(mapped), translated, isCheckedReferenceCast: true),
-                isCheckedReferenceCast: true
-            )
+            let operand = if translated is ConditionalAccessExpression &&
+                SymbolEqualityComparer.Default.Equals(
+                    this.context.GetRawCSharpExpressionType(source, RawRoslynTypeReason.SyntaxDispatch),
+                    declared
+                ) {
+                translated
+            } else {
+                cast[GExpression](ConversionExpression(MakeNullable(mapped), translated, isCheckedReferenceCast: true))
+            }
+            return ConversionExpression(mapped, operand, isCheckedReferenceCast: true)
         }
 
         private func PreservePinnedObliviousGetterResult(
