@@ -22,6 +22,55 @@ import Xunit
 /// Each negative test pins a single diagnostic from the GS0322–GS0329
 /// range introduced by the ADR.
 open class Issue727PInvokeBinderTests {
+    @Theory
+    @InlineData("@LibraryImport(\"libc\")", "func Native(ref value int32);", "GS0352")
+    @InlineData("@LibraryImport(\"libc\", SetLastError: true)", "func Native() int32;", "GS0326")
+    @InlineData("@DllImport(\"libc\")", "func Native(text string);", "GS0323")
+    @InlineData(
+        "@LibraryImport(\"libc\", StringMarshalling: StringMarshalling.Utf8)",
+        "func Native(text string);",
+        "GS0323"
+    )
+    @InlineData("@DllImport(\"libc\", PreserveSig: false)", "func Native() int32;", "GS0326")
+    @InlineData("@DllImport(\"libc\")", "func Native(@MarshalAs(UnmanagedType.Bool) value bool);", "GS0360")
+    func DisabledRuntimeMarshallingRejectsConversions(importAttribute string, signature string, diagnosticId string) {
+        let declaration = "package P\nimport System.Runtime.InteropServices\n$importAttribute\n$signature"
+        let enabled = BindSource(declaration)
+        Assert.DoesNotContain(GetDiagnostics(enabled), (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+        let disabled = BindSource(
+            "package P\nimport System.Runtime.InteropServices\nimport System.Runtime.CompilerServices\n" +
+                "@assembly: DisableRuntimeMarshalling\n$importAttribute\n$signature"
+        )
+        let error = Assert.Single(
+            GetDiagnostics(disabled).Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+        )
+        Assert.Equal(diagnosticId, error.Id)
+        Assert.Contains("DisableRuntimeMarshalling", error.Message)
+    }
+
+    @Fact
+    func DisabledRuntimeMarshallingAppliesAcrossFilesAndKeepsScalarImports() {
+        let declaration = SyntaxTree.Parse(SourceText.From(`
+package P
+import System.Runtime.InteropServices
+@LibraryImport("libc")
+func Scalar(value bool, code char) int32;
+@DllImport("libc")
+func Reject(value string);
+`))
+        let options = SyntaxTree.Parse(SourceText.From(`
+import System.Runtime.CompilerServices
+@assembly: DisableRuntimeMarshalling
+`))
+        let globalScope = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(declaration, options))
+        let error = Assert.Single(
+            GetDiagnostics(globalScope).Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+        )
+        Assert.Equal("GS0323", error.Id)
+        Assert.True(globalScope.Functions.Single((f FunctionSymbol) -> f.Name == "Scalar").IsPInvoke)
+        Assert.False(globalScope.Functions.Single((f FunctionSymbol) -> f.Name == "Reject").IsPInvoke)
+    }
+
     @Fact
     func WellFormed_DllImport_Marks_Function_As_PInvoke() {
         const source = `

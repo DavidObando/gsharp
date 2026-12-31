@@ -742,7 +742,8 @@ internal partial class DeclarationBinder {
     internal func ValidateInteropDeclarations(
         functions ImmutableArray[FunctionSymbol],
         structs ImmutableArray[StructSymbol],
-        interfaces ImmutableArray[InterfaceSymbol]
+        interfaces ImmutableArray[InterfaceSymbol],
+        runtimeMarshallingDisabled bool
     ) {
         let checkedFields = HashSet[FieldSymbol](ReferenceEqualityComparer.Instance)
         let bindField = (field FieldSymbol?) -> {
@@ -771,7 +772,7 @@ internal partial class DeclarationBinder {
         let checkedFunctions = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
         let validateFunction = (function FunctionSymbol) -> {
             if checkedFunctions.Add(function) {
-                ValidateInteropFunction(function, detector)
+                ValidateInteropFunction(function, detector, runtimeMarshallingDisabled)
             }
         }
         for function in functions {
@@ -793,8 +794,12 @@ internal partial class DeclarationBinder {
         }
     }
 
-    internal func ValidateInteropFunction(function FunctionSymbol, detector BlittableDetector) {
-        PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics)
+    internal func ValidateInteropFunction(
+        function FunctionSymbol,
+        detector BlittableDetector,
+        runtimeMarshallingDisabled bool
+    ) {
+        PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics, runtimeMarshallingDisabled)
         ValidateUnmanagedCallersOnly(function, detector)
     }
 

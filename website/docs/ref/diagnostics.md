@@ -1941,6 +1941,13 @@ Cause/fix:
 
 ## P/Invoke `ref` / `out` / `in` parameter diagnostic (GS0352)
 
+With assembly-level `@assembly: DisableRuntimeMarshalling`, P/Invoke cannot
+use any `ref`, `out`, or `in` parameter (GS0352), even with a blittable
+pointee. The compiler also rejects signatures that require managed
+marshalling (GS0323), options such as `SetLastError: true` (GS0326), and
+parameter or return `@MarshalAs` conversions (GS0360). This applies to
+`@DllImport` and `@LibraryImport`, including the latter's inner P/Invoke.
+
 G# now accepts `ref T`, `out T`, and `in T`
 parameters on a `@DllImport` or `@LibraryImport` declaration, provided
 the pointee type `T` is blittable. The runtime marshals the byref slot

@@ -575,10 +575,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// supported marshalling table (ADR-0086 §2 / issue #727).
     /// @param location The offending type-clause location.
     /// @param typeName The display name of the unsupported type.
-    func ReportPInvokeUnsupportedMarshallingType(location TextLocation, typeName string) -> Report(
+    func ReportPInvokeUnsupportedMarshallingType(
+        location TextLocation,
+        typeName string,
+        runtimeMarshallingDisabled bool = false
+    ) -> Report(
         location,
         DiagnosticDescriptors.PInvokeUnsupportedMarshallingType,
-        typeName
+        typeName,
+        if runtimeMarshallingDisabled { " with DisableRuntimeMarshalling" } else { " in v1" }
     )
 
     /// Reports GS0324 when a function carries `@DllImport` but also has a
@@ -804,8 +809,18 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     func ReportPInvokeNonBlittableByRefPointee(
         location TextLocation,
         parameterName string,
-        pointeeTypeName string
-    ) -> Report(location, DiagnosticDescriptors.PInvokeNonBlittableByRefPointee, parameterName, pointeeTypeName)
+        pointeeTypeName string,
+        runtimeMarshallingDisabled bool = false
+    ) -> Report(
+        location,
+        DiagnosticDescriptors.PInvokeNonBlittableByRefPointee,
+        parameterName,
+        if runtimeMarshallingDisabled {
+            "is not permitted with DisableRuntimeMarshalling."
+        } else {
+            "requires a blittable pointee; '$pointeeTypeName' is not blittable. Use a blittable primitive (e.g. 'int32', 'int64', 'nint'), or a struct annotated with '@StructLayout(LayoutKind.Sequential)'."
+        }
+    )
 
     /// ADR-0095 / issue #761: GS0353 — a delegate-typed parameter on a
     /// P/Invoke declaration is missing the

@@ -6,6 +6,8 @@
 - **Supersedes (partially)**: ADR-0086 §1 — the "no `ref` / `out` / `in` parameter" function-shape constraint enforced by GS0326 is lifted for P/Invoke; the diagnostic continues to fire for the remaining unsupported shapes (async, generic, instance, extension, `shared`, ref-returning).
 - **Related**: ADR-0086 (`@DllImport` P/Invoke), ADR-0092 (`@LibraryImport` source-generator-shaped P/Invoke), ADR-0093 (struct / class marshalling), ADR-0060 (`ref` / `out` / `in` parameters and arguments — language), ADR-0078 (Kotlin-style declaration head), issue #760, parent #706, prior PRs #727 (ADR-0086), #758 (ADR-0092), #759 (ADR-0093).
 
+> [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md) extends the pointee rules for formatted aggregates and disallows by-reference P/Invoke parameters when runtime marshalling is disabled.
+
 ## Context
 
 ADR-0086 §1 required a P/Invoke function's signature to be free of `ref` / `out` / `in` modifiers. The binder reported **GS0326** ("ref/out/in parameter '<name>' is not supported") on every such parameter and the emitter never had to consider the byref encoding for P/Invoke targets. Issue #728 (later re-filed as #760) tracked the gap.

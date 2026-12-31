@@ -1,12 +1,12 @@
 # ADR-0243: Runtime marshalling for formatted non-blittable aggregates
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Phase**: P/Invoke and callback marshalling
 - **Issue**: [#6600](https://github.com/DavidObando/gsharp/issues/6600)
 - **Related**: [ADR-0086](0086-pinvoke-native-interop.md), [ADR-0092](0092-libraryimport-pinvoke-source-generator.md), [ADR-0093](0093-pinvoke-struct-marshalling.md), [ADR-0094](0094-pinvoke-ref-out-in-parameters.md), [ADR-0095](0095-pinvoke-function-pointer-marshalling.md), [ADR-0096](0096-pinvoke-marshalas-custom-marshallers.md), [ADR-0154](0154-test-oracle-strength.md), [ADR-0209](0209-handle-backed-imported-symbols.md), [ADR-0226](0226-pinvoke-return-marshalling-overrides.md), [ADR-0242](0242-target-aware-auto-charset-callback-fields.md), #6597, #6603, [#6920](https://github.com/DavidObando/gsharp/issues/6920)
 
-> Maintainer acceptance is needed before implementation. The maintainer decided on 2026-12-24 to pursue #6600; this ADR proposes how.
+> The maintainer accepted this decision on 2026-12-30 in [#6920](https://github.com/DavidObando/gsharp/issues/6920).
 
 ## Context
 
@@ -111,7 +111,7 @@ The attribute applies to the assembly that declares the P/Invoke, not the assemb
 
 When accepted, this ADR amends ADR-0093 §2 and §3 (including correcting the default `bool` field representation to a four-byte `BOOL` on Unix as well as Windows), ADR-0094 (the pointee rule), ADR-0096 §5, and ADR-0092's disabled-marshalling stub validation. Those ADRs get a pointer to this one when it is accepted.
 
-### Decisions to confirm at acceptance
+### Accepted constraints
 
 - Restrict launch support to verified table rows, with no pointer-backed string fields, inline arrays, or unverified return or direction overrides.
 - Fail closed on placeholder layouts only for newly admitted shapes. Breaking change: reject the framework's `DateTime` and `DateTimeOffset` where the current reference-assembly blittable path can accept them.

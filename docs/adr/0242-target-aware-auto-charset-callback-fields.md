@@ -1,12 +1,12 @@
 # ADR-0242: Target-aware `CharSet.Auto` char fields in callback structs
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Phase**: P/Invoke and callback marshalling
 - **Issue**: [#6598](https://github.com/DavidObando/gsharp/issues/6598)
 - **Related**: [ADR-0093](0093-pinvoke-struct-marshalling.md), [ADR-0095](0095-pinvoke-function-pointer-marshalling.md), [ADR-0096](0096-pinvoke-marshalas-custom-marshallers.md), [ADR-0122](0122-unsafe-context-unmanaged-pointers.md), [ADR-0154](0154-test-oracle-strength.md), [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md), #6588, #6597
 
-> Maintainer acceptance is needed before implementation. The maintainer decided on 2026-12-24 to pursue #6598; this ADR proposes how.
+> The maintainer accepted this decision on 2026-12-30 in [#6920](https://github.com/DavidObando/gsharp/issues/6920).
 
 ## Context
 
@@ -93,7 +93,7 @@ A code fix can offer `@MarshalAs(UnmanagedType.U2)` for the field or `CharSet.Un
 - The compiler never adds a `CharSet` or `MarshalAs` that the source does not contain.
 - This proposal does not make non-blittable P/Invoke signatures legal. [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md) separately proposes calling the runtime marshaller for eligible `@DllImport` signatures.
 
-### Decisions to confirm at acceptance
+### Accepted constraints
 
 - Require an explicit Windows deployment contract. Reject conflicting RID or platform inputs rather than deriving the contract from them.
 - Use the CLR's no-conversion aggregate rule for the whole disabled-marshalling callback, not an exception limited to Auto `char`.

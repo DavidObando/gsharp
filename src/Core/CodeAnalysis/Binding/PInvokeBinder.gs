@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Linq
 import System.Reflection
 import System.Runtime.InteropServices
 
@@ -149,7 +150,8 @@ internal shared class PInvokeBinder {
     internal func ValidatePInvokeSignature(
         function FunctionSymbol,
         blittableDetector BlittableDetector,
-        diagnostics DiagnosticBag
+        diagnostics DiagnosticBag,
+        runtimeMarshallingDisabled bool
     ) {
         let syntax = function.Declaration
         let dllImport = KnownAttributes.FindDllImport(function.Attributes)
@@ -160,6 +162,13 @@ internal shared class PInvokeBinder {
         let isLibraryImport = libraryImport != nil && dllImport == nil
         let identifierLocation = syntax.Identifier.Location
         let diagnosticCount = diagnostics.Count
+        if runtimeMarshallingDisabled {
+            ValidateDisabledRuntimeMarshalling(function, syntax, blittableDetector, diagnostics)
+            if diagnostics.Count != diagnosticCount {
+                function.PInvokeMetadata = nil
+            }
+            return
+        }
         // ADR-0094 / issue #760: parameter ref-kinds (`ref`/`out`/`in`) are now
         // supported on P/Invoke declarations. The pointee type must be
         // byref-marshalling-compatible (blittable primitive or a blittable
@@ -175,6 +184,7 @@ internal shared class PInvokeBinder {
             if i < parameterSyntaxes.Count && parameterSyntaxes[i].Type is {} typeClause {
                 typeLocation = typeClause.Location
             }
+
             // ADR-0096 / issue #762: extract and validate the optional
             // `@MarshalAs(UnmanagedType.…)` override before the per-shape
             // checks below. The marshal-as metadata never relaxes the
@@ -289,6 +299,135 @@ internal shared class PInvokeBinder {
         if diagnostics.Count != diagnosticCount {
             function.PInvokeMetadata = nil
         }
+    }
+
+    private func ValidateDisabledRuntimeMarshalling(
+        function FunctionSymbol,
+        syntax FunctionDeclarationSyntax,
+        detector BlittableDetector,
+        diagnostics DiagnosticBag
+    ) {
+        if function.PInvokeMetadata is not{} metadata {
+            return
+        }
+        let declarationLocation = syntax.Identifier.Location
+        let incompatibleOption = if metadata.SetLastError {
+            "SetLastError: true"
+        } else if !metadata.PreserveSig {
+            "PreserveSig: false"
+        } else if metadata.BestFitMapping == true {
+            "BestFitMapping: true"
+        } else if metadata.ThrowOnUnmappableChar == true {
+            "ThrowOnUnmappableChar: true"
+        } else if function.Attributes.Any(KnownAttributes.IsLcidConversion) {
+            "@LCIDConversion"
+        } else if function.Parameters.Any((parameter ParameterSymbol) -> parameter.IsVariadic) {
+            "a variadic signature"
+        } else {
+            default(string?)
+        }
+        if incompatibleOption is {} option {
+            diagnostics.ReportDllImportInvalidFunctionShape(
+                declarationLocation,
+                if metadata.IsLibraryImport { "LibraryImport" } else { "DllImport" },
+                function.Name,
+                "$option is not permitted with DisableRuntimeMarshalling"
+            )
+            return
+        }
+        // LibraryImport only rewrites strings in the inner signature. Rejecting that
+        // conversion here leaves the same types and ref-kinds on both sides.
+        for var i = 0; i < function.Parameters.Length; i++ {
+            let parameter = function.Parameters[i]
+            let location = if i < syntax.Parameters.Count {
+                syntax.Parameters[i].Type?.Location ?? declarationLocation
+            } else {
+                declarationLocation
+            }
+            if parameter.RefKind != RefKind.None {
+                diagnostics.ReportPInvokeNonBlittableByRefPointee(
+                    location,
+                    parameter.Name,
+                    parameter.Type.Name,
+                    runtimeMarshallingDisabled: true
+                )
+            } else {
+                ValidateNoConversionPosition(
+                    parameter.Type,
+                    parameter.MarshalAsMetadata,
+                    KnownAttributes.FindMarshalAs(parameter.Attributes),
+                    location,
+                    parameter.Name,
+                    isReturn: false,
+                    detector,
+                    diagnostics
+                )
+            }
+        }
+        if function.Type != TypeSymbol.Void {
+            ValidateNoConversionPosition(
+                function.Type,
+                function.ReturnMarshalAsMetadata,
+                KnownAttributes.FindMarshalAs(function.Attributes),
+                syntax.Type?.Location ?? declarationLocation,
+                "return value",
+                isReturn: true,
+                detector,
+                diagnostics
+            )
+        }
+    }
+
+    private func ValidateNoConversionPosition(
+        type TypeSymbol,
+        marshalAs MarshalAsMetadata?,
+        attribute BoundAttribute?,
+        location TextLocation,
+        name string,
+        isReturn bool,
+        detector BlittableDetector,
+        diagnostics DiagnosticBag
+    ) {
+        if marshalAs is {} descriptor && !MatchesNoConversionScalar(type, descriptor.UnmanagedType) {
+            diagnostics.ReportMarshalAsRejected(
+                attribute?.Syntax.Location ?? location,
+                name,
+                "the descriptor requires a conversion, which is not supported with DisableRuntimeMarshalling"
+            )
+            return
+        }
+        if type == TypeSymbol.Error ||
+            IsSupportedPrimitive(type) ||
+            type is FunctionPointerTypeSymbol or
+            MetadataFunctionPointerTypeSymbol ||
+            (type is PointerTypeSymbol && IsSupportedMarshallingType(type)) {
+            return
+        }
+        if IsStructMarshallingType(type) {
+            if !type.IsValueType && isReturn {
+                diagnostics.ReportPInvokeClassReturnNotSupported(location, type.Name)
+            } else if !type.IsValueType || !detector.IsBlittable(type) {
+                diagnostics.ReportPInvokeNonBlittableType(location, type.Name)
+            }
+            return
+        }
+        diagnostics.ReportPInvokeUnsupportedMarshallingType(location, type.Name, runtimeMarshallingDisabled: true)
+    }
+
+    private func MatchesNoConversionScalar(type TypeSymbol, nativeType UnmanagedType) bool -> switch nativeType {
+        case UnmanagedType.I1: type == TypeSymbol.Int8 || type == TypeSymbol.Bool
+        case UnmanagedType.U1: type == TypeSymbol.UInt8 || type == TypeSymbol.Bool
+        case UnmanagedType.I2: type == TypeSymbol.Int16 || type == TypeSymbol.Char
+        case UnmanagedType.U2: type == TypeSymbol.UInt16 || type == TypeSymbol.Char
+        case UnmanagedType.I4: type == TypeSymbol.Int32
+        case UnmanagedType.U4: type == TypeSymbol.UInt32
+        case UnmanagedType.I8: type == TypeSymbol.Int64
+        case UnmanagedType.U8: type == TypeSymbol.UInt64
+        case UnmanagedType.SysInt: type == TypeSymbol.NInt
+        case UnmanagedType.SysUInt: type == TypeSymbol.NUInt
+        case UnmanagedType.R4: type == TypeSymbol.Float32
+        case UnmanagedType.R8: type == TypeSymbol.Float64
+        default: false
     }
 
     /// Returns `true` when [`type`](paramref) is in the v1
