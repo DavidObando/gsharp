@@ -5,6 +5,23 @@ package Cs2Gs.Tests
 import Xunit
 
 open class Issue7040ExplicitCastTests {
+    @Fact
+    func IdentityAndNullableUnwrapCannotCallACompetingConstructor() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public struct Box {
+    public int Value;
+    public Box(object unused) { Value = -1; }
+}
+public static class Demo {
+    public static string Run() {
+        Box x = new Box { Value = 4 };
+        Box? optional = x;
+        return $"{((Box)x).Value}:{((Box)optional).Value}:{new Box(x).Value}";
+    }
+}
+`, expectedOutput: "4:4:-1")
+    }
+
     @Theory
     @InlineData("", "Func<Big> f = () => VALUE; return f().Value;")
     @InlineData("", "(Big, int) pair = (VALUE, -1); return pair.Item1.Value;")

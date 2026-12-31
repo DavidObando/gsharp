@@ -41,23 +41,81 @@ public static class Probe {
     }
 
     @Fact
-    func FieldLikeEventInitializer_ReportsUnsupportedInsteadOfDroppingHandler() {
-        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", `
+    func InitializedEventsKeepTheirHandlersAndInitializationOrder() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using System;
 public class Probe {
-    public static event Action Empty = null;
-    public static event Action TypedEmpty = (Action)null, DefaultEmpty = default(Action), SuppressedEmpty = null!;
-    public static event Action Ready = () => Console.WriteLine("ready");
-    public static void Raise() => Ready();
+    public static string Trace = "";
+    static int Log(string text) { Trace += text; return 0; }
+    static EventHandler Make(string init, string run) {
+        Log(init);
+        return (sender, args) => Log(run);
+    }
+    static int BeforeStatic = Log("A");
+    public static event EventHandler Global = Make("B", "S");
+    static int AfterStatic = Log("C");
+    int before = Log("D");
+    public event EventHandler Ordered = Make("E", "I");
+    public event EventHandler Changed = delegate { };
+    int after = Log("F");
+    public static event EventHandler Empty = (EventHandler)null;
+    public static void RaiseGlobal() { Probe.Global?.Invoke(null, EventArgs.Empty); }
+    public void RaiseDirect() {
+        Changed(this, EventArgs.Empty);
+        this.Changed.Invoke(this, EventArgs.Empty);
+    }
+    public void RaiseConditional(Probe? other) => other?.Changed?.Invoke(this, EventArgs.Empty);
+    public void Raise(Probe other) {
+        Ordered?.Invoke(this, EventArgs.Empty);
+        other.Changed?.Invoke(this, EventArgs.Empty);
+    }
 }
-`)})
-        Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
-        let document = Assert.Single(project.Documents)
-        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-        var _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
-        let diagnostic = Assert.Single(context.Diagnostics)
-        Assert.Contains("field-like event initializer", diagnostic.Message)
-        Assert.Equal(5, diagnostic.Location!!.GetLineSpan().StartLinePosition.Line)
+public static class Demo {
+    public static string Run() {
+        Probe.RaiseGlobal();
+        var probe = new Probe();
+        probe.RaiseDirect();
+        probe.RaiseConditional(null);
+        probe.RaiseConditional(probe);
+        probe.Raise(probe);
+        EventHandler added = (sender, args) => Probe.Trace += "X";
+        probe.Changed += added;
+        probe.Raise(probe);
+        probe.Changed -= added;
+        probe.Raise(probe);
+        return Probe.Trace + ":" + nameof(Probe.Changed);
+    }
+}
+`, expectedOutput: "ABCSDEFIIXI:Changed", nullableContext: Microsoft.CodeAnalysis.NullableContextOptions.Disable)
+        Assert.Contains("Interlocked.CompareExchange", printed)
+        Assert.DoesNotContain("__cs2gs_event_Empty", printed)
+    }
+
+    @Fact
+    func ReadOnlyStorageCopiesOnlyWhenTheSourceBodyMayWrite() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public struct Meter {
+    public int Value;
+    public int End => Value + 1;
+    public int Compare(Meter other) {
+        int delta = End - other.End;
+        if (delta == 0) delta = Value - other.Value;
+        return delta;
+    }
+    int Move() => ++Value;
+    public int Forward() => Move();
+}
+public class Owner {
+    readonly Meter readOnly;
+    public string Run() => $"{readOnly.End}:{readOnly.Compare(new Meter())}:{readOnly.Forward()}:{readOnly.Value}";
+}
+public static class Demo {
+    public static string Run() => new Owner().Run();
+}
+`, expectedOutput: "1:0:1:0")
+        Assert.Contains("readOnly.End", printed)
+        Assert.Contains("readOnly.Compare(", printed)
+        Assert.DoesNotContain("readOnly.Forward()", printed)
     }
 
     @Fact

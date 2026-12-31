@@ -112,6 +112,13 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateIdentifierName(identifier IdentifierNameSyntax) GExpression? {
+            if this.context.GetSymbolInfo(identifier).Symbol is IEventSymbol event_ &&
+                this.EventValueBackingName(identifier, event_) is {} eventBacking {
+                return this.TranslateInitializedEventRead(
+                    identifier,
+                    this.LiftedLocalFunctionReference(event_.ContainingType, eventBacking, event_.IsStatic, identifier)
+                )
+            }
             if this.state.QueryScopeBindings.Count > 0 &&
                 this.context.GetSymbolInfo(identifier).Symbol is IRangeVariableSymbol rangeVariable &&
                 this.state.QueryScopeBindings.TryGetValue(rangeVariable, out var queryBinding) {
@@ -709,8 +716,30 @@ partial class CSharpToGSharpTranslator {
             if source == nil || translated == nil {
                 return nil
             }
-            // A projected element or argument can name a property without being its result.
-            let parent = WalkUpParentheses(source).Parent
+            // Only value arms can reach the same getter result. Do not follow projected elements or arguments.
+            var result = WalkUpParentheses(source)
+            while true {
+                let parent = result.Parent
+                if parent is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional &&
+                    (conditional.WhenTrue == result || conditional.WhenFalse == result) {
+                    result = WalkUpParentheses(conditional)
+                } else if parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .SwitchExpressionArmSyntax{
+                        Parent: Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switched
+                    } arm &&
+                    arm.Expression == result {
+                    result = WalkUpParentheses(switched)
+                } else if parent is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
+                    coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                    result = WalkUpParentheses(coalesce)
+                } else {
+                    break
+                }
+            }
+            let parent = result.Parent
             let property = switch target {
                 case IMethodSymbol{MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol p} when
                 parent is Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax or ArrowExpressionClauseSyntax: p
@@ -720,6 +749,9 @@ partial class CSharpToGSharpTranslator {
             }
             if property == nil || !this.IsPinnedObliviousProperty(property, requireLiteralWrite: false) {
                 return nil
+            }
+            if result != WalkUpParentheses(source) {
+                return translated
             }
             return this.CastObliviousPropertyValue(
                 source,
@@ -1800,6 +1832,13 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateMemberAccess(member MemberAccessExpressionSyntax) GExpression? {
+            if this.context.GetSymbolInfo(member).Symbol is IEventSymbol event_ &&
+                this.EventValueBackingName(member, event_) is {} eventBacking {
+                return this.TranslateInitializedEventRead(
+                    member,
+                    MemberAccessExpression(this.TranslateExpression(member.Expression), eventBacking)
+                )
+            }
             // ADR-0169 analyzer mode: idioms that need more than a member
             // rename (e.g. name.Identifier -> expr.GetLastToken()).
             if this.InAnalyzerApiMode && this.TryTranslateAnalyzerMemberAccess(member, out var analyzerIdiom) {
@@ -3712,7 +3751,11 @@ partial class CSharpToGSharpTranslator {
             return (
                 storage,
                 genericReceiver && suppressed,
-                mayMutate && MayTranslateAsConstrainedStorage(operation) && !writable && !conditionalPropertyValue,
+                mayMutate &&
+                    MayTranslateAsConstrainedStorage(operation) &&
+                    !writable &&
+                    !conditionalPropertyValue &&
+                    (genericReceiver || !this.ProvesReadOnlyReceiverBody(method)),
                 genericReceiver &&
                     mayMutate &&
                     writable &&
@@ -3725,6 +3768,97 @@ partial class CSharpToGSharpTranslator {
                             this.IsStaticFieldInitializerReceiver(field, recv.SpanStart)
                     )
             )
+        }
+
+        private let readOnlyReceiverBodies Dictionary[IMethodSymbol, bool] =
+        Dictionary[IMethodSymbol, bool](SymbolEqualityComparer.Default)
+
+        private func ProvesReadOnlyReceiverBody(method IMethodSymbol) bool {
+            if method.ReturnsByRef || method.ReturnsByRefReadonly {
+                return false
+            }
+            if method.IsReadOnly || method.ContainingType?.IsReadOnly == true {
+                return true
+            }
+            if method.IsAbstract ||
+                (
+                    (method.IsVirtual || method.IsOverride) &&
+                        !method.IsSealed &&
+                        method.ContainingType?.IsSealed != true
+                ) {
+                return false
+            }
+            let original = method.OriginalDefinition
+            if this.readOnlyReceiverBodies.TryGetValue(original, out var cached) {
+                return cached
+            }
+            // Recursive or unavailable bodies cannot establish a read-only receiver.
+            this.readOnlyReceiverBodies[original] = false
+            var source IMethodSymbol? = original
+            var owner = this.context.SourceCompilation(original)
+            if (owner == nil || original.DeclaringSyntaxReferences.IsDefaultOrEmpty) &&
+                this.TryGetDeclaringRepositoryMember(original, out var declaringOwner, out var declaring) {
+                owner = declaringOwner
+                source = declaring as IMethodSymbol
+            }
+            if source == nil || owner == nil {
+                return false
+            }
+            for reference in source.DeclaringSyntaxReferences {
+                let syntax = reference.GetSyntax()
+                let body Microsoft.CodeAnalysis.SyntaxNode? = switch syntax {
+                    case declaration is MethodDeclarationSyntax: declaration.ExpressionBody?.Expression ??
+                        (declaration.Body as Microsoft.CodeAnalysis.SyntaxNode)
+                    case accessor is AccessorDeclarationSyntax: accessor.ExpressionBody?.Expression ??
+                        (accessor.Body as Microsoft.CodeAnalysis.SyntaxNode)
+                    case arrow is ArrowExpressionClauseSyntax: arrow.Expression
+                    case property is Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax when
+                    source.MethodKind == MethodKind.PropertyGet:
+                    property.ExpressionBody?.Expression
+                    case indexer is IndexerDeclarationSyntax when source.MethodKind == MethodKind.PropertyGet:
+                    indexer.ExpressionBody?.Expression
+                    default: default(Microsoft.CodeAnalysis.SyntaxNode?)
+                }
+                if body != nil && owner.ContainsSyntaxTree(body.SyntaxTree) {
+                    let operation = owner.GetSemanticModel(body.SyntaxTree).GetOperation(body)
+                    let readOnly = operation != nil && this.ProvesReadOnlyReceiverOperation(operation)
+                    this.readOnlyReceiverBodies[original] = readOnly
+                    return readOnly
+                }
+            }
+            return false
+        }
+
+        private func ProvesReadOnlyReceiverOperation(operation IOperation) bool {
+            // Do not assume unfamiliar operations preserve the receiver or its aliases.
+            let supported = switch operation {
+                case field is IFieldReferenceOperation: !field.Field.IsStatic || field.Field.IsConst
+                case property is IPropertyReferenceOperation: property.Property.GetMethod is {} getter &&
+                    this.ProvesReadOnlyReceiverBody(getter)
+                case call is IInvocationOperation: this.ProvesReadOnlyReceiverBody(call.TargetMethod)
+                case argument is IArgumentOperation: argument.Parameter?.RefKind == RefKind.None
+                case assignment is ISimpleAssignmentOperation: !assignment.IsRef &&
+                    assignment.Target is ILocalReferenceOperation{Local: {RefKind: RefKind.None}}
+                case conversion is IConversionOperation: conversion.OperatorMethod == nil
+                case binary is IBinaryOperation: binary.OperatorMethod == nil
+                case unary is IUnaryOperation: unary.OperatorMethod == nil
+                case _ is IBlockOperation or
+                    IReturnOperation or
+                    IExpressionStatementOperation or
+                    IVariableDeclarationGroupOperation or
+                    IVariableDeclarationOperation or
+                    IVariableDeclaratorOperation or
+                    IVariableInitializerOperation or
+                    IConditionalOperation or
+                    ILiteralOperation or
+                    ILocalReferenceOperation or
+                    IParameterReferenceOperation or
+                    IInstanceReferenceOperation or
+                    IDefaultValueOperation or
+                    IParenthesizedOperation: true
+                default: false
+            }
+            return supported && operation.ChildOperations.All(this.ProvesReadOnlyReceiverOperation)
         }
 
         private func TranslateConditionalStorageReceiver(

@@ -5802,10 +5802,13 @@ partial class CSharpToGSharpTranslator {
             // heads, so `slice[T]?(value)` does not parse as a conversion call.
             // The intrinsic form accepts any type clause and preserves the
             // explicit nullable value conversion.
+            let unwrapsTarget = sourceSymbol is INamedTypeSymbol nullable &&
+                nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                SymbolEqualityComparer.Default.Equals(nullable.TypeArguments[0], targetSymbol)
             let unambiguous = !conversion.Exists ||
                 this.CastUsesCheckedReferenceConversion(cast) ||
                 (
-                    (conversion.IsUserDefined || conversion.IsUnboxing) &&
+                    (conversion.IsUserDefined || conversion.IsUnboxing || conversion.IsIdentity || unwrapsTarget) &&
                         targetSymbol is INamedTypeSymbol named &&
                         (named.OriginalDefinition.SpecialType == SpecialType.None || conversion.IsUserDefined) &&
                         named.InstanceConstructors.Any(

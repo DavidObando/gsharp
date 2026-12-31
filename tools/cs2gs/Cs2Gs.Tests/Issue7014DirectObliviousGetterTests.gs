@@ -8,6 +8,54 @@ import System.ComponentModel
 import Xunit
 
 open class Issue7014DirectObliviousGetterTests {
+    @Fact
+    func WarningOnlyGettersDoNotAssertNullableBranchResults() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+public sealed class Choice : Exception {
+    readonly object value;
+    readonly bool flag;
+    public Choice(object value, bool flag) { this.value = value; this.flag = flag; }
+    public override string Message => flag ? (value as string) : "ok";
+}
+public sealed class Switched : Exception {
+    readonly object value;
+    public Switched(object value) { this.value = value; }
+    public override string Message {
+        get { return value switch { int i => "int", _ => value as string }; }
+    }
+}
+public static class Demo {
+    public static string Run() =>
+        $"{ReferenceEquals(new Choice(5, true).Message, null)}:{new Choice(5, false).Message}:" +
+        $"{ReferenceEquals(new Switched(5L).Message, null)}:{new Switched("yes").Message}";
+}
+`, expectedOutput: "True:ok:True:yes", nullableContext: NullableContextOptions.Warnings)
+        Assert.DoesNotContain("!!", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NullSeedDoesNotMakeAConstrainedGenericGetterThrow() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+using System.Collections;
+using System.Collections.Generic;
+public sealed class Iter<T> : IEnumerator<T> where T : class {
+    readonly object value;
+    public Iter(object value) { this.value = value; }
+    public T Current => value as T;
+    object IEnumerator.Current => null;
+    public bool MoveNext() => false;
+    public void Reset() { }
+    public void Dispose() { }
+}
+public static class Demo {
+    public static string Run() =>
+        $"{ReferenceEquals(new Iter<string>(null).Current, null)}:{new Iter<string>("ok").Current}";
+}
+`, expectedOutput: "True:ok", nullableContext: NullableContextOptions.Disable)
+    }
+
     @Theory
     @InlineData("", "Func<string> get = () => VALUE; return get();")
     @InlineData("", "(string, int) pair = (VALUE, 1); return pair.Item1;")

@@ -799,8 +799,11 @@ decision. Readonly async and iterator struct methods mutate their own copy of `t
 Implicit deconstruction also reads the struct value before calling a mutating
 `Deconstruct`. Calls through get-only or init-only struct auto-properties and
 fields of `foreach` or `using` bindings do not mutate the original storage.
-Field-like event initializers other than null are reported as unsupported
-rather than dropped.
+Calls with a source body that proves it cannot write through the receiver do
+not need a defensive copy.
+An initialized field-like event uses a backing field at its original
+initialization position. Its generated accessors use compare-exchange loops;
+raises in the declaring type read the backing field.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):

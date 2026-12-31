@@ -206,11 +206,13 @@ partial class CSharpToGSharpTranslator {
                 !this.TryGetDeclaringRepositoryMember(property, out owner, out source) {
                 return false
             }
-            return owner != nil &&
-                source is IPropertySymbol sourceProperty &&
-                ObliviousNullabilityAnalyzer.IsObliviousConcreteReferencePosition(
-                    TranslationContext.GetRawCSharpPropertyType(sourceProperty, RawRoslynTypeReason.PrePassAnalysis)
-                ) &&
+            if owner == nil || source is not IPropertySymbol sourceProperty {
+                return false
+            }
+            let type = TranslationContext.GetRawCSharpPropertyType(sourceProperty, RawRoslynTypeReason.PrePassAnalysis)
+            return type.IsReferenceType &&
+                NullabilityImportAdapter.IsDeclaredOblivious(type) &&
+                !(requireLiteralWrite && type is ITypeParameterSymbol) &&
                 sourceProperty.DeclaringSyntaxReferences.Any(
                     (reference SyntaxReference) -> reference.GetSyntax() is PropertyDeclarationSyntax or
                         IndexerDeclarationSyntax
@@ -223,7 +225,8 @@ partial class CSharpToGSharpTranslator {
                             this.context.RepositoryCompilations ?? this.context.SiblingCompilations
                         )
                     } else {
-                        this.DeclaringMemberIsPinned(owner, sourceProperty)
+                        this.DeclaringMemberIsPinned(owner, sourceProperty) ||
+                            ObliviousNullabilityAnalyzer.HasFixedImportedGetterContract(owner, sourceProperty)
                     }
                 ) &&
                 !ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty)

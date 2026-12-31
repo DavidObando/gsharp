@@ -844,6 +844,9 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   the nullable annotation on the delegate type is dropped (a field-like event is
   nil-initialized). `EventHandler<T>` renders through the type mapper as its
   delegate signature (`event X (object?, T) -> void`).
+  An initialized field-like event uses a nullable backing field at its original
+  initialization position. Generated `add` and `remove` accessors use
+  `Interlocked.CompareExchange`, and raises read the field.
 - **UTF-8 string literal `"…"u8` → byte slice `[]uint8{ … }`.** A
   `Utf8StringLiteralExpression` maps to a G# byte-slice literal of the UTF-8
   bytes (`"AB"u8` → `[]uint8{ 0x41, 0x42 }`).

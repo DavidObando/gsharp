@@ -489,11 +489,23 @@ partial class CSharpToGSharpTranslator {
                     // print emits a bare property-style access on a func member
                     // — a silent-wrong `?.` read.
                     let bindingMemberName = this.GetPatternMemberName(memberBinding.Name)
-                    let emittedBindingMemberName string? = this.EmittedName(
-                        this.GetPatternMemberSymbol(memberBinding),
-                        bindingMemberName
-                    )
-                    if this.GetPatternMemberSymbol(memberBinding) is IPropertySymbol extBindingProperty &&
+                    let bindingSymbol = this.GetPatternMemberSymbol(memberBinding)
+                    let backing = if bindingSymbol is IEventSymbol event_ {
+                        this.EventValueBackingName(memberBinding, event_)
+                    } else {
+                        default(string?)
+                    }
+                    let emittedBindingMemberName = backing ?? this.EmittedName(bindingSymbol, bindingMemberName)
+                    if backing != nil {
+                        return this.TranslateInitializedEventRead(
+                            memberBinding,
+                            MemberAccessExpression(
+                                this.state.ConditionalReceiverReplacement ?? ConditionalReceiverExpression(),
+                                backing
+                            )
+                        )
+                    }
+                    if bindingSymbol is IPropertySymbol extBindingProperty &&
                         !extBindingProperty.IsStatic &&
                         TryGetExtensionBlockOwner(extBindingProperty, out _) {
                         return InvocationExpression(
