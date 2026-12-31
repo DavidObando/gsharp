@@ -244,21 +244,43 @@ static class Program {
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "True")
     }
 
-    @Fact
-    func StaticListMaterializerKeepsTheOriginalContract() {
+    @Theory
+    @InlineData("Enumerable.ToList(new[] { \"known\" }.Select(s => Pick(s)))")
+    @InlineData("(DateTime.Now.Year > 1 ? new[] { \"known\" }.Select(s => Pick(s)) : new string[0]).ToList()")
+    func UnsupportedListProducerKeepsTheOriginalContract(producer string) {
         let printed = Render(`
 using System;
 using System.Linq;
 static class Program {
     static string Pick(string x) => x == "missing" ? null : x;
     static void Main() {
-        var a = new[] { Enumerable.ToList(new[] { "known" }.Select(s => Pick(s))) };
+        var a = new[] { PRODUCER };
         Console.WriteLine(a[0][0] == null);
     }
 }
-`)
+`.Replace("PRODUCER", producer))
         Assert.Contains("Pick(s)!!", printed)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "False")
+    }
+
+    @Fact
+    func GenericLocalListKeepsItsExistingElementType() {
+        let printed = Render(`
+using System;
+using System.Linq;
+static class Program {
+    static void Main() {
+        void F<T>(T value) where T : class {
+            var q = new[] { value }.Select(x => (T)null);
+            var a = new[] { q.ToList() };
+            Console.WriteLine(a[0][0] == null);
+        }
+        F("x");
+    }
+}
+`)
+        Assert.DoesNotContain("List[T?]", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "True")
     }
 
     @Fact

@@ -173,6 +173,36 @@ func MyEntry() int32;
         Assert.DoesNotContain(GetDiagnostics(globalScope), (d Diagnostic) -> d.Id == "GS0211")
     }
 
+    @Theory
+    @InlineData("Interface")
+    @InlineData("IUnknown")
+    @InlineData("IDispatch")
+    @InlineData("CustomMarshaler, MarshalType: \"Probe.Marshaller\"")
+    func ExplicitRuntimeDescriptorAllowsObjectParameter(descriptor string) {
+        let globalScope = BindSource(`
+package P
+import System
+import System.Runtime.InteropServices
+@DllImport("unused")
+func Native(@MarshalAs(UnmanagedType.DESCRIPTOR) instance Object) int32;
+`.Replace("DESCRIPTOR", descriptor))
+        Assert.DoesNotContain(GetDiagnostics(globalScope), (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+        Assert.True(globalScope.Functions.Single((f FunctionSymbol) -> f.Name == "Native").IsPInvoke)
+    }
+
+    @Fact
+    func DllImportAllowsEnumValueAndByReferencePositions() {
+        let globalScope = BindSource(`
+package P
+import System.Runtime.InteropServices
+enum Value { Zero, One }
+@DllImport("unused")
+func Native(value Value, ref previous Value) Value;
+`)
+        Assert.DoesNotContain(GetDiagnostics(globalScope), (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+        Assert.True(globalScope.Functions.Single((f FunctionSymbol) -> f.Name == "Native").IsPInvoke)
+    }
+
     shared {
         private func BindSource(source string) BoundGlobalScope {
             let tree = SyntaxTree.Parse(SourceText.From(source))

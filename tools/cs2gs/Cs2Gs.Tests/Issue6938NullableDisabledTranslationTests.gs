@@ -7,6 +7,24 @@ package Cs2Gs.Tests
 import Xunit
 
 class Issue6938NullableDisabledTranslationTests {
+    @Fact
+    func GuardedNullableValueInWarningOnlyQuotedLetKeepsItsValueType() {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+#nullable enable warnings
+using System.Linq;
+public static class Demo {
+    public static string Run() {
+        var xs = new int?[] { null, 2 }.AsQueryable();
+        var q = from x in xs let k = x where k != null
+                select new { A = k + 1, V = k.Value, D = k ?? 7 };
+        var value = q.Single();
+        return $"{value.A}:{value.V}:{value.D}";
+    }
+}
+`, expectedOutput: "3:2:2", referenceQueryable: true)
+    }
+
     @Theory
     @InlineData(`
         var q = from p in ps let f = ps.FirstOrDefault(x => x.Id == 2) select new { f, p.Id };

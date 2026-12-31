@@ -5878,8 +5878,7 @@ partial class CSharpToGSharpTranslator {
                     if requireInferredReadProof {
                         if model == this.context.SemanticModel &&
                             whole is InvocationExpressionSyntax materialization &&
-                            this.TryGetLocalListMaterialization(materialization, out var listLocal, out var isArray) &&
-                            this.LocalListReadsAcceptNullableElements(listLocal, isArray) {
+                            this.TryGetWidenedLocalListMaterialization(materialization, out _) {
                             return false
                         }
                         if parent is MemberAccessExpressionSyntax member && member.Expression == whole {

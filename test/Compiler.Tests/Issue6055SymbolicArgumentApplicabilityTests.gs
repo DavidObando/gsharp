@@ -343,6 +343,55 @@ Console.WriteLine(FindNested([][]Id{inner}, inner))
     @Theory
     @InlineData("mlc")
     @InlineData("handles")
+    func ArrayCallsRejectArgumentsThatDoNotFitTheRealElementType(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, diagnostics) = fixture.TryCompile(`import System
+import System.Linq
+class Item {}
+class Other {}
+func Check(items [](Item, int32), numbers []int32) {
+    items.IndexOf((Other(), 1))
+    items.IndexOf(nil)
+    numbers.IndexOf(nil)
+    items.Add((Item(), 1))
+    items.Remove((Item(), 1))
+    items.Insert(0, (Item(), 1))
+}
+`, "array-rejected-arguments", false, fixture.ReferencePackArguments(true))
+        Assert.NotEqual(0, code)
+        Assert.Equal(6, diagnostics.Split(": error ").Length - 1)
+        for var line = 6; line <= 11; line++ {
+            Assert.Contains("array-rejected-arguments.gs(${line},", diagnostics)
+        }
+        Assert.DoesNotContain("GS9998", diagnostics, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func ArrayExtensionInfersTheNominalSourceDelegate(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Linq
+class Item {}
+delegate D(value Item) Item;
+func Contains(values []D, candidate D) bool -> values.Contains(candidate)
+let first D = (value Item) -> value
+let other D = (value Item) -> Item()
+Console.WriteLine(Contains([]D{first}, first))
+Console.WriteLine(Contains([]D{first}, other))
+`, "array-nominal-delegate", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nFalse\n", fixture.Run(dll))
+        let call = Assert.Single(ReadNamedCalls(dll, "Contains", "Contains"))
+        Assert.Equal("D", Assert.Single(call.GetGenericArguments()).Name)
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
     func ExpressionTreeCollectionInitializersUseNominalAdd(mode string) {
         using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -1370,6 +1419,45 @@ Console.WriteLine(AsShape[int64](source) == nil)
 Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "checked-symbolic-cast", executable: true)
         IlVerifier.Verify(dll)
         Assert.Equal("1\n2\n1\n1\nTrue\nTrue\nopen checked\nclosed checked\nFalse\nTrue\nTrue\n", fixture.Run(dll))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ProjectedConstructorMismatchDoesNotBecomeACast(mode MetadataModelMode) {
+        using let model = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System.Collections.Generic;
+namespace ConstructorSlots;
+public class R<T> { public R(IEnumerable<List<T>> items) { Count = new List<List<T>>(items).Count; }
+    public int Count { get; }
+}`, "ProjectedConstructor")
+        let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + contract}).ToArray()
+        let (code, diagnostics) = fixture.TryCompile(`import System.Collections.Generic
+import ConstructorSlots
+class Item {}
+func Make(items IEnumerable[List[Item]]) R[List[Item]] -> R[List[Item]](items)
+func FromList(items IList[List[Item]]) R[List[Item]] -> R[List[Item]](items)
+func FromCollection(items ICollection[List[Item]]) R[List[Item]] -> R[List[Item]](items)
+func FromReadOnly(items IReadOnlyList[List[Item]]) R[List[Item]] -> R[List[Item]](items)
+`, "reject-projected-constructor-cast", false, references)
+        Assert.NotEqual(0, code)
+        Assert.Equal(4, diagnostics.Split(": error GS0154:").Length - 1)
+        Assert.Matches(
+            `IEnumerable\[(?:System\.Collections\.Generic\.)?List\[(?:System\.Collections\.Generic\.)?List\[Item\]\]\]`,
+            diagnostics
+        )
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import ConstructorSlots
+class Item {}
+let values = List[List[List[Item]]]{List[List[Item]]()}
+let result = R[List[Item]](values)
+let boxed object = result
+Console.WriteLine(cast[R[List[Item]]](boxed).Count)
+`, "construct-and-cast-explicitly", true, references)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("1\n", fixture.Run(dll))
     }
 
     @Theory

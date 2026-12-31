@@ -245,6 +245,7 @@ partial class CSharpToGSharpTranslator {
             rangeVariable IRangeVariableSymbol
         ) bool ->
         this.effectiveTypes.TryGetProjectedQueryBindingType(rangeVariable, out var type) &&
+            type?.IsReferenceType == true &&
             NullabilityImportAdapter.IsDeclaredNullable(type) &&
             CSharpTypeMapper.QuotedLetReadIsGuarded(Unparenthesize(expression), this.context.SemanticModel)
 
@@ -15003,8 +15004,7 @@ partial class CSharpToGSharpTranslator {
                         materializer.Expression == read &&
                         materializer.Parent is InvocationExpressionSyntax call &&
                         call.Expression == materializer &&
-                        this.TryGetLocalListMaterialization(call, out var sink, out var isArray) &&
-                        this.LocalListReadsAcceptNullableElements(sink, isArray) {
+                        this.TryGetWidenedLocalListMaterialization(call, out _) {
                         continue
                     }
                     if read.Parent is ElementAccessExpressionSyntax element &&
@@ -15091,7 +15091,8 @@ partial class CSharpToGSharpTranslator {
                     model.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
                 ) ||
                 invocation.TargetMethod.Arity != 1 ||
-                !invocation.TargetMethod.TypeArguments[0].IsReferenceType {
+                !invocation.TargetMethod.TypeArguments[0].IsReferenceType ||
+                MentionsTypeParameter(invocation.TargetMethod.TypeArguments[0]) {
                 return false
             }
             let value = WalkUpParentheses(call)
@@ -15191,42 +15192,41 @@ partial class CSharpToGSharpTranslator {
             return true
         }
 
-        private func IsWidenedLocalListMaterialization(call InvocationExpressionSyntax, arraySink bool) bool {
-            if !this.TryGetLocalListMaterialization(call, out var local, out var isArray) ||
-                isArray != arraySink ||
-                !this.LocalListReadsAcceptNullableElements(local, isArray) {
+        private func IsWidenedLocalListMaterialization(call InvocationExpressionSyntax, arraySink bool) bool ->
+        this.TryGetWidenedLocalListMaterialization(call, out var isArray) && isArray == arraySink
+
+        // The selector and the emitted storage type must use the same widening decision.
+        private func TryGetWidenedLocalListMaterialization(call InvocationExpressionSyntax, out isArray bool) bool {
+            if !this.TryGetLocalListMaterialization(call, out var local, out isArray) ||
+                !this.LocalListReadsAcceptNullableElements(local, isArray) ||
+                call.Expression is not MemberAccessExpressionSyntax member {
                 return false
-            }
-            if this.ObliviousValuePositions(call)?.Nullable.Contains("0") == true {
-                return true
-            }
-            if call.Expression is not MemberAccessExpressionSyntax member {
-                return false
-            }
-            if this.ObliviousValuePositions(member.Expression) is {} source &&
-                EnumeratedPositions(
-                    this.context.GetRawCSharpExpressionType(member.Expression, RawRoslynTypeReason.PrePassAnalysis),
-                    source,
-                    this.context.Compilation
-                )
-                    ?.Nullable
-                    .Contains("") == true {
-                return true
             }
             var producer = Unparenthesize(member.Expression)
-            if producer is IdentifierNameSyntax &&
-                this.context.GetSymbolInfo(producer).Symbol is ILocalSymbol sourceLocal &&
-                IsImplicitlyTypedLocal(sourceLocal) &&
-                sourceLocal
-                    .DeclaringSyntaxReferences
-                    .FirstOrDefault()
-                    ?.GetSyntax() is VariableDeclaratorSyntax declaration &&
-                this.GetNullabilityScope(sourceLocal) is {} scope_ &&
-                this.IsEmittedReadOnlyCapture(sourceLocal, declaration, scope_) {
+            if producer is IdentifierNameSyntax read {
+                if this.context.GetSymbolInfo(read).Symbol is not ILocalSymbol sourceLocal ||
+                    !IsImplicitlyTypedLocal(sourceLocal) ||
+                    sourceLocal.RefKind != RefKind.None ||
+                    sourceLocal
+                        .DeclaringSyntaxReferences
+                        .FirstOrDefault()
+                        ?.GetSyntax() is not VariableDeclaratorSyntax declaration ||
+                    this.GetNullabilityScope(sourceLocal) is not{} scope_ ||
+                    scope_
+                        .DescendantNodes()
+                        .OfType[IdentifierNameSyntax]()
+                        .Any(
+                            (use IdentifierNameSyntax) -> use != read &&
+                                use.Identifier.ValueText == sourceLocal.Name &&
+                                this.BindsTo(use, sourceLocal)
+                        ) {
+                    return false
+                }
                 producer = Unparenthesize(declaration.Initializer?.Value)
             }
             let model = this.context.SemanticModel
             if producer is not InvocationExpressionSyntax selectorCall ||
+                HasExplicitTypeArgumentList(selectorCall) ||
                 model.GetOperation(selectorCall) is not IInvocationOperation projection ||
                 projection.TargetMethod.Name != "Select" ||
                 !SymbolEqualityComparer.Default.Equals(
@@ -15240,8 +15240,7 @@ partial class CSharpToGSharpTranslator {
                     this.TryResolveGenericSelectorParameter(argument, lambda, out _) {
                     return GetLambdaResultExpressions(lambda).Any(
                         (result Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
-                        this.ExpressionMayBeNullAtTopLevel(result, model, allowAmbientNullability: false) &&
-                            this.LambdaResultFeedsNullableObservedInvocation(result)
+                        this.ExpressionMayBeNullAtTopLevel(result, model, allowAmbientNullability: false)
                     )
                 }
             }

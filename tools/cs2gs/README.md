@@ -102,9 +102,10 @@ non-null element type keeps the selector's existing assertion when G# cannot
 pass the sequence without checking its elements.
 
 For an inferred single-element array of lists or a local `Func<List<T>>`,
-cs2gs can keep nullable elements without a cast or copy when all reads test
-the list elements for null in the same method. A fixed local result that
-keeps the existing assertion on a selector proved nullable reports
+cs2gs can keep nullable elements from an inferred LINQ `Select` without a
+cast or copy when all reads test the list elements for null in the same
+method. An inferred sequence local must feed only that materializer.
+A fixed local result that keeps an assertion on a selector proved nullable reports
 `CS2GS-FIXED-SELECTOR-NULL` at the selector.
 
 The remaining cases include `foreach` bodies that check their element for
