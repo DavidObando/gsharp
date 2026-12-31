@@ -13,6 +13,37 @@ import Xunit
 
 class Issue7058ObliviousSelectorTests {
     @Theory
+    @InlineData("=", "1:7")
+    @InlineData("??=", "0:7")
+    func SelectorMaterializedIntoFixedElementStorage_KeepsTheElementContract(operator_ string, expected string) {
+        let printed = Render(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+sealed class Mapper {
+    int calls;
+    string Map(string value) {
+        ++calls;
+        return value.Length > 0 ? value : null;
+    }
+
+    public string Run(IReadOnlyList<string> mapped) {
+        var properties = new[] { "present" };
+        mapped ASSIGN properties.Select(p => this.Map(p)).ToList();
+        return $"{calls}:{mapped[0].Length}";
+    }
+}
+
+static class Program {
+    static void Main() => Console.WriteLine(new Mapper().Run(new[] { "present" }));
+}
+`.Replace("ASSIGN", operator_))
+        Assert.Contains("this.Map(p)!!", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", expected)
+    }
+
+    @Theory
     @InlineData("new List<string>(items.Select(s => Get(s))).Count", "1")
     @InlineData("new HashSet<string>(items.Select(s => Get(s))).Count", "1")
     @InlineData("new Queue<string>(items.Select(s => Get(s))).Count", "1")

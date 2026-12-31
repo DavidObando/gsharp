@@ -5851,7 +5851,10 @@ partial class CSharpToGSharpTranslator {
                     sink = propSym
                     sinkType = TranslationContext.GetRawCSharpPropertyType(propSym, RawRoslynTypeReason.PrePassAnalysis)
                 } else if parent is AssignmentExpressionSyntax assign &&
-                    assign.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
+                    (
+                        assign.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                            assign.IsKind(SyntaxKind.CoalesceAssignmentExpression)
+                    ) &&
                     assign.Right == whole &&
                     model.GetSymbolInfo(assign.Left).Symbol is {} assignedSym {
                     sink = assignedSym
