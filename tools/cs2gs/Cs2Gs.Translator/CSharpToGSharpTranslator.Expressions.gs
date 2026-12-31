@@ -261,7 +261,16 @@ partial class CSharpToGSharpTranslator {
             if identifier.Identifier.ValueText == "_" && this.context.GetSymbolInfo(identifier).Symbol == nil {
                 return IdentifierExpression("_")
             }
-            return IdentifierExpression(this.EmittedName(identifier, identifier.Identifier))
+            let name = this.EmittedName(identifier, identifier.Identifier)
+            if name != nil &&
+                identifier.Parent is MemberAccessExpressionSyntax access &&
+                access.Expression == identifier &&
+                this.typeMapper.HasConflictingImportedStaticMember(name, access.Name.Identifier.ValueText) &&
+                this.context.GetSymbolInfo(identifier).Symbol
+            is (IFieldSymbol or IPropertySymbol or IEventSymbol) and {IsStatic: false} {
+                return MemberAccessExpression(ThisExpression(), name)
+            }
+            return IdentifierExpression(name)
         }
 
         private func WritableSymbolStorage(symbol ISymbol) GExpression {
@@ -1899,7 +1908,9 @@ partial class CSharpToGSharpTranslator {
             // the type mapper so it emits the canonical type name and records the
             // namespace import needed by the generated file.
             if this.context.GetSymbolInfo(member).Symbol is INamedTypeSymbol qualifiedType {
-                return TypeExpression(this.typeMapper.Map(qualifiedType, this.context, member.GetLocation()))
+                return TypeExpression(
+                    this.typeMapper.MapQualifiedTypeReceiver(qualifiedType, this.context, member.GetLocation())
+                )
             }
             // Issue #2351: a bare (non-invoked) reference to an extension
             // method's method group (e.g. assigned to a delegate) never goes
@@ -15516,7 +15527,10 @@ partial class CSharpToGSharpTranslator {
                 case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
                     Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression
                 ) {
-                    return false
+                    return ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(
+                        binary,
+                        this.context.SemanticModel
+                    )
                 }
                 case ConditionalAccessExpressionSyntax {
                     return false

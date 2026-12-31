@@ -666,6 +666,19 @@ partial class CSharpToGSharpTranslator {
             if symbol == nil {
                 return Visibility.Default
             }
+            let overridden ISymbol? = switch symbol {
+                case method is IMethodSymbol: method.OverriddenMethod
+                case property is IPropertySymbol: property.OverriddenProperty
+                default: nil
+            }
+            if overridden?.DeclaredAccessibility == Accessibility.ProtectedOrInternal &&
+                this.TryGetDeclaringRepositoryMember(overridden, out _, out _) {
+                context.ReportUnsupported(
+                    node,
+                    "'${symbol.Name}' overrides a 'protected internal' member in another migrated assembly. G# translates that member as 'internal', which prevents the override.",
+                    "CS2GS-PROTECTED-INTERNAL-OVERRIDE"
+                )
+            }
             switch symbol.DeclaredAccessibility {
                 case Accessibility.Public {
                     // public is the canonical default for both top-level and member

@@ -4310,7 +4310,8 @@ partial class CSharpToGSharpTranslator {
                 return allowAmbientNullability || annotationsEnabled
             }
             if unwrapped is BinaryExpressionSyntax asExpr && asExpr.IsKind(SyntaxKind.AsExpression) {
-                return allowAmbientNullability || annotationsEnabled
+                return (allowAmbientNullability || annotationsEnabled) &&
+                    !ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(asExpr, model)
             }
             if unwrapped is IdentifierNameSyntax && this.IsNarrowedLocalRead(unwrapped) {
                 return false

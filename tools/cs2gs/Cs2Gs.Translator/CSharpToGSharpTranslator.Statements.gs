@@ -1535,7 +1535,13 @@ partial class CSharpToGSharpTranslator {
             if unwrapped is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.DefaultLiteralExpression) {
                 return false
             }
-            if unwrapped is ConditionalAccessExpressionSyntax || unwrapped.IsKind(SyntaxKind.AsExpression) {
+            if unwrapped is BinaryExpressionSyntax asExpression && asExpression.IsKind(SyntaxKind.AsExpression) {
+                return !ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(
+                    asExpression,
+                    this.context.SemanticModel
+                )
+            }
+            if unwrapped is ConditionalAccessExpressionSyntax {
                 return true
             }
             if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
@@ -8703,28 +8709,6 @@ partial class CSharpToGSharpTranslator {
             return InvocationExpression(MemberAccessExpression(receiver, "ToString"))
         }
 
-        // Issue #1960 item 2: true when `assignment` is a `+=`/`-=` whose LEFT
-        // side is delegate-typed (TypeKind.Delegate covers both a named delegate
-        // and Action/Func-shaped BCL delegates) but is NOT a declared C# event —
-        // i.e. a raw delegate multicast combine/remove, which has no G# form.
-        // A real event access (`obj.Ticked += handler`) resolves to an
-        // IEventSymbol and is excluded so it keeps flowing through the normal
-        // compound-assignment path (G#'s event-subscription `+=`/`-=`).
-        private func IsDelegateMulticastCombine(assignment AssignmentExpressionSyntax, out op string) bool {
-            op = assignment.OperatorToken.Text
-            if !assignment.IsKind(SyntaxKind.AddAssignmentExpression) &&
-                !assignment.IsKind(SyntaxKind.SubtractAssignmentExpression) {
-                return false
-            }
-            if this.context.GetSymbolInfo(assignment.Left).Symbol is IEventSymbol {
-                return false
-            }
-            return this
-                .context
-                .GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
-                ?.TypeKind == TypeKind.Delegate
-        }
-
         // Issue #2259 (oblivious sink): an ELEMENT-access assignment target
         // (`arr[i] = …`, a `Dictionary`/user-indexer write, …) whose RHS is a
         // null-conditional access result (`x?[i]` / `x?.Member`) or any other
@@ -10644,6 +10628,10 @@ partial class CSharpToGSharpTranslator {
                 this.RejectRefReassignment(refAssignment) is {} rejection {
                 return ThrowStatement(rejection)
             }
+            if expression is ConditionalAccessExpressionSyntax conditional &&
+                this.ReportUnsupportedConditionalDelegateUpdate(conditional) {
+                return RawStatement("// unsupported: conditional delegate compound assignment")
+            }
             if expression != nil && this.IsElidedInvocation(expression) {
                 this.RecordConditionalInvocation(expression)
                 return nil
@@ -10670,28 +10658,6 @@ partial class CSharpToGSharpTranslator {
                 return this.TranslateVoidConditionalAccessWithLocalAssignmentSeam(voidConditionalAccess)
             }
             switch expression {
-                case assignment is AssignmentExpressionSyntax when this.IsDelegateMulticastCombine(
-                    assignment,
-                    out var combineOp
-                ) {
-                    // Issue #1960 item 2: `handler += Second;` / `handler -= Second;`
-                    // on a plain delegate-typed target (NOT a declared `event` —
-                    // those already lower to G#'s dedicated event-subscription
-                    // `+=`/`-=` form, ADR-0052/ADR-0036) has no G# equivalent.
-                    // G#'s `+=`/`-=` syntax binds ONLY to an actual CLR event
-                    // (Parser.cs's `EventSubscriptionExpressionSyntax`; the binder's
-                    // general compound-assignment fallback has no `+`/`-` operator
-                    // for delegate/function types, and `Delegate.Combine`/`Remove`
-                    // are reachable only from the compiler's own synthesized event
-                    // accessors, not from ordinary call-expression binding). Rather
-                    // than emit `+=`/`-=` that fails to bind in gsc, gap loudly.
-                    let combineMessage = "delegate multicast '$combineOp' on a non-event delegate-typed target has no G# equivalent: " +
-                        "G#'s '+='/'-=' syntax binds only to a declared CLR event, and 'Delegate.Combine'/'Delegate.Remove' " +
-                        "are reachable only from the compiler's own synthesized event accessors, not from ordinary call " +
-                        "binding (issue #1960)."
-                    this.context.ReportUnsupported(assignment, combineMessage)
-                    return RawStatement("// unsupported: delegate multicast '$combineOp'")
-                }
                 case assignment is AssignmentExpressionSyntax {
                     if this.TranslatePromotedCompound(assignment) is {} lowered {
                         return NumericUpdateStatement(lowered, assignment)
@@ -10930,6 +10896,28 @@ partial class CSharpToGSharpTranslator {
                     return ExpressionStatement(this.TranslateExpression(expression), isVoid: isVoid)
                 }
             }
+        }
+
+        private func ReportUnsupportedConditionalDelegateUpdate(conditional ConditionalAccessExpressionSyntax) bool {
+            if conditional.WhenNotNull is not AssignmentExpressionSyntax assignment ||
+                !(
+                    assignment.IsKind(SyntaxKind.AddAssignmentExpression) ||
+                        assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
+                ) ||
+                this.context.GetSymbolInfo(assignment.Left).Symbol is IEventSymbol ||
+                this
+                    .context
+                    .GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.TypeKind !=
+            TypeKind.Delegate {
+                return false
+            }
+            this.context.ReportUnsupported(
+                assignment,
+                "G# has no conditional delegate compound assignment. Use an explicit receiver guard.",
+                "CS2GS-CONDITIONAL-DELEGATE-UPDATE"
+            )
+            return true
         }
 
         private func TranslateVoidConditionalAccessWithLocalAssignmentSeam(

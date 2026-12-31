@@ -22,13 +22,11 @@ import System.Text.RegularExpressions
 import Xunit
 
 /// Regression tests for issue #2292: anonymous shape declarations are
-/// deduplicated across every document in one G# package. Issue #2598 further
-/// makes each synthetic name a stable function of the complete ordered shape,
-/// so the same rules remain consistent across packages and projects.
+/// deduplicated across documents in one assembly. Issue #2598 makes each
+/// synthetic name a stable function of the complete ordered shape.
 ///
-/// One (cref:AnonymousTypeRegistry) per resolved package is threaded
-/// through every mapper the translator creates, so an identical shape is
-/// emitted once and reused by later documents.
+/// One (cref:AnonymousTypeRegistry) is shared by the mappers in an assembly.
+/// Later units reuse an identical shape and qualify references to named packages.
 open class Issue2292AnonymousTypePackageScopeTests {
     @Theory
     @InlineData("plain", false)
@@ -927,6 +925,99 @@ namespace Demo
     }
 
     @Theory
+    @InlineData(false, false)
+    @InlineData(false, true)
+    @InlineData(true, false)
+    func AnonymousIdentityIsSharedAcrossPackages(split bool, globalOwner bool) {
+        let leftNamespace = if globalOwner { "" } else { "namespace Left;" }
+        let leftType = if globalOwner { "Producer" } else { "Left.Producer" }
+        let left = leftNamespace + `
+public class Producer {
+    public static object Make() => new { Value = new { X = 1 }, Label = "x" };
+}
+`
+        let right = `
+public class Demo {
+    static object Previous() => LEFT.Make();
+    public static string Run() {
+        var a = Previous();
+        int Left = 1;
+        int LeftNamespace = Left;
+        var b = new { Value = new { X = LeftNamespace }, Label = "x" };
+        var c = new { Label = "x", Value = new { X = 1 } };
+        return $"{a.GetType() == b.GetType()}:{a.Equals(b)}:{a.Equals(c)}";
+    }
+}
+`.Replace("LEFT", leftType)
+        let project = CSharpProjectLoader.LoadInMemory(
+            if split {
+                [](string, string){
+                    (
+                        "Both.cs",
+                        left.Replace("namespace Left;", "namespace Left {") + "}\nnamespace Right {" + right + "}"
+                    )
+                }
+            } else {
+                [](string, string){("Left.cs", left), ("Right.cs", "namespace Right;" + right)}
+            }
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
+        using let roslynImage = MemoryStream()
+        Assert.True(project.Compilation.Emit(roslynImage).Success)
+        roslynImage.Position = 0
+        let loader = System.Runtime.Loader.AssemblyLoadContext("CrossPackageAnonymousIdentity", isCollectible: true)
+        try {
+            let expected = cast[string?](
+                loader.LoadFromStream(roslynImage).GetType("Right.Demo")!!.GetMethod("Run")!!.Invoke(nil, nil)
+            )
+            Assert.Equal("True:True:False", expected)
+            let translator = CSharpToGSharpTranslator(emitPartialMethodPairs: true)
+            let first = project.Documents[0]
+            let second = if split { first } else { project.Documents[1] }
+            let leftUnit = if split {
+                CSharpToGSharpTranslator(packageFilter: "Left", emitPartialMethodPairs: true)
+            } else {
+                translator
+            }
+            let rightUnit = if split {
+                CSharpToGSharpTranslator(packageFilter: "Right", emitPartialMethodPairs: true)
+            } else {
+                translator
+            }
+            let leftContext = TranslationContext(project.Compilation, first.SemanticModel, first.FilePath)
+            let rightContext = TranslationContext(project.Compilation, second.SemanticModel, second.FilePath)
+            let leftTranslation = leftUnit.TranslateDocument(first, leftContext)
+            let rightTranslation = rightUnit.TranslateDocument(second, rightContext)
+            let (leftMain, sharedTypes) = leftUnit.SplitSharedAnonymousDeclarations(leftTranslation, leftContext)
+            let leftOutput = GSharpPrinter.Print(leftMain)
+            let rightOutput = GSharpPrinter.Print(rightTranslation)
+            let path = if sharedTypes != nil {
+                CompileFilesTogether(
+                    ("Left.gs", leftOutput),
+                    ("Right.gs", rightOutput),
+                    ("Anonymous.gs", GSharpPrinter.Print(sharedTypes))
+                )
+            } else {
+                CompileFilesTogether(("Left.gs", leftOutput), ("Right.gs", rightOutput))
+            }
+            let runtimeLoader = System
+                .Runtime
+                .Loader
+                .AssemblyLoadContext("TranslatedCrossPackageAnonymousIdentity", isCollectible: true)
+            try {
+                let actual = cast[string?](
+                    runtimeLoader.LoadFromAssemblyPath(path).GetType("Right.Demo")!!.GetMethod("Run")!!.Invoke(nil, nil)
+                )
+                Assert.Equal(expected, actual)
+            } finally {
+                runtimeLoader.Unload()
+            }
+        } finally {
+            loader.Unload()
+        }
+    }
+
+    @Theory
     @InlineData(false)
     @InlineData(true)
     func IdenticalAnonymousShape_InDifferentFiles_SamePackage_SharesOneSynthesizedType(
@@ -1158,7 +1249,7 @@ Printed:
         /// end-to-end proof that no synthesized 'AnonymousTypeN' declaration
         /// collides (GS0102) and, for Part 2, that generic-method + lambda-return
         /// inference over a synthesized type actually binds.
-        private func CompileFilesTogether(files ...(FileName string, Contents string)) {
+        private func CompileFilesTogether(files ...(FileName string, Contents string)) string {
             let compiler string? = FindCompiler()
             Assert.True(
                 compiler != nil,
@@ -1179,6 +1270,7 @@ Printed:
                 compileExit == 0 && !compileOut.Contains("error", StringComparison.OrdinalIgnoreCase),
                 "gsc must compile the translated files together with zero errors. Output:\n" + compileOut
             )
+            return dllPath
         }
 
         private func RunDotnet(arguments string)(Exit int32, Output string) {
