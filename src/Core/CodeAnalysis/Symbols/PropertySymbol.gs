@@ -253,6 +253,8 @@ class PropertySymbol : Symbol {
     /// Gets or sets the synthesized backing field symbol for auto-properties. Null for computed properties.
     prop BackingField FieldSymbol?
 
+    internal prop EmitsObliviousMetadata bool
+
     /// Gets or sets the constructed declaring type of (cref:BackingField) when a field-backed synthesized
     /// interface property reuses an inherited field.
     internal prop BackingFieldDeclaringType StructSymbol?
@@ -315,6 +317,7 @@ class PropertySymbol : Symbol {
             MetadataIsAbstract
         ){
             IsIndexer = IsIndexer,
+            EmitsObliviousMetadata = EmitsObliviousMetadata,
             Parameters = parameters,
             BackingField = BackingField,
             BackingFieldDeclaringType = BackingFieldDeclaringType,

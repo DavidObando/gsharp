@@ -716,16 +716,7 @@ internal partial class DeclarationBinder {
                 // they emit as real CustomAttribute rows on the interface
                 // PropertyDef, mirroring the class-property path.
                 if !propSyntax.Annotations.IsDefaultOrEmpty {
-                    let propertyAttributes = BindAttributes(
-                        propSyntax.Annotations,
-                        AttributeTargetKind.Property,
-                        Binder.PropertyDeclarationAllowedTargets,
-                        "a property declaration",
-                        AttributeTargets.Property
-                    )
-                    propSymbol.SetAttributes(propertyAttributes)
-                    this.AddMethodTargetAttributes(propertyAttributes, propSymbol.GetterSymbol)
-                    this.AddMethodTargetAttributes(propertyAttributes, propSymbol.SetterSymbol)
+                    this.BindAndAttachPropertyAttributes(propSymbol, propSyntax)
                     ValidateUnscopedRefPlacement(propSymbol, interfaceSymbol)
                 }
                 propertiesBuilder.Add(propSymbol)
@@ -1198,7 +1189,10 @@ internal partial class DeclarationBinder {
         let annotations = if isDataPositionalMember {
             parameterSyntax
                 .Annotations
-                .Where((annotation AnnotationSyntax) -> !HasAttributeTarget(annotation, AttributeTargetKind.Property))
+                .Where(
+                    (annotation AnnotationSyntax) -> !HasAttributeTarget(annotation, AttributeTargetKind.Property) &&
+                        !ObliviousScope.IsMetadataAnnotation(annotation)
+                )
                 .ToImmutableArray()
         } else {
             parameterSyntax.Annotations
