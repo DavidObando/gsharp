@@ -73,6 +73,7 @@ shared class Probe {
     @InlineData("bool", "!(1 == 2) && 3 > 2", "172A")
     @InlineData("uint8", "uint8(200) + uint8(100)", "1F2C2A")
     @InlineData("int64", "int64.MaxValue * 2", "21FEFFFFFFFFFFFFFF2A")
+    @InlineData("int32", "int32(1.5) | 2", "192A")
     func ConstantOperator_EmitsOneLiteral(returnType string, expression string, expectedIl string) {
         let source = "package Fold7199\n\n" +
             "import System\nimport System.Diagnostics.Tracing\nimport System.Reflection\n" +
@@ -162,6 +163,27 @@ shared class Probe {
             expression +
             "\n    }\n}\n"
         Assert.Equal(expectedIl, Convert.ToHexString(EmitLibraryAndGetMethodIl(source, "F", nil)))
+    }
+
+    /// The fold covers only operators over integral, `char`, `bool`, and enum values. A `bool` operator
+    /// whose operands compare constant references keeps each operator and loads each `nil` constant.
+    @Fact
+    func ReferenceComparison_UnderBoolOperator_KeepsItsOperators() {
+        const Source = `package Fold7199
+
+class C {}
+
+shared class Probe {
+    func F() bool {
+        const A C? = nil
+        return A == nil && A == nil
+    }
+}
+`
+        Assert.Equal(
+            "1414FE01253905000000261414FE012A",
+            Convert.ToHexString(EmitLibraryAndGetMethodIl(Source, "F", nil))
+        )
     }
 
     /// A `case` label folds too, so the switch compares with one constant.

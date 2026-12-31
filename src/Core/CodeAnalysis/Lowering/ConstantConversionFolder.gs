@@ -46,22 +46,34 @@ internal class ConstantConversionFolder : NestedFunctionBodyRewriter {
     /// <inheritdoc />
     /// ```
     protected override func RewriteUnaryExpression(node BoundUnaryExpression) BoundExpression {
-        // Try the largest constant tree first. If it does not fold, fold its constant subtrees.
+        // Try the largest constant tree first. If it does not fold, fold its constant subtrees. A subtree that
+        // becomes a literal, for example a folded floating conversion, can let the operator fold.
         if ConstantExpressionEvaluator.TryFoldOperatorToLiteral(node, out var folded) {
             return folded
         }
-        return base.RewriteUnaryExpression(node)
+        let rewritten = base.RewriteUnaryExpression(node)
+        if !object.ReferenceEquals(rewritten, node) &&
+            ConstantExpressionEvaluator.TryFoldOperatorToLiteral(rewritten, out var refolded) {
+            return refolded
+        }
+        return rewritten
     }
 
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
     protected override func RewriteBinaryExpression(node BoundBinaryExpression) BoundExpression {
-        // Try the largest constant tree first. If it does not fold, fold its constant subtrees.
+        // Try the largest constant tree first. If it does not fold, fold its constant subtrees. A subtree that
+        // becomes a literal, for example a folded floating conversion, can let the operator fold.
         if ConstantExpressionEvaluator.TryFoldOperatorToLiteral(node, out var folded) {
             return folded
         }
-        return base.RewriteBinaryExpression(node)
+        let rewritten = base.RewriteBinaryExpression(node)
+        if !object.ReferenceEquals(rewritten, node) &&
+            ConstantExpressionEvaluator.TryFoldOperatorToLiteral(rewritten, out var refolded) {
+            return refolded
+        }
+        return rewritten
     }
 
     private func RewriteTypeTrees(structSym StructSymbol) bool {

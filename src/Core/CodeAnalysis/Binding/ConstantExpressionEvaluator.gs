@@ -692,7 +692,8 @@ internal shared class ConstantExpressionEvaluator {
     /// other IL readers then see one constant argument.
     ///
     /// The operator, each operand, and the result must have a fixed-width integer, `char`, `bool`, or enum type
-    /// that is not nullable. The value comes from (cref:TryFold) with the result type as the target, the same rule
+    /// that is not nullable. Each operator and conversion in the operand trees must also obey this rule, so
+    /// `local == nil && other == nil` over constant references does not fold. The value comes from (cref:TryFold) with the result type as the target, the same rule
     /// as a `const` declaration. Thus the value has the same result type, the same unchecked wrap, and the same
     /// enum storage type. The literal has the result type and a value of its storage type, the shape that a
     /// `const` local or an imported enum constant has.
@@ -703,7 +704,7 @@ internal shared class ConstantExpressionEvaluator {
     /// its operator, so it fails at run time as before.
     func TryFoldOperatorToLiteral(expression BoundExpression, @NotNullWhen(true) out folded BoundExpression?) bool {
         folded = nil
-        if !IsFoldableOperator(expression) || TryFindNativeInteger(expression, out _) {
+        if !IsFoldableOperator(expression) || !IsFoldableOperatorTree(expression) {
             return false
         }
         if !TryFold(expression, expression.Type, out var value) || value == nil {
@@ -711,6 +712,29 @@ internal shared class ConstantExpressionEvaluator {
         }
         folded = BoundLiteralExpression.Adapt(expression.Syntax, value, expression.Type, expression)
         return true
+    }
+
+    // The walk visits the same nodes that (cref:TryBuild) recurses into. A leaf is an operand of an operator or a
+    // conversion that this walk examined, so its type is also a candidate type.
+    private func IsFoldableOperatorTree(expression BoundExpression) bool {
+        switch expression {
+            case conversion is BoundConversionExpression {
+                return IsFoldableOperatorType(conversion.Type) &&
+                    IsFoldableOperatorType(conversion.Expression.Type) &&
+                    IsFoldableOperatorTree(conversion.Expression)
+            }
+            case unary is BoundUnaryExpression {
+                return IsFoldableOperator(unary) && IsFoldableOperatorTree(unary.Operand)
+            }
+            case binary is BoundBinaryExpression {
+                return IsFoldableOperator(binary) &&
+                    IsFoldableOperatorTree(binary.Left) &&
+                    IsFoldableOperatorTree(binary.Right)
+            }
+            default {
+                return true
+            }
+        }
     }
 
     private func IsFoldableOperator(expression BoundExpression) bool {
