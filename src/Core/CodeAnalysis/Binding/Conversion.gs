@@ -1451,6 +1451,17 @@ class Conversion {
                 if ClassifyNonStructural(liftingSource, toNullableUnderlying).IsIdentity {
                     return Conversion.Implicit
                 }
+                // Preserve legacy value lifts only where a nested contract is oblivious.
+                if !referenceTarget &&
+                    (ContainsPlatformType(liftingSource) || ContainsPlatformType(toNullableUnderlying)) &&
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(liftingSource, toNullableUnderlying) &&
+                    RelatePlatformArguments(liftingSource, toNullableUnderlying) is
+                PlatformArgumentRelation.Same or
+                    PlatformArgumentRelation.Widening or
+                    PlatformArgumentRelation.IllegalFromPlatform or
+                    PlatformArgumentRelation.IllegalToPlatform {
+                    return Conversion.Implicit
+                }
                 if from is TupleTypeSymbol fromTupleToNullable &&
                     IsTupleTypeArgumentPair(fromTupleToNullable, toNullableUnderlying) &&
                     (
