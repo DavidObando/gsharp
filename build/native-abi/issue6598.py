@@ -47,7 +47,11 @@ using System.Runtime.InteropServices;
         expected = "value.Value" if managed_type == "bool" else f"value.Value == (char){value}"
         for explicit in (False, True):
             name = stem + ("Explicit" if explicit else "Sequential")
-            padding = f"uint8_t Before[3]; {native_type} Value; uint8_t After[4 - sizeof({native_type})];" if explicit else f"{native_type} Value;"
+            padding = f"{native_type} Value;"
+            if explicit:
+                padding = "uint8_t Before[3]; " + padding
+                if native_type != "int32_t":
+                    padding += f" uint8_t After[4 - sizeof({native_type})];"
             native.append(f"""
 typedef struct {{ uint8_t Lead; {padding} uint8_t Tail; }} {name};
 API int Drive{name}(int (*callback)({name})) {{
