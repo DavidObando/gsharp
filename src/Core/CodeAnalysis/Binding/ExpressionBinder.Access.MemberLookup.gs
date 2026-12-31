@@ -2500,6 +2500,7 @@ internal partial class ExpressionBinder {
             }
             if TryResolveUserIndexer(
                 target.Type,
+                target,
                 indexSyntaxes.Count,
                 BindAll,
                 targetLocation,
@@ -3130,6 +3131,7 @@ internal partial class ExpressionBinder {
         if (target.Type is StructSymbol or InterfaceSymbol) {
             if TryResolveUserIndexer(
                 target.Type,
+                target,
                 argumentCount: 1,
                 () -> ImmutableArray.Create(BoundIndexArg()),
                 indexSyntax.Location,
@@ -4662,6 +4664,7 @@ internal partial class ExpressionBinder {
         if !handledIfaceClrAncestors && (targetType is StructSymbol or InterfaceSymbol) {
             if TryResolveUserIndexer(
                 targetType,
+                target,
                 argumentCount: 1,
                 () -> ImmutableArray.Create(BindIndexValue()),
                 indexSyntax.Location,
@@ -6881,6 +6884,7 @@ internal partial class ExpressionBinder {
         if !usedConcreteJointRead && (target.Type is StructSymbol or InterfaceSymbol) {
             if TryResolveUserIndexer(
                 target.Type,
+                target,
                 argumentCount: 1,
                 () -> idxArgs,
                 indexLocation,
@@ -7203,6 +7207,7 @@ internal partial class ExpressionBinder {
         if !usedConcreteJointWrite && (targetType is StructSymbol or InterfaceSymbol) {
             if TryResolveUserIndexer(
                 targetType,
+                target,
                 argumentCount: 1,
                 () -> idxArgs,
                 indexSyntax.Location,

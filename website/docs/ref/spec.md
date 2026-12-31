@@ -1136,7 +1136,9 @@ collide with arrow lambdas (`(x int32) -> x + 1`).
 
 #### Overload resolution and generic constraints
 
-The binder picks a callee in three steps: (1) collect every name- and arity-compatible candidate (instance methods, extension methods with a matching receiver type, and free functions); (2) filter to the **applicable** subset whose parameter types accept the supplied arguments after standard conversions; (3) rank the applicable set and pick the unique most-specific candidate, otherwise report `GS0160` (ambiguous overload).
+The binder determines which candidates are **applicable** after argument mapping, generic inference and constraints, and implicit conversions. For a method or indexer, an applicable member removes candidates introduced in its base types before the binder compares conversions. An override belongs to the type that first declares its slot. Unrelated interface candidates remain in the set; a candidate from a class other than `object` takes precedence over interface candidates on a constrained type parameter. Extension methods are considered only when no real member is applicable.
+
+The binder then picks the unique most-specific remaining candidate, or reports `GS0160` (ambiguous overload). For example, an applicable `Derived.M(int64)` wins over `Base.M(int32)` for `d.M(1)`. A derived overload that accepts the argument through a user-defined implicit conversion also takes precedence over an exact base overload. This applies to source and imported members. It does not change lookup for constructors or operators.
 
 Argument conversions use the parameter type after substituting the receiver and method type arguments. This applies even when the substituted type still refers to an enclosing type parameter. When the build supplies a reference pack, the compiler closes generic types in that pack's reflection context to check applicability and bind the selected call. Historical ranking may compare a released backing representation, but it does not determine whether an argument can convert.
 

@@ -5402,6 +5402,21 @@ internal partial class ExpressionBinder {
             // if receiver is a user struct symbol.
             if receiver != nil && receiver.Type is StructSymbol userClass {
                 let userOverloads = MemberLookup.CollectSourceInstanceMethods(userClass, methodName)
+                if !hasUnresolvedTypeArguments &&
+                    TryBindCloserImportedOverrideTier(
+                        receiver,
+                        userClass,
+                        userOverloads,
+                        methodName,
+                        arguments,
+                        ce,
+                        argumentNames,
+                        explicitTypeArgs,
+                        typeArgSymbols,
+                        out var closerImportedCall
+                    ) {
+                    return closerImportedCall
+                }
                 if userOverloads.Length > 0 &&
                     TryBindSourceInstanceOverloads(
                         receiver,
@@ -5482,28 +5497,7 @@ internal partial class ExpressionBinder {
                 ) {
                 return symbolicNullableCall
             }
-            let deferUserExtensions = deferredSource.HasInstanceOverloads ||
-                this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
-            if TryBindExtensionFunctionOverload(
-                receiver,
-                methodName,
-                arguments,
-                ce,
-                argumentNames,
-                out var userExtResult,
-                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
-                typeArgSymbols: typeArgSymbols,
-                deferFailureIfInapplicable: deferUserExtensions,
-                deferredFailure: deferredSource
-            ) {
-                return userExtResult
-            }
-            // Issue #296: a GSharp class inheriting an imported CLR base class
-            // exposes the base's instance members. After user-defined and
-            // extension lookups fail, resolve the call against the imported
-            // base CLR type so inherited members are callable on the derived
-            // GSharp instance. Inherited instance members take precedence over
-            // imported extension methods.
+            // Inherited CLR instance members take precedence over extensions.
             // Issue #1136: when the user class/struct declares no explicit
             // imported base, every .NET type still inherits System.Object's
             // instance members (GetType/ToString/GetHashCode/Equals). Fall back
@@ -5523,10 +5517,16 @@ internal partial class ExpressionBinder {
             // without this check protected inherited members would be
             // callable through any receiver expression, leaking accessibility.
             let inheritedDerived StructSymbol? = receiver?.Type as StructSymbol
+            var deferredInaccessibleBase Type? = nil
             if inheritedDerived != nil {
                 let inheritedBaseClr = GetInheritedClrBaseType(inheritedDerived, $scope.References) ?? typeof(object)
                 let allowProtectedInherited = IsCurrentThisReceiver(receiver) ||
                     IsFamilyAccessibleClrMember(inheritedBaseClr, receiver)
+                // An inaccessible candidate cannot hide an extension. Keep its diagnostic if neither binds.
+                if !allowProtectedInherited &&
+                    !$scope.TryLookupExtensionFunctions(inheritedDerived, methodName).IsDefaultOrEmpty {
+                    deferredInaccessibleBase = inheritedBaseClr
+                }
                 if !hasUnresolvedTypeArguments &&
                     TryBindInheritedClrInstanceCall(
                         receiver!!,
@@ -5538,7 +5538,12 @@ internal partial class ExpressionBinder {
                         explicitTypeArgs,
                         typeArgSymbols,
                         argumentNames,
-                        allowProtectedInherited: allowProtectedInherited
+                        allowProtectedInherited: allowProtectedInherited,
+                        includeCandidate: if deferredInaccessibleBase != nil {
+                            (candidate MethodInfo) -> candidate.IsPublic
+                        } else {
+                            nil
+                        }
                     ) {
                     return inheritedCall
                 }
@@ -5556,6 +5561,38 @@ internal partial class ExpressionBinder {
                 ) {
                     return inheritedDelegateCall
                 }
+            }
+            let deferUserExtensions = deferredSource.HasInstanceOverloads ||
+                this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
+            if TryBindExtensionFunctionOverload(
+                receiver,
+                methodName,
+                arguments,
+                ce,
+                argumentNames,
+                out var userExtResult,
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+                typeArgSymbols: typeArgSymbols,
+                deferFailureIfInapplicable: deferUserExtensions,
+                deferredFailure: deferredSource
+            ) {
+                return userExtResult
+            }
+            if deferredInaccessibleBase != nil &&
+                receiver != nil &&
+                !hasUnresolvedTypeArguments &&
+                TryBindInheritedClrInstanceCall(
+                    receiver,
+                    deferredInaccessibleBase,
+                    methodName,
+                    arguments,
+                    ce,
+                    out var inaccessibleInheritedCall,
+                    explicitTypeArgs,
+                    typeArgSymbols,
+                    argumentNames
+                ) {
+                return inaccessibleInheritedCall
             }
             // Issue #1218: an enum value is a CLR value type whose base chain is
             // System.Enum -> System.ValueType -> System.Object. Its inherited
@@ -8328,6 +8365,90 @@ internal partial class ExpressionBinder {
         }
     }
 
+    private func TryBindCloserImportedOverrideTier(
+        receiver BoundExpression,
+        userClass StructSymbol,
+        sourceMethods ImmutableArray[FunctionSymbol],
+        methodName string,
+        arguments ImmutableArray[BoundExpression],
+        call CallExpressionSyntax,
+        argumentNames ImmutableArray[string],
+        explicitTypeArgs []?Type,
+        typeArgSymbols ImmutableArray[TypeSymbol],
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        if sourceMethods.IsDefaultOrEmpty ||
+            GetInheritedClrBaseType(userClass, $scope.References) is not{} importedBase {
+            return false
+        }
+        let slots = ImmutableArray.CreateBuilder[MethodInfo](sourceMethods.Length)
+        let introducedInSource = ImmutableArray.CreateBuilder[FunctionSymbol]()
+        for source in sourceMethods {
+            var root = source
+            while root.OverriddenMethod is {} parent {
+                root = parent
+            }
+            if root.ExternalOverriddenMethod is {} importedSlot {
+                slots.Add(importedSlot)
+            } else {
+                introducedInSource.Add(source)
+            }
+        }
+        if slots.Count == 0 {
+            return false
+        }
+        let snapshot = CaptureNarrowingBindSnapshot()
+        if introducedInSource.Count > 0 {
+            using let sourceProbe = Diagnostics.BeginTransaction()
+            try {
+                if overloads.TrySelectApplicableInstanceOverload(
+                    introducedInSource.ToImmutable(),
+                    arguments,
+                    call,
+                    argumentNames,
+                    receiver.Type,
+                    typeArgSymbols,
+                    hasUnresolvedTypeArguments: false,
+                    out _,
+                    out _
+                ) != UserCandidateMatchStatus.NoApplicableCandidate {
+                    return false
+                }
+            } finally {
+                RestoreNarrowingBindSnapshot(snapshot)
+            }
+        }
+        let allowProtected = IsCurrentThisReceiver(receiver) || IsFamilyAccessibleClrMember(importedBase, receiver)
+        using let probe = Diagnostics.BeginTransaction()
+        try {
+            if TryBindInheritedClrInstanceCall(
+                receiver,
+                importedBase,
+                methodName,
+                arguments,
+                call,
+                out var imported,
+                explicitTypeArgs,
+                typeArgSymbols,
+                argumentNames,
+                allowProtectedInherited: allowProtected,
+                includeCandidate: (candidate MethodInfo) ->
+                (candidate.IsPublic || allowProtected) &&
+                    slots.All((slot MethodInfo) -> ClrOverloadResolution.OverloadSlotHides(candidate, slot))
+            ) {
+                probe.Commit()
+                result = imported
+                return true
+            }
+            return false
+        } finally {
+            if result == nil {
+                RestoreNarrowingBindSnapshot(snapshot)
+            }
+        }
+    }
+
     private func TryBindSourceInstanceOverloads(
         receiver BoundExpression,
         instanceOverloads ImmutableArray[FunctionSymbol],
@@ -8348,10 +8469,19 @@ internal partial class ExpressionBinder {
         }
         let interfaceConstraint = (receiver.Type as TypeParameterSymbol)?.InterfaceConstraint ??
             receiver.Type as InterfaceSymbol
-        let mayHaveImportedBase = interfaceConstraint != nil &&
-            interfaceConstraint
-                .SelfAndAllBaseInterfaces()
-                .Any((iface InterfaceSymbol) -> !iface.BaseClrInterfaces.IsDefaultOrEmpty)
+        let mayHaveImportedBase = (
+            interfaceConstraint != nil &&
+                interfaceConstraint
+                    .SelfAndAllBaseInterfaces()
+                    .Any((iface InterfaceSymbol) -> !iface.BaseClrInterfaces.IsDefaultOrEmpty)
+        ) ||
+            (
+                receiver.Type is StructSymbol sourceClass &&
+                    GetInheritedClrBaseType(sourceClass, $scope.References) is {} importedBase &&
+                    ClrTypeUtilities
+                        .SafeGetMethods(importedBase, BindingFlags.Public | BindingFlags.Instance)
+                        .Any((method MethodInfo) -> method.Name == methodName)
+            )
         if !mayHaveImportedBase && !HasAnyExtensionCandidateForName(receiver.Type, methodName) {
             let selected FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
                 instanceOverloads,

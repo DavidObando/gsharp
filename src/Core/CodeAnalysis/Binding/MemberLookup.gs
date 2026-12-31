@@ -346,12 +346,16 @@ internal class MemberLookup {
         boundArguments ImmutableArray[BoundExpression],
         out indexer PropertyInfo?,
         out resolvedArguments ImmutableArray[BoundExpression],
-        fromDerivedType bool = false
+        fromDerivedType bool = false,
+        includeCandidate((PropertyInfo) -> bool)? = nil
     ) ClrIndexerResolutionOutcome {
         indexer = nil
         resolvedArguments = default(ImmutableArray[BoundExpression])
         this.LastMissingIndexerReference = nil
-        let properties = CollectVisibleClrIndexers(targetType, clrTarget, fromDerivedType)
+        var properties = CollectVisibleClrIndexers(targetType, clrTarget, fromDerivedType)
+        if includeCandidate != nil {
+            properties = properties.Where(includeCandidate).ToArray()
+        }
         if properties.Length == 0 {
             return ClrIndexerResolutionOutcome.NoneFound
         }
@@ -495,6 +499,16 @@ internal class MemberLookup {
                 return ClrIndexerResolutionOutcome.MissingAssemblyReference
             }
             if applicable.Count != 0 {
+                if applicable.Count > 1 {
+                    let declarations = applicable.Select(candidate -> candidate.Property).ToArray()
+                    applicable.RemoveAll(
+                        candidate -> IndexerOverloadAccessor(candidate.Property) is {} slot &&
+                            declarations.Any(
+                                (other PropertyInfo) -> IndexerOverloadAccessor(other) is {} accessor &&
+                                    ClrOverloadResolution.OverloadSlotHides(accessor, slot)
+                            )
+                    )
+                }
                 let Rank = func(
                     pool List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol], IsExpanded bool)]
                 ) PropertyInfo? {
@@ -1691,6 +1705,9 @@ internal class MemberLookup {
                 yield interfaceType
             }
         }
+
+        internal func IndexerOverloadAccessor(property PropertyInfo) MethodInfo? -> property.GetMethod ??
+            property.SetMethod
 
         /// Returns source-declared instance methods visible on a receiver-like type.
         /// Keeps diagnostics/private-interface handling at the call site.

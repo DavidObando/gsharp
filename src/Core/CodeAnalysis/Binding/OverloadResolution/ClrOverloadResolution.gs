@@ -1263,6 +1263,61 @@ internal shared class ClrOverloadResolution {
                 AddReleasedForm(fixedForm)
             }
         }
+        // The released and modern selectors share the same declaring-type tier.
+        if !preferDerivedDeclaringType && candidateList.Count > 1 {
+            let owners = Dictionary[MethodBase, Type?]()
+            for candidate in candidateList {
+                if candidate is MethodInfo method &&
+                    !(method.IsSpecialName && method.Name.StartsWith("op_", StringComparison.Ordinal)) {
+                    owners[GetOverloadMethodDefinition(method)] = GetOverloadSlotOwner(method)
+                }
+            }
+            if owners.Values.Any(
+                (derived Type?) -> owners.Values.Any((ancestor Type?) -> OverloadOwnerHides(derived, ancestor))
+            ) {
+                let forms = applicable.ToList()
+                for candidate in expandedCandidates {
+                    forms.AddRange(Expand(candidate).Forms)
+                }
+                FinalizeMixedNilApplicability(forms, argTypes.Count)
+                forms.RemoveAll(
+                    form -> HasDelegateRefKindMismatch(form.Conversions) ||
+                        HasUserDefinedConversionNullabilityMismatch(form.Conversions) ||
+                        HasContainerNullabilityMismatch(form.Conversions) ||
+                        HasSymbolicConversionMismatch(form.Conversions)
+                )
+                let hasSpanAlternative = forms.Any(
+                    form -> IsMaterializableSpanAlternative(form.Method, form.Conversions, staticRecoveryContext)
+                )
+                let hiddenOwners = HashSet[Type]()
+                for form in forms {
+                    if (
+                        hasSpanAlternative &&
+                            form.Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension)
+                    ) ||
+                        !owners.TryGetValue(GetOverloadMethodDefinition(form.Method), out var owner) {
+                        continue
+                    }
+                    for ancestor in owners.Values {
+                        if ancestor != nil && OverloadOwnerHides(owner, ancestor) {
+                            hiddenOwners.Add(ancestor)
+                        }
+                    }
+                }
+                if hiddenOwners.Count > 0 {
+                    let IsHidden = (method T) -> owners.TryGetValue(
+                        GetOverloadMethodDefinition(method),
+                        out var owner
+                    ) &&
+                        owner != nil &&
+                        hiddenOwners.Contains(owner)
+                    legacy.RemoveAll(form -> IsHidden(form.Method))
+                    unmaterializedSpans?.RemoveAll(form -> IsHidden(form.Method))
+                    applicable.RemoveAll(form -> IsHidden(form.Method))
+                    expandedCandidates.RemoveAll(IsHidden)
+                }
+            }
+        }
         if !contextualLambda &&
             !requiresSpanLifetimeRanking &&
             legacyMissingRef == nil &&
@@ -2004,8 +2059,11 @@ internal shared class ClrOverloadResolution {
             candidate -> candidate.Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension)
         ) {
             if applicable.Any(
-                candidate -> (!staticRecoveryContext || candidate.Method.IsStatic) &&
-                    !candidate.Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension)
+                candidate -> IsMaterializableSpanAlternative(
+                    candidate.Method,
+                    candidate.Conversions,
+                    staticRecoveryContext
+                )
             ) {
                 applicable.RemoveAll(
                     candidate -> candidate.Conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension)
@@ -10367,6 +10425,40 @@ internal shared class ClrOverloadResolution {
             }
         }
         return owner
+    }
+
+    private func IsMaterializableSpanAlternative(
+        method MethodBase,
+        conversions []ImplicitConversionKind,
+        staticRecoveryContext bool
+    ) bool ->
+    (!staticRecoveryContext || method.IsStatic) &&
+        !conversions.Contains(ImplicitConversionKind.ArrayToSpanBeforeSuspension)
+
+    private func GetOverloadMethodDefinition(method MethodBase) MethodBase ->
+    if method is MethodInfo info && info.IsGenericMethod && !info.IsGenericMethodDefinition {
+        info.GetGenericMethodDefinition()
+    } else {
+        method
+    }
+
+    internal func OverloadSlotHides(derived MethodInfo, ancestor MethodInfo) bool ->
+    OverloadOwnerHides(GetOverloadSlotOwner(derived), GetOverloadSlotOwner(ancestor))
+
+    private func OverloadOwnerHides(derived Type?, ancestor Type?) bool {
+        if derived == nil || ancestor == nil || ClrTypeUtilities.AreSame(derived, ancestor) {
+            return false
+        }
+        if ancestor.IsInterface {
+            return if derived.IsInterface {
+                ClrTypeUtilities
+                    .SafeGetInterfaces(derived)
+                    .Any((baseInterface Type) -> ClrTypeUtilities.AreSame(baseInterface, ancestor))
+            } else {
+                derived.IsClass && !ClrTypeUtilities.AreSame(derived, typeof(object))
+            }
+        }
+        return IsSubclassOf(derived, ancestor)
     }
 
     /// Checks whether [`derived`](paramref) is a subclass of

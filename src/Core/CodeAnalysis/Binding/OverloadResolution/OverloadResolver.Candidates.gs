@@ -1315,7 +1315,8 @@ internal partial class OverloadResolver {
         out hasApplicableCandidate bool,
         validateRecoveryUnresolvedTypeParameters bool = false,
         allowMixedInStorage bool = false,
-        releasedRanking bool = false
+        releasedRanking bool = false,
+        declaringTiersFiltered bool = false
     ) bool {
         target = nil
         targetParameterRefKinds = default(ImmutableArray[RefKind])
@@ -1325,8 +1326,23 @@ internal partial class OverloadResolver {
         if candidates.IsDefaultOrEmpty {
             return false
         }
+        let tierCandidates = if !declaringTiersFiltered &&
+            !releasedRanking &&
+            !receiverPrepended &&
+            !candidates[0].IsExtension &&
+            candidates.Length > 1 {
+            let owners = candidates.Select(GetSourceOverloadSlotOwner).ToArray()
+            if HaveCompetingSourceOwners(owners) {
+                List[FunctionSymbol]()
+            } else {
+                default(List[FunctionSymbol]?)
+            }
+        } else {
+            default(List[FunctionSymbol]?)
+        }
         let effectiveArgIndex = if receiverPrepended { deferredArgumentIndex + 1 } else { deferredArgumentIndex }
         if !releasedRanking &&
+            tierCandidates == nil &&
             candidates.Length > 1 &&
             !skipContextualAsyncLambdaPlaceholderCheck &&
             !validateRecoveryUnresolvedTypeParameters &&
@@ -1403,7 +1419,7 @@ internal partial class OverloadResolver {
             )
         var disagreed = false
         for cand in candidates {
-            if filterInaccessible &&
+            if (filterInaccessible || tierCandidates != nil) &&
                 !receiverPrepended &&
                 cand.ReceiverType is StructSymbol declaringType &&
                 !AccessibilityChecker.IsAccessible(cand.Accessibility, declaringType, currentFunction) {
@@ -1531,11 +1547,16 @@ internal partial class OverloadResolver {
                 skipContextualAsyncLambdaPlaceholderCheck: skipContextualAsyncLambdaPlaceholderCheck,
                 deferExpressionTreeLambdas: treePair,
                 allowMixedInStorage: allowMixedInStorage,
+                verifyContextualLambdaBodies: tierCandidates != nil,
                 releasedRanking: releasedRanking
             ) {
                 continue
             }
             hasApplicableCandidate = true
+            if tierCandidates != nil {
+                tierCandidates.Add(cand)
+                continue
+            }
             let parameterOffset = if cand.ExplicitReceiverParameter == nil { 0 } else { 1 }
             let paramLen = cand.Parameters.Length - parameterOffset
             let slot = MapArgumentIndexToParameterSlot(
@@ -1629,6 +1650,39 @@ internal partial class OverloadResolver {
                 disagreed = true
                 break
             }
+        }
+        if tierCandidates != nil {
+            let reduced = tierCandidates
+                .Where(
+                    (candidate FunctionSymbol) -> !tierCandidates.Any(
+                        (other FunctionSymbol) -> SourceOverloadOwnerHides(
+                            GetSourceOverloadSlotOwner(other),
+                            GetSourceOverloadSlotOwner(candidate)
+                        )
+                    )
+                )
+                .ToImmutableArray()
+            return TryResolveDeferredLambdaTargetFromUserCandidatesCore(
+                reduced,
+                arguments,
+                ce,
+                argumentNames,
+                receiverType,
+                explicitTypeArguments,
+                deferredArgumentIndex,
+                lambdaArity,
+                receiverPrepended,
+                filterInaccessible,
+                skipContextualAsyncLambdaPlaceholderCheck,
+                out target,
+                out targetParameterRefKinds,
+                out isExpressionTreeTarget,
+                out inferReturnTypeFromBody,
+                out hasApplicableCandidate,
+                validateRecoveryUnresolvedTypeParameters,
+                allowMixedInStorage,
+                declaringTiersFiltered: true
+            )
         }
         if disagreed {
             target = nil
@@ -2104,34 +2158,6 @@ internal partial class OverloadResolver {
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
-        // Stage A uses the source selection policy before #6752 (8e702ff9).
-        // Reuse the bound arguments and discard trial diagnostics and narrowing effects.
-        if !releasedRanking && bindLambdasPerCandidate && !requireApplicable && candidates.Length > 1 {
-            let snapshot = CaptureNarrowingBindSnapshot()
-            using let diagnostics = Diagnostics.BeginTransaction()
-            try {
-                let released = SelectBestUserOverloadCore(
-                    candidates,
-                    argumentCount,
-                    argumentNames,
-                    boundArguments.ToImmutable().ToBuilder(),
-                    callSyntax,
-                    out _,
-                    out _,
-                    explicitTypeArgCount,
-                    explicitTypeArguments,
-                    receiverType,
-                    receiverPrepended,
-                    bindLambdasPerCandidate: false,
-                    releasedRanking: true
-                )
-                if released != nil {
-                    return released
-                }
-            } finally {
-                RestoreNarrowingBindSnapshot(snapshot)
-            }
-        }
         // Issue #1632: the #1124 applicability filter and the Phase-2 scoring
         // below both infer a generic candidate's method-type-parameter
         // substitution from the SAME (candidate, boundArguments, argumentCount)
@@ -2202,7 +2228,12 @@ internal partial class OverloadResolver {
             }
             return combined
         }
-        let IsApplicable = func(candidate FunctionSymbol, allowMixed bool, treePair bool) bool {
+        let IsApplicable = func(
+            candidate FunctionSymbol,
+            allowMixed bool,
+            treePair bool,
+            verifyBody bool = false
+        ) bool {
             let substitution = GetCandidateSubstitution(candidate, false)
             return (
                 !candidate.IsGeneric ||
@@ -2234,8 +2265,92 @@ internal partial class OverloadResolver {
                     receiverPrepended,
                     compareExpressionTreeTargets: treePair,
                     allowMixedInStorage: allowMixed,
-                    verifyContextualLambdaBodies: releasedRanking
+                    verifyContextualLambdaBodies: releasedRanking || verifyBody
                 )
+        }
+        let originalCandidateCount = candidates.Length
+        var candidates = candidates
+        if !releasedRanking &&
+            !receiverPrepended &&
+            candidates.Length > 1 &&
+            !candidates[0].IsExtension &&
+            candidates[0].Name != ".ctor" &&
+            !candidates[0].Name.StartsWith("op_", StringComparison.Ordinal) {
+            let owners = candidates.Select(GetSourceOverloadSlotOwner).ToArray()
+            if HaveCompetingSourceOwners(owners) {
+                let keep = ImmutableArray.CreateBuilder[FunctionSymbol](candidates.Length)
+                let applies = [candidates.Length]bool
+                let treePair = HasExpressionTreeOverloadPair(
+                    candidates.ToList(),
+                    boundArguments,
+                    argumentCount,
+                    argumentNames
+                )
+                let snapshot = CaptureNarrowingBindSnapshot()
+                for var i = 0; i < candidates.Length; i++ {
+                    let candidate = candidates[i]
+                    using let diagnostics = Diagnostics.BeginTransaction()
+                    try {
+                        applies[i] = (
+                            !(candidate.ContainingType is StructSymbol declaring) ||
+                                AccessibilityChecker.IsAccessible(
+                                    candidate.Accessibility,
+                                    declaring,
+                                    getCurrentFunction()
+                                )
+                        ) &&
+                            IsApplicableUserCallable(candidate, argumentCount, argumentNames) &&
+                            HasMatchingExpressionTreeArity(candidate, argumentNames, boundArguments) &&
+                            IsApplicable(candidate, false, treePair, true)
+                    } finally {
+                        RestoreNarrowingBindSnapshot(snapshot)
+                    }
+                }
+                for var i = 0; i < candidates.Length; i++ {
+                    var hidden = false
+                    for var j = 0; j < candidates.Length; j++ {
+                        if applies[j] &&
+                            (
+                                SourceOverloadOwnerHides(owners[j], owners[i]) ||
+                                    (!applies[i] && SourceOverloadOwnerHides(owners[i], owners[j]))
+                            ) {
+                            hidden = true
+                            break
+                        }
+                    }
+                    if !hidden {
+                        keep.Add(candidates[i])
+                    }
+                }
+                candidates = keep.ToImmutable()
+            }
+        }
+        // Stage A uses the source selection policy before #6752 (8e702ff9).
+        if !releasedRanking && bindLambdasPerCandidate && !requireApplicable && originalCandidateCount > 1 {
+            let snapshot = CaptureNarrowingBindSnapshot()
+            using let diagnostics = Diagnostics.BeginTransaction()
+            try {
+                let released = SelectBestUserOverloadCore(
+                    candidates,
+                    argumentCount,
+                    argumentNames,
+                    boundArguments.ToImmutable().ToBuilder(),
+                    callSyntax,
+                    out _,
+                    out _,
+                    explicitTypeArgCount,
+                    explicitTypeArguments,
+                    receiverType,
+                    receiverPrepended,
+                    bindLambdasPerCandidate: false,
+                    releasedRanking: true
+                )
+                if released != nil {
+                    return released
+                }
+            } finally {
+                RestoreNarrowingBindSnapshot(snapshot)
+            }
         }
         // The historical selector can return a diagnostic candidate after all
         // its candidates fail applicability. It must not bypass today's checks.
@@ -3607,6 +3722,55 @@ internal partial class OverloadResolver {
         GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteTypeForReleasedRanking(type, substitution)
     } else {
         substituteType(type, substitution)
+    }
+
+    private func GetSourceOverloadSlotOwner(candidate FunctionSymbol) TypeSymbol? {
+        var slot = candidate
+        while slot.OverriddenMethod is {} parent {
+            slot = parent
+        }
+        return slot.ExternalOverrideContainingType ?? slot.ReceiverType ?? slot.StaticOwnerType ?? slot.ContainingType
+    }
+
+    private func HaveCompetingSourceOwners(owners []TypeSymbol?) bool ->
+    owners.Any(
+        (derived TypeSymbol?) -> owners.Any((ancestor TypeSymbol?) -> SourceOverloadOwnerHides(derived, ancestor))
+    )
+
+    private func SourceOverloadOwnerHides(derived TypeSymbol?, ancestor TypeSymbol?) bool {
+        if derived == nil || ancestor == nil || DeclarationBinder.TypeSignaturesEquivalent(derived, ancestor) {
+            return false
+        }
+        if derived is StructSymbol classOwner {
+            if ancestor is InterfaceSymbol {
+                return classOwner.IsClass
+            }
+            var next StructSymbol? = classOwner
+            while next is {} level {
+                if level.BaseClass is {} parent &&
+                    (
+                        DeclarationBinder.TypeSignaturesEquivalent(parent, ancestor) ||
+                            (
+                                ancestor is StructSymbol declaration &&
+                                    declaration.Definition == nil &&
+                                    object.ReferenceEquals(parent.Definition, declaration)
+                            )
+                    ) {
+                    return true
+                }
+                if level.ImportedBaseType is {} imported &&
+                    MetadataTypeSymbolQueries.TryGetReflectionType(ancestor, conversions.References, out var owner) &&
+                    BindingAuxHandleQueries.DerivesFromReflectionType(imported, owner) {
+                    return true
+                }
+                next = level.BaseClass
+            }
+        } else if derived is InterfaceSymbol interfaceOwner && ancestor is InterfaceSymbol {
+            return interfaceOwner
+                .SelfAndAllBaseInterfaces()
+                .Any((owner InterfaceSymbol) -> DeclarationBinder.TypeSignaturesEquivalent(owner, ancestor))
+        }
+        return false
     }
 
     private func HasExpressionTreeOverloadPair(

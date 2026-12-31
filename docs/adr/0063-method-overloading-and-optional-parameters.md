@@ -125,9 +125,10 @@ For a candidate set with the same name, the binder:
 1. collects all same-name user-defined candidates in the applicable declaration space,
 2. filters candidates by arity, generic arity, named-argument compatibility, `ref`-kind compatibility, and optional-parameter applicability,
 3. performs generic inference where needed (reusing ADR-0038 behavior),
-4. inserts required implicit conversions,
-5. ranks the remaining candidates using the existing better-function-member rules, including ADR-0037 numeric tie-breaking, and
-6. breaks remaining ties in favor of the candidate that expands the fewest optional parameters.
+4. checks implicit conversions and removes inapplicable candidates,
+5. for methods and indexers, removes candidates introduced in base types of any applicable member's introducing type,
+6. ranks the remaining candidates using the existing better-function-member rules, including ADR-0037 numeric tie-breaking, and
+7. breaks remaining ties in favor of the candidate that expands the fewest optional parameters.
 
 If no unique best candidate exists, the binder reports an ambiguity diagnostic.
 
@@ -139,15 +140,18 @@ This ADR does **not** change the existing precedence between real methods and ex
 
 For member-call syntax `x.Foo(...)`:
 
-1. resolve against instance/static members on the receiver type (including inherited members and user-defined overload sets),
-2. only if no viable member candidate exists, consider extension functions,
-3. then continue with existing CLR/imported fallback behavior.
+1. resolve against accessible instance/static members on the receiver type, including inherited source and CLR members,
+2. remove applicable members introduced in an ancestor of another applicable member's introducing type,
+3. only if no applicable member exists, consider extension functions.
 
 Extension functions therefore remain lower priority than real members, even if an extension overload would otherwise be applicable.
+
+For example, `Derived.F(int64)` takes precedence over `Base.F(int32)` for an `int32` argument despite the numeric conversion. A user-defined implicit conversion also makes a derived member applicable. Among interface candidates, an applicable member removes members introduced by its base interfaces, not by unrelated interfaces. A class candidate other than `object` takes precedence over interface candidates on a constrained type parameter. This reduction does not apply to constructors or operators.
 
 ### 8. Overrides and interface implementation
 
 Overloading does not change the override model from ADR-0017: an `override` still targets exactly one inherited base method, matched by same name and same signature.
+For overload lookup, the override keeps the introducing type of that slot. Selecting the slot still invokes its override by ordinary virtual dispatch.
 
 For interface implementation and overrides:
 
