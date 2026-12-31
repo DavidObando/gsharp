@@ -908,6 +908,7 @@ A case without a payload, such as `Empty`, becomes a class with no parameters th
 
 ```mermaid
 classDiagram
+    accTitle: Classes that the compiler creates for an enum with payloads
     class Shape {
         <<sealed base>>
     }

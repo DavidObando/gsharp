@@ -9,6 +9,9 @@ changelog:
       - dependabot
       - dependabot[bot]
   categories:
+    - title: Breaking changes
+      labels:
+        - breaking-change
     - title: Features & Enhancements
       labels:
         - enhancement

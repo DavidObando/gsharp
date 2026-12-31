@@ -193,6 +193,16 @@ class ReleaseVersionRefsTests(unittest.TestCase):
                 with self.subTest(path=path, finding=finding):
                     self.assertReported(self.problems_with({path: content}), path, finding)
 
+    def test_archived_download_manifest_checks_digest_and_cannot_override_original(self) -> None:
+        filename = "trail-0.0.1.zip"
+        manifest = json.dumps({filename: "0" * 64})
+        path = refs.DOWNLOADS + filename
+        self.assertReported(self.problems_with({refs.DOWNLOAD_HASHES: manifest, path: "wrong"}),
+                                path, "historical evidence hash changed")
+        manifest = json.dumps({"trail-0.4.591.zip": "0" * 64})
+        self.assertReported(self.problems_with({refs.DOWNLOAD_HASHES: manifest}),
+                                refs.DOWNLOAD_HASHES, "cannot replace the original digest")
+
     def test_invalid_json_is_reported_not_raised(self) -> None:
         for path in (refs.RELEASE_JSON, refs.VERSIONS_JSON):
             with self.subTest(path=path):

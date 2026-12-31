@@ -81,6 +81,8 @@ Later cs2gs adoption remains tracked by #5242 and #5218.
 
 Imported instance members use ordinary member syntax. Static members are accessed through the imported type. Properties and indexers bind as property/index expressions or assignments.
 
+In a class with an imported base, a bare call that has no applicable overload can use an inherited method. Normal lookup runs first at each call site. In a nested class, an inherited static method can take precedence over a static method of an enclosing class.
+
 ```gsharp
 import System
 import System.Collections.Generic
@@ -93,11 +95,17 @@ counts["g"] = 1
 Console.WriteLine(counts.ContainsKey("g"))
 ```
 
-Overload resolution considers imported methods, constructors, conversion operators, optional/default parameters (G# and CLR-supplied), ref-kind matching, numeric better-conversion tie breaking, and overload sets on user functions. Named arguments are accepted at the call site (`F(timeout: 30)`) for free functions, user methods, user constructors, extension functions, and inherited CLR methods (including delegate `Invoke`); function-pointer calls, indirect calls through a function-typed variable, and variadic call sites do not accept names because the call target does not preserve parameter names. Diagnostics `GS0244`–`GS0247` and `GS0264`–`GS0267` cover the related failure modes.
+Overload resolution considers imported methods, constructors, conversion operators, optional/default parameters (G# and CLR-supplied), ref-kind matching, numeric better-conversion tie breaking, and overload sets on user functions. Imported C# `params` arrays and supported `ParamCollectionAttribute` carriers accept normal and expanded calls. Supported carriers include spans, `List<T>`, the five generic collection interfaces, imported collection builders, and enumerable classes and structs constructed through `Add`. Expanded calls create arrays for read-only interfaces, lists for mutable interfaces, and array-backed spans. For other carriers, expanded calls invoke the builder or construct the collection and call `Add` for each element. Additional imported params overloads can make an otherwise ambiguous empty call report `GS0160`, as in C# 13. Named arguments are accepted at the call site (`F(timeout: 30)`) for free functions, user methods, user constructors, extension functions, and inherited CLR methods (including delegate `Invoke`); function-pointer calls, indirect calls through a function-typed variable, and variadic call sites do not accept names because the call target does not preserve parameter names. Diagnostics `GS0244`–`GS0247` and `GS0264`–`GS0267` cover the related failure modes.
 
 ## Extension methods
 
 G# receiver functions are declared with `func (receiver T) Name(...) ...`. Imported CLR extension methods marked with `[Extension]` can also dispatch through instance syntax when their containing namespace is imported.
+
+For an array receiver, an applicable extension method takes precedence over a method exposed only by an explicit interface implementation. A call through an interface-typed receiver can still select that interface method.
+
+If an implicit array-to-span conversion would keep a span live while a later argument suspends, overload resolution excludes that candidate when another applicable candidate avoids the problem. If no such alternative applies, the compiler reports the span lifetime error.
+
+For example, `items.Contains(await GetItem())` on an array uses `Enumerable.Contains`; the default equality comparer calls `Equals(object)` for ordinary types that do not implement `IEquatable[T]`.
 
 ```gsharp
 import System
@@ -129,7 +137,7 @@ Precedence, accessibility, and diagnostics match normal CLR members:
 
 - Instance members and instance indexers on the receiver type always take precedence over imported extension properties and indexers.
 - Writing a read-only extension property reports `GS0127`; reading a write-only extension property reports `GS0158`; reading or writing an extension indexer without the required accessor reports `GS0116`.
-- Ambiguous imported extension properties report `GS0160`; ambiguous imported extension indexers report `GS0266`.
+- Ambiguous imported extension properties and indexers report `GS0160`.
 - Compiler-synthesized grouping (`<G>$...`) and marker (`<M>$...`) nested types are hidden from user-visible type lookup and `SemanticModel.LookupMembers`.
 - Internal extension holders and internal extension members require `[InternalsVisibleTo]` friendship with the consuming assembly.
 
@@ -270,6 +278,10 @@ Event accessors on user types are declared with the G# `event` member form; impo
 
 ## Operator overloads and conversions
 
+Implicit conversions between imported generic types compare the actual type
+arguments, including open type parameters and nested generic arguments. Sharing
+the same reflection representation does not make two type arguments compatible.
+
 Imported CLR operator overloads and conversion operators participate in binding. User-defined G# operator declarations use receiver or in-body syntax and map to CLR `op_*` names for emit and interop. Compound-assignment operators (`operator +=`, `-=`, `*=`, and related forms) are void instance members with exactly one parameter; they mutate the receiver in place and interoperate with the corresponding C# operator metadata.
 
 An applicable conversion from a non-nullable value `Token` to a reference
@@ -313,7 +325,7 @@ class Trace {
 
 Annotation names resolve either to the exact type name or to the conventional `Attribute` suffix form. Use-site targets include `field`, `param`, `return`, `type`, `method`, `property`, `event`, `module`, `assembly`, and `genericparam`. Arguments must be compile-time constants supported by CLR attribute metadata. `@Attribute` is declaration sugar for attribute classes and implies a `System.Attribute` base class.
 
-On a named delegate, annotations target the delegate type by default. Use `@return:` to annotate the return parameter of its CLR `Invoke` method. Parameter annotations remain on `Invoke` parameters. Attribute usage and constructor validation apply to each target. Delegate return `@MarshalAs` is rejected with `GS0360`: return marshalling metadata is not implemented.
+On a named delegate, annotations target the delegate type by default. Use `@return:` to annotate the return parameter of its CLR `Invoke` method. Parameter annotations remain on `Invoke` parameters. Attribute usage and constructor validation apply to each target. Delegate parameter and return `@MarshalAs` annotations are encoded on the corresponding `Invoke` parameter rows.
 
 Compiler-synthesized attributes such as `CompilerGenerated`, `Extension`, `AsyncStateMachine`, `Nullable`, and `NullableContext` are reserved. `@DllImport` opts a function into P/Invoke (see [Unmanaged interop (P/Invoke)](#unmanaged-interop-pinvoke) below); the historical blanket-rejection at `GS0211` no longer fires.
 
@@ -547,6 +559,8 @@ Every primitive integer (`int8`/`16`/`32`/`64`, `uint8`/`16`/`32`/`64`), `nint`/
 
 The modern `@LibraryImport(...)` attribute is the source-generator-shaped sibling of `@DllImport`. The syntax is identical (`;`-bodied `func`, attribute on the declaration), but the emitter generates an explicit managed marshalling stub (outer wrapper) that calls a hidden blittable inner P/Invoke. The runtime never auto-marshals at the unmanaged boundary, which makes the resulting assemblies AOT-friendly and verifiable under `ilverify`.
 
+Unlike C#, G# does not use a Roslyn-generated partial method to implement `@LibraryImport`. Declare the `;`-bodied method **without** `partial`, including inside a `shared` block of a class. A C#-style `partial func` with no implementing part reports GS0609 and tells you to remove `partial`.
+
 ```gsharp
 package P
 import System
@@ -603,9 +617,9 @@ struct LargeInteger {
 func AcceptPoint(p Point) int32;
 ```
 
-Supported `LayoutKind` values: `Sequential` (default for blittable structs) and `Explicit`. `LayoutKind.Auto` is rejected (GS0346) because the CLR may reorder fields, which breaks the bit-for-bit ABI contract. `Pack` and `Size` are accepted as named arguments and forwarded to the `ClassLayout` row when present.
+Supported `LayoutKind` values: `Sequential` (default for blittable structs) and `Explicit`. `LayoutKind.Auto` is rejected (GS0346) because the CLR may reorder fields, which breaks the bit-for-bit ABI contract. `Pack` and `Size` are accepted as named arguments and forwarded to the `ClassLayout` row when present. `CharSet` selects the type's CLR string-format flags for both structs and classes. `Pack` must be 0, 1, 2, 4, 8, 16, 32, 64, or 128; `Size` must be non-negative (GS0649).
 
-A struct or class appearing in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder reports GS0349 with the offending type's name. Per-field `[MarshalAs]` for non-blittable fields is not supported.
+A struct or class appearing in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder reports GS0349 with the offending type's name. Field marshalling metadata does not make a non-blittable type blittable.
 
 Classes are special-cased: a `class` must carry an explicit `@StructLayout(LayoutKind.Sequential|Explicit)` annotation before it can appear in a P/Invoke signature (the default class layout is `Auto`), and even then it can only flow *by reference* — using a class as a P/Invoke return type is rejected with GS0351. Return a struct or `nint` instead.
 
@@ -671,7 +685,7 @@ In an `unsafe` context, `&Method` obtains an unmanaged pointer to a static `@Unm
 
 Managed function pointers preserve imported `ref`, `in`, `out`, and `ref readonly` parameter contracts. These contracts must match when converting between pointer types. A call through a pointer with a `ref` or `ref readonly` return auto-dereferences the result, just like a ref-returning method; readonly and lifetime restrictions still apply.
 
-Callback values are checked against the CLR's no-marshalling boundary, not the C# `unmanaged` constraint: for example, `bool`, `char`, and nullable values are rejected even though C# may accept them in a callback declaration. Nullable fields, including nullable enums, are rejected in callback structs. A `decimal` value is supported directly, but not as a field of a callback struct. Imported struct fields must have compatible marshalling metadata; a `char` field is supported when its layout or field metadata selects Unicode. A `char` field with `CharSet.Auto` and no explicit Unicode override is rejected because its behavior depends on the runtime platform.
+Callback values are checked against the CLR's no-marshalling boundary, not the C# `unmanaged` constraint: for example, `bool`, `char`, and nullable values are rejected even though C# may accept them in a callback declaration. Nullable fields, including nullable enums, are rejected in callback structs. A `decimal` value is supported directly, but not as a field of a callback struct. Source and imported struct fields must have compatible marshalling metadata; a `char` field is supported when its layout or field metadata selects Unicode. Generic struct instances retain their definition fields' marshalling annotations and validate them against substituted field types. They also retain the definition's Unicode layout. Open generic field annotations are encoded on the definition; compatibility checks use substituted types at interop boundaries. A `char` field with `CharSet.Auto` and no explicit Unicode override is rejected because its behavior depends on the runtime platform.
 
 To call through an address you obtain at run time (`NativeLibrary.GetExport`, `GetProcAddress`, `vkGetInstanceProcAddr`), convert it with `cast[T]` and call the result directly (the call emits `calli`):
 
@@ -716,9 +730,17 @@ func native_sum_buf(
 func native_set_flag(@MarshalAs(UnmanagedType.I4) on bool) int32;
 ```
 
-The v1 supported `UnmanagedType` values are `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`, `I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`, `Struct`, `ByValTStr` (requires `SizeConst:`), and `ByValArray` (requires `SizeConst:`). `LPArray` requires `SizeConst:` and/or `SizeParamIndex:`. Anything else (`CustomMarshaler`, `IUnknown`, `IDispatch`, `FunctionPtr`, `Currency`, `LPStruct`) is rejected with GS0357.
+The compiler encodes `UnmanagedType` values and their marshalling descriptors. `ByValArray` and `ByValTStr` are valid only on fields; `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. Array size, array subtype, safe-array subtype, and interface IID parameter index settings are preserved. Invalid type combinations report GS0358.
 
-The annotation is a CLR *pseudo-custom* attribute: the binder validates the combination, the emitter writes a `FieldMarshal` table row (ECMA-335 II.23.4) plus `ParameterAttributes.HasFieldMarshal` on the Param row, and no `CustomAttribute` row is added. This matches C#'s `[MarshalAs]` shape exactly and round-trips through `ildasm` / ILSpy.
+String overrides require a string native representation or a custom marshaler. Numeric, interface, and function-pointer representations on `string` report GS0358. The reverse also reports GS0358: a string native representation (`LPStr`, `LPWStr`, `LPTStr`, `LPUTF8Str`, `BStr`, `ByValTStr`, `AnsiBStr`, `TBStr`, or `VBByRefStr`) on any type other than `string`.
+
+`[]T`, `[N]T`, and rectangular arrays have CLR array signatures and support array descriptors. `ByValArray` with `SizeConst` gives an array field inline unmanaged storage. A `fixed name [N]T` buffer instead uses an inline value-type backing field; it needs no `ByValArray` annotation. Applying that array-only override to a fixed buffer reports GS0358.
+
+The annotation is a CLR *pseudo-custom* attribute: the binder validates the combination, the emitter writes a `FieldMarshal` table row (ECMA-335 II.23.4) plus `HasFieldMarshal` on the Field or Param row, and no `CustomAttribute` row is added. This matches C#'s `[MarshalAs]` shape exactly and round-trips through `ildasm` / ILSpy.
+
+Managed methods, local function literals, and arrow lambdas use the same parameter descriptor encoding. Use `@field:MarshalAs(...)` on an auto-property or field-like event to annotate its backing field. A field-targeted pseudo-attribute on a member without backing storage reports GS0201. Instance backing fields participate in callback and P/Invoke classification. P/Invoke classification also checks source and imported base-class layouts, including constructed generic bases. Constant-field annotations are validated after the compiler infers the constant type, including constants in shared blocks and interfaces.
+
+Aggregate P/Invoke and unmanaged-callback signatures are validated in a single post-declaration pass, after all type bodies, backing fields, and inferred constant types are complete. Field marshalling descriptors are bound before recursive aggregate checks. Moving an interop declaration before its payload type, including across source files, does not change validation.
 
 **Interaction with `@LibraryImport`.** `@MarshalAs` on a non-string `@LibraryImport` parameter is honoured by writing FieldMarshal rows on both the outer wrapper and the inner P/Invoke parameters. `@MarshalAs` on a `@LibraryImport` *string* parameter is rejected with GS0360 — the function-wide `StringMarshalling:` knob is the canonical per-call lever for string encoding under the source-generator-shaped P/Invoke.
 
@@ -741,12 +763,12 @@ Non-string overrides use the inner P/Invoke's runtime marshaller.
 Other return attributes remain on the public method.
 
 Return overrides use the parameter compatibility rules and diagnostics GS0357–GS0360.
-`ByValArray` and `ByValTStr` return forms are rejected with GS0360 because inline representations require fields.
+`ByValArray` and `ByValTStr` parameter and return forms are rejected with GS0360 because inline representations require fields.
 `@LibraryImport` string returns also reject `@MarshalAs`; use the function-wide `StringMarshalling:` setting and its non-owning return policy.
-Delegate return `@MarshalAs` remains unsupported (GS0360).
+Delegate parameters and returns also carry the declared marshalling descriptors.
 
 The diagnostics introduced by this feature are GS0357 (unsupported `UnmanagedType`), GS0358 (type mismatch), GS0359 (missing required knob), and GS0360 (rejected combination).
 
 ## Unsupported interop surface
 
-The following are not yet implemented as source features: user-supplied custom marshallers (`StringMarshalling.Custom` and per-field `[MarshalAs]`), fixed-size buffers inside marshalled structs, and C#-style `null` literals. Use `nil` for nullable values, import .NET APIs for library functionality, and wrap unsupported marshalling shapes behind a thin C# shim for now. (`string` return types under `@LibraryImport` are supported with a non-owning return policy.)
+The following are not yet implemented as source features: source-generated custom string marshallers (`StringMarshalling.Custom`), fixed-size buffers inside marshalled structs, and C#-style `null` literals. Use `nil` for nullable values, import .NET APIs for library functionality, and wrap unsupported marshalling shapes behind a thin C# shim for now. (`string` return types under `@LibraryImport` are supported with a non-owning return policy.)

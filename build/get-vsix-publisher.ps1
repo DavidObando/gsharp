@@ -28,13 +28,8 @@ function Test-VsixPublisherRuntime {
     Write-Host "VsixPublisher MSAL dependency: $($identity.FullName)"
 }
 
-$projectPath = Join-Path $PSScriptRoot "..\src\vs-gsharp\src\VsGsharp\VsGsharp.csproj"
-[xml]$project = Get-Content $projectPath -Raw
-$references = @($project.SelectNodes("/Project/ItemGroup/PackageReference[@Include='Microsoft.VSSDK.BuildTools']"))
-if ($references.Count -ne 1 -or -not $references[0].Version) {
-    throw "Expected one versioned Microsoft.VSSDK.BuildTools reference in VsGsharp.csproj."
-}
-$version = $references[0].Version
+# Pin the publishing tool separately from the package used to build the VSIX.
+$version = "18.11.1034"
 
 nuget.exe install Microsoft.VSSDK.BuildTools -Version $version -OutputDirectory $Destination `
     -ExcludeVersion -NonInteractive -DirectDownload -Source https://api.nuget.org/v3/index.json | Out-Host
