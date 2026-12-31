@@ -95,6 +95,7 @@ API int {name}_layout(int size, int first, int tail) {{
         && tail == (int)offsetof({name}, Tail);
 }}
 API int {name}_check({name} value) {{ return {' && '.join(initial)}; }}
+API int {name}_shares_storage(const {name} *value, const void *original) {{ return value == original; }}
 static {name} {name}_replace({name} value) {{ {' '.join(update)} return value; }}
 API int {name}_change({name} *value) {{
     int passed = {name}_check(*value);
@@ -121,6 +122,7 @@ def managed_case(case, name, explicit):
     declarations = [
         ("int", "layout", "int size, int first, int tail", "layout"),
         ("int", "check", f"{name} value", "check"),
+        ("int", "shares_storage", f"in {name} value, nint original", "shares_storage"),
         ("int", "change", f"ref {name} value", "change"),
         ("int", "input", f"in {name} value", "change"),
         ("void", "output", f"out {name} value", "output"),
@@ -152,16 +154,17 @@ def managed_case(case, name, explicit):
 public struct {name} {{ {' '.join(fields)} }}
 {imports}
 private static bool {name}_changed({name} value) => value.Lead == 32 && value.Tail == 54321 && {changed};
-private static void Verify{name}() {{
+private static unsafe void Verify{name}() {{
     var original = new {name} {{ Lead = 31, Tail = 12345, {initial} }};
     var value = original;
     Require({name}_layout(Marshal.SizeOf<{name}>(), {first}, Marshal.OffsetOf<{name}>("Tail").ToInt32()) == 1, "{name} layout");
     Require({name}_check(value) == 1, "{name} by value");
+    bool sharesStorage = {name}_shares_storage(in value, (nint)Unsafe.AsPointer(ref value)) == 1;
     Require({name}_input(in value) == 1, "{name} in value");
     bool copiedBack = {name}_changed(value);
     Require(copiedBack || {name}_check(value) == 1, "{name} in: partially written");
     {f'Require(!copiedBack, "{name} in: U1 bool must not copy back");' if case.name == "BoolU1" else ''}
-    Console.WriteLine($"{name}: size={{Marshal.SizeOf<{name}>()}}, in writes visible={{copiedBack}}");
+    Console.WriteLine($"{name}: size={{Marshal.SizeOf<{name}>()}}, in shares storage={{sharesStorage}}, in writes visible={{copiedBack}}");
     value = original;
     Require({name}_change(ref value) == 1 && {name}_changed(value), "{name} ref");
     {name}_output(out value);
@@ -185,6 +188,7 @@ typedef uint16_t WideText[5];
 
 MANAGED_HEADER = """\
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 internal static class Program {
     internal static void Require(bool condition, string label) {
@@ -226,7 +230,7 @@ def run(directory: Path) -> None:
     }}
 }}
 """
-    execute(project(directory / "enabled", managed), str(library))
+    execute(project(directory / "enabled", managed, unsafe=True), str(library))
     execute(project(directory / "disabled", DISABLED, unsafe=True), str(library))
 
 

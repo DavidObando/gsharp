@@ -69,7 +69,11 @@ Keep the existing blittable path unchanged except for `System.DateTime` and `Sys
 
 ### 3. By-value and by-reference
 
-This table proposes the launch scope and distinguishes ABI expectations from evidence. For admitted fields, `ref` copies both ways, `in` copies in without copy-back, and `out` copies back without requiring the previous managed value. `@In` and `@Out` keep their CLR meaning; unverified direction overrides remain rejected.
+This table proposes the launch scope and distinguishes ABI expectations from evidence. For admitted fields, `ref` uses the CLR's input/output marshalling and `out` does not require the previous managed value. `in` does not guarantee a copy: the CLR may pin compatible storage, making native writes visible to managed code even without a copy-back step. G# follows the CLR and does not add a defensive copy. `@In` and `@Out` keep their CLR meaning; unverified direction overrides remain rejected.
+
+The C# probe in `build/native-abi/issue6600.py` compares the native argument address with the managed storage address, then checks the fields after a native write. On macOS arm64, the addresses matched and the write was visible for both Sequential and Explicit `in` parameters with Unicode `char` or `I2`/`U2` `char` fields. The addresses differed and the write was not visible for the ANSI `char` and `U1` Boolean controls.
+
+The [Linux](https://github.com/DavidObando/gsharp/actions/runs/52949078459/job/163933892892) and [Windows](https://github.com/DavidObando/gsharp/actions/runs/52949078459/job/163933892624) C# probes also observed the writes for Unicode `char` and `I2`/`U2` `char`. For `CharSet.Auto`, Windows observed the writes and Linux did not.
 
 | Field or shape | Proposed disposition with runtime marshalling enabled | Evidence so far |
 | --- | --- | --- |
