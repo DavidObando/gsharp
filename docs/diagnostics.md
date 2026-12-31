@@ -528,7 +528,7 @@ The GS9300–GS9319 block is reserved for the G# analyzer framework host
 ([ADR-0169](adr/0169-gsharp-analyzer-framework.md)): `gsc` loading and running
 `GSharpDiagnosticAnalyzer` assemblies passed via `/gsanalyzer:`. (The adjacent
 GS92xx block belongs to the gsgen source-generator host.) Compiler-intrinsic
-validation also uses GS9309–GS9312 in this block.
+validation also uses GS9309–GS9313 in this block.
 
 | ID | Severity | Description |
 |----|----------|-------------|
@@ -545,6 +545,7 @@ validation also uses GS9309–GS9312 in this block.
 | GS9310 | Error | An `@If` annotation has an invalid target or predicate, or more than one `@If` applies to the same owner. Predicates accept only `@defined("NAME")`, Boolean literals, `!`, `&&`, `\|\|`, and parentheses. |
 | GS9311 | Error | An `@defined` expression does not have exactly one literal string containing a valid conditional symbol name. |
 | GS9312 | Error | An invalid conditional symbol name was supplied. The compiler descriptor defaults to Error; command-line `/define:` validation reports it as Warning and ignores that entry. A missing overall `/define:` value remains an error. |
+| GS9313 | Error | Invalid `@ObliviousMetadata` annotation. Use it once, without arguments or a target specifier, on a by-value, statically non-null reference property or indexer. Do not combine it with `@Oblivious` on the same declaration. |
 
 ### Internal diagnostics (GS9996–GS9999)
 
@@ -1162,7 +1163,7 @@ ADR-0086 / issue #727 introduces `@DllImport`-annotated function declarations wh
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
 | GS0322 | Error | `@DllImport` requires a non-empty library name as its first positional argument. | `@DllImport func F() int32;` — missing the library name. |
-| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` is not marshallable in v1. |
+| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` needs an explicit supported runtime-marshalling descriptor. |
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
 | GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
 | GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |

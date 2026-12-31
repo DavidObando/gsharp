@@ -87,7 +87,7 @@ shared class GeneratorHostRunner {
         if discovery.Generators.Count == 0 {
             return Empty(discovery.Failures)
         }
-        let renderer = ProjectStub(gsCompilation, references, out var stub, out var notes)
+        let renderer = ProjectStub(gsCompilation, references, out var stub, out var notes, discovery.RequiresWitnesses)
         let runResult = GeneratorRunner.RunDiscovered(stub, references, discovery, additionalTexts, optionsProvider)
         return Assemble(stub, runResult, references, renderer, notes)
     }
@@ -138,9 +138,16 @@ shared class GeneratorHostRunner {
         gsCompilation Compilation,
         references IReadOnlyList[MetadataReference],
         out stub string,
-        out notes IReadOnlyList[GeneratorHostDiagnostic]
+        out notes IReadOnlyList[GeneratorHostDiagnostic],
+        requiresWitnesses bool = true
     ) GsStubRenderer {
         using let phase = CompilationMeasurements.BeginPhase("generator.projection")
+        CompilationMeasurements.Count("generator.witnesses.enabled", if requiresWitnesses { 1 } else { 0 })
+        if !requiresWitnesses {
+            notes = Array.Empty[GeneratorHostDiagnostic]()
+            stub = GsToCSharpProjection.ProjectDeclarations(gsCompilation, out var declarations)
+            return declarations
+        }
         stub = GsToCSharpProjection.ProjectToCSharp(gsCompilation, references, out var renderer, out notes)
         return renderer
     }

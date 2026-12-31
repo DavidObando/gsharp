@@ -8084,7 +8084,8 @@ internal shared class ClrOverloadResolution {
             declaredParameter.IsGenericParameter == true &&
             declaredParameter.DeclaringMethod != nil {
             let position = declaredParameter.GenericParameterPosition
-            if uint32(position) < uint32(resolvedTypeArgSymbols.Length) &&
+            if !resolvedTypeArgSymbols.IsDefaultOrEmpty &&
+                uint32(position) < uint32(resolvedTypeArgSymbols.Length) &&
                 resolvedTypeArgSymbols[position] is {} recovered &&
                 DeclarationBinder.TypeSignaturesEquivalent(recovered, sourceTypeParameter) {
                 return conversion
