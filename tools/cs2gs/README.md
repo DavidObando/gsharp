@@ -82,6 +82,10 @@ those translator fallbacks or enable ref-returning literals. See
 [`generic-local-recursion.md`](../../docs/generic-local-recursion.md) for exact
 visibility, overload rules and exclusions.
 
+Outside quoted expressions, `==` and `!=` between anonymous objects compare
+their references, while `Equals` compares members. Anonymous types emitted
+in different namespaces still use separate generated declarations.
+
 ## Null-flow widening
 
 Authored `null` and `null!` can widen translated-source declarations to nullable

@@ -8371,6 +8371,24 @@ partial class CSharpToGSharpTranslator {
             } else {
                 this.TranslateBinaryRightOperand(binary)
             }
+            if equality &&
+                !IsNullOrSuppressedNull(binary.Left) &&
+                !IsNullOrSuppressedNull(binary.Right) &&
+                (
+                    this.context.GetRawCSharpExpressionType(binary.Left, RawRoslynTypeReason.SyntaxDispatch)
+                    is INamedTypeSymbol{IsAnonymousType: true} ||
+                        this.context.GetRawCSharpExpressionType(binary.Right, RawRoslynTypeReason.SyntaxDispatch)
+                    is INamedTypeSymbol{IsAnonymousType: true}
+                ) &&
+                this.context.SemanticModel.GetOperation(binary) is IBinaryOperation{OperatorMethod: nil} &&
+                !this.IsWithinExpressionTreeLambda(binary) &&
+                !this.IsWithinQuotedQueryClause(binary) {
+                let identity = InvocationExpression(
+                    MemberAccessExpression(TypeExpression(NamedTypeReference("object")), "ReferenceEquals"),
+                    []GExpression{left!!, right!!}
+                )
+                return if op == "==" { cast[GExpression](identity) } else { UnaryExpression("!", identity) }
+            }
             if this.NullComparisonUsesUserOperator(binary) {
                 // Preserve C#'s selected operator. An untyped G# nil comparison uses the built-in null test.
                 left = this.PreserveUserOperatorNullOperand(binary.Left, left)
