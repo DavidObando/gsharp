@@ -1017,6 +1017,8 @@ unsafe {
 
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
 
+An imported CLR `ref` field names its referent, not the slot that stores the reference. A value read copies the referent; an assignment writes through the reference. `ref readonly` prohibits that write. A field declared `readonly ref` still permits writing through the reference. Borrowing the referent follows the usual ref-safety rules. G# does not provide syntax to declare a `ref` field or replace the reference it stores.
+
 An async or iterator state machine cannot store a by-ref-like parameter, a
 by-ref-like instance receiver, or a by-ref parameter. This restriction applies
 even if the body only uses the parameter before its first suspension. Async
@@ -1196,6 +1198,9 @@ InterfaceBody    = "{" ( InterfaceMethodDecl | PropertyDecl | EventDecl )* "}" .
 InterfaceMethodDecl = "func" identifier "(" Parameters? ")" TypeClause? FunctionBody .  (* FunctionBody ";" = no-body (abstract) marker;  *)
 ```
 
+A field initializer or a base-constructor argument can be a block expression.
+Base-constructor arguments are evaluated in order before the call.
+
 An explicit interface implementation places its interface type immediately
 after the member keyword:
 
@@ -1349,6 +1354,8 @@ receiver's type arguments. An indexer declared without index parameters reports
 A type may declare several indexers, including multi-parameter ones, as long
 as their index-parameter signatures differ. Each is
 emitted as its own `Item` property, exactly as C# emits overloaded indexers.
+The last index parameter may be variadic. Indexer reads and writes accept
+expanded elements or a single carrier value, just as method calls do.
 An element access (`obj[i]`, `obj[row, column]`) selects the indexer by
 ordinary overload resolution over the written arguments; an ambiguous access
 reports `GS0160` and an access no indexer accepts reports `GS0267`. A second

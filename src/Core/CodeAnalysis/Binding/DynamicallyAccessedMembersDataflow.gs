@@ -39,6 +39,10 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
     private let sites List[DynamicallyAccessedMembersSite] = List[DynamicallyAccessedMembersSite]()
     private let cache ConcurrentDictionary[object, ImmutableArray[int32]]
     private let returnCache ConcurrentDictionary[object, int32]
+    // Issue #7200: the initializer of each read-only local that the walk found.
+    private let initializers Dictionary[VariableSymbol, BoundExpression] = Dictionary[VariableSymbol, BoundExpression](
+        ReferenceEqualityComparer.Instance
+    )
 
     private init(
         context FunctionSymbol?,
@@ -94,7 +98,14 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
 
         /// Formats ILLink's list of the member types that the source does not declare.
         internal func FormatMissing(required int32, available int32) string {
-            let missing = required & ~available
+            var missing = required & ~available
+            // ILLink names `PublicConstructors` (two bits) when the source does not declare all of it, also when the
+            // source declares `PublicParameterlessConstructor` (issue #7200).
+            let publicConstructors = cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors)
+            if (required & publicConstructors) == publicConstructors &&
+                (available & publicConstructors) != publicConstructors {
+                missing |= publicConstructors
+            }
             if missing == -1 {
                 return "'DynamicallyAccessedMemberTypes.All'"
             }
@@ -512,7 +523,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
 
         // Looks through what the compiler inserted around an operand: an implicit conversion shares the operand's
         // syntax (an explicit cast has its own), and an ADR-0186 platform check carries a `PlatformCheckMessage`.
-        private func Operand(expression BoundExpression) BoundExpression {
+        internal func Operand(expression BoundExpression) BoundExpression {
             var current = expression
             while true {
                 if current is BoundConversionExpression conversion &&
@@ -540,6 +551,18 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             } else {
                 nil
             }
+        }
+
+        /// Returns whether an operand is a parameter. ILLink does not know the value of a parameter.
+        internal func IsParameter(expression BoundExpression) bool -> BareParameter(expression) != nil
+
+        /// Gets the method that a call operand calls, or `null`.
+        internal func CalledMethod(expression BoundExpression) MethodBase? {
+            if SourceCall(expression) is not{} call {
+                return nil
+            }
+            Resolve(call, out _, out var method, out _)
+            return method
         }
 
         private func Resolve(
@@ -578,6 +601,54 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
         // System, so System methods are never sources; this also drops their non-intrinsic returns (under-report).
         private func IsFrameworkNamespace(ns string?) bool -> ns == "System" ||
             (ns?.StartsWith("System.", StringComparison.Ordinal) ?? false)
+    }
+
+    protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
+        Remember(node)
+        base.VisitVariableDeclaration(node)
+    }
+
+    private func Remember(declaration BoundVariableDeclaration) {
+        if declaration.Variable is LocalVariableSymbol{IsReadOnly: true} local &&
+            local.Type is not ByRefTypeSymbol &&
+            declaration.Initializer is {} initializer {
+            initializers[local] = initializer
+        }
+    }
+
+    // Issue #7200: finds the expression whose value an operand holds. A read-only local holds the value of its
+    // initializer. A reordered named argument is such a local, which the scaffold block of the call declares.
+    private func ValueSources(arguments ImmutableArray[BoundExpression]) ImmutableArray[BoundExpression] {
+        for argument in arguments {
+            if Operand(argument) is BoundBlockExpression block && block.IsNamedArgumentScaffolding {
+                for statement in block.Statements {
+                    if statement is BoundVariableDeclaration declaration {
+                        Remember(declaration)
+                    }
+                }
+            }
+        }
+        let sources = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
+        for argument in arguments {
+            sources.Add(ValueSource(argument))
+        }
+        return sources.MoveToImmutable()
+    }
+
+    private func ValueSource(expression BoundExpression) BoundExpression {
+        var current = Operand(expression)
+        // The limit stops the walk on a chain of locals that is too long; the operand then stays unknown.
+        for var depth = 0; depth < 16; depth++ {
+            if current is BoundBlockExpression block && block.IsNamedArgumentScaffolding {
+                current = Operand(block.Expression)
+            } else if current is BoundVariableExpression{Variable: LocalVariableSymbol local} &&
+                initializers.TryGetValue(local, out var initializer) {
+                current = Operand(initializer)
+            } else {
+                return current
+            }
+        }
+        return current
     }
 
     override func VisitExpression(node BoundExpression?) {
@@ -635,9 +706,15 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 Report(arguments[i], context, required, "IL2067", "IL2072", prefix)
             }
         }
-        if annotations[0] != NoAnnotation && receiver != nil {
+        // Issue #7200: ILLink derives the `this` requirement of a `BindingFlags` intrinsic from its arguments.
+        var thisRequired = annotations[0]
+        if method != nil &&
+            TrimBindingFlagsIntrinsic.TryGetThisRequirement(method, ValueSources(arguments), out var intrinsic) {
+            thisRequired = intrinsic
+        }
+        if thisRequired != NoAnnotation && receiver != nil {
             let prefix = "'this' argument does not satisfy {0} in call to '${targetName}'. "
-            Report(receiver, context, annotations[0], "IL2070", "IL2075", prefix)
+            Report(receiver, context, thisRequired, "IL2070", "IL2075", prefix)
         }
     }
 
