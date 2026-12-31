@@ -5455,7 +5455,7 @@ internal partial class ExpressionBinder {
                 if !clrParameterType.IsByRef &&
                     !isExpandedParams &&
                     ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
-                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget) {
+                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget, parameter) {
                     return if VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) {
                         ClrOverloadResolution.ImplicitConversionKind.Identity
                     } else {

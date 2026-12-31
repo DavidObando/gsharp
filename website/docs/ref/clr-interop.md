@@ -273,6 +273,10 @@ var handler = func(sender object, e EventArgs) {
 
 Every driver uses emitted IL for these conversions.
 
+Typed iteration over `Delegate.GetInvocationList()` casts each existing
+delegate to the typed binding. An incompatible delegate instance throws
+`InvalidCastException`; the iteration does not create an adapter.
+
 ## Events
 
 CLR and G# events use `+=` to subscribe and `-=` to unsubscribe. The right-hand side must be convertible to the event delegate type.
@@ -286,7 +290,7 @@ domain.ProcessExit += func(sender object, e EventArgs) {
 }
 ```
 
-Event accessors on user types are declared with the G# `event` member form; imported CLR events bind through reflection metadata.
+Event accessors on user types are declared with the G# `event` member form; imported CLR events bind through reflection metadata. A closure in an instance member can subscribe to or unsubscribe from an accessible event using its captured `this`.
 
 ## Operator overloads and conversions
 
