@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -276,7 +277,7 @@ func Main() {
         let source = "package P\nimport System\nopen class Outer[E] { ${nested} }\n" +
             "class D : ${baseClass} { override func ${signature} { Console.WriteLine(\"derived\")${result}\n} }\n" +
             "func Main() {\nlet b ${baseClass} = D()\nb.${call}\n}"
-        Assert.Equal("derived${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal("derived\n", ProgramOutput.Text(CompileAndRun(source)))
     }
 
     /// The class that overrides is nested in the same generic class as its base class, which has other arguments, so
@@ -313,7 +314,7 @@ func Main() {
         let source = "package P\nimport System\n" +
             "open class Outer[${parameters}] { ${nested} Console.WriteLine(\"derived\") } } }\n" +
             "func Main() {\nlet a ${baseClass} = ${value}\na.R(${argument})\n}"
-        Assert.Equal("derived${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal("derived\n", ProgramOutput.Text(CompileAndRun(source)))
     }
 
     shared {
