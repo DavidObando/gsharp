@@ -1,5 +1,6 @@
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Tests
 import System
 import Xunit
@@ -498,6 +499,62 @@ async func Read(a []int32, value Task[int32]) Task[int32] {
 }`, "array-span-only-overload", executable: false)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0219:", output)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ArrayCallsRetainSafeOverloadsInInferredSuspensionContexts(mode MetadataModelMode) {
+        using let model = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+import System.Linq
+import System.Threading.Tasks
+class Item {}
+class Api {
+    shared {
+        func Main(ch chan[int32]) bool -> []int32{2}.Contains(<-ch)
+    }
+}
+func Send(result bool, done chan[bool]) { done <- result }
+func Spawn(ch chan[int32], done chan[bool]) { go Send([]int32{2}.Contains(<-ch), done) }
+func InScope(ch chan[int32]) bool {
+    var okay = false
+    scope {
+        okay = []int32{2}.Contains(<-ch)
+    }
+    return okay
+}
+func NestedIterator(ch chan[int32]) bool {
+    let iter = func() sequence[int32] {
+        yield 2
+    }
+    return []int32{2}.Contains(<-ch)
+}
+async func Next(item []Item) Task[[]Item] {
+    await Task.Yield()
+    return item
+}
+async func NestedArray() Task[int32] {
+    let item = []Item{Item()}
+    let values = [][]Item{item}
+    return values.IndexOf(await Next(item))
+}
+let ch = chan[int32](1)
+let done = chan[bool](1)
+ch <- 2
+Spawn(ch, done)
+Console.WriteLine(<-done)
+ch <- 2
+Console.WriteLine(InScope(ch))
+ch <- 2
+Console.WriteLine(NestedIterator(ch))
+ch <- 2
+Console.WriteLine(Api.Main(ch))
+Console.WriteLine(NestedArray().Result)
+`, "array-span-inferred-suspension", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(assembly)
+        Assert.Equal("True\nTrue\nTrue\nTrue\n0\n", fixture.Run(assembly))
     }
 
     @Fact
