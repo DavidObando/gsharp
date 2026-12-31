@@ -194,7 +194,8 @@ partial class CSharpToGSharpTranslator {
                 if invokedMethod.IsConditional {
                     this.ConditionalInvocations.Add(invocation)
                 }
-                if this.MethodMayRequireManagedReferenceArrayProjection(invokedMethod) {
+                if this.MethodMayRequireManagedReferenceArrayProjection(invokedMethod) ||
+                    this.IsInferredQueryableSelector(invocation, invokedMethod) {
                     this.effectiveTypes.GetProjectedCallable(invocation)
                 }
             }
@@ -2214,8 +2215,12 @@ partial class CSharpToGSharpTranslator {
             }
             let parameter IParameterSymbol? = this.GetArgumentParameter(argument, method, operationParameter)
             if parameter != nil &&
-                this.MethodMayRequireManagedReferenceArrayProjection(method) &&
                 argument.Parent?.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax call &&
+                (
+                    this.MethodMayRequireManagedReferenceArrayProjection(method) ||
+                        call is InvocationExpressionSyntax query &&
+                        this.IsInferredQueryableSelector(query, method)
+                ) &&
                 this.effectiveTypes.GetProjectedCallable(call).ProjectedMethod is {} projected &&
                 parameter.Ordinal < projected.Parameters.Length &&
                 projected.Parameters[parameter.Ordinal].RefKind == parameter.RefKind {
@@ -5715,8 +5720,8 @@ partial class CSharpToGSharpTranslator {
                 return DefaultValueExpression(effectiveCastTargetType)
             }
             var operand GExpression? = this.TranslateExpression(cast.Expression)
-            if this.TranslateNarrowEnumCast(cast, operand, sourceSymbol, targetSymbol) is {} narrowEnum {
-                return narrowEnum
+            if this.TranslateEnumCast(cast, operand, sourceSymbol, targetSymbol) is {} enumCast {
+                return enumCast
             }
             let conversion = if sourceSymbol == nil || targetSymbol == nil {
                 default(Conversion)
@@ -5922,6 +5927,64 @@ partial class CSharpToGSharpTranslator {
             this.context.ReportUnsupported(call, message)
         }
 
+        private func IsInferredQueryableSelector(
+            query InvocationExpressionSyntax,
+            method IMethodSymbol
+        ) bool -> method.Name is ("GroupBy" or "Select") &&
+            SymbolEqualityComparer.Default.Equals(
+                method.ContainingType,
+                this.context.Compilation.GetTypeByMetadataName("System.Linq.Queryable")
+            ) &&
+            !this.InvocationEmitsTypeArguments(query, method) &&
+            !this.context.SemanticModel.GetNullableContext(query.SpanStart).HasFlag(NullableContext.AnnotationsEnabled)
+
+        private func IsProjectedInferredQueryableSelection(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool -> Unparenthesize(expression) is InvocationExpressionSyntax selector &&
+            this.context.GetSymbolInfo(selector).Symbol is IMethodSymbol method &&
+            this.IsInferredQueryableSelector(selector, method) &&
+            this.effectiveTypes.GetProjectedCallable(selector).WasProjected
+
+        private func ProjectNullableAnonymousSelector(
+            query InvocationExpressionSyntax,
+            method IMethodSymbol
+        ) IMethodSymbol? {
+            for argument in query.ArgumentList.Arguments {
+                if Unparenthesize(argument.Expression) is not Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .LambdaExpressionSyntax lambda ||
+                    lambda.Body is not Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax body ||
+                    Unparenthesize(body) is not MemberAccessExpressionSyntax member ||
+                    this.context.GetSymbolInfo(member).Symbol is not IPropertySymbol property ||
+                    !property.ContainingType.IsAnonymousType ||
+                    this.GetArgumentParameter(argument) is not{} parameter {
+                    continue
+                }
+                let openDelegate = GetDelegateInvokeMethod(
+                    TranslationContext.GetRawCSharpParameterType(
+                        parameter.OriginalDefinition,
+                        RawRoslynTypeReason.OverloadResolution
+                    )
+                )
+                let returnType = TranslationContext.GetRawCSharpSymbolType(
+                    openDelegate,
+                    RawRoslynTypeReason.OverloadResolution
+                )
+                if returnType is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method} result &&
+                    result.Ordinal < method.TypeArguments.Length &&
+                    this.effectiveTypes.GetExpressionType(member).StructuralProjectedRoslynType is {} projected &&
+                    NullabilityImportAdapter.IsDeclaredNullable(projected) &&
+                    SymbolEqualityComparer.Default.Equals(projected, method.TypeArguments[result.Ordinal]) {
+                    let arguments = method.TypeArguments.ToArray()
+                    arguments[result.Ordinal] = projected
+                    return method.ConstructedFrom.Construct(arguments)
+                }
+            }
+            return nil
+        }
+
         private func TryGetManagedReferenceArrayProjectedMethodCore(
             call Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             out projected IMethodSymbol?
@@ -5938,10 +6001,38 @@ partial class CSharpToGSharpTranslator {
                 return projected != nil
             }
             projected = nil
-            if this.context.GetSymbolInfo(call).Symbol is not IMethodSymbol method ||
-                !this.MethodMayRequireManagedReferenceArrayProjection(method) {
+            if this.context.GetSymbolInfo(call).Symbol is not IMethodSymbol method {
                 return false
             }
+            if call is InvocationExpressionSyntax query && this.IsInferredQueryableSelector(query, method) {
+                this.effectiveTypes.AddProjectedMethodByCall(call, nil)
+                this.state.ManagedReferenceArrayProjectedCallsInProgress.Add(call)
+                try {
+                    if this.ProjectNullableAnonymousSelector(query, method) is {} nullableSelector {
+                        this.effectiveTypes.SetProjectedMethodByCall(call, nullableSelector)
+                        if this.ProjectedResultMatchesDestination(
+                            call,
+                            TranslationContext.GetRawCSharpReturnType(
+                                nullableSelector,
+                                RawRoslynTypeReason.OverloadResolution
+                            ),
+                            out _
+                        ) {
+                            projected = nullableSelector
+                            return true
+                        }
+                    }
+                } finally {
+                    this.state.ManagedReferenceArrayProjectedCallsInProgress.Remove(call)
+                    if projected == nil {
+                        this.effectiveTypes.RemoveProjectedMethodByCall(call)
+                    }
+                }
+            }
+            if !this.MethodMayRequireManagedReferenceArrayProjection(method) {
+                return false
+            }
+
             // Cache an in-progress sentinel before inspecting arguments and
             // local initializer/member flows, which can refer back to this call.
             this.effectiveTypes.AddProjectedMethodByCall(call, nil)

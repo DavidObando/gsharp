@@ -20,6 +20,27 @@ import Xunit
 /// Issue #2538: anonymous objects must use direct positional construction so
 /// they remain valid in constructor delegation and object-typed API arguments.
 class Issue2538AnonymousConstructionPipelineTests {
+    @Theory
+    @InlineData("value")
+    @InlineData("new[] { value }")
+    func AnonymousMemberWithTypeParameterReportsScopeDiagnostic(value string) {
+        let source = `
+public static class Demo {
+    public static object Wrap<T>(T value) => new { Value = VALUE };
+}
+`.Replace("VALUE", value)
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let diagnostic = Assert.Single(
+            context.Diagnostics,
+            (entry TranslationDiagnostic) -> entry.DiagnosticId == "CS2GS-ANONYMOUS-TYPE-PARAMETER"
+        )
+        Assert.Equal(TranslationSeverity.Unsupported, diagnostic.Severity)
+        Assert.Equal(source.IndexOf("new {"), diagnostic.Location?.SourceSpan.Start ?? -1)
+    }
+
     @Fact
     func Translator_AnonymousObjects_UsePositionalConstructionInObjectTypedCalls() {
         let project = CSharpProjectLoader.LoadInMemory([](string, Source string){("Repro.cs", Source)})

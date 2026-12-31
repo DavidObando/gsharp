@@ -72,7 +72,14 @@ managed reference, across suspension. A value-type receiver keeps its
 storage; a reference-type receiver keeps the object selected before the update.
 Numeric increments and decrements also capture unstable generic receivers once.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
-G# enum declarations themselves are still `int32`-backed.
+G# enum declarations themselves are still `int32`-backed. Numeric casts from
+`uint`-backed enums reinterpret the stored bits before converting. Enum
+constants without a bit-preserving `int32` representation block migration
+with `CS2GS-WIDE-ENUM-VALUE`.
+
+An anonymous member whose type still depends on an enclosing type parameter
+reports `CS2GS-ANONYMOUS-TYPE-PARAMETER`; the generated data class cannot name
+that parameter.
 
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep

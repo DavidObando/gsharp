@@ -1608,6 +1608,23 @@ partial class CSharpToGSharpTranslator {
         /// composite literal lowers to setup statements before the delegation
         /// and violates G#'s delegation-first rule (issue #2538).
         private func TranslateAnonymousObjectCreation(anonymous AnonymousObjectCreationExpressionSyntax) GExpression {
+            if this.context.GetRawCSharpExpressionType(anonymous, RawRoslynTypeReason.SyntaxDispatch)
+            is INamedTypeSymbol anonymousType &&
+                anonymousType
+                    .GetMembers()
+                    .OfType[IPropertySymbol]()
+                    .Any(
+                        (property IPropertySymbol) -> MentionsTypeParameter(
+                            TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
+                        )
+                    ) {
+                this.context.ReportUnsupported(
+                    anonymous,
+                    "An anonymous member refers to a type parameter outside the generated data class's scope.",
+                    "CS2GS-ANONYMOUS-TYPE-PARAMETER"
+                )
+                return DefaultValueExpression(NamedTypeReference("object"))
+            }
             this.context.Report(
                 TranslationDiagnostic(
                     "AnonymousObjectCreationExpression",
@@ -2587,10 +2604,20 @@ partial class CSharpToGSharpTranslator {
                             let forEachInfo = this.context.SemanticModel.GetForEachStatementInfo(forEach)
                             if (forEach.Type.IsVar || forEachInfo.ElementConversion.IsIdentity) &&
                                 this.GetProjectedForEachElementType(forEach, forEachInfo) is {} forEachElement &&
-                                this.GetProjectedBindingType(
-                                    forEachElement,
-                                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),
-                                    forEachInfo.ElementConversion
+                                (
+                                    if forEach.Type.IsVar &&
+                                        this.IsProjectedInferredQueryableSelection(forEach.Expression) {
+                                        forEachElement
+                                    } else {
+                                        this.GetProjectedBindingType(
+                                            forEachElement,
+                                            TranslationContext.GetRawCSharpLocalType(
+                                                local,
+                                                RawRoslynTypeReason.SyntaxDispatch
+                                            ),
+                                            forEachInfo.ElementConversion
+                                        )
+                                    }
                                 ) is {} projectedForEachType &&
                                 !SymbolEqualityComparer.IncludeNullability.Equals(
                                     TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),
@@ -3570,6 +3597,7 @@ partial class CSharpToGSharpTranslator {
                 return translated
             }
             if !this.state.NullableSelectorReceivers.Contains(recv) &&
+                !this.ProjectedGroupingKeyMayBeNull(recv) &&
                 !this.IteratorForeachReceiverRequiresAssertion(recv) &&
                 !this.IsNullableForEachBindingUse(recv) &&
                 !this.YieldsValueNilableBeyondItsCSharpType(recv) &&
@@ -3853,6 +3881,14 @@ partial class CSharpToGSharpTranslator {
             if this.state.NullableSelectorReceivers.Contains(recv) {
                 return true
             }
+            if this.ProjectedGroupingKeyMayBeNull(recv) {
+                return !this.ExpressionTreeForbidsReceiverAssertion(recv) &&
+                    !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(recv) &&
+                    !(
+                        WalkUpParentheses(recv).Parent is MemberAccessExpressionSyntax access &&
+                            this.context.GetSymbolInfo(access).Symbol is IMethodSymbol{IsExtensionMethod: true}
+                    )
+            }
             // Issue #5935: Nullable<T> members consume the nullable value itself.
             // ADR-0186: gsc checks a T! receiver without an explicit assertion,
             // except when ADR-0169 retargets it to the nullable G# analyzer API (#4287).
@@ -3884,6 +3920,16 @@ partial class CSharpToGSharpTranslator {
                 // ADR-0160: `as` produces a nullable G# local even in oblivious C#.
             (!this.IsWithinExpressionTreeLambda(recv) && this.IsLocalBoundFromAsExpression(recv))
         }
+
+        private func ProjectedGroupingKeyMayBeNull(
+            recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool -> Unparenthesize(recv) is MemberAccessExpressionSyntax member &&
+            this.context.GetSymbolInfo(member).Symbol is IPropertySymbol{Name: "Key"} property &&
+            SymbolEqualityComparer.Default.Equals(
+                property.ContainingType.OriginalDefinition,
+                this.context.Compilation.GetTypeByMetadataName("System.Linq.IGrouping`2")
+            ) &&
+            this.ManagedReferenceArrayWidenedExpressionMayBeNull(member)
 
         // Issue #4555: a conditional, switch or `??` composition is nilable when
         // any value arm is. Composed only from the existing per-operand

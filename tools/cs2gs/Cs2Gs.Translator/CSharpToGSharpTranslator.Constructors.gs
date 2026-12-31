@@ -5928,7 +5928,10 @@ partial class CSharpToGSharpTranslator {
                 projectedCollection,
                 this.context.Compilation
             ) &&
-                !(projectedCollection is INamedTypeSymbol projectedOwner && this.HasProjectedBaseType(projectedOwner)) {
+                !(
+                    projectedCollection is INamedTypeSymbol projectedOwner && this.HasProjectedBaseType(projectedOwner)
+                ) &&
+                !this.IsProjectedInferredQueryableSelection(forEach.Expression) {
                 return nil
             }
             if projectedCollection is INamedTypeSymbol projectedNamed &&

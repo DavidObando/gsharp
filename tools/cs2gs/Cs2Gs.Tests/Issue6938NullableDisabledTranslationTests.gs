@@ -8,6 +8,44 @@ import Xunit
 
 class Issue6938NullableDisabledTranslationTests {
     @Theory
+    @InlineData(`
+        var q = from p in ps let f = ps.FirstOrDefault(x => x.Id == 2) select new { f, p.Id };
+        foreach (var g in q.GroupBy(x => x.f)) output = (g.Key.Id + g.Count()).ToString();
+        `, "4")
+    @InlineData(`
+        var q = from p in ps let a = p.Q let b = a == null ? null : a.Q
+                let c = b == null ? null : b.N where c != null select new { b, c };
+        foreach (var g in q.GroupBy(x => x.b)) output = g.Key.N;
+        `, "deep")
+    @InlineData(`
+        var q = from p in ps let n = p.Q == null ? null : p.Q.N select new { p.Id, n };
+        foreach (var g in q.GroupBy(x => x.n)) output += (g.Key ?? "nil") + g.Count() + "|";
+        foreach (var n in q.Select(x => x.n)) output += (n ?? "z") + "|";
+        `, "ab1|nil1|ab|z|")
+    func InferredQuotedCallbackKeepsNullableAnonymousMember(queries string, expected string) {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System.Linq;
+public class P {
+    public int Id { get; set; }
+    public string N { get; set; }
+    public P Q { get; set; }
+}
+public static class Demo {
+    public static string Run() {
+        var ps = new[] {
+            new P { Id = 2, Q = new P { N = "ab", Q = new P { N = "deep" } } },
+            new P { Id = 1 }
+        }.AsQueryable();
+        string output = "";
+        QUERIES
+        return output;
+    }
+}
+`.Replace("QUERIES", queries), expectedOutput: expected, referenceQueryable: true)
+    }
+
+    @Theory
     @InlineData("from x in xs join y in ys on x equals y select x + y", "Join:4")
     @InlineData("from x in xs join y in ys on x equals y where x == 2 select x + y", "Select:4")
     @InlineData("from x in xs let y = x * 2 let z = y * 3 select x + z", "Select:7,14")
