@@ -131,11 +131,18 @@ prereleases. Other GitHub API errors fail the job.
    entries, downloadable ZIPs (`prepare-showcase.py`), and concurrency
    verification evidence (`verify-concurrency-patterns.py --race`).
 3. The read-only `prepare` job verifies the changes and uploads a binary patch,
-   highlights, and release metadata as data. `publish` uses a fresh runner and the
-   same `main` commit to validate and stage only expected paths, with Git hooks
-   disabled. It stops if `main` changed the website release or the patch no longer
-   applies. It edits the release with `GITHUB_TOKEN` unless edits were disabled,
-   then pushes and opens or updates `chore/website-release` with squash auto-merge.
+   highlights, and release metadata as data. `publish` downloads the artifact
+   outside the checkout, checks out current `main`, and resolves the release again
+   from the original event and the trusted website metadata. It disables Git hooks,
+   rejects paths outside the bump's outputs, reconstructs the deterministic
+   changes (including both ZIPs), and stops if the patch no longer applies.
+   The sidebar structure and concurrency report are checked as data; `publish`
+   does not run Node or repeat the SDK and Go tests that produced the report.
+   It reads reviewed highlights directly from the release. Generated highlights
+   are limited to 12,000 bytes and must not contain issue-closing instructions.
+   If `GITHUB_TOKEN` cannot edit the release, edit its editorial highlights block
+   manually after checking the website PR. The workflow still pushes the PR and
+   enables squash auto-merge.
 
 Configure a GitHub App so the workflow can trigger the required `ci` and
 `docs-ci` checks and complete auto-merge:

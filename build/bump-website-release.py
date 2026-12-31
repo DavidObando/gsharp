@@ -303,6 +303,8 @@ def cut_or_refresh_snapshot(
     canonical_tag: str,
     *,
     from_working_tree: bool = False,
+    generate_sidebar: bool = True,
+    git_root: Path | None = None,
 ) -> tuple[bool, bool, str | None, str | None]:
     """Refresh website/versioned_docs/version-<D> and its sidebar from canonical_tag.
 
@@ -320,10 +322,10 @@ def cut_or_refresh_snapshot(
     tag_base_docs_version: str | None = None
     with tempfile.TemporaryDirectory(prefix="gsharp-tag-docs-") as tmp:
         tmp_path = Path(tmp)
-        if not from_working_tree and extract_tag_docs(root, canonical_tag, tmp_path):
+        if not from_working_tree and extract_tag_docs(git_root or root, canonical_tag, tmp_path):
             docs_src = tmp_path / "website/docs"
             sidebars_src = tmp_path / "website/sidebars.ts"
-            tag_base_version, tag_base_docs_version = read_tag_release_metadata(root, canonical_tag)
+            tag_base_version, tag_base_docs_version = read_tag_release_metadata(git_root or root, canonical_tag)
         elif from_working_tree:
             docs_src = root / "website/docs"
             sidebars_src = root / "website/sidebars.ts"
@@ -347,8 +349,9 @@ def cut_or_refresh_snapshot(
         if prior_notes is not None and (snapshot_dir / "release-notes.md").is_file():
             (snapshot_dir / "release-notes.md").write_text(prior_notes, encoding="utf-8", newline="\n")
             preserved = True
-        sidebar_file.parent.mkdir(parents=True, exist_ok=True)
-        export_sidebars_json(root, sidebars_src, sidebar_file)
+        if generate_sidebar:
+            sidebar_file.parent.mkdir(parents=True, exist_ok=True)
+            export_sidebars_json(root, sidebars_src, sidebar_file)
     return True, preserved, tag_base_version, tag_base_docs_version
 
 
@@ -378,6 +381,8 @@ def bump_website_release(
     allow_downgrade: bool = False,
     skip_exec: bool = False,
     from_working_tree: bool = False,
+    generate_sidebar: bool = True,
+    git_root: Path | None = None,
 ) -> dict[str, object]:
     new_version, new_docs_version = parse_version(tag)
     canonical_tag = f"v{new_version}"
@@ -426,6 +431,8 @@ def bump_website_release(
             new_docs_version,
             canonical_tag,
             from_working_tree=from_working_tree,
+            generate_sidebar=generate_sidebar,
+            git_root=git_root,
         )
     )
 

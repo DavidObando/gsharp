@@ -52,11 +52,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      base: ${{ steps.checkout.outputs.commit }}
       should_sync: ${{ steps.target.outputs.should_sync }}
-      tag: ${{ steps.target.outputs.tag }}
-      prev_tag: ${{ steps.target.outputs.prev_tag }}
-      highlights_only: ${{ steps.target.outputs.highlights_only }}
 
     steps:
       - name: Checkout main
@@ -67,7 +63,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve target published release tag
+      - &resolve-target
+        name: Resolve target published release tag
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
@@ -253,35 +250,43 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    env:
-      BASE: ${{ needs.prepare.outputs.base }}
-      TAG: ${{ needs.prepare.outputs.tag }}
-      PREV_TAG: ${{ needs.prepare.outputs.prev_tag }}
     steps:
-      - name: Checkout the prepared main commit
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.prepare.outputs.base }}
-          persist-credentials: false
-
       - name: Download website changes
         uses: actions/download-artifact@v4
         with:
           name: website-release
           path: ${{ runner.temp }}/website-release
 
+      - name: Checkout trusted main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - *resolve-target
+
       - name: Validate and stage website changes
         id: validated
+        if: steps.target.outputs.should_sync == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+          PREV_TAG: ${{ steps.target.outputs.prev_tag }}
+          PUBLISHED_AT: ${{ steps.target.outputs.published_at }}
+          HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
+          REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
+          REFRESH_WEBSITE_NOTES: ${{ inputs.refresh_website_notes || false }}
         run: |
           set -euo pipefail
           git config core.hooksPath /dev/null
-          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' \
-            fetch --quiet --no-tags --depth=1 origin refs/heads/main
-          MAIN_TIP=$(git rev-parse FETCH_HEAD)
-          python3 build/website-release-artifact.py --artifact "$RUNNER_TEMP/website-release" \
-            --base "$BASE" --main-tip "$MAIN_TIP" --tag "$TAG" --prev-tag "$PREV_TAG"
+          args=(--artifact "$RUNNER_TEMP/website-release" --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG" --prev-tag "$PREV_TAG" --published-at "$PUBLISHED_AT" \
+            --highlights-output "$RUNNER_TEMP/validated-highlights.md")
+          if [ "$HIGHLIGHTS_ONLY" = "true" ]; then args+=(--notes-only); fi
+          if [ "$REFRESH_WEBSITE_NOTES" = "true" ]; then args+=(--reviewed-only); fi
+          if [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then args+=(--regenerate); fi
+          python3 build/website-release-artifact.py "${args[@]}"
           if git diff --cached --quiet; then
             echo "No website changes to commit."
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
@@ -293,9 +298,10 @@ jobs:
           fi
 
       - name: Publish editorial highlights
-        if: ${{ !inputs.skip_release_edit && !inputs.refresh_website_notes }}
+        if: steps.target.outputs.should_sync == 'true' && !inputs.skip_release_edit && !inputs.refresh_website_notes
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
           REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
         run: |
           INFO=$(python3 build/resolve-website-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG")
@@ -303,11 +309,13 @@ jobs:
             echo "::error::The GitHub Release is no longer published and stable; rerun website sync."
             exit 1
           fi
-          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --publish-highlights-file "$RUNNER_TEMP/website-release/highlights.md")
+          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --publish-highlights-file "$RUNNER_TEMP/validated-highlights.md")
           if [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then
             args+=(--replace-reviewed)
           fi
-          python3 build/generate-release-highlights.py "${args[@]}"
+          if ! python3 build/generate-release-highlights.py "${args[@]}"; then
+            echo "::warning::Could not edit GitHub Release $TAG with GITHUB_TOKEN. Edit its editorial highlights block manually after checking the website PR."
+          fi
 
       - name: Create GitHub App token for the rolling PR
         id: pr-token
@@ -325,7 +333,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.pr-token.outputs.token || secrets.WEBSITE_SYNC_TOKEN || github.token }}
           HAS_CUSTOM_TOKEN: ${{ steps.pr-token.outputs.token != '' || secrets.WEBSITE_SYNC_TOKEN != '' }}
-          HIGHLIGHTS_ONLY: ${{ needs.prepare.outputs.highlights_only }}
+          TAG: ${{ steps.target.outputs.tag }}
+          PREV_TAG: ${{ steps.target.outputs.prev_tag }}
+          HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
         run: |
           set -euo pipefail
           # Use one rolling branch so back-to-back releases update the open sync PR
@@ -349,7 +359,7 @@ jobs:
 
           ### Editorial highlights
           EOF
-          cat "$RUNNER_TEMP/website-release/highlights.md" >> "$BODY_FILE"
+          cat "$RUNNER_TEMP/validated-highlights.md" >> "$BODY_FILE"
           cat >> "$BODY_FILE" <<EOF
 
           ## Verification
