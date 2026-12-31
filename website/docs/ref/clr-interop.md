@@ -103,6 +103,8 @@ G# receiver functions are declared with `func (receiver T) Name(...) ...`. Impor
 
 For an array receiver, an applicable extension method takes precedence over a method exposed only by an explicit interface implementation. A call through an interface-typed receiver can still select that interface method.
 
+An erased generic interface signature does not make an array member applicable. A bare `nil` argument does not supply a span value.
+
 If an implicit array-to-span conversion would keep a span live while a later argument suspends, overload resolution excludes that candidate when another applicable candidate avoids the problem. If no such alternative applies, the compiler reports the span lifetime error.
 
 For example, `items.Contains(await GetItem())` on an array uses `Enumerable.Contains`; the default equality comparer calls `Equals(object)` for ordinary types that do not implement `IEquatable[T]`.

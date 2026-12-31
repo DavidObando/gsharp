@@ -5278,6 +5278,9 @@ internal partial class ExpressionBinder {
                 if requireSubstitutedParameter && nativeTarget == TypeSymbol.Error {
                     return ClrOverloadResolution.ImplicitConversionKind.None
                 }
+                if sourceType == TypeSymbol.Null && TypeSymbol.IsByRefLike(nativeTarget) {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                }
                 if allowExpressionTreeValueDiscard &&
                     !clrParameterType.IsByRef &&
                     boundArguments[argIndex] is BoundFunctionLiteralExpression{

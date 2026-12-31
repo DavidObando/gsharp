@@ -4968,7 +4968,7 @@ internal class MemberLookup {
                         typeof(object)
                     return true
                 }
-                case InterfaceSymbol {
+                case InterfaceSymbol, DelegateTypeSymbol {
                     erased = typeof(object)
                     return true
                 }

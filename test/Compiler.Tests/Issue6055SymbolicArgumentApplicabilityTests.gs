@@ -343,6 +343,55 @@ Console.WriteLine(FindNested([][]Id{inner}, inner))
     @Theory
     @InlineData("mlc")
     @InlineData("handles")
+    func ArrayCallsRejectArgumentsThatDoNotFitTheRealElementType(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, diagnostics) = fixture.TryCompile(`import System
+import System.Linq
+class Item {}
+class Other {}
+func Check(items [](Item, int32), numbers []int32) {
+    items.IndexOf((Other(), 1))
+    items.IndexOf(nil)
+    numbers.IndexOf(nil)
+    items.Add((Item(), 1))
+    items.Remove((Item(), 1))
+    items.Insert(0, (Item(), 1))
+}
+`, "array-rejected-arguments", false, fixture.ReferencePackArguments(true))
+        Assert.NotEqual(0, code)
+        Assert.Equal(6, diagnostics.Split(": error ").Length - 1)
+        for var line = 6; line <= 11; line++ {
+            Assert.Contains("array-rejected-arguments.gs(${line},", diagnostics)
+        }
+        Assert.DoesNotContain("GS9998", diagnostics, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func ArrayExtensionInfersTheNominalSourceDelegate(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+import System.Linq
+class Item {}
+delegate D(value Item) Item;
+func Contains(values []D, candidate D) bool -> values.Contains(candidate)
+let first D = (value Item) -> value
+let other D = (value Item) -> Item()
+Console.WriteLine(Contains([]D{first}, first))
+Console.WriteLine(Contains([]D{first}, other))
+`, "array-nominal-delegate", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(dll)
+        Assert.Equal("True\nFalse\n", fixture.Run(dll))
+        let call = Assert.Single(ReadNamedCalls(dll, "Contains", "Contains"))
+        Assert.Equal("D", Assert.Single(call.GetGenericArguments()).Name)
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
     func ExpressionTreeCollectionInitializersUseNominalAdd(mode string) {
         using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
         using let fixture = NativeSliceLanguageTests.Fixture()

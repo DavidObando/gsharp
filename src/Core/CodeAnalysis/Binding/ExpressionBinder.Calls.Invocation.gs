@@ -5940,44 +5940,18 @@ internal partial class ExpressionBinder {
             (type Type?) -> CanAccessInternalsOf(type)
         )
         let IsExplicitOnly = (candidate MethodInfo) -> MemberLookup.IsExplicitInterfaceMethod(clrType, candidate)
+        // An erased composite array does not implement the projected generic interface slots.
+        let isErasedCompositeArray = Conversion.OneDimensionalArrayElement(receiver.Type) is {} element &&
+            TypeSymbol.ContainsSameCompilationUserType(element) &&
+            element.StripToBareShape() is not(StructSymbol or InterfaceSymbol or EnumSymbol)
         // An ordinary member or extension owns the name even if its arguments do not fit.
         let preferNonExplicitMembers = !isSynthesizedCollectionAdd &&
             members.Any(IsExplicitOnly) &&
             (
-                members.Any((candidate MethodInfo) -> !IsExplicitOnly(candidate)) ||
+                isErasedCompositeArray ||
+                    members.Any((candidate MethodInfo) -> !IsExplicitOnly(candidate)) ||
                     HasMatchingExtensionCandidateForReceiver(receiver.Type, methodName, explicitTypeArgs)
             )
-        // A receiver-only probe can miss array-to-span conversion for an erased element shape.
-        if !preferNonExplicitMembers &&
-            !isSynthesizedCollectionAdd &&
-            !hasUnresolvedTypeArguments &&
-            Conversion.OneDimensionalArrayElement(receiver.Type) is {} element &&
-            TypeSymbol.ContainsSameCompilationUserType(element) &&
-            element.StripToBareShape() is not(StructSymbol or InterfaceSymbol or EnumSymbol) &&
-            members.Count > 0 &&
-            members.All(IsExplicitOnly) {
-            let mark = Diagnostics.Count
-            let snapshot = CaptureNarrowingBindSnapshot()
-            using let probe = Diagnostics.BeginTransaction()
-            if TryBindApplicableExtensionFallback(
-                receiver,
-                methodName,
-                arguments,
-                ce,
-                argumentNames,
-                explicitTypeArgs,
-                typeArgSymbols,
-                hasUnresolvedTypeArguments,
-                () -> { },
-                out var arrayExtension
-            ) &&
-                arrayExtension is not BoundErrorExpression &&
-                !Diagnostics.HasErrorSince(mark) {
-                probe.Commit()
-                return arrayExtension
-            }
-            RestoreNarrowingBindSnapshot(snapshot)
-        }
         let preferredMembers = if preferNonExplicitMembers {
             cast[IReadOnlyList[MethodInfo]](
                 members.Where((candidate MethodInfo) -> !IsExplicitOnly(candidate)).ToArray()
