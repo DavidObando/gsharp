@@ -36,7 +36,11 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if type.IsReferenceType != true ||
-                (!NullabilityImportAdapter.IsDeclaredNullable(type) && !this.IsTranslatorWidenedDeclaration(symbol)) {
+                (
+                    !NullabilityImportAdapter.IsDeclaredNullable(type) &&
+                        !this.IsTranslatorWidenedDeclaration(symbol) &&
+                        !(symbol is ILocalSymbol local && this.InferredDisabledLocalStorageIsNullable(local))
+                ) {
                 return false
             }
             // Share completed queries only within one analysis pass. Emission state can change before the next pass.
