@@ -2905,7 +2905,8 @@ internal partial class StatementBinder {
             fallbackLocalIsScoped bool = false,
             trackLexicalSlots bool = false,
             reportedStores HashSet[TextLocation]? = nil,
-            trackReturnOnly bool = false
+            trackReturnOnly bool = false,
+            returnOnlyReceiverErrors List[Diagnostic]? = nil
         ) {
             this.function = function
             this.diagnostics = diagnostics
@@ -2913,9 +2914,11 @@ internal partial class StatementBinder {
             this.trackLexicalSlots = trackLexicalSlots
             this.reportedStores = reportedStores
             this.trackReturnOnly = trackReturnOnly
+            this.returnOnlyReceiverErrors = returnOnlyReceiverErrors
         }
 
         private let reportedStores HashSet[TextLocation]?
+        private let returnOnlyReceiverErrors List[Diagnostic]?
 
         internal func Analyze(block BoundBlockStatement) {
             let _ = AnalyzeBlock(block, NewState(), emitDiagnostics: true)
@@ -7025,7 +7028,11 @@ internal partial class StatementBinder {
                 var otherScope EscapeScope = false
                 var otherLoc = default(TextLocation)
                 var otherType TypeSymbol? = nil
+                var hasOtherBorrow = false
                 for input in escapeInputs {
+                    if !input.ReturnOnly && input.SourceIndex != -1 && input.Scope.Depth != 0 {
+                        hasOtherBorrow = true
+                    }
                     if !input.ReturnOnly &&
                         (input.SourceIndex != -1 || (input.IsRefStorage && receiverMayStoreOwnStorage)) &&
                         input.Scope.Depth > otherScope.Depth {
@@ -7036,6 +7043,7 @@ internal partial class StatementBinder {
                 }
                 if otherScope {
                     receiverTaintedByCall = otherScope
+                    let diagnosticCount = diagnostics?.Count ?? 0
                     let loc = if otherLoc.Text != nil {
                         otherLoc
                     } else {
@@ -7062,6 +7070,13 @@ internal partial class StatementBinder {
                             state,
                             emitDiagnostics
                         )
+                    }
+                    if returnOnlyReceiverErrors != nil &&
+                        !hasOtherBorrow &&
+                        diagnostics != nil &&
+                        diagnostics.Count > diagnosticCount &&
+                        diagnostics.LastAdded is {} receiverError {
+                        returnOnlyReceiverErrors.Add(receiverError)
                     }
                 }
             }
@@ -8070,7 +8085,12 @@ internal partial class StatementBinder {
             function FunctionSymbol?,
             diagnostics DiagnosticBag
         ) {
-            ValidateByRefLikeEscapes(lowered, function, diagnostics)
+            let returnOnlyReceiverErrors = if function != nil && function.ReturnRefKind != RefKind.None {
+                List[Diagnostic]()
+            } else {
+                default(List[Diagnostic]?)
+            }
+            ValidateByRefLikeEscapes(lowered, function, diagnostics, returnOnlyReceiverErrors)
             if body == nil || function == nil || function.ReturnRefKind == RefKind.None {
                 return
             }
@@ -8104,6 +8124,19 @@ internal partial class StatementBinder {
                         diagnostics.ReportRefReturnThroughDefensivelyCopiedReceiver(entry.Location)
                     } else {
                         diagnostics.ReportRefReturnEscapesLocalScope(entry.Location)
+                        // The return error covers the implicit self-borrow of the same access chain.
+                        if returnOnlyReceiverErrors != nil {
+                            for receiverError in returnOnlyReceiverErrors {
+                                let receiver = receiverError.Location
+                                let result = entry.Location
+                                if receiver.Text != nil &&
+                                    object.ReferenceEquals(receiver.Text, result.Text) &&
+                                    receiver.Span.Start == result.Span.Start &&
+                                    receiver.Span.End <= result.Span.End {
+                                    diagnostics.SuppressRecoveredDiagnostic(receiverError)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -8911,7 +8944,8 @@ internal partial class StatementBinder {
         internal func ValidateByRefLikeEscapes(
             lowered BoundBlockStatement?,
             function FunctionSymbol?,
-            diagnostics DiagnosticBag
+            diagnostics DiagnosticBag,
+            returnOnlyReceiverErrors List[Diagnostic]? = nil
         ) {
             if lowered == nil {
                 return
@@ -8942,7 +8976,8 @@ internal partial class StatementBinder {
                         diagnostics,
                         trackLexicalSlots: true,
                         reportedStores: reportedStores,
-                        trackReturnOnly: true
+                        trackReturnOnly: true,
+                        returnOnlyReceiverErrors: returnOnlyReceiverErrors
                     ).Analyze(lowered)
                 }
             }
