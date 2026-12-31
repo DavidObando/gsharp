@@ -18,6 +18,7 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 import System.Runtime.CompilerServices
+import System.Text
 import System.Threading
 
 /// What the client supports for code actions (ADR-0227 D7).
@@ -886,21 +887,21 @@ shared class CodeActionComputer {
         if importTexts.SequenceEqual(sorted) {
             return nil
         }
-        let start = imports.First().Span.Start
-        var end = imports.Last().Span.End
-        while end < source.Length && (source[end] == '\r' || source[end] == '\n') {
-            end++
-            if end <= source.Length && source[end - 1] == '\r' && end < source.Length && source[end] == '\n' {
-                end++
-            }
-            break
+        let start = imports[0].Span.Start
+        // Only the imports move. The text between them stays, so the edit keeps the document's newlines,
+        // blank lines and comments.
+        var end = start
+        let newText = StringBuilder()
+        for var i = 0; i < imports.Count; i++ {
+            let importStart = imports[i].Span.Start
+            newText.Append(source, end, importStart - end).Append(sorted[i])
+            end = importStart + importTexts[i].Length
         }
-        let newText = string.Join(Environment.NewLine, sorted) + Environment.NewLine
         let changes = FixChanges(
             ImmutableArray.Create(
                 DocumentChanges(
                     content.SyntaxTree,
-                    ImmutableArray.Create(TextChange(TextSpan.FromBounds(start, end), newText)),
+                    ImmutableArray.Create(TextChange(TextSpan.FromBounds(start, end), newText.ToString())),
                     ImmutableArray[TextSpan].Empty
                 )
             )
