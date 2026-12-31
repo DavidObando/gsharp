@@ -8157,6 +8157,17 @@ internal partial class StatementBinder {
                 case idx is BoundIndexExpression {
                     return false
                 }
+                case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol, Receiver: {} receiver} {
+                    // The field contains a reference; it is not the receiver's own storage.
+                    return HasFunctionLocalReferentScope(
+                        receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
                 case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
                     return field.Receiver != nil &&
                         !Binder.IsReferenceTypeForConstraint(field.Receiver.Type) &&

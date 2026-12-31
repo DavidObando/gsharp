@@ -534,6 +534,30 @@ internal partial class ExpressionBinder {
             return receiver != nil && ReceiverTypeIsReference(receiver.Type) && SnapshotsExpression(receiver)
         }
         switch boundRead {
+            case BoundDereferenceExpression{
+                Operand: BoundClrPropertyAccessExpression{Member: FieldInfo field} reference
+            } {
+                if RefCapabilities.IsReadOnlyStorage(boundRead) {
+                    Diagnostics.ReportCannotAssign(syntax.Target.Location, field.Name)
+                    return (nil, nil)
+                }
+                if rhsHasAwait {
+                    Diagnostics.ReportManagedReference(
+                        syntax.Value.Location,
+                        "ref field '${field.Name}' cannot survive suspension"
+                    )
+                    return (nil, nil)
+                }
+                let temp = DeclareRangeTemp("ref", reference.Type, reference, preStatements)
+                temp.ManagedReferenceOrigin = reference
+                let read = BoundDereferenceExpression(readAnchor, BoundVariableExpression(readAnchor, temp))
+                let write = BoundIndirectAssignmentExpression(
+                    writeAnchor,
+                    BoundVariableExpression(writeAnchor, temp),
+                    boundRhs
+                )
+                return (read, write)
+            }
             case varExpr is BoundVariableExpression {
                 {
                     if varExpr.Variable.IsReadOnly {
