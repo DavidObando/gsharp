@@ -1535,7 +1535,7 @@ internal partial class ExpressionBinder {
     }
 
     /// Binds a call that no constructor of an imported type accepts as a conversion, or reports it.
-    /// @param sourceTypeMayFollow Whether the caller goes on with a source type when this method returns false. A
+    /// @param memberMayFollow Whether the caller goes on with another member when this method returns false. A
     /// `default` without a type fits every type, so it does not convert to the imported one then.
     private func FinishClrConstructorBindingFailure(
         syntax CallExpressionSyntax,
@@ -1544,7 +1544,7 @@ internal partial class ExpressionBinder {
         boundArguments ImmutableArray[BoundExpression],
         @NotNullWhen(true) ref result BoundExpression?,
         conversionTarget TypeSymbol? = nil,
-        sourceTypeMayFollow bool = false
+        memberMayFollow bool = false
     ) bool {
         let constructedType = conversionTarget
         var conversionTarget = conversionTarget
@@ -1623,7 +1623,7 @@ internal partial class ExpressionBinder {
             // not-found/overload diagnostics rather than a new one.
             if ClassifyConversionOfWaitingArgument(boundArguments, conversionTarget) !=
             ClrOverloadResolution.ImplicitConversionKind.None ||
-                !sourceTypeMayFollow &&
+                !memberMayFollow &&
                 ConvertsBareDefault(argument, conversionTarget) ||
                 argument.Type is {} sourceType &&
                 sourceType != TypeSymbol.Error &&
@@ -1656,11 +1656,13 @@ internal partial class ExpressionBinder {
 
     /// Returns whether `T(x)` converts a `default` without a type to the imported type `T`. Such a `default`
     /// converts to every type, so `T` decides: a constructor that takes an argument means that the call has too few of
-    /// them. A G# struct can have a primary constructor that is not in its metadata.
+    /// them, also one whose signature names a type of an assembly that was not supplied. A G# struct can have a primary
+    /// constructor that is not in its metadata. `System.Void` has no constructor and no values either.
     /// O(n) time in the number of constructors.
     private func ConvertsBareDefault(argument BoundExpression, target TypeSymbol) bool {
         return argument is BoundDefaultExpression &&
             argument.Type == TypeSymbol.Error &&
+            target != TypeSymbol.Void &&
             MemberLookupHandleQueries.TryGetReflectionType(
                 target,
                 $scope.References,
@@ -1669,6 +1671,15 @@ internal partial class ExpressionBinder {
             ) &&
             AccessibleClrConstructors(clrType).All(
                 (constructor ConstructorInfo) -> constructor.GetParameters().Length == 0
+            ) &&
+            !MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                clrType,
+                ".ctor",
+                isStatic: false,
+                $scope.References,
+                out _,
+                canAccessInternalsOf: CanAccessInternalsOf,
+                checkHierarchy: false
             ) &&
             !($scope.TryCreateSemanticAggregate(clrType, out var aggregate) && aggregate.HasPrimaryConstructor)
     }

@@ -115,6 +115,14 @@ flags
         Assert.Equal("GS0267 Range", diagnostic.Id + " " + text.ToString(diagnostic.Location.Span))
     }
 
+    /// `System.Void` has no values, so a bare `default` does not convert to it. The call ended in GS9998.
+    @Fact
+    func BareDefault_ForVoid_HasOneError() {
+        let diagnostic = Assert.Single(EmittedOracle.Evaluate("System.Void(default)\n").Diagnostics)
+        let text = Assert.IsType[SourceText](diagnostic.Location.Text)
+        Assert.Equal("GS0267 Void", diagnostic.Id + " " + text.ToString(diagnostic.Location.Span))
+    }
+
     /// A nested source type goes before the imported type with the same dotted name.
     @Fact
     func BareDefault_ForNestedSourceEnum_KeepsTheSourceType() {

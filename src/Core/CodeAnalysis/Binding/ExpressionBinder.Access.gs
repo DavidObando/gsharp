@@ -214,11 +214,20 @@ internal partial class ExpressionBinder {
         }
         // `Ui.Refresh(x)` can name a member of a source type `Ui` beside the imported type `Lib.Ui.Refresh`. The fields
         // of the type of the first name can have the other names. The called name can be a source type itself.
-        let sourceTypeMayFollow = []string{namespacePrefix.Split('.')[0], typeSimpleName}.Any(
-            (name string) -> TryLookupSourceTypeWithImportPrecedence(name, preferredArity: -1, declaration: nil, out _)
-        )
+        // The prefix can also name an imported type `A.Foo` beside a type `Bar` of a namespace `A.Foo`: then `Bar` is a
+        // member of the type, such as a static method, an inherited one, an extension or a nested type.
+        let memberMayFollow = $scope.TryResolveType(namespacePrefix, out _) ||
+            []string{namespacePrefix.Split('.')[0], typeSimpleName}.Any(
+                (name string) -> TryLookupSourceTypeWithImportPrecedence(
+                    name,
+                    preferredArity: -1,
+                    declaration: nil,
+                    out _
+                )
+            )
         let diagnosticMark = Diagnostics.Count
         let entryNarrowing = CaptureNarrowingBindSnapshot()
+        let useSiteMark = binderCtx.PendingUseSites.Count
         let frame = CallCandidateRecorder.Begin(terminalCall, constructedTarget)
         binderCtx.ExpectCallArguments(terminalCall.Arguments)
         var handled = false
@@ -242,7 +251,7 @@ internal partial class ExpressionBinder {
                     boundArguments,
                     &result,
                     constructedTarget,
-                    sourceTypeMayFollow
+                    memberMayFollow
                 )
             // Issue #3821: the shared failure helper only commits to the
             // no-applicable-overload diagnostic when the call carries an explicit
@@ -273,11 +282,17 @@ internal partial class ExpressionBinder {
         } finally {
             CallCandidateRecorder.End(frame)
         }
-        // Each nested call that fails is bound twice, so there is a second try only when another member can follow: one
-        // of a source type, or one of the prefix when that is a type.
+        // Each nested call that fails is bound twice, so there is a second try only when another member can follow.
         if Diagnostics.HasErrorSince(diagnosticMark) &&
-            (sourceTypeMayFollow || $scope.TryResolveType(namespacePrefix, out _)) &&
-            TryBindProgramCallAfterImport(syntax, terminalCall, diagnosticMark, entryNarrowing, out var programCall) {
+            memberMayFollow &&
+            TryBindProgramCallAfterImport(
+                syntax,
+                terminalCall,
+                diagnosticMark,
+                entryNarrowing,
+                useSiteMark,
+                out var programCall
+            ) {
             result = programCall
             return true
         }
@@ -304,6 +319,7 @@ internal partial class ExpressionBinder {
     /// @param call The rejected call.
     /// @param mark The number of diagnostics before the import was tried.
     /// @param entryNarrowing The narrowing state before the import was tried.
+    /// @param useSiteMark The number of queued uses before the import was tried.
     /// @param result The bound accessor expression, with what follows the call.
     /// @returns Whether the call was bound without an error.
     private func TryBindProgramCallAfterImport(
@@ -311,6 +327,7 @@ internal partial class ExpressionBinder {
         call CallExpressionSyntax,
         mark int32,
         entryNarrowing StatementBinder.NarrowingBindSnapshot,
+        useSiteMark int32,
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
@@ -323,7 +340,10 @@ internal partial class ExpressionBinder {
         let importVariables = $scope.GetDeclaredVariables()
         let importPatternNames = binderCtx.PatternVariableNames.ToArray()
         let importNarrowing = CaptureNarrowingBindSnapshot()
+        let useSites = binderCtx.PendingUseSites
+        let importUseSites = useSites.GetRange(useSiteMark, useSites.Count - useSiteMark)
         Diagnostics.TruncateTo(mark)
+        useSites.RemoveRange(useSiteMark, importUseSites.Count)
         $scope.RemoveVariablesDeclaredInSpan(call.SyntaxTree, call.Span)
         RestoreNarrowingBindSnapshot(entryNarrowing)
         let bound = BindAccessorExpressionCore(syntax, importFailed: true)
@@ -337,6 +357,8 @@ internal partial class ExpressionBinder {
         }
         Diagnostics.TruncateTo(mark)
         Diagnostics.AddRange(importErrors)
+        useSites.RemoveRange(useSiteMark, useSites.Count - useSiteMark)
+        useSites.AddRange(importUseSites)
         // The code behind the call is bound again, but an ambiguous name is reported once for each place.
         Diagnostics.AddRange(
             errors.Where(
