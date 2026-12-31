@@ -2470,6 +2470,7 @@ above retain their longer explanations and examples.
 | GS0655 | Error | A `@ComImport` class or interface lacks `@Guid`. | Add a `@Guid` annotation to the declaration. |
 | GS0656 | Error | A `@ComImport` class declares an explicit base class. | Remove the base class; interfaces may still be implemented. |
 | GS0657 | Warning | An argument to a `ref readonly` parameter is passed without an `in` or `ref` modifier. | Pass an addressable variable with `in` or `ref`, or accept the temporary. |
+| GS0658 | Error | The visible surface of a used library requires `System.Private.CoreLib`, but the compilation supplies only a reference core library. | Compile the library against the reference pack or pass the implementation assemblies to the compilation. |
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
 | GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
 | GS0702 | Warning | An `if`, `else`, `for`, `while`, `catch`, or `finally` statement block contains neither code nor a comment. | Add the missing code, or put a comment inside the braces that explains why the block does nothing. |

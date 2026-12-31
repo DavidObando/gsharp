@@ -44,6 +44,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Warning,
         "An argument to a 'ref readonly' parameter should be passed with 'in' or 'ref'."
     )
+    internal let IncompatibleCoreLibrary DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0658",
+        DiagnosticSeverity.Error,
+        "Library '{0}' was compiled against '{1}', which is not supplied by the compilation's references. Compile the library against the reference pack or pass the implementation assemblies."
+    )
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0649",
         DiagnosticSeverity.Error,

@@ -561,6 +561,15 @@ True
             return CompileCSharpCore(source, name, nil, extra)
         }
 
+        internal func CompileCSharpAgainst(source string, name string, paths IEnumerable[string]) string ->
+        EmitCSharp(
+            source,
+            name,
+            nil,
+            OutputKind.DynamicallyLinkedLibrary,
+            paths.Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+        )
+
         func CompileCSharpExecutable(source string, name string) string {
             return CompileCSharpCore(source, name, nil, OutputKind.ConsoleApplication, []string{})
         }
@@ -592,6 +601,16 @@ True
                         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 )
             }
+            return EmitCSharp(source, name, reference, outputKind, metadataReferences)
+        }
+
+        private func EmitCSharp(
+            source string,
+            name string,
+            reference string?,
+            outputKind OutputKind,
+            metadataReferences IEnumerable[MetadataReference]
+        ) string {
             let compilation = CSharpCompilation.Create(
                 name,
                 []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source)},

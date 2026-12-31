@@ -121,11 +121,11 @@ Console.Write(span[0])
     @InlineData("if i == 7 { Borrowing.Api.Take(i + 5) } else { span }")
     func ImplicitInTemporaryCannotEscapeItsBlock(call string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = fixture.CompileCSharp(`namespace Borrowing;
+        let library = fixture.CompileCSharpAgainst(`namespace Borrowing;
 public static class Api {
     public static System.ReadOnlySpan<int> Take(in int v) => new(in v);
     public static System.ReadOnlySpan<int> Optional(in int v = 5) => new(in v);
-}`, "Borrowing")
+}`, "Borrowing", ReferenceClosure.RefPackAssemblies())
         let source = `import System
 func Probe() int32 {
     var initial = 0

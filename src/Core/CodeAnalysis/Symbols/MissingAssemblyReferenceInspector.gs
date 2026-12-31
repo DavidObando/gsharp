@@ -23,6 +23,262 @@ internal data struct MissingAssemblyReferenceInfo(TypeName string, AssemblyName 
 internal shared class MissingAssemblyReferenceInspector {
     private const MaxHierarchyTraversalDepth int32 = 64
 
+    internal func HasImplementationCoreSurface(reader MetadataReader, module MetadataModule?, allowInternal bool) bool {
+        let scanner = MissingTypeSignatureScanner(nil, implementationCoreOnly: true)
+        for handle in reader.TypeDefinitions {
+            if !IsSurfaceType(reader, handle, allowInternal) {
+                continue
+            }
+            let type = reader.GetTypeDefinition(handle)
+            let derivable = (type.Attributes & TypeAttributes.Sealed) == 0
+            if scanner.InspectEntity(reader, type.BaseType) ||
+                HasCoreConstraints(reader, module, scanner, type.GetGenericParameters()) ||
+                HasCoreAttributes(reader, module, scanner, type.GetCustomAttributes()) {
+                return true
+            }
+            for ifaceHandle in type.GetInterfaceImplementations() {
+                let iface = reader.GetInterfaceImplementation(ifaceHandle)
+                if scanner.InspectEntity(reader, iface.Interface) ||
+                    HasCoreAttributes(reader, module, scanner, iface.GetCustomAttributes()) {
+                    return true
+                }
+            }
+            for methodHandle in type.GetMethods() {
+                let method = reader.GetMethodDefinition(methodHandle)
+                if !IsMethodVisibleInMetadata(method.Attributes, allowInternal, derivable) {
+                    continue
+                }
+                if TryFirstMissing(method.DecodeSignature(scanner, 0), out _) ||
+                    HasCoreConstraints(reader, module, scanner, method.GetGenericParameters()) ||
+                    HasCoreAttributes(reader, module, scanner, method.GetCustomAttributes()) {
+                    return true
+                }
+                for parameter in method.GetParameters() {
+                    if HasCoreAttributes(
+                        reader,
+                        module,
+                        scanner,
+                        reader.GetParameter(parameter).GetCustomAttributes()
+                    ) {
+                        return true
+                    }
+                }
+            }
+            for fieldHandle in type.GetFields() {
+                let field = reader.GetFieldDefinition(fieldHandle)
+                if IsFieldVisibleInMetadata(field.Attributes, allowInternal, derivable) &&
+                    (
+                        field.DecodeSignature(scanner, 0) != nil ||
+                            HasCoreAttributes(reader, module, scanner, field.GetCustomAttributes())
+                    ) {
+                    return true
+                }
+            }
+            for propertyHandle in type.GetProperties() {
+                let property = reader.GetPropertyDefinition(propertyHandle)
+                let access = property.GetAccessors()
+                if AreAccessorsVisibleInMetadata(reader, access.Getter, access.Setter, allowInternal, derivable) &&
+                    (
+                        TryFirstMissing(property.DecodeSignature(scanner, 0), out _) ||
+                            HasCoreAttributes(reader, module, scanner, property.GetCustomAttributes())
+                    ) {
+                    return true
+                }
+            }
+            for eventHandle in type.GetEvents() {
+                let event_ = reader.GetEventDefinition(eventHandle)
+                let access = event_.GetAccessors()
+                if AreAccessorsVisibleInMetadata(reader, access.Adder, access.Remover, allowInternal, derivable) &&
+                    (
+                        scanner.InspectEntity(reader, event_.Type) ||
+                            HasCoreAttributes(reader, module, scanner, event_.GetCustomAttributes())
+                    ) {
+                    return true
+                }
+            }
+        }
+        return HasCoreAttributes(reader, module, scanner, reader.GetAssemblyDefinition().GetCustomAttributes()) ||
+            HasCoreAttributes(reader, module, scanner, reader.GetModuleDefinition().GetCustomAttributes())
+    }
+
+    private func IsSurfaceType(reader MetadataReader, handle TypeDefinitionHandle, allowInternal bool) bool {
+        var current = handle
+        while !current.IsNil {
+            let definition = reader.GetTypeDefinition(current)
+            if reader.StringComparer.Equals(definition.Name, "<Module>") {
+                return false
+            }
+            let visibility = definition.Attributes & TypeAttributes.VisibilityMask
+            let parent = definition.GetDeclaringType()
+            let derived = !parent.IsNil && (reader.GetTypeDefinition(parent).Attributes & TypeAttributes.Sealed) == 0
+            if visibility != TypeAttributes.Public &&
+                visibility != TypeAttributes.NestedPublic &&
+                !(
+                    derived &&
+                        (visibility == TypeAttributes.NestedFamily || visibility == TypeAttributes.NestedFamORAssem)
+                ) &&
+                !(
+                    allowInternal &&
+                        (
+                            visibility == TypeAttributes.NotPublic ||
+                                visibility == TypeAttributes.NestedAssembly ||
+                                visibility == TypeAttributes.NestedFamORAssem ||
+                                (derived && visibility == TypeAttributes.NestedFamANDAssem)
+                        )
+                ) {
+                return false
+            }
+            current = parent
+        }
+        return true
+    }
+
+    private func HasCoreConstraints(
+        reader MetadataReader,
+        module MetadataModule?,
+        scanner MissingTypeSignatureScanner,
+        parameters GenericParameterHandleCollection
+    ) bool {
+        for handle in parameters {
+            let parameter = reader.GetGenericParameter(handle)
+            if HasCoreAttributes(reader, module, scanner, parameter.GetCustomAttributes()) {
+                return true
+            }
+            for constraintHandle in parameter.GetConstraints() {
+                let constraint = reader.GetGenericParameterConstraint(constraintHandle)
+                if scanner.InspectEntity(reader, constraint.Type) ||
+                    HasCoreAttributes(reader, module, scanner, constraint.GetCustomAttributes()) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func HasCoreAttributes(
+        reader MetadataReader,
+        module MetadataModule?,
+        scanner MissingTypeSignatureScanner,
+        attributes CustomAttributeHandleCollection
+    ) bool {
+        for handle in attributes {
+            let attr = reader.GetCustomAttribute(handle)
+            if attr.Constructor.Kind == HandleKind.MemberReference {
+                let ctor = reader.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
+                if scanner.InspectEntity(reader, ctor.Parent) ||
+                    TryFirstMissing(ctor.DecodeMethodSignature(scanner, 0), out _) {
+                    return true
+                }
+            } else if attr.Constructor.Kind == HandleKind.MethodDefinition {
+                let ctor = reader.GetMethodDefinition(cast[MethodDefinitionHandle](attr.Constructor))
+                if TryFirstMissing(ctor.DecodeSignature(scanner, 0), out _) ||
+                    HasCoreLocalBase(reader, scanner, ctor.GetDeclaringType()) {
+                    return true
+                }
+            }
+            if module != nil {
+                var serializedCoreName = false
+                try {
+                    let value = attr.DecodeValue(
+                        MetadataCustomAttributeTypeProvider(
+                            module,
+                            (name TypeName) -> {
+                                if HasCoreSerializedName(name) {
+                                    serializedCoreName = true
+                                }
+                            }
+                        )
+                    )
+                    for arg in value.FixedArguments {
+                        if IsCoreAttributeArgument(arg.Type, arg.Value) {
+                            return true
+                        }
+                    }
+                    for arg in value.NamedArguments {
+                        if IsCoreAttributeArgument(arg.Type, arg.Value) {
+                            return true
+                        }
+                    }
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) ||
+                    ex is InvalidOperationException ||
+                    ex is ArgumentException {
+                    // Other unresolved dependencies are reported by their own use-site checks.
+                }
+                if serializedCoreName {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func HasCoreLocalBase(
+        reader MetadataReader,
+        scanner MissingTypeSignatureScanner,
+        owner TypeDefinitionHandle
+    ) bool {
+        var next EntityHandle = owner
+        for var depth = 0;
+            depth < MaxHierarchyTraversalDepth && next.Kind == HandleKind.TypeDefinition && !next.IsNil;
+            depth++ {
+            next = reader.GetTypeDefinition(cast[TypeDefinitionHandle](next)).BaseType
+        }
+        return scanner.InspectEntity(reader, next)
+    }
+
+    private func HasCoreSerializedName(root TypeName) bool {
+        let work = Stack[TypeName]()
+        work.Push(root)
+        while work.Count > 0 {
+            let name = work.Pop()
+            if string.Equals(name.AssemblyName?.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+            if name.IsConstructedGenericType {
+                work.Push(name.GetGenericTypeDefinition())
+                for argument in name.GetGenericArguments() {
+                    work.Push(argument)
+                }
+            } else if name.IsPointer || name.IsByRef || name.IsSZArray || name.IsVariableBoundArrayType {
+                work.Push(name.GetElementType())
+            }
+        }
+        return false
+    }
+
+    private func IsCoreAttributeArgument(type TypeSymbol?, value object?) bool {
+        if IsCoreAttributeType(type) || IsCoreAttributeType(value as TypeSymbol) {
+            return true
+        }
+        if value is ImmutableArray[CustomAttributeTypedArgument[TypeSymbol?]]elements && !elements.IsDefault {
+            for item in elements {
+                if IsCoreAttributeArgument(item.Type, item.Value) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func IsCoreAttributeType(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        if type is MetadataTypeSymbol definition {
+            return ReferenceResolver.IsImplementationCore(definition.Module.Identity)
+        }
+        if type is ConstructedMetadataTypeSymbol constructed &&
+            ReferenceResolver.IsImplementationCore(constructed.Definition.Module.Identity) {
+            return true
+        }
+        for part in MetadataTypeKeys.Parts(type) {
+            if IsCoreAttributeType(part) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Inspects an unloadable C# 14/15 extension-block skeleton member (method or property)
     /// against its declaring grouping type's PE metadata (#6425).
     internal func TryFindMissingExtensionBlockMemberReference(
@@ -1544,10 +1800,23 @@ internal shared class MissingAssemblyReferenceInspector {
 
     private class MissingTypeSignatureScanner : ISignatureTypeProvider[MissingAssemblyReferenceInfo?, int32] {
         private let references ReferenceResolver?
+        private let implementationCoreOnly bool
 
-        init(references ReferenceResolver?) {
+        init(references ReferenceResolver?, implementationCoreOnly bool = false) {
             this.references = references
+            this.implementationCoreOnly = implementationCoreOnly
         }
+
+        internal func InspectEntity(reader MetadataReader, handle EntityHandle) bool -> !handle.IsNil &&
+            (
+                if handle.Kind == HandleKind.TypeReference {
+                    GetTypeFromReference(reader, cast[TypeReferenceHandle](handle), 0) != nil
+                } else if handle.Kind == HandleKind.TypeSpecification {
+                    GetTypeFromSpecification(reader, 0, cast[TypeSpecificationHandle](handle), 0) != nil
+                } else {
+                    false
+                }
+            )
 
         func GetArrayType(
             elementType MissingAssemblyReferenceInfo?,
@@ -1609,11 +1878,26 @@ internal shared class MissingAssemblyReferenceInspector {
             reader MetadataReader,
             handle TypeReferenceHandle,
             rawTypeKind uint8
-        ) MissingAssemblyReferenceInfo? ->
-        if MissingAssemblyReferenceInspector.TryInspectTypeReference(reader, handle, references, out var found) {
-            found
-        } else {
-            default(MissingAssemblyReferenceInfo?)
+        ) MissingAssemblyReferenceInfo? {
+            if implementationCoreOnly {
+                if TryReadTypeReferenceIdentity(reader, handle, out var name, out var assemblyHandle) &&
+                    ReferenceResolver.IsImplementationCore(
+                        AssemblyIdentity.FromReference(reader.GetAssemblyReference(assemblyHandle))
+                    ) {
+                    return MissingAssemblyReferenceInfo(name, "System.Private.CoreLib")
+                }
+                return nil
+            }
+            return if MissingAssemblyReferenceInspector.TryInspectTypeReference(
+                reader,
+                handle,
+                references,
+                out var found
+            ) {
+                found
+            } else {
+                default(MissingAssemblyReferenceInfo?)
+            }
         }
 
         func GetTypeFromSpecification(

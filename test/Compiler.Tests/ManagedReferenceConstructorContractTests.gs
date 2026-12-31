@@ -15,10 +15,10 @@ class ManagedReferenceConstructorContractTests {
     @Fact
     func ImportedBaseOutArgumentAssignsTheConstructorParameterAfterTheCall() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let api = fixture.CompileCSharp(`namespace RefBases;
+        let api = fixture.CompileCSharpAgainst(`namespace RefBases;
 public class OutBase<T> {
     protected OutBase(out T seed, T value) => seed = value;
-}`, "OutBase7145")
+}`, "OutBase7145", ReferenceClosure.RefPackAssemblies())
         let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + api}).ToArray()
         let source = `import RefBases
 import System
