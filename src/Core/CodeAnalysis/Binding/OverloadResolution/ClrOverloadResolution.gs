@@ -1335,34 +1335,21 @@ internal shared class ClrOverloadResolution {
                         HasContainerNullabilityMismatch(form.Conversions) ||
                         HasSymbolicConversionMismatch(form.Conversions)
                 )
-                let HasApplicableAlternative = (method T) -> owners.TryGetValue(
-                    GetOverloadMethodDefinition(method),
-                    out var owner
-                ) &&
-                    forms.Any(
-                        form -> owners.TryGetValue(GetOverloadMethodDefinition(form.Method), out var ancestor) &&
-                            (ClrTypeUtilities.AreSame(owner, ancestor) || OverloadOwnerHides(owner, ancestor))
-                    )
                 let beforeTier = legacy.ToList()
-                legacy.RemoveAll(
-                    form -> !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) &&
-                        HasApplicableAlternative(form.Method)
-                )
-                unmaterializedSpans?.RemoveAll(
-                    form ->
-                    !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) &&
-                        HasApplicableAlternative(form.Method)
-                )
-                applicable.RemoveAll(
-                    form -> !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) &&
-                        HasApplicableAlternative(form.Method)
-                )
-                for candidate in expandedCandidates {
-                    Expand(candidate).Forms.RemoveAll(
-                        form ->
-                        !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) &&
-                            HasApplicableAlternative(form.Method)
+                let RejectLambdaForm = (
+                    form(
+                        Method T,
+                        Conversions[]ImplicitConversionKind,
+                        ParamTypes[]Type,
+                        Mapping[]?int32,
+                        IsExpanded bool
                     )
+                ) -> !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded)
+                legacy.RemoveAll(RejectLambdaForm)
+                unmaterializedSpans?.RemoveAll(RejectLambdaForm)
+                applicable.RemoveAll(RejectLambdaForm)
+                for candidate in expandedCandidates {
+                    Expand(candidate).Forms.RemoveAll(RejectLambdaForm)
                 }
                 let hasSpanAlternative = forms.Any(
                     form -> IsMaterializableSpanAlternative(form.Method, form.Conversions, staticRecoveryContext)

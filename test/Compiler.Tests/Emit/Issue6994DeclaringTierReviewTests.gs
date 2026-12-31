@@ -83,9 +83,21 @@ Console.WriteLine(SourceDerived().Async(async () -> 5))
 Console.WriteLine(Derived().Sync(() -> 5))
 Console.WriteLine(Derived().Async(async () -> 5))
 Console.WriteLine(Derived().Pack(x -> x))
+Console.WriteLine(Derived().Sync(() -> { return 5 }))
+Console.WriteLine(Derived().Sync(() -> {
+    if true { return 1 }
+    return 5
+}))
+var number = 1
+Console.WriteLine(Derived().Sync(() -> (Math.Abs(number))))
+Console.WriteLine(SourceDerived().Sync(() -> (Math.Abs(number))))
 `, "TierReviewLambda", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + producer).ToArray())
         IlVerifier.Verify(program, []string{producer})
-        Assert.Equal("source int\nsource task\nimported int\nimported task\nimported func\n", fixture.Run(program))
+        Assert.Equal(
+            "source int\nsource task\nimported int\nimported task\nimported func\nimported int\nimported int\n" +
+                "imported int\nsource int\n",
+            fixture.Run(program)
+        )
     }
 
     @Fact
@@ -162,19 +174,72 @@ Console.WriteLine(receiver.M(x -> x))
         Assert.Equal("base\n", fixture.Run(program))
     }
 
+    @Fact
+    func ConstrainedReceiverKeepsTheSameTierLambdaPreference() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+interface A {
+    func M(first (int64, object), f Func[int32, int64], text string = "d") string;
+    func M(first (int32, string), in f Func[int32, int32]) string;
+    func M[T](first (int32, T), f Func[int32, int32]) string;
+}
+interface B : A {
+    func M[T](first object, f Func[int32, int64], values ...T) string;
+}
+class C : B {
+    func M(first (int64, object), f Func[int32, int64], text string = "d") string -> "long"
+    func M(first (int32, string), in f Func[int32, int32]) string -> "in"
+    func M[T](first (int32, T), f Func[int32, int32]) string -> "generic"
+    func M[T](first object, f Func[int32, int64], values ...T) string -> "params"
+}
+func Pick[T B](value T) string -> value.M((1, "a"), x -> x)
+Console.WriteLine(Pick(C()))
+`, "TierConstrainedSameLevel", true)
+        IlVerifier.Verify(program)
+        Assert.Equal("in\n", fixture.Run(program))
+    }
+
+    @Fact
+    func NestedIndexerTrialsReuseTheChosenLambdaBody() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        var expression = "1"
+        for var depth = 0; depth < 10; depth++ {
+            expression = "d[() -> ${expression}]"
+        }
+        let program = fixture.Compile(`import System
+open class A { prop this[f () -> object] int32 -> 0 }
+class D : A {
+    prop this[f () -> int32] int32 -> f() + 1
+    prop this[f () -> int64] int32 -> 0
+}
+let d = D()
+` + "Console.WriteLine(${expression})\n", "TierNestedIndexers", true)
+        IlVerifier.Verify(program)
+        Assert.Equal("11\n", fixture.Run(program))
+    }
+
     @Theory
     @InlineData(false)
     @InlineData(true)
-    func TypedTaskContinuationsUseTheDerivedDelegate(explicitReferences bool) {
+    func TypedTaskContinuationsDoNotDiscardAValueExpression(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let program = fixture.Compile(`import System
+        let imports = `import System
 import System.Threading
 import System.Threading.Tasks
-Task.FromResult(1).ContinueWith(t -> t.Result).Wait()
-Task.FromResult(2).ContinueWith(t -> t.Result, CancellationToken.None).Wait()
+`
+        let refs = fixture.ReferencePackArguments(explicitReferences)
+        let (code, diagnostics) = fixture.TryCompile(imports + `
+let one = Task.FromResult(1).ContinueWith(t -> t.Result)
+let two = Task.FromResult(2).ContinueWith(t -> t.Result, CancellationToken.None)
+`, "TierRejectedValueContinuations", true, refs)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0159", diagnostics, StringComparison.Ordinal)
+        let program = fixture.Compile(imports + `
+Task.FromResult(1).ContinueWith(t -> { }).Wait()
+Task.FromResult(2).ContinueWith(t -> Console.WriteLine(t.Result)).Wait()
 Console.WriteLine("completed")
-`, "TierTaskContinuation", true, fixture.ReferencePackArguments(explicitReferences))
+`, "TierTaskContinuation", true, refs)
         IlVerifier.Verify(program)
-        Assert.Equal("completed\n", fixture.Run(program))
+        Assert.Equal("2\ncompleted\n", fixture.Run(program))
     }
 }

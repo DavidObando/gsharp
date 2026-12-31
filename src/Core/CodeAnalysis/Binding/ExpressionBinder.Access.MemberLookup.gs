@@ -2431,6 +2431,15 @@ internal partial class ExpressionBinder {
     }
 
     private func BindIndexExpression(syntax IndexExpressionSyntax) BoundExpression {
+        let startedLiteralCache = binderCtx.BeginArgumentLiteralCache(syntax.Indices)
+        try {
+            return BindIndexExpressionCore(syntax)
+        } finally {
+            binderCtx.EndRetriedBindingCaches(startedLiteralCache)
+        }
+    }
+
+    private func BindIndexExpressionCore(syntax IndexExpressionSyntax) BoundExpression {
         if syntax.IsNullConditional {
             // ADR-0073 / issue #710: `a?[i]` evaluates `a` once; if nil, the
             // whole expression is nil (without touching the indexer or the

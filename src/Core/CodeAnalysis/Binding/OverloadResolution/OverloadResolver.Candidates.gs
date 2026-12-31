@@ -1316,6 +1316,7 @@ internal partial class OverloadResolver {
         validateRecoveryUnresolvedTypeParameters bool = false,
         allowMixedInStorage bool = false,
         releasedRanking bool = false,
+        tryDeclaringTier bool = false,
         declaringTiersFiltered bool = false
     ) bool {
         target = nil
@@ -1326,20 +1327,7 @@ internal partial class OverloadResolver {
         if candidates.IsDefaultOrEmpty {
             return false
         }
-        let tierCandidates = if !declaringTiersFiltered &&
-            !releasedRanking &&
-            !receiverPrepended &&
-            !candidates[0].IsExtension &&
-            candidates.Length > 1 {
-            let owners = candidates.Select(GetSourceOverloadSlotOwner).ToArray()
-            if HaveCompetingSourceOwners(owners) {
-                List[FunctionSymbol]()
-            } else {
-                default(List[FunctionSymbol]?)
-            }
-        } else {
-            default(List[FunctionSymbol]?)
-        }
+        let tierCandidates = if tryDeclaringTier { List[FunctionSymbol]() } else { default(List[FunctionSymbol]?) }
         let effectiveArgIndex = if receiverPrepended { deferredArgumentIndex + 1 } else { deferredArgumentIndex }
         if !releasedRanking &&
             tierCandidates == nil &&
@@ -1683,6 +1671,36 @@ internal partial class OverloadResolver {
                 validateRecoveryUnresolvedTypeParameters,
                 allowMixedInStorage,
                 declaringTiersFiltered: true
+            )
+        }
+        if (disagreed || target == nil) &&
+            !releasedRanking &&
+            !declaringTiersFiltered &&
+            !receiverPrepended &&
+            !candidates[0].IsExtension &&
+            candidates.Length > 1 &&
+            HaveCompetingSourceOwners(candidates.Select(GetSourceOverloadSlotOwner).ToArray()) {
+            // Do not change main's contextual inputs when they already suffice.
+            return TryResolveDeferredLambdaTargetFromUserCandidatesCore(
+                candidates,
+                arguments,
+                ce,
+                argumentNames,
+                receiverType,
+                explicitTypeArguments,
+                deferredArgumentIndex,
+                lambdaArity,
+                receiverPrepended,
+                filterInaccessible,
+                skipContextualAsyncLambdaPlaceholderCheck,
+                out target,
+                out targetParameterRefKinds,
+                out isExpressionTreeTarget,
+                out inferReturnTypeFromBody,
+                out hasApplicableCandidate,
+                validateRecoveryUnresolvedTypeParameters,
+                allowMixedInStorage,
+                tryDeclaringTier: true
             )
         }
         if disagreed {
@@ -4001,24 +4019,7 @@ internal partial class OverloadResolver {
         if lambda.Parameters.Count != target.Arity {
             return false
         }
-        var hasVoidReturn = false
-        var hasValueReturn = false
-        let stack = Stack[SyntaxNode]()
-        stack.Push(lambda.Body)
-        while stack.Count > 0 {
-            let node = stack.Pop()
-            if (node is LambdaExpressionSyntax or FunctionLiteralExpressionSyntax or FunctionDeclarationSyntax) {
-                continue
-            }
-            if node is ReturnStatementSyntax returnStatement {
-                hasVoidReturn |= returnStatement.Expression == nil
-                hasValueReturn |= returnStatement.Expression != nil
-                continue
-            }
-            for child in node.GetChildren() {
-                stack.Push(child)
-            }
-        }
+        let (hasVoidReturn, hasValueReturn) = CallBindingHandleQueries.GetExplicitLambdaReturnKinds(lambda.Body)
         let targetReturnsNoValue = target.ReturnType == TypeSymbol.Void ||
             (lambda.IsAsync && IsNonGenericTaskReturnType(target.ReturnType))
         if targetReturnsNoValue {

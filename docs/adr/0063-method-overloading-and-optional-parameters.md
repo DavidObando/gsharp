@@ -144,9 +144,11 @@ For member-call syntax `x.Foo(...)`:
 2. remove applicable members introduced in an ancestor of another applicable member's introducing type,
 3. keep the existing extension lookup order, including source extensions before the inherited CLR fallback on source receivers.
 
-Extension functions therefore remain lower priority than real members, even if an extension overload would otherwise be applicable.
+Imported extensions remain lower priority than real members. On a source receiver, the existing source-extension lookup precedes the inherited CLR fallback; this decision does not change that order.
 
 For example, `Derived.F(int64)` takes precedence over `Base.F(int32)` for an `int32` argument despite the numeric conversion. A user-defined implicit conversion also makes a derived member applicable. Among interface candidates, an applicable member removes members introduced by its base interfaces, not by unrelated interfaces. A class candidate other than `object` takes precedence over interface candidates on a constrained type parameter. This reduction does not apply to constructors or operators.
+
+The compatibility pass retains an existing whole-set ambiguity when multiple overloads remain in the selected tier and the current ranking rules do not yet justify changing the result (#7183).
 
 ### 8. Overrides and interface implementation
 
