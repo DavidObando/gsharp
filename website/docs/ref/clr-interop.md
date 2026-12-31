@@ -41,6 +41,8 @@ dict["answer"] = 42
 
 Constructor overload resolution uses the same imported member machinery as method calls, including numeric conversion ranking and optional/default argument support where metadata supplies defaults.
 
+A matching generic constructor parameter shape with incompatible substituted type arguments is an argument error, not a checked cast. Use `cast[T](value)` to request a cast explicitly.
+
 ### Native CLR span aliases
 
 `span[T]` denotes `System.Span[T]`.
@@ -103,7 +105,11 @@ G# receiver functions are declared with `func (receiver T) Name(...) ...`. Impor
 
 For an array receiver, an applicable extension method takes precedence over a method exposed only by an explicit interface implementation. A call through an interface-typed receiver can still select that interface method.
 
+An erased generic interface signature does not make an array member applicable. A bare `nil` argument does not supply a span value.
+
 If an implicit array-to-span conversion would keep a span live while a later argument suspends, overload resolution excludes that candidate when another applicable candidate avoids the problem. If no such alternative applies, the compiler reports the span lifetime error.
+
+The same rule applies in bodies with inferred suspension and during evaluation of `go` arguments. For an array `IndexOf` call, the compiler can keep the array's `IList[T].IndexOf` overload instead of taking a span across a suspension.
 
 For example, `items.Contains(await GetItem())` on an array uses `Enumerable.Contains`; the default equality comparer calls `Equals(object)` for ordinary types that do not implement `IEquatable[T]`.
 
