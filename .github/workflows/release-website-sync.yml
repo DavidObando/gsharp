@@ -25,10 +25,11 @@ on:
         required: false
         default: false
         type: boolean
-
-permissions:
-  contents: write
-  pull-requests: write
+      refresh_website_notes:
+        description: "Copy the current tag's reviewed highlights to the website without editing the release"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: release-website-sync
@@ -38,7 +39,7 @@ env:
   DOTNET_ROLL_FORWARD: Major
 
 jobs:
-  sync:
+  prepare:
     # Do not require overall workflow_run success: build.yml allows an advisory
     # r2r-compiler-smoke failure while publish-finalize still publishes the release.
     # The target step below verifies the GitHub Release is published (draft == false).
@@ -48,26 +49,40 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      should_sync: ${{ steps.target.outputs.should_sync }}
 
     steps:
       - name: Checkout main
+        id: checkout
         uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.WEBSITE_SYNC_TOKEN || github.token }}
+          persist-credentials: false
 
-      - name: Resolve target published release tag
+      - &resolve-target
+        name: Resolve target published release tag
         id: target
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.tag || '' }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_TAG: ${{ github.event.workflow_run.head_branch || '' }}
+          REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
+          REFRESH_WEBSITE_NOTES: ${{ inputs.refresh_website_notes || false }}
         run: |
           set -euo pipefail
+          if [ "$REGENERATE_HIGHLIGHTS" = "true" ] && [ "$REFRESH_WEBSITE_NOTES" = "true" ]; then
+            echo "::error::Choose either regenerate_highlights or refresh_website_notes."
+            exit 1
+          fi
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
+          elif [ "$REFRESH_WEBSITE_NOTES" = "true" ]; then
+            TAG=$(jq -r '.tag' website/src/data/release.json)
           elif [ "$EVENT_NAME" = "workflow_run" ] && [ -n "$RUN_TAG" ]; then
             TAG="$RUN_TAG"
           else
@@ -85,8 +100,19 @@ jobs:
 
           CURRENT_TAG=$(jq -r '.tag' website/src/data/release.json)
           CHECK_ARGS=(--check-upgrade --tag "$TAG")
-          OPEN_SYNC_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "chore/website-release" --state open --json number --jq '.[0].number // empty')
-          if [ -n "$OPEN_SYNC_PR" ] && git fetch --quiet origin chore/website-release 2>/dev/null; then
+          HIGHLIGHTS_ONLY=false
+          if [ "$REFRESH_WEBSITE_NOTES" = "true" ] ||
+             { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REGENERATE_HIGHLIGHTS" = "true" ] && [ "$TAG" = "$CURRENT_TAG" ]; }; then
+            CHECK_ARGS+=(--refresh-highlights)
+            HIGHLIGHTS_ONLY=true
+          fi
+          # Listing public PRs does not need a pull-requests permission in this job.
+          OPEN_SYNC_PR=$(curl -fsSG "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls" \
+            --data-urlencode "head=$GITHUB_REPOSITORY_OWNER:chore/website-release" \
+            --data-urlencode "base=main" --data-urlencode "state=open" | jq -r '.[0].number // empty')
+          if [ -n "$OPEN_SYNC_PR" ]; then
+            git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' \
+              fetch --quiet origin chore/website-release
             CHECK_ARGS+=(--against-ref FETCH_HEAD)
           fi
           if ! python3 build/bump-website-release.py "${CHECK_ARGS[@]}"; then
@@ -99,7 +125,25 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prev_tag=$CURRENT_TAG" >> "$GITHUB_OUTPUT"
           echo "published_at=$PUBLISHED_AT" >> "$GITHUB_OUTPUT"
+          echo "highlights_only=$HIGHLIGHTS_ONLY" >> "$GITHUB_OUTPUT"
           echo "Syncing website from $CURRENT_TAG to $TAG (published $PUBLISHED_AT)."
+
+      - &generate-highlights
+        name: Generate editorial release highlights locally
+        if: steps.target.outputs.should_sync == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+          REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
+          REFRESH_WEBSITE_NOTES: ${{ inputs.refresh_website_notes || false }}
+        run: |
+          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/website-highlights.md")
+          if [ "$REFRESH_WEBSITE_NOTES" = "true" ]; then
+            args+=(--reviewed-only)
+          elif [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then
+            args+=(--regenerate)
+          fi
+          python3 build/generate-release-highlights.py "${args[@]}"
 
       - name: Setup .NET
         if: steps.target.outputs.should_sync == 'true'
@@ -132,37 +176,18 @@ jobs:
         working-directory: website
         run: npm ci
 
-      - name: Generate editorial release highlights
-        if: steps.target.outputs.should_sync == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_MODELS_URL: ${{ vars.RELEASE_MODELS_URL }}
-          RELEASE_MODELS_TOKEN: ${{ secrets.RELEASE_MODELS_TOKEN }}
-          RELEASE_MODELS_MODEL: ${{ vars.RELEASE_MODELS_MODEL }}
-          TAG: ${{ steps.target.outputs.tag }}
-          PREV_TAG: ${{ steps.target.outputs.prev_tag }}
-          SKIP_RELEASE_EDIT: ${{ inputs.skip_release_edit || false }}
-          REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
-        run: |
-          args=(--tag "$TAG" --prev-tag "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/highlights.md")
-          if [ "$SKIP_RELEASE_EDIT" != "true" ]; then
-            args+=(--update-release)
-          fi
-          if [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then
-            args+=(--regenerate)
-          fi
-          python3 build/generate-release-highlights.py "${args[@]}"
-
-      - name: Bump website release metadata, downloads, snapshot, and concurrency evidence
+      - name: Update website release and highlights
         if: steps.target.outputs.should_sync == 'true'
         env:
           TAG: ${{ steps.target.outputs.tag }}
           PUBLISHED_AT: ${{ steps.target.outputs.published_at }}
+          HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
         run: |
-          python3 build/bump-website-release.py \
-            --tag "$TAG" \
-            --published-at "$PUBLISHED_AT" \
-            --highlights-file "$RUNNER_TEMP/highlights.md"
+          args=(--tag "$TAG" --published-at "$PUBLISHED_AT" --highlights-file "$RUNNER_TEMP/website-highlights.md")
+          if [ "$HIGHLIGHTS_ONLY" = "true" ]; then
+            args+=(--refresh-highlights)
+          fi
+          python3 build/bump-website-release.py "${args[@]}"
 
       - name: Compile the code blocks of the docs snapshot with the released SDK
         if: steps.target.outputs.should_sync == 'true'
@@ -193,42 +218,141 @@ jobs:
           npm run test:content
           npm run build
 
-      - name: Open or update rolling PR and enable squash auto-merge
+      - name: Package website changes as data
         if: steps.target.outputs.should_sync == 'true'
         env:
-          GH_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN || github.token }}
-          HAS_CUSTOM_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN != '' }}
+          BASE: ${{ steps.checkout.outputs.commit }}
           TAG: ${{ steps.target.outputs.tag }}
           PREV_TAG: ${{ steps.target.outputs.prev_tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/website-release"
+          git add -u -- website/ .devcontainer/devcontainer.json docs/docs-authoring.md docs/sdk-usage.md \
+            samples/Trail/Trail.gsproj samples/ConcurrencyPatterns/README.md samples/ConcurrencyPatterns/gsharp/Patterns.gsproj
+          git diff --binary --full-index --no-renames --no-ext-diff --no-textconv --no-color \
+            --src-prefix=a/ --dst-prefix=b/ --cached HEAD -- > "$RUNNER_TEMP/website-release/website.patch"
+          jq -n --arg base "$BASE" --arg tag "$TAG" --arg prev_tag "$PREV_TAG" \
+            '$ARGS.named' > "$RUNNER_TEMP/website-release/metadata.json"
+
+      - name: Upload website changes
+        if: steps.target.outputs.should_sync == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: website-release
+          path: ${{ runner.temp }}/website-release/
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.should_sync == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Download website changes
+        uses: actions/download-artifact@v4
+        with:
+          name: website-release
+          path: ${{ runner.temp }}/website-release
+
+      - name: Checkout trusted main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - *resolve-target
+
+      - *generate-highlights
+
+      - name: Validate and stage website changes
+        id: validated
+        if: steps.target.outputs.should_sync == 'true'
+        env:
+          TAG: ${{ steps.target.outputs.tag }}
+          PREV_TAG: ${{ steps.target.outputs.prev_tag }}
+          PUBLISHED_AT: ${{ steps.target.outputs.published_at }}
+          HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
+        run: |
+          set -euo pipefail
+          git config core.hooksPath /dev/null
+          args=(--artifact "$RUNNER_TEMP/website-release" \
+            --tag "$TAG" --prev-tag "$PREV_TAG" --published-at "$PUBLISHED_AT" \
+            --highlights-file "$RUNNER_TEMP/website-highlights.md")
+          if [ "$HIGHLIGHTS_ONLY" = "true" ]; then args+=(--notes-only); fi
+          python3 build/website-release-artifact.py "${args[@]}"
+          if git diff --cached --quiet; then
+            echo "No website changes to commit."
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Update website for G# ${TAG}"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish editorial highlights
+        if: steps.target.outputs.should_sync == 'true' && !inputs.skip_release_edit && !inputs.refresh_website_notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+          REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
+        run: |
+          INFO=$(python3 build/resolve-website-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG")
+          if [ "$INFO" = "null" ]; then
+            echo "::error::The GitHub Release is no longer published and stable; rerun website sync."
+            exit 1
+          fi
+          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --publish-highlights-file "$RUNNER_TEMP/website-highlights.md")
+          if [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then
+            args+=(--replace-reviewed)
+          fi
+          if ! python3 build/generate-release-highlights.py "${args[@]}"; then
+            echo "::warning::Could not edit GitHub Release $TAG with GITHUB_TOKEN. Edit its editorial highlights block manually after checking the website PR."
+          fi
+
+      - name: Create GitHub App token for the rolling PR
+        id: pr-token
+        if: steps.validated.outputs.has_changes == 'true' && vars.WEBSITE_SYNC_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.WEBSITE_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.WEBSITE_SYNC_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update rolling PR and enable squash auto-merge
+        if: steps.validated.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ steps.pr-token.outputs.token || secrets.WEBSITE_SYNC_TOKEN || github.token }}
+          HAS_CUSTOM_TOKEN: ${{ steps.pr-token.outputs.token != '' || secrets.WEBSITE_SYNC_TOKEN != '' }}
+          TAG: ${{ steps.target.outputs.tag }}
+          PREV_TAG: ${{ steps.target.outputs.prev_tag }}
+          HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
         run: |
           set -euo pipefail
           # Use one rolling branch so back-to-back releases update the open sync PR
           # cleanly instead of creating conflicting parallel version-bump PRs.
           BRANCH="chore/website-release"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B "$BRANCH"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "No changes to commit."
-            exit 0
-          fi
-          git commit -m "Update website for G# ${TAG}"
-          git push --force origin "$BRANCH"
+          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' \
+            push --force origin "HEAD:refs/heads/$BRANCH"
 
           BODY_FILE="$RUNNER_TEMP/pr-body.md"
+          if [ "$HIGHLIGHTS_ONLY" = "true" ]; then
+            SUMMARY="Refresh the editorial highlights for \`${TAG}\` in the website and its current docs snapshot."
+            CONCURRENCY_VERIFICATION=""
+          else
+            SUMMARY="Sync \`${PREV_TAG}\` to \`${TAG}\`: update website metadata, downloads, docs snapshot, concurrency evidence, and editorial highlights."
+            CONCURRENCY_VERIFICATION="- \`website/tests/verify-concurrency-patterns.py --race\` — passed"
+          fi
           cat > "$BODY_FILE" <<EOF
           ## Summary
 
-          Automated post-release website sync from \`${PREV_TAG}\` to \`${TAG}\`:
+          $SUMMARY
 
-          - Update \`website/src/data/release.json\`, tracked release references, and historical download hashes.
-          - Refresh downloadable bundles (\`trail-${TAG#v}.zip\`, \`concurrency-patterns-${TAG#v}.zip\`) and \`concurrency-checks.json\`.
-          - Update docs snapshot and prepend editorial release highlights to \`release-notes.md\`.
-
-          ### Editorial highlights
-
-          $(cat "$RUNNER_TEMP/highlights.md")
+          See the [GitHub Release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG) for the editorial highlights.
 
           ## Verification
 
@@ -236,7 +360,7 @@ jobs:
           - \`python3 website/tests/verify-examples.py\` — passed
           - \`python3 website/tests/verify-trail.py\` — passed
           - \`python3 website/tests/verify-go.py\` — passed
-          - \`website/tests/verify-concurrency-patterns.py --race\` — passed
+          $CONCURRENCY_VERIFICATION
           - \`cd website && npm run typecheck && npm run test:content && npm run build\` — passed
           EOF
 
@@ -253,7 +377,7 @@ jobs:
           fi
 
           gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash || \
-            echo "Note: could not enable auto-merge automatically (configure WEBSITE_SYNC_TOKEN secret for full auto-CI + auto-merge)."
+            echo "Note: could not enable auto-merge automatically (configure the website sync GitHub App or WEBSITE_SYNC_TOKEN)."
           if [ "$HAS_CUSTOM_TOKEN" != "true" ]; then
-            echo "Reminder: PR #${PR_NUMBER} was opened with GITHUB_TOKEN; configure WEBSITE_SYNC_TOKEN so future release PRs trigger CI and auto-merge automatically."
+            echo "Reminder: PR #${PR_NUMBER} was opened with GITHUB_TOKEN; configure the website sync GitHub App or WEBSITE_SYNC_TOKEN to trigger CI and auto-merge automatically."
           fi
