@@ -45,10 +45,11 @@ internal shared class TrimBindingFlagsIntrinsic {
 
     /// Gets the `this` requirement of a call to a `System.Type` `BindingFlags` intrinsic.
     /// @param method The called method.
-    /// @param arguments The bound arguments of the call, without the receiver.
-    /// @param required The required member types. The value is 0 when the analysis cannot find a value that
-    /// ILLink also finds; a smaller requirement keeps the build result a subset of ILLink's result.
-    /// @returns `true` when the method is one of these intrinsics.
+    /// @param arguments The value sources of the bound arguments of the call, without the receiver
+    /// (cref:DynamicallyAccessedMembersDataflow.ValueSource).
+    /// @param required The required member types.
+    /// @returns `true` when the method is one of these intrinsics and the analysis knows its requirement. When the
+    /// result is `false`, the metadata annotation of `this` applies.
     func TryGetThisRequirement(method MethodBase, arguments ImmutableArray[BoundExpression], out required int32) bool {
         required = 0
         if method.IsStatic || method.DeclaringType?.FullName != "System.Type" {
@@ -76,6 +77,9 @@ internal shared class TrimBindingFlagsIntrinsic {
                 } else {
                     Compute(DefaultInstanceFlags, ConstructorMembers, out required)
                 }
+                if !found {
+                    return false
+                }
                 // ILLink requires only the parameterless constructor when it knows that the `Type[]` is empty.
                 let typesIndex = switch parameters.Length {
                     case 1: 0
@@ -84,10 +88,10 @@ internal shared class TrimBindingFlagsIntrinsic {
                     case 5: 3
                     default: -1
                 }
-                if required == PublicConstructors && typesIndex >= 0 && !HasNonEmptySize(arguments[typesIndex]) {
+                if required == PublicConstructors && typesIndex >= 0 && IsEmptyArray(arguments[typesIndex]) {
                     required = PublicParameterlessConstructor
                 }
-                return found
+                return true
             }
             case "GetMethod" {
                 if parameters.Length < 1 || !IsString(parameters, 0) {
@@ -167,11 +171,10 @@ internal shared class TrimBindingFlagsIntrinsic {
         if TryGetConstantInteger(argument, out var flags) {
             return Compute(flags, members, out required)
         }
-        // ILLink does not know the value of a parameter; it then requires both halves. ILLink can know the value
-        // of other operands, for example a local or the result of a method that returns a constant. They require
-        // nothing (under-report).
-        required = if DynamicallyAccessedMembersDataflow.IsParameter(argument) { members } else { 0 }
-        return true
+        // ILLink does not know the value of a parameter, so it requires both halves. For other values, the
+        // analysis does not know what ILLink finds; the metadata annotation applies (issue #7200).
+        required = members
+        return DynamicallyAccessedMembersDataflow.IsParameter(argument)
     }
 
     private func Compute(flags int64, members int32, out required int32) bool {
@@ -232,17 +235,28 @@ internal shared class TrimBindingFlagsIntrinsic {
     EventMembers() |
     NestedTypeMembers()
 
-    // ILLink keeps `PublicConstructors` for an array that the method creates with elements, and for a parameter
-    // (unknown size). ILLink knows that other arrays are empty, for example `Array.Empty`, or it can know their size.
-    // Those arrays get the smaller requirement (under-report).
-    private func HasNonEmptySize(argument BoundExpression) bool {
+    // Returns whether an array is empty for certain: an array that the method creates with no elements and no
+    // length or a zero length, `Type.EmptyTypes`, or `Array.Empty[T]()`. Every other array keeps the larger
+    // requirement.
+    private func IsEmptyArray(argument BoundExpression) bool {
         let operand = DynamicallyAccessedMembersDataflow.Operand(argument)
-        return (
-            operand is BoundArrayCreationExpression{LengthExpression: nil} creation &&
-                creation.DimensionExpressions.IsDefaultOrEmpty &&
-                !creation.Elements.IsDefaultOrEmpty
-        ) ||
-            operand is BoundVariableExpression{Variable: ParameterSymbol}
+        if operand is BoundArrayCreationExpression creation {
+            return creation.DimensionExpressions.IsDefaultOrEmpty &&
+                creation.Elements.IsDefaultOrEmpty &&
+                (
+                    creation.LengthExpression == nil ||
+                        (TryGetConstantInteger(creation.LengthExpression, out var length) && length == 0)
+                )
+        }
+        if operand is BoundClrPropertyAccessExpression{Receiver: nil, Member: FieldInfo field} {
+            return field.Name == "EmptyTypes" && field.DeclaringType?.FullName == "System.Type"
+        }
+        return DynamicallyAccessedMembersDataflow.CalledMethod(operand) is MethodInfo{
+            Name: "Empty",
+            IsGenericMethod: true
+        } empty &&
+            empty.DeclaringType?.FullName == "System.Array" &&
+            empty.GetParameters().Length == 0
     }
 
     private func IsBindingFlags(parameters []ParameterInfo, index int32) bool ->

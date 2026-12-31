@@ -3,6 +3,7 @@
 // public member types. An unknown flags value requires the public and non-public types.
 // ILLink does not fold `ldc; ldc; or`, so it reports the `|` cases until the compiler
 // folds them (#7199); the build finds their constant value and reports nothing.
+// The build uses the metadata annotation for a value that it cannot prove (#7218).
 package Parity
 
 import System
@@ -177,6 +178,9 @@ func AnnotatedConstants(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTyp
     let _ = t.GetMethods(ParityFlags.Visible)
     let _ = t.GetMethods(BindingFlags.Instance) // no visibility flag: no requirement
     let _ = t.GetMethods(BindingFlags.Public | BindingFlags.IgnoreCase) // illink: IL2070 build: IL2070
+    let _ = t.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic) // illink: IL2070 build: IL2070
+    // next: illink: IL2070 build: IL2070
+    let _ = t.GetMethods(~BindingFlags.Public & (BindingFlags.NonPublic | BindingFlags.Instance))
 }
 
 func ReturnedFlags() BindingFlags -> BindingFlags.Public
@@ -185,8 +189,26 @@ func AnnotatedLocals(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.
     let visible = BindingFlags.Public
     let _ = t.GetMethods(visible)
     let hidden = BindingFlags.NonPublic
-    let _ = t.GetMethods(hidden) // illink: IL2070
-    let _ = t.GetMethods(ReturnedFlags()) // ILLink propagates the constant result
+    let _ = t.GetMethods(hidden) // illink: IL2070 build: IL2070
+    let _ = t.GetMethods(ReturnedFlags()) // build-only: IL2070 #7218
+    var mutable = BindingFlags.Public
+    let _ = t.GetMethods(mutable) // build-only: IL2070 #7218
+}
+
+func AnnotatedNamedArguments(
+    @DynamicallyAccessedMembers(
+        DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicNestedTypes | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicEvents
+    ) t Type
+) {
+    let _ = t.GetMethod(bindingAttr: BindingFlags.NonPublic, name: "Ping") // illink: IL2070 build: IL2070
+    let _ = t.GetMethod(bindingAttr: BindingFlags.Public, name: "Ping")
+    let _ = t.GetField(bindingAttr: BindingFlags.NonPublic, name: "Ping") // illink: IL2070 build: IL2070
+    let _ = t.GetField(bindingAttr: BindingFlags.Public, name: "Ping")
+    // next: illink: IL2070 build: IL2070
+    let _ = t.GetMember(bindingAttr: BindingFlags.NonPublic, type: MemberTypes.All, name: "Ping")
+    let _ = t.GetMember(bindingAttr: BindingFlags.Public, type: MemberTypes.All, name: "Ping")
+    let _ = t.GetConstructor(types: []Type{}, bindingAttr: BindingFlags.NonPublic) // illink: IL2070 build: IL2070
+    let _ = t.GetConstructor(types: []Type{}, bindingAttr: BindingFlags.Public)
 }
 
 func AnnotatedParameterless(

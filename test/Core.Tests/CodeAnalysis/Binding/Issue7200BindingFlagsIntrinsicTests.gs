@@ -68,6 +68,18 @@ import System.Reflection
         private func Lines(diagnostics ImmutableArray[Diagnostic]) []int32 -> diagnostics
             .Select((d Diagnostic) -> d.Location.GetLineRange().StartLine) // 0-based
             .OrderBy((line int32) -> line).ToArray()
+
+        // The 0-based lines that end with `// warn`.
+        private func Marked(source string) []int32 {
+            let lines = source.Split('\n')
+            let marked = List[int32]()
+            for var i = 0; i < lines.Length; i++ {
+                if lines[i].TrimEnd().EndsWith("// warn", StringComparison.Ordinal) {
+                    marked.Add(i)
+                }
+            }
+            return marked.ToArray()
+        }
     }
 
     @Theory
@@ -122,18 +134,73 @@ func Local(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMeth
 func Complement(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethods(~BindingFlags.NonPublic & (BindingFlags.Public | BindingFlags.Instance)) }
 func Xor(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethods(BindingFlags.Public ^ BindingFlags.Instance) }
 func NoVisibility(t Type) { let _ = t.GetMethods(BindingFlags.Instance | BindingFlags.Static) }
-func Unsupported(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethods(BindingFlags.Public | BindingFlags.IgnoreCase) }
-func Returned() BindingFlags -> BindingFlags.Public
-func FromCall(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethods(Returned()) }
-func FromLocal(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) {
-    let flags = BindingFlags.NonPublic
-    let _ = t.GetMethods(flags)
-}
+func OrNonPublic(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic) } // warn
+func ComplementNonPublic(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethods(~BindingFlags.Public & (BindingFlags.NonPublic | BindingFlags.Instance)) } // warn
+func Unsupported(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethods(BindingFlags.Public | BindingFlags.IgnoreCase) } // warn
 func Overload(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethod("M", 1, BindingFlags.Public, nil, []Type{}, nil) }
 `
-        // Unsupported bits require both halves. ILLink can know a local and the result of a method that returns
-        // a constant, so the build reports nothing for them (under-report, ADR-0241).
-        Assert.Equal([]int32{14}, Lines(Il2070(source, mode)))
+        Assert.Equal(Marked(source), Lines(Il2070(source, mode)))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func UnknownValue_UsesTheMetadataAnnotation(mode MetadataModelMode) {
+        // A read-only local holds the value of its initializer. The analysis cannot prove another value, so the
+        // metadata annotation applies, also where ILLink can know the value (an over-report, not a miss).
+        let source = Header + `func Returned() BindingFlags -> BindingFlags.Public
+func FromCall(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) { let _ = t.GetMethods(Returned()) } // warn
+func FromLet(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) {
+    let visible = BindingFlags.Public
+    let _ = t.GetMethods(visible)
+    let hidden = BindingFlags.NonPublic
+    let _ = t.GetMethods(hidden) // warn
+}
+func FromVar(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type) {
+    var flags = BindingFlags.Public
+    let _ = t.GetMethods(flags) // warn
+}
+func FromParameterLet(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type, flags BindingFlags) {
+    let copy = flags
+    let _ = t.GetMethods(copy) // warn
+}
+func FromVarArray(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) {
+    var types = []Type{}
+    let _ = t.GetConstructor(types) // warn
+}
+`
+        let sites = Il2070(source, mode)
+        Assert.Equal(Marked(source), Lines(sites))
+        Assert.StartsWith(
+            "'this' argument does not satisfy 'DynamicallyAccessedMemberTypes.NonPublicMethods' in call to " +
+                "'System.Type.GetMethods(BindingFlags)'.",
+            sites[0].Message
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ReorderedNamedArguments_UseTheFlagsValue(mode MetadataModelMode) {
+        let source = Header + `func Method(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type, flags BindingFlags) {
+    let _ = t.GetMethod(bindingAttr: BindingFlags.NonPublic, name: "M") // warn
+    let _ = t.GetMethod(bindingAttr: BindingFlags.Public, name: "M")
+    let _ = t.GetMethod(bindingAttr: flags, name: "M") // warn
+}
+func Field(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields) t Type) {
+    let _ = t.GetField(bindingAttr: BindingFlags.NonPublic, name: "F") // warn
+    let _ = t.GetField(bindingAttr: BindingFlags.Public, name: "F")
+}
+func Member(@DynamicallyAccessedMembers(` + AllPublic + `) t Type) {
+    let _ = t.GetMember(bindingAttr: BindingFlags.NonPublic, type: MemberTypes.All, name: "M") // warn
+    let _ = t.GetMember(bindingAttr: BindingFlags.Public, type: MemberTypes.All, name: "M")
+}
+func Constructor(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) {
+    let _ = t.GetConstructor(types: []Type{}, bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance) // warn
+    let _ = t.GetConstructor(types: []Type{}, bindingAttr: BindingFlags.Public | BindingFlags.Instance)
+}
+`
+        Assert.Equal(Marked(source), Lines(Il2070(source, mode)))
     }
 
     @Theory
@@ -142,11 +209,13 @@ func Overload(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicM
     func GetConstructor_RequiresOnlyTheParameterlessConstructorForAnEmptyArray(mode MetadataModelMode) {
         let source = Header + `func Empty(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor([]Type{}) }
 func EmptyWithFlags(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor(BindingFlags.Public | BindingFlags.Instance, []Type{}) }
-func Types(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor([]Type{typeof(int32)}) }
-func FromParameter(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type, types []Type) { let _ = t.GetConstructor(types) }
+func EmptyTypes(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor(Type.EmptyTypes) }
+func ArrayEmpty(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor(Array.Empty[Type]()) }
+func Types(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor([]Type{typeof(int32)}) } // warn
+func FromParameter(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type, types []Type) { let _ = t.GetConstructor(types) } // warn
 `
         let sites = Il2070(source, mode)
-        Assert.Equal([]int32{5, 6}, Lines(sites))
+        Assert.Equal(Marked(source), Lines(sites))
         Assert.All(
             sites,
             (d Diagnostic) -> Assert.StartsWith(
