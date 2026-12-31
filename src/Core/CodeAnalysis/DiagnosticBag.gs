@@ -135,6 +135,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// #1238 target-typed conditional arguments).
     prop Count int32 -> diagnostics.Count
 
+    internal func HasErrorsSince(start int32) bool {
+        for var i = start; i < diagnostics.Count; i++ {
+            if diagnostics[i].IsError {
+                return true
+            }
+        }
+        return false
+    }
+
     private var callResolution CallResolution?
     private var reportingCallRejection CallResolution?
 
