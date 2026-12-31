@@ -29008,25 +29008,10 @@ partial class CSharpToGSharpTranslator {
                 case identifier is IdentifierNameSyntax {
                     // Explicit nullable slots use the guard query even when C# has no flow state.
                     let symbol = this.context.GetSymbolInfo(identifier).Symbol
-                    if !this.IsObliviousCompilation() &&
-                        symbol is ILocalSymbol inferred &&
-                        IsImplicitlyTypedLocal(inferred) &&
-                        inferred
-                            .DeclaringSyntaxReferences
-                            .FirstOrDefault()
-                            ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} &&
-                        Unparenthesize(initializer) is InvocationExpressionSyntax invocation {
-                        let nullable = if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(
-                            inferred,
-                            out var acceptsNil
-                        ) {
-                            acceptsNil
-                        } else {
-                            this.ReceiverValueIsObliviouslyReadAnnotatedResult(invocation)
-                        }
-                        if nullable {
-                            return !this.IsGSharpFlowNarrowedLocal(identifier, requireRoslynFlowNotNull: false)
-                        }
+                    if symbol is ILocalSymbol inferred && this.InferredDisabledLocalStorageIsNullable(inferred) {
+                        return this.InferredDisabledLocalRequiresReceiverCheck(identifier) &&
+                            !this.IsGSharpFlowNarrowedLocal(identifier, requireRoslynFlowNotNull: false) &&
+                            !this.IsGSharpFlowNarrowedLocal(identifier)
                     }
                     let type = switch symbol {
                         case local is ILocalSymbol when local.DeclaringSyntaxReferences.Any(
@@ -29056,6 +29041,47 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
             }
+        }
+
+        private func InferredDisabledLocalStorageIsNullable(local ILocalSymbol) bool {
+            if this.IsObliviousCompilation() ||
+                !IsImplicitlyTypedLocal(local) ||
+                local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+            is not VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} ||
+                Unparenthesize(initializer) is not InvocationExpressionSyntax invocation ||
+                this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(invocation.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) {
+                return false
+            }
+            return if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) {
+                acceptsNil
+            } else {
+                this.ReceiverValueIsObliviouslyReadAnnotatedResult(invocation)
+            }
+        }
+
+        private func InferredDisabledLocalRequiresReceiverCheck(identifier IdentifierNameSyntax) bool {
+            let receiver = WalkUpParentheses(identifier)
+            if receiver.Parent is not MemberAccessExpressionSyntax member ||
+                member.Expression != receiver ||
+                this.context.GetSymbolInfo(member).Symbol is not IMethodSymbol method {
+                return true
+            }
+            let extension = method.ReducedFrom ?? method
+            if !extension.IsExtensionMethod || extension.Parameters.Length == 0 {
+                return true
+            }
+            // A reduced extension receiver is an argument, not a dereference.
+            // Only a fixed non-null parameter emitted here needs the new check.
+            let parameter = extension.OriginalDefinition.Parameters[0]
+            let type = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+            return this.IsSourceSymbol(extension) &&
+                type is not ITypeParameterSymbol &&
+                !this.MemberBindsToNullableThisExtension(member) &&
+                this.TargetWillRemainNonNullableReference(type, parameter)
         }
 
         private func ReceiverValueIsPromotedNullable(

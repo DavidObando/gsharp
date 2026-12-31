@@ -235,6 +235,56 @@ static class Program {
     }
 
     @Fact
+    func DisabledFile_TreatsExtensionReceiverAsAnArgument() {
+        let printed = Render(`#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+sealed class Model {
+    public int Value => 7;
+    public static Model? Get() => null;
+}
+static class Api {
+    public static string? Missing() => null;
+    public static List<int>? MissingItems() => null;
+    public static string? Present() => "ok";
+}
+#nullable disable
+static class Extensions {
+    public static T Same<T>(this T value) => value;
+    public static int LengthOf(this string value) => value.Length;
+}
+static class Program {
+    static void Main() {
+        var maybe = Api.Missing();
+        Console.WriteLine(maybe.Same() == null);
+        var items = Api.MissingItems();
+        try {
+            Console.WriteLine(items.Count());
+        } catch (ArgumentNullException) {
+            Console.WriteLine("argument");
+        }
+        var present = Api.Present();
+        Console.WriteLine(present.LengthOf());
+        var replacement = Model.Get();
+        replacement = new Model();
+        Console.WriteLine(replacement.Value);
+    }
+}
+`, NullableContextOptions.Enable)
+        Assert.DoesNotContain("maybe!!", printed)
+        Assert.DoesNotContain("items!!", printed)
+        Assert.DoesNotContain("replacement!!", printed)
+        Assert.Contains("present!!.LengthOf()", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "",
+            "True\nargument\n2\n7",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Fact
     func InferredSelectors_PassNullResultsThrough() {
         let printed = Render(`
 using System;
