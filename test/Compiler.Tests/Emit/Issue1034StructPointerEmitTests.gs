@@ -27,7 +27,8 @@ import Xunit
 open class Issue1034StructPointerEmitTests {
     @Fact
     func ManagedDateTimePointersStillRun() {
-        let output = CompileAndRun(`import System
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let output = fixture.Compile(`import System
 
 struct Entry {
     var Value DateTime
@@ -45,8 +46,9 @@ unsafe func run() {
     Console.WriteLine(EntryDay(&entry))
 }
 
-run()`)
-        Assert.Equal("2${Environment.NewLine}5${Environment.NewLine}", output)
+run()`, "ManagedDateTimePointers", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(output, nil, UnsafeIlVerifyIgnored)
+        Assert.Equal("2${Environment.NewLine}5${Environment.NewLine}", fixture.Run(output))
     }
 
     @Fact
