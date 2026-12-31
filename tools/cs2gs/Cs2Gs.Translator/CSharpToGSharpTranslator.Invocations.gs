@@ -5848,6 +5848,10 @@ partial class CSharpToGSharpTranslator {
             // The intrinsic form accepts any type clause and preserves the
             // explicit nullable value conversion.
             let unambiguous = this.CastUsesCheckedReferenceConversion(cast) ||
+                (
+                    conversion.IsUserDefined &&
+                        (this.IsWithinExpressionTreeLambda(cast) || this.IsWithinQuotedQueryClause(cast))
+                ) ||
                 targetSymbol is INamedTypeSymbol &&
                 targetSymbol.IsTupleType == true ||
                 conversionTargetType is NativeSliceTypeReference ||

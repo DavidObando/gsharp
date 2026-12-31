@@ -6128,6 +6128,7 @@ internal class ConversionClassifier {
             trackNarrowing: false
         )
         let call = BoundCallExpression(nil, method, ImmutableArray.Create(operand), resultType){
+            IsUserConversion = true,
             StaticGenericOwnerType = if !methodOwner.TypeArguments.IsDefaultOrEmpty ||
                 !(methodOwner.Definition ?? methodOwner).TypeParameters.IsDefaultOrEmpty {
                 methodOwner
