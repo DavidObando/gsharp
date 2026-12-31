@@ -458,6 +458,14 @@ internal shared class PInvokeBinder {
         detector BlittableDetector,
         diagnostics DiagnosticBag
     ) {
+        if disabled && InteropLayout.FindUnsupportedNoConversionLayout(type) is {} unsupported {
+            diagnostics.ReportPInvokeNonBlittableType(
+                location,
+                type.Name,
+                "'${unsupported.Name}' has no supported layout with DisableRuntimeMarshalling"
+            )
+            return
+        }
         if (!disabled || type.IsValueType) &&
             !FormattedPInvokeAggregate.IsExcludedFrameworkStruct(type, disabled) &&
             detector.IsBlittable(type) {
