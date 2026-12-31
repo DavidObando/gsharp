@@ -967,7 +967,7 @@ partial class CSharpToGSharpTranslator {
                         ),
                         typeParameter
                     ) ||
-                        this.NeedsObliviousEventOutView(invocation, call, typeParameter)
+                        this.NeedsEventOutViewWithoutFlowAnalysis(invocation, call, typeParameter)
                 )
             ||
                 this.FindEventAtomicBridge() is not{} bridge ||
@@ -982,16 +982,12 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        private func NeedsObliviousEventOutView(
+        private func NeedsEventOutViewWithoutFlowAnalysis(
             invocation InvocationExpressionSyntax,
             call IInvocationOperation,
             typeParameter ITypeParameterSymbol
         ) bool ->
-        !this
-            .context
-            .SemanticModel
-            .GetNullableContext(invocation.SpanStart)
-            .HasFlag(NullableContext.AnnotationsEnabled) &&
+        !this.context.SemanticModel.GetNullableContext(invocation.SpanStart).HasFlag(NullableContext.WarningsEnabled) &&
             call
                 .TargetMethod
                 .OriginalDefinition
