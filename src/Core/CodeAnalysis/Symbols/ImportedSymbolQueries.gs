@@ -816,7 +816,7 @@ shared class ImportedSymbolQueries {
         }
     }
 
-    private func SpellLegacyClrType(clrType Type, fallbackType string, recordAnonymous(string) -> string) string {
+    internal func SpellLegacyClrType(clrType Type, fallbackType string, recordAnonymous(string) -> string) string {
         if clrType.FullName is {} fullNameForPrimitive &&
             MetadataTypeKeys.IsCoreLibrary(clrType.Assembly) &&
             CoreLibCSharpKeywords.TryGetValue(fullNameForPrimitive, out var keyword) {

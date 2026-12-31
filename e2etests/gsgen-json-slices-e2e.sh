@@ -23,6 +23,7 @@ cat > Program.gs <<'SOURCE'
 package App
 
 import System
+import System.Collections.Generic
 import System.Text.Json
 import System.Text.Json.Serialization
 
@@ -41,6 +42,7 @@ class Result {
 
 @JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)
 @JsonSerializable(typeof(Result))
+@JsonSerializable(typeof(Dictionary[string, List[int32]]), TypeInfoPropertyName: "NestedDictionary")
 partial class ResultContext : JsonSerializerContext {}
 
 func Main() {
@@ -57,15 +59,19 @@ func Main() {
     Console.WriteLine(json)
     let restored = JsonSerializer.Deserialize(json, typeInfo)!!
     Console.WriteLine(JsonSerializer.Serialize(restored, typeInfo))
+
+    let nestedInfo = ResultContext.Default.NestedDictionary
+    let dictionary = JsonSerializer.Deserialize("{\"x\":[1,2]}", nestedInfo)!!
+    Console.WriteLine(JsonSerializer.Serialize(dictionary, nestedInfo))
 }
 SOURCE
 
 build=$(dotnet build JsonSlices.gsproj -c Release -v:q 2>&1) || { printf '%s\n' "$build"; exit 1; }
-if [[ "$build" == *SYSLIB1225* ]]; then
+if [[ "$build" == *SYSLIB1225* || "$build" == *CS8785* ]]; then
     printf '%s\n' "$build"
     exit 1
 fi
 output=$(dotnet run --project JsonSlices.gsproj -c Release --no-build --no-restore)
 expected='{"values":[1.5],"items":[{"label":"i"}],"nested":[[2,3]],"optionalValues":[null,4],"maybeItems":null,"optionalElements":[null,{"label":"j"}]}'
-[[ "$output" == "$expected"$'\n'"$expected" ]] || { printf 'Expected two copies of %s, got:\n%s\n' "$expected" "$output"; exit 1; }
-echo 'Generated JSON context round-tripped slice properties.'
+[[ "$output" == "$expected"$'\n'"$expected"$'\n''{"x":[1,2]}' ]] || { printf 'Unexpected JSON round trips:\n%s\n' "$output"; exit 1; }
+echo 'Generated JSON context round-tripped slice properties and a nested generic dictionary.'

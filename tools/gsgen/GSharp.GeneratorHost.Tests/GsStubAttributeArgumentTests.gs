@@ -162,6 +162,37 @@ class Local {
         Assert.Contains("new global::System.Object[] { \"control\" }", stub)
     }
 
+    @Theory
+    @InlineData("List[List[int32]]", "System.Collections.Generic.List<System.Collections.Generic.List<int>>")
+    @InlineData(
+        "Dictionary[string, List[int32?]]",
+        "System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int?>>"
+    )
+    @InlineData("List[[]int32]", "System.Collections.Generic.List<int[]>")
+    @InlineData(
+        "Dictionary[string, slice[Local?]]",
+        "System.Collections.Generic.Dictionary<string, Gsharp.Values.Slice<App.Local>>"
+    )
+    @InlineData("Box[List[Local?]]", "App.Box<System.Collections.Generic.List<App.Local>>")
+    func TypeOfArgumentBindsToTheConstructedRuntimeType(operand string, expected string) {
+        let stub = StubTestSupport.Project(`
+package App
+import System
+import System.Collections.Generic
+
+class RegisterAttribute(value Type) : Attribute {}
+class Local {}
+class Box[T] {}
+class Holder {
+    @Register(typeof(OPERAND))
+    func Target() {}
+}
+`.Replace("OPERAND", operand))
+        let attribute = SingleAttribute(stub, "Target")
+        let value = Assert.IsAssignableFrom[ITypeSymbol](attribute.ConstructorArguments.Single().Value)
+        Assert.Equal(expected, value.ToDisplayString())
+    }
+
     @Fact
     func EnumParameterDefault_RendersAsCastToEnumType() {
         // Parameter defaults share the constant renderer, and `= 1` is not an
