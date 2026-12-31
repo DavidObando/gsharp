@@ -3690,8 +3690,17 @@ partial class CSharpToGSharpTranslator {
                 !MayTranslateAsConstrainedStorage(owner) {
                 return (nil, false, false, false)
             }
+            let ownAutoProperty = operation is IPropertyReferenceOperation{
+                Property: {ReturnsByRef: false, ReturnsByRefReadonly: false} candidate
+            } &&
+                this.IsEmittedAsAutoProperty(candidate) &&
+                SymbolEqualityComparer.Default.Equals(
+                    this.context.SemanticModel.GetEnclosingSymbol(recv.SpanStart)?.ContainingType?.OriginalDefinition,
+                    candidate.ContainingType.OriginalDefinition
+                )
             if !genericReceiver &&
                 operation is not IFieldReferenceOperation &&
+                !ownAutoProperty &&
                 !DependsOnEnclosingConditionalReceiver(storage) {
                 return (nil, false, false, false)
             }
@@ -3701,6 +3710,7 @@ partial class CSharpToGSharpTranslator {
                 Property: {ReturnsByRef: false, ReturnsByRefReadonly: false}
             } property &&
                 DependsOnEnclosingConditionalReceiver(storage) &&
+                !ownAutoProperty &&
                 !IsReadOnlyAutoPropertyStorage(property.Property)
             return (
                 storage,
