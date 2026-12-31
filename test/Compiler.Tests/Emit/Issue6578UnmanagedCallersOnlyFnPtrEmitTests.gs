@@ -40,7 +40,7 @@ namespace Contracts {
         [UnmanagedCallersOnly] public static int Wide(Outer value) => 0;
     }
 }
-`)
+`, allowUnsafe: true)
             const header = `import Contracts
 import System
 import System.Runtime.CompilerServices
