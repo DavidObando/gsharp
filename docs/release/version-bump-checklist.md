@@ -128,13 +128,27 @@ prereleases. Other GitHub API errors fail the job.
 3. The workflow opens or updates a rolling PR (`chore/website-release`) and enables
    squash auto-merge (`gh pr merge --auto --squash`).
 
-Set a repository secret `WEBSITE_SYNC_TOKEN` (fine-grained PAT or GitHub App
-token with `Contents: write` and `Pull requests: write`) so PRs opened by the
-workflow trigger required `ci`/`docs-ci` checks and complete auto-merge
-automatically. Without that secret, the workflow falls back to `GITHUB_TOKEN`
-and opens the PR for manual check trigger or merge. You can also run the
-workflow manually via **Actions → Sync website for release** (`workflow_dispatch`)
-for any already-published tag.
+Configure a GitHub App so the workflow can trigger the required `ci` and
+`docs-ci` checks and complete auto-merge:
+
+1. Give the app repository permissions `Contents: Read and write` and
+   `Pull requests: Read and write`.
+2. Install the app on this repository only.
+3. Set the repository variable `WEBSITE_SYNC_APP_CLIENT_ID` to the app's Client ID.
+4. Generate a private key and store it as the repository secret
+   `WEBSITE_SYNC_APP_PRIVATE_KEY`.
+
+Installation tokens expire after one hour. Do not store one in
+`WEBSITE_SYNC_TOKEN`. After the release check passes, the workflow creates a
+token for release highlights and a fresh token before it pushes and opens or
+updates the PR. Checkout and the release check use `WEBSITE_SYNC_TOKEN` or
+`GITHUB_TOKEN`, since the app tokens do not exist yet.
+
+Without an app, set `WEBSITE_SYNC_TOKEN` to a fine-grained PAT with `Contents`
+and `Pull requests` write permissions. If neither is configured, the workflow
+uses `GITHUB_TOKEN` and the PR may need manual check approval or merge. You can
+also run the workflow manually via **Actions → Sync website for release**
+(`workflow_dispatch`) for any already-published tag.
 Select `regenerate_highlights` only to replace an existing reviewed block; combine
 it with `skip_release_edit` to generate website text without editing the release.
 For the tag already on `main`, this updates only the two website release notes

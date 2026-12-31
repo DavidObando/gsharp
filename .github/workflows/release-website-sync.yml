@@ -56,11 +56,12 @@ jobs:
           ref: main
           fetch-depth: 0
           token: ${{ secrets.WEBSITE_SYNC_TOKEN || github.token }}
+          persist-credentials: false
 
       - name: Resolve target published release tag
         id: target
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN || github.token }}
           INPUT_TAG: ${{ inputs.tag || '' }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_TAG: ${{ github.event.workflow_run.head_branch || '' }}
@@ -93,7 +94,8 @@ jobs:
           fi
           OPEN_SYNC_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "chore/website-release" --state open --json number --jq '.[0].number // empty')
           if [ -n "$OPEN_SYNC_PR" ]; then
-            git fetch --quiet origin chore/website-release
+            git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' \
+              fetch --quiet origin chore/website-release
             CHECK_ARGS+=(--against-ref FETCH_HEAD)
           fi
           if ! python3 build/bump-website-release.py "${CHECK_ARGS[@]}"; then
@@ -140,10 +142,22 @@ jobs:
         working-directory: website
         run: npm ci
 
+      # Wait for the target check before minting write credentials.
+      - name: Create GitHub App token for release highlights
+        id: highlights-token
+        if: steps.target.outputs.should_sync == 'true' && vars.WEBSITE_SYNC_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.WEBSITE_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.WEBSITE_SYNC_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Generate editorial release highlights
         if: steps.target.outputs.should_sync == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.highlights-token.outputs.token || secrets.WEBSITE_SYNC_TOKEN || github.token }}
           RELEASE_MODELS_URL: ${{ vars.RELEASE_MODELS_URL }}
           RELEASE_MODELS_TOKEN: ${{ secrets.RELEASE_MODELS_TOKEN }}
           RELEASE_MODELS_MODEL: ${{ vars.RELEASE_MODELS_MODEL }}
@@ -206,11 +220,23 @@ jobs:
           npm run test:content
           npm run build
 
+      # Verification can outlast the first installation token.
+      - name: Create fresh GitHub App token for the rolling PR
+        id: pr-token
+        if: steps.target.outputs.should_sync == 'true' && vars.WEBSITE_SYNC_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.WEBSITE_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.WEBSITE_SYNC_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Open or update rolling PR and enable squash auto-merge
         if: steps.target.outputs.should_sync == 'true'
         env:
-          GH_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN || github.token }}
-          HAS_CUSTOM_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN != '' }}
+          GH_TOKEN: ${{ steps.pr-token.outputs.token || secrets.WEBSITE_SYNC_TOKEN || github.token }}
+          HAS_CUSTOM_TOKEN: ${{ steps.pr-token.outputs.token != '' || secrets.WEBSITE_SYNC_TOKEN != '' }}
           TAG: ${{ steps.target.outputs.tag }}
           PREV_TAG: ${{ steps.target.outputs.prev_tag }}
           HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
@@ -228,7 +254,8 @@ jobs:
             exit 0
           fi
           git commit -m "Update website for G# ${TAG}"
-          git push --force origin "$BRANCH"
+          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' \
+            push --force origin "$BRANCH"
 
           BODY_FILE="$RUNNER_TEMP/pr-body.md"
           if [ "$HIGHLIGHTS_ONLY" = "true" ]; then
@@ -270,7 +297,7 @@ jobs:
           fi
 
           gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash || \
-            echo "Note: could not enable auto-merge automatically (configure WEBSITE_SYNC_TOKEN secret for full auto-CI + auto-merge)."
+            echo "Note: could not enable auto-merge automatically (configure the website sync GitHub App or WEBSITE_SYNC_TOKEN)."
           if [ "$HAS_CUSTOM_TOKEN" != "true" ]; then
-            echo "Reminder: PR #${PR_NUMBER} was opened with GITHUB_TOKEN; configure WEBSITE_SYNC_TOKEN so future release PRs trigger CI and auto-merge automatically."
+            echo "Reminder: PR #${PR_NUMBER} was opened with GITHUB_TOKEN; configure the website sync GitHub App or WEBSITE_SYNC_TOKEN to trigger CI and auto-merge automatically."
           fi
