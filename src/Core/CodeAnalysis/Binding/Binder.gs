@@ -9034,6 +9034,24 @@ partial class Binder {
             // must override every inherited abstract method.
             binder.declarations.VerifyAbstractMethodImplementations()
             binder.declarations.ReportDeferredPartialMemberDiagnostics()
+            // Interop declarations use the resolved assembly attribute, not its spelling.
+            let otherFileAnnotations = FriendAssemblyDeclarations.CollectOtherAnnotations(
+                syntaxTrees,
+                binder.$scope.ConditionalCompilation
+            )
+            let boundFileAttributes = binder.declarations.BindAttributes(
+                otherFileAnnotations,
+                AttributeTargetKind.Assembly,
+                FileDeclarationAllowedTargets,
+                "file-level declaration",
+                AttributeTargets.Assembly
+            )
+            let boundAssemblyAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
+                .ToImmutableArray()
+            let boundModuleAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
+                .ToImmutableArray()
             // Layouts, backing storage, and inferred constant types are final here.
             // Validate interop once, never against a partially populated type shell.
             binder.declarations.ValidateComImportMembers(
@@ -9043,7 +9061,8 @@ partial class Binder {
             binder.declarations.ValidateInteropDeclarations(
                 binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
                 binder.$scope.GetDeclaredStructs(),
-                binder.$scope.GetDeclaredInterfaces()
+                binder.$scope.GetDeclaredInterfaces(),
+                KnownAttributes.HasDisableRuntimeMarshalling(boundAssemblyAttributes)
             )
             // ADR-0066 §2 (deferred decision D7): sort the contributing syntax
             // trees by source path before concatenating top-level statements
@@ -9267,34 +9286,6 @@ partial class Binder {
                 )
             }
             entryPoint = FilterEntryPointForCell(binder.$scope, entryPoint, synthesizedEntryPoint)
-            // Issue #2237/#2815: bind every file-level annotation EXCEPT
-            // InternalsVisibleTo (which keeps its own early, syntactic
-            // fast path below via FriendAssemblyDeclarations.Collect) through
-            // the SAME general attribute binder used for every other
-            // declaration position, so any attribute type the compiler can
-            // resolve (AssemblyVersionAttribute, AssemblyMetadataAttribute, a
-            // same-compilation user attribute, ...) becomes a real
-            // assembly-level CustomAttribute row — full parity with C#'s
-            // `[assembly: ...]`. Must run before the diagnostics snapshot below
-            // so any reported diagnostics (e.g. "attribute type not found") are
-            // captured.
-            let otherFileAnnotations = FriendAssemblyDeclarations.CollectOtherAnnotations(
-                syntaxTrees,
-                binder.$scope.ConditionalCompilation
-            )
-            let boundFileAttributes = binder.declarations.BindAttributes(
-                otherFileAnnotations,
-                AttributeTargetKind.Assembly,
-                FileDeclarationAllowedTargets,
-                "file-level declaration",
-                AttributeTargets.Assembly
-            )
-            let boundAssemblyAttributes = boundFileAttributes
-                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
-                .ToImmutableArray()
-            let boundModuleAttributes = boundFileAttributes
-                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
-                .ToImmutableArray()
             // Issue #4065: top-level statements do not pass through
             // AnalyzeFunctionBody, so reject any unresolved method group retained
             // by inference/conditional binding before the global diagnostic

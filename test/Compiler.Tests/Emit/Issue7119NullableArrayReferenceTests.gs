@@ -2,12 +2,77 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Symbols
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import System
+import System.IO
 import System.Linq
 import System.Text
 import Xunit
 
 class Issue7119NullableArrayReferenceTests {
+    @Theory
+    @InlineData(MetadataModelMode.Mlc, false)
+    @InlineData(MetadataModelMode.Mlc, true)
+    @InlineData(MetadataModelMode.Handles, false)
+    @InlineData(MetadataModelMode.Handles, true)
+    func ImportedInferenceKeepsNullableArrayElementShapes(mode MetadataModelMode, explicitReferences bool) {
+        using let metadata = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = Path.Combine(fixture.Directory, "NullableArrayInference.dll")
+        let source = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace NullableArrayInference {
+    public struct ImportedValue { }
+    public enum ImportedEnum { A }
+    public static class Api {
+        public static bool Select<T>(IEnumerable<T?> values) where T : struct => true;
+        public static bool Select<T>(IEnumerable<T> values) => false;
+        public static Type NullableElement<T>(IEnumerable<T?> values) where T : struct => typeof(T);
+        public static Type NestedElement<T>(IEnumerable<IEnumerable<T>> values) => typeof(T);
+        public static Type Item<T>(IEnumerable<T> values, T other) => typeof(T);
+        public static TOut Map<T, TOut>(IEnumerable<T> values, Func<T, TOut> map) =>
+            map(System.Linq.Enumerable.First(values));
+    }
+}
+`
+        let compilation = CSharpCompilation.Create(
+            "NullableArrayInference",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source)},
+            ReferenceClosure
+                .RefPackAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        let emitted = compilation.Emit(producer)
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Linq
+import NullableArrayInference
+struct LocalValue { var Number int32 }
+let dates = []DateTime?{nil}
+let nested = [][]DateTime?{dates}
+let pairs = [][]KeyValuePair[string, LocalValue]?{[]KeyValuePair[string, LocalValue]?{nil}}
+let date = DateTime(2026, 1, 1)
+Console.WriteLine(Api.Select(dates) && Api.Select([]Guid?{nil}) && Api.Select([]int32?{nil}))
+Console.WriteLine(Api.Select([]ImportedValue?{nil}) && Api.Select([]ImportedEnum?{nil}))
+Console.WriteLine(Api.NullableElement(dates) == typeof(DateTime))
+Console.WriteLine(Api.NestedElement(nested) == typeof(DateTime?))
+Console.WriteLine(Api.Item(nested, default) == typeof([]DateTime?))
+Console.WriteLine(Api.Map(dates, x -> x == nil))
+Console.WriteLine(pairs.Count())
+Console.WriteLine(string.Join(",", []DateTime?{nil, date}) == "," + date.ToString())
+Console.WriteLine(nested.LastOrDefault(x -> true) != nil)
+`, "NullableArrayElementInference", true, fixture
+            .ReferencePackArguments(explicitReferences)
+            .Append("/r:" + producer)
+            .ToArray())
+        IlVerifier.Verify(program, []string{producer})
+        Assert.Equal("True\nTrue\nTrue\nTrue\nTrue\nTrue\n1\nTrue\nTrue\n", fixture.Run(program))
+    }
+
     @Theory
     @InlineData(MetadataModelMode.Mlc, false)
     @InlineData(MetadataModelMode.Mlc, true)
