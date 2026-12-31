@@ -80,6 +80,11 @@ internal shared class InteropLayout {
             DeclarationBinderHandleQueries.IsEnumLikeType(type) {
             return nil
         }
+        if !type.IsValueType &&
+            type.BaseType is {} baseType &&
+            Find(baseType, placeholders, seen, depth + 1) is {} invalidBase {
+            return invalidBase
+        }
         if type is ConstructedMetadataTypeSymbol constructed {
             return FindMetadataFields(constructed.Definition, constructed.TypeArguments, placeholders, seen, depth)
         }
