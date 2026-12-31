@@ -6,6 +6,34 @@ import Xunit
 
 class Issue7246StructReceiverOrderTests {
     @Fact
+    func AutoPropertyReceiverIsCopiedBeforeIndexAndEqualityArguments() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public struct Meter {
+    public int Value;
+    public readonly int this[int index] => Value * 10 + index;
+}
+public class Owner {
+    public Meter Current { get; set; }
+    public int? Number { get; set; }
+    public (int, int) Pair { get; set; }
+    int Replace(int v) { Current = new Meter { Value = v }; return v; }
+    public string Run() {
+        Replace(1);
+        int indexed = Current[Replace(7)];
+        Number = 3;
+        bool number = Number.Equals(Number = 7);
+        Pair = (1, 2);
+        bool pair = Pair.Equals(Pair = (3, 4));
+        return $"{indexed}:{number}:{pair}";
+    }
+}
+public static class Demo {
+    public static string Run() => new Owner().Run();
+}
+`, expectedOutput: "17:False:False", strictIl: true)
+    }
+
+    @Fact
     func PropertyValuesAndStorageHaveDifferentReceiverSemantics() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 public struct Meter {

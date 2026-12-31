@@ -3613,14 +3613,10 @@ partial class CSharpToGSharpTranslator {
         ) {
             let receiverType = this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
             let genericReceiver = receiverType is ITypeParameterSymbol{IsReferenceType: false}
-            let concreteReceiver = receiverType is INamedTypeSymbol{
-                TypeKind: TypeKind.Struct,
-                IsTupleType: false
-            } named &&
-                named.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
+            let valueReceiver = receiverType is INamedTypeSymbol{TypeKind: TypeKind.Struct}
             if this.state.HoistedExpressionValues.ContainsKey(recv) ||
                 this.state.HoistedHandlerReceivers.ContainsKey(recv) ||
-                (!genericReceiver && !concreteReceiver) ||
+                (!genericReceiver && !valueReceiver) ||
                 this.IsWithinExpressionTreeLambda(recv) ||
                 this.IsWithinQuotedQueryClause(recv) {
                 return (nil, false, false, false)
@@ -3683,16 +3679,31 @@ partial class CSharpToGSharpTranslator {
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
             // C# reads the property by value. Within its owner, G# can instead address the backing field.
-            if access.Parent is InvocationExpressionSyntax receiverCall &&
-                receiverCall.Expression == access &&
-                this.context.SemanticModel.GetOperation(receiverCall) is IInvocationOperation call &&
-                this.ReceiverReadsOwnAutoPropertyValue(operation, storage.SpanStart) &&
-                call.Arguments.Any(
-                    (argument IArgumentOperation) ->
-                    argument.ArgumentKind != ArgumentKind.DefaultValue &&
-                        !this.OperandEffectIsAtMostNullDereference(argument.Value)
-                ) {
-                return (storage, suppressed, true, false)
+            let receiverCall = access.Parent as InvocationExpressionSyntax
+            let isInvocation = receiverCall?.Expression == access
+            if (isInvocation || valueReceiver && member is ElementAccessExpressionSyntax && !IsWriteTarget(member)) &&
+                this.ReceiverReadsOwnAutoPropertyValue(operation, storage.SpanStart) {
+                let argumentOwner = this
+                    .context
+                    .SemanticModel
+                    .GetOperation(if receiverCall != nil && isInvocation { receiverCall } else { member })
+                let arguments = switch argumentOwner {
+                    case call is IInvocationOperation: call.Arguments
+                    case indexer is IPropertyReferenceOperation: indexer.Arguments
+                    default: default(ImmutableArray[IArgumentOperation])
+                }
+                if !arguments.IsDefaultOrEmpty &&
+                    arguments.Any(
+                        (argument IArgumentOperation) ->
+                        argument.ArgumentKind != ArgumentKind.DefaultValue &&
+                            !this.OperandEffectIsAtMostNullDereference(argument.Value)
+                    ) {
+                    return (storage, suppressed, true, false)
+                }
+            }
+            if receiverType is INamedTypeSymbol named &&
+                (named.IsTupleType || named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T) {
+                return (nil, false, false, false)
             }
             if method.MethodKind == MethodKind.PropertyGet &&
                 operation is IFieldReferenceOperation{Instance: {} owner} &&
