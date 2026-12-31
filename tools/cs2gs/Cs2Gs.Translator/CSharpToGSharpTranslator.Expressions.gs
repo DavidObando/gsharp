@@ -116,6 +116,7 @@ partial class CSharpToGSharpTranslator {
                 this.EventValueBackingName(identifier, event_) is {} eventBacking {
                 return this.TranslateInitializedEventRead(
                     identifier,
+                    event_,
                     this.LiftedLocalFunctionReference(event_.ContainingType, eventBacking, event_.IsStatic, identifier)
                 )
             }
@@ -703,7 +704,7 @@ partial class CSharpToGSharpTranslator {
             // Convert to T? before casting to T. A direct cast from T! adds a nil check.
             return ConversionExpression(
                 mapped,
-                ConversionExpression(MakeNullable(mapped), translated),
+                ConversionExpression(MakeNullable(mapped), translated, isCheckedReferenceCast: true),
                 isCheckedReferenceCast: true
             )
         }
@@ -1836,6 +1837,7 @@ partial class CSharpToGSharpTranslator {
                 this.EventValueBackingName(member, event_) is {} eventBacking {
                 return this.TranslateInitializedEventRead(
                     member,
+                    event_,
                     MemberAccessExpression(this.TranslateExpression(member.Expression), eventBacking)
                 )
             }

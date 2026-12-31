@@ -92,6 +92,53 @@ public static class Demo {
     }
 
     @Fact
+    func InitializedEventReadsKeepTheirTypeWithoutAssertingTheValue() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+using System.Collections.Generic;
+public delegate void Trace<T>(T value, int count);
+public sealed class Source {
+    public event Trace<string> A = delegate { };
+    public event EventHandler<string>? G = delegate { };
+    static bool IsMissing(Trace<string> callback) => ReferenceEquals(callback, null);
+    static T Keep<T>(T value) => value;
+    static void Set(ref Trace<string>? slot, Trace<string> callback) => slot = callback;
+    IEnumerable<Trace<string>> Items() { yield return A; }
+    public string Run() {
+        var local = A;
+        (Trace<string>, int) tuple = (A, 0);
+        Trace<string>[] array = { A };
+        local("l", 1);
+        tuple.Item1("t", 2);
+        array[0]("a", 3);
+        Keep(A)("g", 4);
+        foreach (var callback in Items()) callback("y", 5);
+        G!(this, "s");
+        G!.Invoke(this, "m");
+        var maybe = G;
+        maybe(this, "v");
+        Set(ref A, local);
+        A("r", 6);
+        A = null!;
+        return $"{IsMissing(A)}:{ReferenceEquals(Keep(A), null)}:{A == null}";
+    }
+}
+public static class Demo {
+    public static string Run() {
+        string trace = "";
+        var source = new Source();
+        Trace<string> handler = (value, count) => trace += value + count;
+        source.A += handler;
+        source.G += (sender, value) => trace += value;
+        var result = source.Run();
+        source.A -= handler;
+        return trace + ":" + result;
+    }
+}
+`, expectedOutput: "l1t2a3g4y5smvr6:True:True:True", strictIl: true)
+    }
+
+    @Fact
     func ReadOnlyStorageCopiesOnlyWhenTheSourceBodyMayWrite() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 public struct Meter {

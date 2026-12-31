@@ -36,7 +36,7 @@ public static class Demo {
 
     @Fact
     func NullSeedDoesNotMakeAConstrainedGenericGetterThrow() {
-        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -54,6 +54,7 @@ public static class Demo {
         $"{ReferenceEquals(new Iter<string>(null).Current, null)}:{new Iter<string>("ok").Current}";
 }
 `, expectedOutput: "True:ok", nullableContext: NullableContextOptions.Disable)
+        Assert.Contains("cast[T?](", printed, StringComparison.Ordinal)
     }
 
     @Theory

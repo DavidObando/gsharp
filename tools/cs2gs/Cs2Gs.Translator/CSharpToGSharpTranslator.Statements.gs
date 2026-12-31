@@ -11040,8 +11040,14 @@ partial class CSharpToGSharpTranslator {
         private func TranslateAssignmentTarget(left ExpressionSyntax) GExpression? {
             let left = Unparenthesize(left) ?? left
             if left is MemberAccessExpressionSyntax member {
+                let emittedName = if this.context.GetSymbolInfo(member).Symbol is IEventSymbol event_ &&
+                    this.EventValueBackingName(member, event_) is {} backing {
+                    backing
+                } else {
+                    this.EmittedName(member, member.Name.Identifier)
+                }
                 if this.TryTranslateConstrainedReceiver(member.Expression, out var constrainedReceiver) {
-                    return MemberAccessExpression(constrainedReceiver, this.EmittedName(member, member.Name.Identifier))
+                    return MemberAccessExpression(constrainedReceiver, emittedName)
                 }
                 if member.Expression is IdentifierNameSyntax receiverId &&
                     this.context.GetSymbolInfo(receiverId).Symbol is {IsStatic: false} receiverSymbol &&
@@ -11059,7 +11065,7 @@ partial class CSharpToGSharpTranslator {
                         ) {
                         qualifiedReceiver = EnsureNonNullAssertion(qualifiedReceiver)
                     }
-                    return MemberAccessExpression(qualifiedReceiver, this.EmittedName(member, member.Name.Identifier))
+                    return MemberAccessExpression(qualifiedReceiver, emittedName)
                 }
                 // ADR-0186 step 6 (PR 0): an oblivious-metadata receiver is
                 // `T!`, which gsc checks itself.
@@ -11075,7 +11081,7 @@ partial class CSharpToGSharpTranslator {
                     ) {
                     return MemberAccessExpression(
                         EnsureNonNullAssertion(this.TranslateExpression(member.Expression)),
-                        this.EmittedName(member, member.Name.Identifier)
+                        emittedName
                     )
                 }
             }

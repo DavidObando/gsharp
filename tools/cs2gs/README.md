@@ -804,6 +804,9 @@ not need a defensive copy.
 An initialized field-like event uses a backing field at its original
 initialization position. Its generated accessors use compare-exchange loops;
 raises in the declaring type read the backing field.
+Reflection does not find this generated field under the original C# event name.
+Taking a managed reference to an initialized source-delegate event requires
+`System.Runtime.CompilerServices.Unsafe` in the input reference set.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):
