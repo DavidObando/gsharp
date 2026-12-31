@@ -77,8 +77,8 @@ Seven jobs, one per destination (ADR-0218). The only retry tool is "Re-run faile
 | `publish-github-release` | Creates the release as a **draft** (`--prerelease` for a prerelease tag) and uploads every `.nupkg`, `.snupkg` and both `.vsix` with `--clobber`. |
 | `publish-nuget-compiler` | Pushes the five `Gsharp.NET.Sdk.Compiler.<rid>` packages with `--skip-duplicate`, then waits up to 30 minutes for them on the flat container. |
 | `publish-nuget-sdk` | Needs the previous job. Checks the five RID packages are on the feed, pushes `Gsharp.NET.Sdk` and the remaining packages, each `.nupkg` (with `--no-symbols`) then its `.snupkg`, so each symbol package is pushed once, then checks the SDK is on the feed. |
-| `publish-vscode-marketplace` | Needs `publish-nuget-sdk`. Skips when the version is already published; otherwise `vsce@3.9.2 publish --skip-duplicate`, then asks the marketplace again. |
-| `publish-visual-studio-marketplace` | Needs `publish-nuget-sdk`. Skipped on any prerelease tag. Skips when the version is published; otherwise `VsixPublisher.exe publish`, then asks again. |
+| `publish-vscode-marketplace` | Needs `publish-nuget-sdk`. Skips when the version is already published; otherwise pinned `vsce@4.1.1 publish --packagePath … --skip-duplicate --oidc`, then asks the marketplace again. The pre-release marker comes from the VSIX. |
+| `publish-visual-studio-marketplace` | Needs `publish-nuget-sdk`. Skipped on any prerelease tag. Skips when the version is published; otherwise pinned `VsixPublisher.exe publish -oidc`, then asks again. |
 | `publish-finalize` | Runs after a failure too. When every destination has the version it writes the "Publication notes" section of the release body (unverified platforms; no Visual Studio publication for a prerelease) and un-drafts the release. Otherwise it fails and names what is missing. |
 
 The NuGet packages, all built from projects with `IsPackable=true`:
@@ -100,7 +100,14 @@ No workflow publishes to Open VSX.
 |---|---|---|
 | `GITHUB_TOKEN` | GitHub release create/upload (`build.yml:743`); `publish` has `permissions: contents: write` (`build.yml:719-720`) | Automatic. |
 | nuget.org trusted publishing (no secret) | `publish-nuget-compiler` and `publish-nuget-sdk` (step `NuGet/login@v1`, #5535) | The workflow does not use the `NUGET_API_KEY` secret. Each NuGet job has `id-token: write` and exchanges a GitHub OIDC token for a nuget.org API key that is valid for one hour, right before its push. The nuget.org trusted publishing policy `PublishingGsharp` (owner `david-obando`, repository `DavidObando/gsharp`, workflow `build.yml`, no environment, scope "Push new packages and package versions", glob `*`) must be active. Check it on nuget.org > Trusted Publishing before you push the tag. A changed workflow file name, repository name or owner breaks the match. A re-run of a NuGet job gets a new key, and `--skip-duplicate` makes the push safe to repeat. A tag on a commit before #5535 still reads the `NUGET_API_KEY` secret. |
-| `VSCE_PAT` | VS Code Marketplace (`build.yml:764`) **and** Visual Studio Marketplace (`build.yml:784`, passed as `VS_MARKETPLACE_PAT`) | The GitHub secret was last updated 2026-05-30; the PAT itself may be older. One Azure DevOps PAT with Marketplace (Manage) scope for the `gsharplang` publisher. Check its expiry in Azure DevOps. |
+| Marketplace trusted publishing (no secret) | `publish-vscode-marketplace` and `publish-visual-studio-marketplace` (#7198) | Register owner `DavidObando`, repository `gsharp`, workflow file `build.yml`, and leave the environment empty on publisher `gsharplang`. Both jobs request `id-token: write`; the token audience is `marketplace.visualstudio.com`. Neither job falls back to a PAT. |
+
+Before tagging, confirm the Marketplace policy is active. If the tool cannot
+request a GitHub token, check the job permission. If the Marketplace rejects the
+exchange, check the publisher, owner, repository, workflow file, and environment
+against the policy. Check the Marketplace query before retrying an apparent
+upload error. Delete the `VSCE_PAT` GitHub secret after the first stable release
+successfully publishes both extensions with trusted publishing.
 
 There is no environment approval to give. The owner's approvals are pushing
 the tag, creating the C# branch and its ruleset, and merging the freeze and
@@ -250,30 +257,11 @@ If a re-run fails on a `.snupkg` push, read the failure log before any further a
 
 Manual publication is the last resort when a run is older than 30 days or has
 been re-run 50 times. For NuGet, push as in step 2 above, with a nuget.org user
-API key. For VS Code use `npx @vscode/vsce@3.9.2 publish --packagePath vscode-gsharp.vsix --skip-duplicate` with the artifact
-of the tag run (`gh run download <run-id> -n vscode-gsharp-vsix`).
-
-To publish the Visual Studio VSIX by hand, download the `visual-studio-gsharp-vsix`
-artifact of the tag run (`gh run download <run-id> -n visual-studio-gsharp-vsix`).
-Then, on Windows with the Visual Studio SDK, run the same command as
-the `publish-visual-studio-marketplace` job:
-
-```powershell
-# Read the PAT without echoing it or leaving it in shell history.
-$pat = [System.Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'Marketplace PAT')).Password
-& $publisher publish -payload GSharp.VisualStudio.vsix `
-    -publishManifest src\vs-gsharp\vs-publish.json -personalAccessToken $pat
-Remove-Variable pat
-```
-
-`$publisher` is `VSSDK\VisualStudioIntegration\Tools\Bin\VsixPublisher.exe`
-under the Visual Studio installation, located the same way as
-that job. Don't paste the PAT into a shared terminal, a log, or
-an issue.
-
-Alternatively, upload the VSIX in the Marketplace publisher portal for
-`gsharplang`. The failed job stays red in the run history; record the
-manual publish in the release notes PR.
+API key. For Marketplace extensions, download `vscode-gsharp-vsix` and (for a
+stable release) `visual-studio-gsharp-vsix` with `gh run download <run-id> -n
+<artifact-name>`. Upload the original artifacts in the `gsharplang` publisher
+portal. The workflow's OIDC identity is not available in a local shell. The
+failed job stays red; record the manual publish in the release notes PR.
 
 ### 4. Post-publish verification
 
