@@ -957,7 +957,9 @@ internal partial class ExpressionBinder {
                 AddSourceInterfaceHierarchy(userIfaceConstraint)
             }
         }
-        if MemberLookup.TryProjectErasedClrType(receiverType, out var erasedClr) && erasedClr != nil {
+        if MemberLookup.TryGetSymbolicOpenMapReceiverView(receiverType, $scope.References, out var view) {
+            AddProjection(view, MemberLookupHandleQueries.GetReflectionTypeOrNull(view))
+        } else if MemberLookup.TryProjectErasedClrType(receiverType, out var erasedClr) && erasedClr != nil {
             AddProjection(
                 TypeSymbol.FromClrTypeWithoutNullability(erasedClr, NullabilityFreeReason.TypeStructure),
                 erasedClr
