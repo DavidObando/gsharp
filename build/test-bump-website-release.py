@@ -323,6 +323,36 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
         self.assertTrue(clean.endswith("\n```\n{code}\n```"), clean)
         self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
 
+    def test_sanitize_preserves_code_after_links_in_the_known_issue_bullet(self) -> None:
+        bullet = (
+            "- Builds can take longer than with 0.6.174, because the source generator step analyzes the code a second "
+            "time ([#7180](https://github.com/DavidObando/gsharp/issues/7180)). If your project does not use source "
+            "generators, set `GsharpRunSourceGenerators` to `false`."
+        )
+        self.assertEqual(bumper.sanitize_mdx_markdown(bullet), bullet)
+        line = '[example](https://example.test/a_(b) "A title (") then `Type{T}`'
+        self.assertEqual(bumper.sanitize_mdx_markdown(line), line)
+
+    def test_sanitize_table_spans_and_indented_fence_closers(self) -> None:
+        row = "| Key | `List<T>{ value }` |"
+        self.assertEqual(bumper.sanitize_mdx_markdown(row), "| Key | `List&lt;T>&#123; value &#125;` |")
+        for indent in ("    ", "\t", " \t "):
+            with self.subTest(indent=indent):
+                raw = f"```gsharp\n{{code}}\n{indent}````\n{{prose}}<markup>"
+                self.assertEqual(bumper.sanitize_mdx_markdown(raw), "```gsharp\n{code}\n````\n&#123;prose&#125;&lt;markup>")
+
+    def test_sanitize_makes_unsafe_links_plain_text(self) -> None:
+        for dest in ("javascript:example", "<JaVaScRiPt:example>", "java&#x73;cript&#58;example", "data:text/plain,x"):
+            with self.subTest(dest=dest):
+                raw = f"[bad]({dest}) and `code`"
+                clean = bumper.sanitize_mdx_markdown(raw)
+                self.assertIn("[bad]&#40;", clean)
+                self.assertTrue(clean.endswith(" and `code`"), clean)
+                self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
+        self.assertIn("[bad]&#58;", bumper.sanitize_mdx_markdown("[bad]:\n  javascript:example"))
+        raw = "[good](https://example.test/data:sample) and `code`"
+        self.assertEqual(bumper.sanitize_mdx_markdown(raw), raw)
+
     def test_stage_new_release_artifacts_tracks_untracked_zips(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = self._make_mini_repo(Path(folder))

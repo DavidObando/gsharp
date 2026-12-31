@@ -133,9 +133,6 @@ jobs:
         if: steps.target.outputs.should_sync == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_MODELS_URL: ${{ vars.RELEASE_MODELS_URL }}
-          RELEASE_MODELS_TOKEN: ${{ secrets.RELEASE_MODELS_TOKEN }}
-          RELEASE_MODELS_MODEL: ${{ vars.RELEASE_MODELS_MODEL }}
           TAG: ${{ steps.target.outputs.tag }}
           REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
           REFRESH_WEBSITE_NOTES: ${{ inputs.refresh_website_notes || false }}

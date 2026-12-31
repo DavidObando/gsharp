@@ -175,17 +175,6 @@ Select `refresh_website_notes` instead to copy the current tag's reviewed block
 to the website without generating text or editing the GitHub Release. It defaults
 to the current website tag and requires an existing reviewed block.
 
-[GitHub Models retired on July 30, 2026](https://docs.github.com/en/github-models).
-GitHub does not document a replacement chat-completions endpoint for the workflow's
-`GITHUB_TOKEN` and `models: read` permission. No model is required. To opt in to an
-approved, compatible HTTPS chat-completions endpoint, set the repository variables
-`RELEASE_MODELS_URL` and `RELEASE_MODELS_MODEL` and the secret `RELEASE_MODELS_TOKEN`.
-Only the public PR list is sent, never reviewed release text or local notes files.
-If the endpoint fails or returns an invalid response, the workflow uses deterministic
-highlights. If the optional model produces different text in preparation and
-publication, validation stops. Rerun with the endpoint disabled to use the same
-deterministic text in both jobs.
-
 ## Patch release in the same line (0.4.N to 0.4.M)
 
 Order matters: publish first, then point the website at the published package.
