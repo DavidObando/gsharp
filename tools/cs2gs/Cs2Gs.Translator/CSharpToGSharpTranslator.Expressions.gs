@@ -709,14 +709,13 @@ partial class CSharpToGSharpTranslator {
             if source == nil || translated == nil {
                 return nil
             }
+            // A projected element or argument can name a property without being its result.
+            let parent = WalkUpParentheses(source).Parent
             let property = switch target {
-                case IMethodSymbol{MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol p}: p
-                case p is IPropertySymbol when source
-                    .Ancestors()
-                    .Any(
-                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is ArrowExpressionClauseSyntax arrow &&
-                            SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(arrow.Parent), p)
-                    ): p
+                case IMethodSymbol{MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol p} when
+                parent is Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax or ArrowExpressionClauseSyntax: p
+                case p is IPropertySymbol when parent is ArrowExpressionClauseSyntax arrow &&
+                    SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(arrow.Parent), p): p
                 default: default(IPropertySymbol?)
             }
             if property == nil || !this.IsPinnedObliviousProperty(property, requireLiteralWrite: false) {

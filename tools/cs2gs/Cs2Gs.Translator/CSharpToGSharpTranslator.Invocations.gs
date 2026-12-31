@@ -5730,10 +5730,10 @@ partial class CSharpToGSharpTranslator {
             if this.TranslateNarrowEnumCast(cast, operand, sourceSymbol, targetSymbol) is {} narrowEnum {
                 return narrowEnum
             }
-            let conversion = if sourceSymbol == nil || targetSymbol == nil {
+            let conversion = if targetSymbol == nil {
                 default(Conversion)
             } else {
-                this.context.Compilation.ClassifyConversion(sourceSymbol, targetSymbol)
+                this.context.SemanticModel.ClassifyConversion(cast.Expression, targetSymbol, isExplicitInSource: true)
             }
             if !(cast.Type is NullableTypeSyntax) &&
                 this.CastUsesCheckedReferenceConversion(cast) &&
@@ -5802,13 +5802,11 @@ partial class CSharpToGSharpTranslator {
             // heads, so `slice[T]?(value)` does not parse as a conversion call.
             // The intrinsic form accepts any type clause and preserves the
             // explicit nullable value conversion.
-            let unambiguous = this.CastUsesCheckedReferenceConversion(cast) ||
+            let unambiguous = !conversion.Exists ||
+                this.CastUsesCheckedReferenceConversion(cast) ||
                 (
                     (conversion.IsUserDefined || conversion.IsUnboxing) &&
-                        targetSymbol is INamedTypeSymbol{
-                            SpecialType: SpecialType.None,
-                            TypeKind: not TypeKind.Enum
-                        } named &&
+                        targetSymbol is INamedTypeSymbol named &&
                         named.InstanceConstructors.Any(
                             (constructor IMethodSymbol) -> constructor.Parameters.Length > 0 &&
                                 constructor

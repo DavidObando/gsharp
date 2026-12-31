@@ -8,6 +8,46 @@ import System.ComponentModel
 import Xunit
 
 open class Issue7014DirectObliviousGetterTests {
+    @Theory
+    @InlineData("", "Func<string> get = () => VALUE; return get();")
+    @InlineData("", "(string, int) pair = (VALUE, 1); return pair.Item1;")
+    @InlineData("", "var items = new string[1]; items[0] = VALUE; return items[0];")
+    @InlineData(
+        "static IEnumerable<string> Values(Probe probe) { yield return VALUE; }",
+        "foreach (var value in Values(probe)) return value ?? \"none\"; return \"empty\";"
+    )
+    @InlineData("", "return Identity(VALUE);")
+    func PinnedGetterDoesNotChangeTheConsumerContract(member string, body string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using External;
+public sealed class Probe : IBox {
+    readonly bool flag;
+    public Probe(bool flag) { this.flag = flag; }
+    public string Message => flag ? "ok" : null;
+}
+public static class Demo {
+    static T Identity<T>(T value) => value;
+    static void Seed(string value) { }
+    MEMBER
+    static string Read(Probe probe) { BODY }
+    public static string Run() {
+        Seed(null);
+        return $"{Read(new Probe(true))}:{object.ReferenceEquals(new Probe(false).Message, null)}";
+    }
+}
+`
+            .Replace("MEMBER", member)
+            .Replace("BODY", body)
+            .Replace(
+                "VALUE",
+                "probe.Message"
+            ), library: "namespace External { public interface IBox { string Message { get; } } }", expectedOutput: "ok:True", nullableContext: NullableContextOptions.Disable)
+        Assert.DoesNotContain("prop Message string?", printed, StringComparison.Ordinal)
+    }
+
     @Fact
     func PinnedGettersForwardComposedNullsAndIndexerResults() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
