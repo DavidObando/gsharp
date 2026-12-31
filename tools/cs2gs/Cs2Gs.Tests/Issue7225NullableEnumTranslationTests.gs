@@ -32,19 +32,21 @@ public static class Demo {
     }
 
     @Theory
-    @InlineData("long", "5000000000L")
-    @InlineData("ulong", "5000000000UL")
-    func LiftedWideEnumUpdatesReportTruncationRatherThanEmittingIt(backing string, operand string) {
+    @InlineData("long", "+= 5000000000L")
+    @InlineData("ulong", "+= 5000000000UL")
+    @InlineData("uint", "+= 3000000000U")
+    @InlineData("uint", "|= Wide.High")
+    func LiftedWideEnumUpdatesReportTruncationRatherThanEmittingIt(backing string, operation string) {
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("Snippet.cs", `
-public enum Wide : BACKING { A = 1 }
+public enum Wide : BACKING { A = 1, High = 3000000000U }
 public static class Demo {
     public static Wide? Run() {
         Wide? value = Wide.A;
-        value += OPERAND;
+        value OPERATION;
         return value;
     }
 }
-`.Replace("BACKING", backing).Replace("OPERAND", operand))})
+`.Replace("BACKING", backing).Replace("OPERATION", operation))})
         Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -55,7 +57,7 @@ public static class Demo {
         )
         Assert.True(diagnostic.IsUnsupported)
         Assert.Equal(
-            "value += " + operand,
+            "value " + operation,
             diagnostic.Location!!.SourceTree!!.GetText().ToString(diagnostic.Location!!.SourceSpan)
         )
     }

@@ -23,6 +23,39 @@ import Xunit
 /// underlying native entry point.
 open class Issue727PInvokeEmitTests {
     @Fact
+    func PInvoke_Enum_UsesTheUnderlyingNativeInteger() {
+        let library = if RuntimeInformation.IsOSPlatform(OSPlatform.Windows) { "msvcrt" } else { "libc" }
+        let source = `package P
+import System
+import System.Runtime.InteropServices
+enum Number {
+    Negative = -7,
+    Positive = 7
+}
+@DllImport("LIBRARY", EntryPoint: "abs", CallingConvention: CallingConvention.Cdecl)
+func Absolute(value Number) Number;
+Console.WriteLine(Absolute(Number.Negative) == Number.Positive)
+`.Replace("LIBRARY", library)
+        Assert.Equal("True${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    @Fact
+    func PInvoke_IUnknownObject_UsesRuntimeMarshallingOnWindows() {
+        if !RuntimeInformation.IsOSPlatform(OSPlatform.Windows) {
+            return
+        }
+        const source = `package P
+import System
+import System.Runtime.InteropServices
+@DllImport("msvcrt", EntryPoint: "memcmp", CallingConvention: CallingConvention.Cdecl)
+func Compare(@MarshalAs(UnmanagedType.IUnknown) first Object, @MarshalAs(UnmanagedType.IUnknown) second Object, bytes nuint) int32;
+let value Object = Object()
+Console.WriteLine(Compare(value, value, 0))
+`
+        Assert.Equal("0${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    @Fact
     func PInvoke_LibcStrLen_RoundTrip_ReturnsExpectedLength() {
         if !IsLibcCallable() {
             return // skip-not-fail per task spec on platforms without libc

@@ -67,6 +67,8 @@ internal class ConversionClassifier {
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
     internal prop CurrentFunction FunctionSymbol? -> getCurrentFunction()
+    internal prop EntryPoint FunctionSymbol? -> binderCtx.RootScope.GetBindingServices().EntryPoint
+    internal prop IsInScopeBody bool -> binderCtx.ScopeFrames.Count > 0
 
     /// Issue #6625: a unique synthetic local name for a binder-produced temporary.
     /// @param prefix The name prefix.

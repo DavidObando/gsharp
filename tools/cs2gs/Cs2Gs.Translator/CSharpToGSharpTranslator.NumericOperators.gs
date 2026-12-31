@@ -311,16 +311,10 @@ partial class CSharpToGSharpTranslator {
             }
             let narrowEnum = NarrowEnumUnderlying(target)
             let liftedEnum = if operation.IsLifted { EnumUnderlying(target) } else { nil }
-            if liftedEnum?.SpecialType is SpecialType.System_Int64 or SpecialType.System_UInt64 {
-                this.context.ReportUnsupported(
-                    assignment,
-                    "A lifted compound assignment to a 64-bit enum cannot preserve its value in G#'s int32 enum storage.",
-                    "CS2GS-WIDE-ENUM-UPDATE"
-                )
-                return nil
-            }
             let enumType = narrowEnum ?? liftedEnum
-            if !IsNarrowInteger(kind) && enumType == nil {
+            if liftedEnum != nil &&
+                this.ReportWideEnumUpdate(assignment, target) ||
+                (!IsNarrowInteger(kind) && enumType == nil) {
                 return nil
             }
             let rhsMaySuspend = EagerExecutionNodes(assignment.Right).OfType[AwaitExpressionSyntax]().Any()
@@ -424,6 +418,9 @@ partial class CSharpToGSharpTranslator {
                 .GetOperation(source) is not IIncrementOrDecrementOperation{OperatorMethod: nil} operation {
                 return nil
             }
+            if operation.IsLifted && this.ReportWideEnumUpdate(source, target) {
+                return nil
+            }
             let unstableGenericReceiver = this.UnstableMixedNumericReceiver(operation.Target) is {} instance &&
                 !IsSimpleNumericMutationReceiver(instance)
             let narrow = IsNarrowInteger(kind) || NarrowEnumUnderlying(target) != nil
@@ -467,6 +464,20 @@ partial class CSharpToGSharpTranslator {
                 },
                 isPostfix
             )
+        }
+
+        private func ReportWideEnumUpdate(expression ExpressionSyntax, target ITypeSymbol?) bool {
+            if EnumUnderlying(target)?.SpecialType is not(
+                SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+            ) {
+                return false
+            }
+            this.context.ReportUnsupported(
+                expression,
+                "This enum update can produce a value that does not fit G#'s signed int32 enum storage.",
+                "CS2GS-WIDE-ENUM-UPDATE"
+            )
+            return true
         }
 
         private func IsSimpleNumericMutationReceiver(instance IOperation) bool -> switch instance {

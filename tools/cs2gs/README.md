@@ -72,9 +72,10 @@ Numeric increments and decrements also capture unstable generic receivers once.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
 Lifted enum compound assignments preserve a missing value and evaluate the
-right operand once. A 64-bit enum update reports `CS2GS-WIDE-ENUM-UPDATE`
-instead of narrowing the result. Lifted increments and decrements keep an
-absent value absent. Calling `ToString()` on an absent nullable enum produces
+right operand once. Lifted updates of `uint`, `long`, or `ulong` enums report
+`CS2GS-WIDE-ENUM-UPDATE` when the result can exceed G#'s enum storage.
+Lifted increments and decrements keep an absent value absent.
+Calling `ToString()` on an absent nullable enum produces
 the empty string. A nullable enum `ToString` method group boxes the current
 value when it creates the delegate, including C#'s nil-receiver check.
 
