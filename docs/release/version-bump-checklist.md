@@ -64,6 +64,8 @@ release fails unless it is allow-listed.
 
 `HISTORICAL_FILES` in the checker pins the original 0.4.591 Trail and concurrency
 archives, Trail editor images and capture JSON by SHA-256 (canonical LF for JSON).
+Website sync registers newly retired ZIPs in `website/src/data/historical-download-hashes.json`;
+it never edits the checker.
 Missing or changed evidence fails, as does an unknown versioned archive. The
 capture's application SDK, VS Code extension and .NET SDK are independent
 historical facts, not references to the current release. Keep the historical
@@ -116,7 +118,10 @@ prereleases. Other GitHub API errors fail the job.
 1. [`build/generate-release-highlights.py`](../../build/generate-release-highlights.py)
    uses the release's `<!-- editorial-highlights -->` … `<!-- /editorial-highlights -->`
    block as reviewed text for the website without editing the release. If there is
-   no block, it builds deterministic highlights from the categorized release notes.
+   no block, it builds deterministic highlights from the first-parent PR list since
+   the previous stable published release, not the previous Git tag. It retains
+   categories from the published release notes and puts additional PRs under Other
+   Changes. The read-only job does not call GitHub's write-scoped generate-notes API.
    A `Breaking changes` category appears first when present. The workflow adds the
    new block to the release unless `skip_release_edit` is enabled.
 2. [`build/bump-website-release.py`](../../build/bump-website-release.py)
@@ -125,27 +130,50 @@ prereleases. Other GitHub API errors fail the job.
    `docsVersion` snapshot on minor bumps), editorial `release-notes.md`
    entries, downloadable ZIPs (`prepare-showcase.py`), and concurrency
    verification evidence (`verify-concurrency-patterns.py --race`).
-3. The workflow opens or updates a rolling PR (`chore/website-release`) and enables
-   squash auto-merge (`gh pr merge --auto --squash`).
+3. The read-only `prepare` job verifies the changes and uploads a binary patch
+   and release metadata as data. `publish` downloads the artifact
+   outside the checkout, checks out current `main`, and resolves the release again
+   from the original event and the trusted website metadata. It disables Git hooks,
+   rejects paths outside the bump's outputs, reconstructs the deterministic
+   changes (including both ZIPs), and stops if the patch no longer applies.
+   The sidebar structure and concurrency report are checked as data; `publish`
+   does not run Node or repeat the SDK and Go tests that produced the report.
+   It independently reads reviewed highlights or generates and sanitizes new
+   highlights, then compares the rebuilt release notes with the patch. Highlights
+   are limited to 12,000 bytes. The PR links to the release rather than copying the
+   highlights, so closing keywords in PR titles cannot close issues from the sync PR.
+   If `GITHUB_TOKEN` cannot edit the release, edit its editorial highlights block
+   manually after checking the website PR. The workflow still pushes the PR and
+   enables squash auto-merge.
 
-Set a repository secret `WEBSITE_SYNC_TOKEN` (fine-grained PAT or GitHub App
-token with `Contents: write` and `Pull requests: write`) so PRs opened by the
-workflow trigger required `ci`/`docs-ci` checks and complete auto-merge
-automatically. Without that secret, the workflow falls back to `GITHUB_TOKEN`
-and opens the PR for manual check trigger or merge. You can also run the
-workflow manually via **Actions → Sync website for release** (`workflow_dispatch`)
-for any already-published tag.
+Configure a GitHub App so the workflow can trigger the required `ci` and
+`docs-ci` checks and complete auto-merge:
+
+1. Give the app repository permissions `Contents: Read and write` and
+   `Pull requests: Read and write`.
+2. Install the app on this repository only.
+3. Set the repository variable `WEBSITE_SYNC_APP_CLIENT_ID` to the app's Client ID.
+4. Generate a private key and store it as the repository secret
+   `WEBSITE_SYNC_APP_PRIVATE_KEY`.
+
+Installation tokens expire after one hour. Do not store one in
+`WEBSITE_SYNC_TOKEN`. The App private key and PAT are unavailable to preparation.
+The workflow creates the App token only in `publish`, right before push and PR
+operations. It does not persist checkout credentials.
+
+Without an app, set `WEBSITE_SYNC_TOKEN` to a fine-grained PAT with `Contents`
+and `Pull requests` write permissions. If neither is configured, the workflow
+uses `GITHUB_TOKEN` and the PR may need manual check approval or merge. You can
+also run the workflow manually via **Actions → Sync website for release**
+(`workflow_dispatch`) for any already-published tag.
 Select `regenerate_highlights` only to replace an existing reviewed block; combine
 it with `skip_release_edit` to generate website text without editing the release.
-
-[GitHub Models retired on July 30, 2026](https://docs.github.com/en/github-models).
-GitHub does not document a replacement chat-completions endpoint for the workflow's
-`GITHUB_TOKEN` and `models: read` permission. No model is required. To opt in to an
-approved, compatible HTTPS chat-completions endpoint, set the repository variables
-`RELEASE_MODELS_URL` and `RELEASE_MODELS_MODEL` and the secret `RELEASE_MODELS_TOKEN`.
-Only the public PR list is sent, never reviewed release text or local notes files.
-If the endpoint fails or returns an invalid response, the workflow uses deterministic
-highlights.
+For the tag already on `main`, this updates only the two website release notes
+files. It does not roll back an older tag or replace a pending sync for the same
+or a newer tag.
+Select `refresh_website_notes` instead to copy the current tag's reviewed block
+to the website without generating text or editing the GitHub Release. It defaults
+to the current website tag and requires an existing reviewed block.
 
 ## Patch release in the same line (0.4.N to 0.4.M)
 
@@ -159,6 +187,8 @@ Order matters: publish first, then point the website at the published package.
    separate PR) covers the
    secrets and verification in detail. Confirm every package is on nuget.org
    at `M` before step 2.
+   When you PATCH a draft release through the REST API, include `tag_name`.
+   Otherwise GitHub resets the tag to `untagged-…`. Use `gh release edit` instead.
 2. In one post-publish PR:
    1. `website/src/data/release.json`: set `version` to `M` and `tag` to `vM`.
    2. Update every "must equal" row above that does not regenerate itself:

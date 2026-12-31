@@ -31,7 +31,7 @@ Hello, world!
 
 ## Variables and constants
 
-G# has `var`, `let`, and `const` declarations. `var` is mutable and may be declared with an explicit type and no initializer, which gives it the type's zero value. `let` is for values that are initialized once, including deconstruction forms. `const` is for compile-time constants.
+G# has `var`, `let`, and `const` declarations. `var` is mutable and may be declared with an explicit type and no initializer, which gives it the type's zero value. `let` is for values that are initialized once. Tuple deconstruction uses `let` or `var`. `const` is for compile-time constants.
 
 ```gsharp
 var total = 0
