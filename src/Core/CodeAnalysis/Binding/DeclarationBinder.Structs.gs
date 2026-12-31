@@ -1149,6 +1149,7 @@ internal partial class DeclarationBinder {
         // first identifier of its part. All same-compilation type shells are already
         // declared, and the global binder orders class bodies base-first.
         let clauseStart = Diagnostics.Count
+        let leadingClauses = List[TypeClauseSyntax]()
         var baseClassSymbol StructSymbol? = nil
         var importedBaseType TypeSymbol? = nil
         var baseClassClause TypeClauseSyntax? = nil
@@ -1185,6 +1186,9 @@ internal partial class DeclarationBinder {
                     let baseLocation = baseTypeSyntax.Identifier?.Location ?? baseTypeSyntax.Location
                     let part = DeclaringPart(syntax, baseTypeSyntax)
                     let leadsPart = i == 0 || part.IsFirstBase(baseTypeSyntax)
+                    if leadsPart {
+                        leadingClauses.Add(baseTypeSyntax)
+                    }
                     // Takes the type as the base class, or reports why not. Only the first base of a part names one, and
                     // all parts that name one name the same (GS0481). The clause with the constructor arguments wins, so
                     // that they are checked against their own class also after a conflict; otherwise the first one does.
@@ -1349,10 +1353,12 @@ internal partial class DeclarationBinder {
         if importedBaseType != nil {
             structSymbol.SetImportedBaseType(importedBaseType)
         }
-        // The base clause of a struct names only interfaces, so a struct with an error there has no unknown base.
+        // The base clause of a struct names only interfaces, and so do the later entries of a class, so an error there
+        // leaves no base unknown.
         structSymbol.HasInvalidBaseClause = structSymbol.IsClass &&
             (baseClassSymbol ?? importedBaseType) == nil &&
-            Diagnostics.HasErrorSince(clauseStart)
+            Diagnostics.HasErrorSince(clauseStart) &&
+            leadingClauses.Any((clause TypeClauseSyntax) -> Diagnostics.HasErrorIn(clause.Location))
         // Header identities include declared interfaces and the compiler-owned data equality contract.
         if structSymbol.IsData && !DataEqualityMemberModel.ListsSelfEquatable(structSymbol, implementedClrInterfaces) {
             implementedClrInterfaces.Add(DataEqualityMemberModel.CreateSelfEquatable(structSymbol))

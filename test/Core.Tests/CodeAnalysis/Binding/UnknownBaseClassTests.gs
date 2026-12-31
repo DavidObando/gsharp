@@ -104,6 +104,15 @@ class UnknownBaseClassTests {
         Assert.Equal([]string{"GS0113", id}, ErrorsOf("open class Lost { }\n${declaration}", use))
     }
 
+    /// Only the first entry of a base clause can name the base class, so an error in a later one leaves the base known.
+    @Theory
+    @InlineData("func Run() { throw Lost() }", "GS0155")
+    @InlineData("func Run(action Action) { try { action() } catch (Lost) { Console.WriteLine() } }", "GS0706")
+    @InlineData("class Named : Lost { override func Name() string { return \"\" } }", "GS0183")
+    func UseOfAClassWithAnUnknownInterface_KeepsItsError(use string, id string) {
+        Assert.Equal([]string{"GS0113", id}, ErrorsOf("interface Known { }\nopen class Lost : Known, Missing { }", use))
+    }
+
     /// The base clause names a type that exists and cannot be the base class.
     @Theory
     @InlineData("open class Lost : Lost { }", "GS0378")
