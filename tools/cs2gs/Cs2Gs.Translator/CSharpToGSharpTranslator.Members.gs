@@ -610,29 +610,402 @@ partial class CSharpToGSharpTranslator {
             for declarator in node.Declaration.Variables {
                 let symbol IEventSymbol? = this.context.GetDeclaredSymbol(declarator) as IEventSymbol
                 let type GTypeReference? = if symbol != nil {
-                    this.PromoteObliviousContainerStorage(
-                        this.typeMapper.MapEventType(
-                            NullabilityImportAdapter.WithDeclaredNonNull(
-                                TranslationContext.GetRawCSharpEventType(symbol, RawRoslynTypeReason.SyntaxDispatch)
-                            ),
-                            this.context,
-                            declarator.GetLocation()
-                        ),
-                        symbol
-                    )
+                    this.MapDeclaredEventType(symbol, declarator.GetLocation())
                 } else {
                     this.MapTypeSyntax(node.Declaration.Type)
+                }
+                var attributes IReadOnlyList[AttributeUse] = this.MapAttributes(node.AttributeLists)
+                let backingName = this.InitializedEventBackingName(symbol)
+                var addBody BlockStatement? = nil
+                var removeBody BlockStatement? = nil
+                if backingName != nil && declarator.Initializer is {} initializer {
+                    let location = declarator.GetLocation()
+                    let delegateType = this.context.Compilation.GetSpecialType(SpecialType.System_Delegate)
+                    let nullableDelegate = MakeNullable(this.typeMapper.Map(delegateType, this.context, location))!!
+                    let typedStorage = MakeNullable(type)!!
+                    // The released binder does not match source delegates to the CLR `class` constraint.
+                    let sourceDelegate = UsesSourceDelegateEventStorage(symbol)
+                    let atomicBridge = if sourceDelegate {
+                        this.FindEventAtomicBridge()
+                    } else {
+                        default(INamedTypeSymbol?)
+                    }
+                    let eraseStorage = sourceDelegate && atomicBridge == nil
+                    let fieldName = if eraseStorage { "__" + backingName } else { backingName }
+                    let storageType = if eraseStorage { nullableDelegate } else { typedStorage }
+                    var value = this.TranslateExpression(initializer.Value)
+                    if value is LambdaExpression{BlockBody: {Statements: {Count: 0}}} empty {
+                        value = LambdaExpression(
+                            empty.Parameters,
+                            blockBody: BlockStatement([]GStatement{ReturnStatement()}),
+                            isAsync: empty.IsAsync,
+                            returnType: empty.ReturnType,
+                            isFunctionLiteral: empty.IsFunctionLiteral,
+                            isRefReturn: empty.IsRefReturn
+                        )
+                    }
+                    if eraseStorage {
+                        value = ConversionExpression(
+                            storageType,
+                            ConversionExpression(type, value, isCheckedReferenceCast: true),
+                            isCheckedReferenceCast: true
+                        )
+                    }
+                    yield (
+                        FieldDeclaration(
+                            BindingKind.Var,
+                            fieldName,
+                            storageType,
+                            value,
+                            Visibility.Private,
+                            attributes.Where((attribute AttributeUse) -> attribute.Target == "field").ToArray()
+                        ),
+                        symbol?.IsStatic == true
+                    )
+                    attributes = attributes.Where((attribute AttributeUse) -> attribute.Target != "field").ToArray()
+                    let backing = if symbol?.IsStatic == true {
+                        cast[GExpression](IdentifierExpression(fieldName))
+                    } else {
+                        cast[GExpression](MemberAccessExpression(ThisExpression(), fieldName))
+                    }
+                    if eraseStorage {
+                        yield (
+                            PropertyDeclaration(
+                                backingName,
+                                typedStorage,
+                                []PropertyAccessor{
+                                    PropertyAccessor(
+                                        Cs2Gs.CodeModel.Ast.AccessorKind.Get,
+                                        BlockStatement(
+                                            []GStatement{
+                                                ReturnStatement(
+                                                    ConversionExpression(
+                                                        typedStorage,
+                                                        backing,
+                                                        isCheckedReferenceCast: true
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    ),
+                                    PropertyAccessor(
+                                        Cs2Gs.CodeModel.Ast.AccessorKind.Set,
+                                        BlockStatement(
+                                            []GStatement{
+                                                AssignmentStatement(
+                                                    backing,
+                                                    ConversionExpression(
+                                                        nullableDelegate,
+                                                        IdentifierExpression("value"),
+                                                        isCheckedReferenceCast: true
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    )
+                                },
+                                visibility: Visibility.Private
+                            ),
+                            symbol?.IsStatic == true
+                        )
+                    }
+                    addBody = this.InitializedEventAccessor(
+                        backing,
+                        storageType,
+                        nullableDelegate,
+                        atomicBridge,
+                        "Combine",
+                        location
+                    )
+                    removeBody = this.InitializedEventAccessor(
+                        backing,
+                        storageType,
+                        nullableDelegate,
+                        atomicBridge,
+                        "Remove",
+                        location
+                    )
                 }
                 let declaration = EventDeclaration(
                     this.EmittedName(symbol, declarator.Identifier.ValueText),
                     type,
                     MapVisibility(symbol, this.context, node),
-                    this.MapAttributes(node.AttributeLists),
+                    attributes,
+                    addBody: addBody,
+                    removeBody: removeBody,
                     isOpen: this.IsMemberEmittedOpen(symbol, symbol?.IsOverride == true),
                     isOverride: symbol?.IsOverride == true
                 )
                 yield (declaration, symbol != nil && symbol.IsStatic)
             }
+        }
+
+        private func MapDeclaredEventType(event_ IEventSymbol, location Location) GTypeReference? ->
+        this.PromoteObliviousContainerStorage(
+            this.typeMapper.MapEventType(
+                NullabilityImportAdapter.WithDeclaredNonNull(
+                    TranslationContext.GetRawCSharpEventType(event_, RawRoslynTypeReason.SyntaxDispatch)
+                ),
+                this.context,
+                location
+            ),
+            event_
+        )
+
+        private let initializedEventBackingNames Dictionary[IEventSymbol, string?] =
+        Dictionary[IEventSymbol, string?](SymbolEqualityComparer.Default)
+
+        private func FindEventAtomicBridge() INamedTypeSymbol? {
+            let type = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            return if type != nil &&
+                type.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                (
+                    type.ContainingAssembly?.Identity.Name is "System.Runtime" or
+                        "System.Private.CoreLib" or
+                        "System.Runtime.CompilerServices.Unsafe"
+                ) &&
+                type
+                    .GetMembers("As")
+                    .Any(
+                        (member ISymbol) -> member is IMethodSymbol{
+                            DeclaredAccessibility: Accessibility.Public,
+                            IsStatic: true,
+                            Arity: 2,
+                            ReturnsByRef: true,
+                            Parameters: {Length: 1}
+                        } method &&
+                            method.Parameters[0].RefKind == RefKind.Ref
+                    ) {
+                type
+            } else {
+                default(INamedTypeSymbol?)
+            }
+        }
+
+        private func UsesSourceDelegateEventStorage(event_ IEventSymbol?) bool -> event_ != nil &&
+            !TranslationContext
+                .GetRawCSharpEventType(event_, RawRoslynTypeReason.SyntaxDispatch)
+                .DeclaringSyntaxReferences
+                .IsDefaultOrEmpty
+
+        private func InitializedEventBackingName(symbol IEventSymbol?) string? {
+            if symbol == nil {
+                return nil
+            }
+            let event_ = symbol.OriginalDefinition
+            if this.initializedEventBackingNames.TryGetValue(event_, out var cached) {
+                return cached
+            }
+            let name = this.ComputeInitializedEventBackingName(event_)
+            this.initializedEventBackingNames[event_] = name
+            return name
+        }
+
+        private func ComputeInitializedEventBackingName(event_ IEventSymbol) string? {
+            let owner = this.context.SourceCompilation(event_)
+            let declaration = event_.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as VariableDeclaratorSyntax
+            let initializer = declaration?.Initializer
+            if owner == nil || initializer == nil || IsNullOrSuppressedNull(initializer.Value) {
+                return nil
+            }
+            let model = owner.GetSemanticModel(initializer.SyntaxTree)
+            let constant = model.GetConstantValue(initializer.Value)
+            let conversion = model.GetConversion(initializer.Value)
+            if constant.HasValue && constant.Value == nil && conversion.Exists && !conversion.IsUserDefined {
+                return nil
+            }
+            // Choose one unused prefix for the type, regardless of partial declaration or use order.
+            var prefix = "__cs2gs_event_"
+            let type = event_.ContainingType
+            let names = type
+                .GetMembers()
+                .Select((member ISymbol) -> member.Name)
+                .Concat(
+                    type.DeclaringSyntaxReferences.SelectMany(
+                        (reference SyntaxReference) -> reference
+                            .GetSyntax()
+                            .DescendantTokens()
+                            .Where((token SyntaxToken) -> token.IsKind(SyntaxKind.IdentifierToken))
+                            .Select((token SyntaxToken) -> token.ValueText)
+                    )
+                )
+                .ToArray()
+            while names.Any(
+                (name string) -> name.StartsWith(prefix, StringComparison.Ordinal) ||
+                    name.StartsWith("__" + prefix, StringComparison.Ordinal)
+            ) {
+                prefix += "_"
+            }
+            return prefix + event_.Name
+        }
+
+        private func EventValueBackingName(expression ExpressionSyntax, symbol IEventSymbol) string? {
+            let use = WalkUpParentheses(expression)
+            if use.Parent is ArgumentSyntax argument &&
+                IsNameOfArgument(argument) ||
+                this.IsEventSubscriptionOperand(expression) {
+                return nil
+            }
+            return this.InitializedEventBackingName(symbol)
+        }
+
+        private func IsEventSubscriptionOperand(expression ExpressionSyntax) bool {
+            let use = WalkUpParentheses(expression)
+            return this.context.SemanticModel.GetOperation(expression)?.Parent is IEventAssignmentOperation ||
+                use.Parent is AssignmentExpressionSyntax assignment &&
+                assignment.Left == use &&
+                assignment.Kind() is (SyntaxKind.AddAssignmentExpression or SyntaxKind.SubtractAssignmentExpression)
+        }
+
+        private func PreserveInitializedEventExchangeResult(
+            invocation InvocationExpressionSyntax,
+            result GExpression?
+        ) GExpression? {
+            let name = switch invocation.Expression {
+                case qualified is MemberAccessExpressionSyntax: qualified.Name.Identifier.ValueText
+                case simple is SimpleNameSyntax: simple.Identifier.ValueText
+                default: ""
+            }
+            if result == nil ||
+                name is not("Exchange" or "CompareExchange") ||
+                this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(invocation.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) ||
+                this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation call ||
+                call.TargetMethod.Name is not("Exchange" or "CompareExchange") ||
+                call.TargetMethod.Arity != 1 ||
+                !SymbolEqualityComparer.Default.Equals(
+                    call.TargetMethod.ContainingType,
+                    this.context.Compilation.GetTypeByMetadataName("System.Threading.Interlocked")
+                ) ||
+                call.Arguments.FirstOrDefault((arg IArgumentOperation) -> arg.Parameter?.Ordinal == 0)?.Value
+            is not IEventReferenceOperation reference ||
+                this.InitializedEventBackingName(reference.Event) == nil ||
+                NullabilityImportAdapter.IsDeclaredNullable(
+                    TranslationContext.GetRawCSharpEventType(reference.Event, RawRoslynTypeReason.SyntaxDispatch)
+                ) {
+                return result
+            }
+            let type = this.MapDeclaredEventType(reference.Event, invocation.GetLocation())
+            return if type == nil { result } else { ConversionExpression(type, result, isCheckedReferenceCast: true) }
+        }
+
+        private func TranslateInitializedEventRead(
+            expression ExpressionSyntax,
+            event_ IEventSymbol,
+            storage GExpression
+        ) GExpression {
+            if IsWriteTarget(expression, includeAddress: true) {
+                if !IsWriteTarget(expression) &&
+                    UsesSourceDelegateEventStorage(event_) &&
+                    this.FindEventAtomicBridge() == nil {
+                    this.context.ReportUnsupported(
+                        expression,
+                        "A managed reference to this initialized delegate event requires System.Runtime.CompilerServices.Unsafe."
+                    )
+                }
+                return storage
+            }
+            var use = WalkUpParentheses(expression)
+            while use.Parent is PostfixUnaryExpressionSyntax suppress &&
+                suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+                use = WalkUpParentheses(suppress)
+            }
+            if use.Parent is ConditionalAccessExpressionSyntax conditional &&
+                conditional.Expression == use ||
+                use.Parent is IsPatternExpressionSyntax ||
+                use.Parent is BinaryExpressionSyntax binary &&
+                (
+                    binary.IsKind(SyntaxKind.CoalesceExpression) &&
+                        binary.Left == use ||
+                        (binary.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression) &&
+                        IsNullOrSuppressedNull(if binary.Left == use { binary.Right } else { binary.Left })
+                ) {
+                return storage
+            }
+            let dereferenced = use.Parent is InvocationExpressionSyntax invocation &&
+                invocation.Expression == use ||
+                use.Parent is MemberAccessExpressionSyntax member &&
+                member.Expression == use
+            if expression is MemberBindingExpressionSyntax && this.state.ConditionalReceiverReplacement == nil {
+                // A relative member binding must stay rooted at the conditional receiver.
+                return if dereferenced { EnsureNonNullAssertion(storage) ?? storage } else { storage }
+            }
+            let type = this.MapDeclaredEventType(event_, expression.GetLocation())
+            // A cast restores the declared type without throwing when C# passes a nil delegate.
+            return if type == nil { storage } else { ConversionExpression(type, storage, isCheckedReferenceCast: true) }
+        }
+
+        private func InitializedEventAccessor(
+            backing GExpression,
+            storageType GTypeReference,
+            nullableDelegate GTypeReference,
+            atomicBridge INamedTypeSymbol?,
+            operation string,
+            location Location
+        ) BlockStatement {
+            let previous = IdentifierExpression("__previous")
+            let delegateType = this.context.Compilation.GetSpecialType(SpecialType.System_Delegate)
+            let exchanged = IdentifierExpression("__exchanged")
+            let previousDelegate = ConversionExpression(nullableDelegate, previous, isCheckedReferenceCast: true)
+            let next = InvocationExpression(
+                MemberAccessExpression(this.StaticQualifierReceiver(delegateType, location), operation),
+                []GExpression{
+                    previousDelegate,
+                    ConversionExpression(nullableDelegate, IdentifierExpression("value"), isCheckedReferenceCast: true)
+                }
+            )
+            // Both slots hold references to the same delegate. Only add/remove uses the widened alias.
+            let exchangeStorage = if atomicBridge != nil {
+                cast[GExpression](
+                    InvocationExpression(
+                        MemberAccessExpression(this.StaticQualifierReceiver(atomicBridge, location), "As"),
+                        []GExpression{AddressOf(backing)},
+                        []GTypeReference{storageType, nullableDelegate}
+                    )
+                )
+            } else {
+                backing
+            }
+            let exchangeType = if atomicBridge != nil { nullableDelegate } else { storageType }
+            let exchange = InvocationExpression(
+                MemberAccessExpression(
+                    this.StaticQualifierReceiver(
+                        this.context.Compilation.GetTypeByMetadataName("System.Threading.Interlocked"),
+                        location
+                    ),
+                    "CompareExchange"
+                ),
+                []GExpression{
+                    AddressOf(exchangeStorage),
+                    ConversionExpression(exchangeType, next, isCheckedReferenceCast: true),
+                    if atomicBridge != nil { cast[GExpression](previousDelegate) } else { previous }
+                },
+                []GTypeReference{exchangeType}
+            )
+            let succeeded = InvocationExpression(
+                MemberAccessExpression(TypeExpression(NamedTypeReference("object")), "ReferenceEquals"),
+                []GExpression{
+                    exchanged,
+                    ConversionExpression(NamedTypeReference("object"){IsNullable = true}, previous)
+                }
+            )
+            return BlockStatement(
+                []GStatement{
+                    WhileStatement(
+                        LiteralExpression.Bool(true),
+                        BlockStatement(
+                            []GStatement{
+                                LocalDeclarationStatement(BindingKind.Let, previous.Name, initializer: backing),
+                                LocalDeclarationStatement(BindingKind.Let, exchanged.Name, initializer: exchange),
+                                IfStatement(succeeded, BlockStatement([]GStatement{ReturnStatement()}))
+                            }
+                        )
+                    )
+                }
+            )
         }
 
         private func TranslateExplicitEvent(node EventDeclarationSyntax)(Member GMember?, IsStatic bool) {

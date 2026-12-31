@@ -73,7 +73,9 @@ Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
 Lifted enum compound assignments preserve a missing value and evaluate the
 right operand once. A 64-bit enum update reports `CS2GS-WIDE-ENUM-UPDATE`
-instead of narrowing the result. A nullable enum `ToString` method group boxes the current
+instead of narrowing the result. Lifted increments and decrements keep an
+absent value absent. Calling `ToString()` on an absent nullable enum produces
+the empty string. A nullable enum `ToString` method group boxes the current
 value when it creates the delegate, including C#'s nil-receiver check.
 
 Generic local recursion graphs use original declaration identity; constructed
@@ -83,6 +85,10 @@ non-capturing generic declaration regions, but this milestone does not retire
 those translator fallbacks or enable ref-returning literals. See
 [`generic-local-recursion.md`](../../docs/generic-local-recursion.md) for exact
 visibility, overload rules and exclusions.
+
+Outside quoted expressions, `==` and `!=` between anonymous objects compare
+their references, while `Equals` compares members. Anonymous types emitted
+in different namespaces still use separate generated declarations.
 
 ## Null-flow widening
 
@@ -110,6 +116,10 @@ A write-only scalar field/property seeded only by its own null initializer has
 no observed nullable consumer and keeps its declared contract and existing value
 bridges. Parameter-forwarded stores, positional aliases and source hierarchies
 still join the closure.
+An oblivious getter whose external contract fixes the reference type can
+return null without asserting it. This includes computed indexers and
+nullable results from conditional access, conditional expressions, and
+switch expressions.
 Collection storage and propagation consult that same decision; local aliases and
 indexers cannot independently widen an unapproved null-flow position. Approved
 null-flow seeds and established CLR/provider/covariant projections are separate
@@ -802,6 +812,20 @@ their original form.
 Definite reference receivers keep their argument evaluation order and deferred
 null check. Property writes and promoted numeric updates use the same storage
 decision. Readonly async and iterator struct methods mutate their own copy of `this`.
+Implicit deconstruction also reads the struct value before calling a mutating
+`Deconstruct`. Calls through get-only or init-only struct auto-properties and
+fields of `foreach` or `using` bindings do not mutate the original storage.
+Calls with a source body that proves it cannot write through the receiver do
+not need a defensive copy.
+An initialized field-like event uses a backing field at its original
+initialization position. Its generated accessors use compare-exchange loops;
+raises in the declaring type read the backing field.
+Reflection does not find this generated field under the original C# event name.
+Subscriptions inside closures keep an explicit receiver. In nullable-disabled
+code, interlocked exchanges of the backing field keep the declared result type
+without rejecting a nil previous value.
+Taking a managed reference to an initialized source-delegate event requires
+`System.Runtime.CompilerServices.Unsafe` in the input reference set.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):
