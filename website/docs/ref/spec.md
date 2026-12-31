@@ -1354,6 +1354,8 @@ receiver's type arguments. An indexer declared without index parameters reports
 A type may declare several indexers, including multi-parameter ones, as long
 as their index-parameter signatures differ. Each is
 emitted as its own `Item` property, exactly as C# emits overloaded indexers.
+The last index parameter may be variadic. Indexer reads and writes accept
+expanded elements or a single carrier value, just as method calls do.
 An element access (`obj[i]`, `obj[row, column]`) selects the indexer by
 ordinary overload resolution over the written arguments; an ambiguous access
 reports `GS0160` and an access no indexer accepts reports `GS0267`. A second
