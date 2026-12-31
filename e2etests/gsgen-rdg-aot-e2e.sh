@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ASP.NET Request Delegate Generator end to end (#6605): gsgen projects the G#
-# MapGet call, the RDG intercepts it, and NativeAOT publish has no IL2026/IL3050.
+# ASP.NET Request Delegate Generator end to end (#6605, #7306): gsgen projects
+# G# MapGet calls, RDG optional queries round-trip, and NativeAOT has no warnings.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -49,6 +49,11 @@ func Main(args []string) {
     let _ = app.MapGet("/health", health)
     let echo Func[int32, string] = (id int32) -> "id=" + id.ToString()
     let _ = app.MapGet("/items/{id}", echo)
+    let optionalString Func[string?, string] = (filter string?) -> "filter=" + (filter ?? "<none>")
+    let _ = app.MapGet("/optional/string", optionalString)
+    let optionalInt Func[int32?, string] = (limit int32?) ->
+        "limit=" + (limit?.ToString() ?? "<none>")
+    let _ = app.MapGet("/optional/int", optionalInt)
     app.Run()
 }
 SOURCE
@@ -78,16 +83,33 @@ check_server() {
         kill -0 "$SERVER_PID" 2>/dev/null || fail "Server exited early:" "$(cat "$log")"
         sleep 0.2
     done
-    local item
+    local item missing_string present_string missing_int present_int
     item=$(curl -fsS "http://127.0.0.1:$port/items/42" 2>/dev/null || true)
+    missing_string=$(curl -fsS "http://127.0.0.1:$port/optional/string" 2>/dev/null || true)
+    present_string=$(curl -fsS "http://127.0.0.1:$port/optional/string?filter=x" 2>/dev/null || true)
+    missing_int=$(curl -fsS "http://127.0.0.1:$port/optional/int" 2>/dev/null || true)
+    present_int=$(curl -fsS "http://127.0.0.1:$port/optional/int?limit=3" 2>/dev/null || true)
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
     SERVER_PID=""
     [[ "$health" == ok ]] || fail "Expected /health to return ok, got: $health" "$(cat "$log")"
     [[ "$item" == id=42 ]] || fail "Expected /items/42 to return id=42, got: $item" "$(cat "$log")"
+    [[ "$missing_string" == "filter=<none>" ]] ||
+        fail "Expected omitted string query to return filter=<none>, got: $missing_string" "$(cat "$log")"
+    [[ "$present_string" == "filter=x" ]] ||
+        fail "Expected string query to return filter=x, got: $present_string" "$(cat "$log")"
+    [[ "$missing_int" == "limit=<none>" ]] ||
+        fail "Expected omitted integer query to return limit=<none>, got: $missing_int" "$(cat "$log")"
+    [[ "$present_int" == "limit=3" ]] ||
+        fail "Expected integer query to return limit=3, got: $present_int" "$(cat "$log")"
 }
 
 check_server dotnet bin/Release/net11.0/Rdg.dll
+
+if [[ "${GSHARP_E2E_JIT_ONLY:-}" == "1" ]]; then
+    printf '%s\n' 'Request Delegate Generator JIT server answered optional string/int query cases.'
+    exit 0
+fi
 
 publish=$(dotnet publish Rdg.gsproj -c Release -r "$RID" -p:PublishAot=true -o "$SCRATCH/aot" 2>&1) || fail "$publish"
 for code in IL2026 IL3050; do
@@ -96,4 +118,4 @@ done
 [[ -x "$SCRATCH/aot/Rdg" ]] || fail "$publish" "NativeAOT executable missing."
 check_server "$SCRATCH/aot/Rdg"
 
-printf '%s\n' 'Request Delegate Generator intercepted G# MapGet calls; JIT and NativeAOT servers answered without IL2026/IL3050.'
+printf '%s\n' 'Request Delegate Generator intercepted G# MapGet calls; JIT and NativeAOT servers answered optional string/int queries without IL2026/IL3050.'
