@@ -22,6 +22,57 @@ import Xunit
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
     @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func DisabledMarshallingCallbacksAcceptDecimalAndRejectNestedWideFields(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = CSharpFixture(`using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+[assembly: DisableRuntimeMarshalling]
+namespace Contracts {
+    public struct Inner { public Int128 Value; }
+    public struct Outer { public Inner Value; }
+    public static unsafe class Bridge {
+        public static int Call(delegate* unmanaged<decimal, decimal> callback) => (int)callback(21m);
+        [UnmanagedCallersOnly] public static int Wide(Outer value) => 0;
+    }
+}
+`)
+            const header = `import Contracts
+import System
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+@assembly: DisableRuntimeMarshalling
+`
+            let supported = Compile(fixture.DirectoryPath, "DecimalCallback", header + `
+@UnmanagedCallersOnly
+func Twice(value decimal) decimal -> value * 2m
+unsafe {
+    Console.WriteLine(Bridge.Call(&Twice))
+}
+`, fixture.AssemblyPath)
+            Assert.True(supported.Code == 0, supported.Diagnostics)
+            Assert.Equal("42" + Environment.NewLine, Run(supported.Path))
+            let rejected = Compile(fixture.DirectoryPath, "WideCallback", header + `
+struct InnerWide { var Value Int128 }
+struct OuterWide { var Value InnerWide }
+@UnmanagedCallersOnly
+func LocalWide(value OuterWide) int32 -> 0
+unsafe func Address() nint -> nint(&Bridge.Wide)
+`, fixture.AssemblyPath, executable: false)
+            Assert.NotEqual(0, rejected.Code)
+            Assert.Contains("GS0648", rejected.Diagnostics)
+            Assert.Contains("GS0405", rejected.Diagnostics)
+            Assert.Contains("Int128", rejected.Diagnostics)
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
+    @Theory
     @InlineData("", false, false)
     @InlineData("any", false, false)
     @InlineData(" Windows ", false, true)

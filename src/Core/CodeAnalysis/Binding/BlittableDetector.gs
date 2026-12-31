@@ -91,21 +91,18 @@ internal class BlittableDetector {
             return "'${autoLayout.Name}' has Auto layout; use Sequential or Explicit layout for interop"
         }
         if runtimeMarshallingDisabled && (!isReturn || type != TypeSymbol.Void) {
+            if InteropLayout.FindUnsupportedNoConversionLayout(type) is {} unsupported {
+                return "'${unsupported.Name}' does not have a supported unmanaged callback layout with DisableRuntimeMarshalling"
+            }
             let special = MetadataStructLayout.GetBuiltInSpecialType(type)
             if special == SpecialType.Boolean ||
                 special == SpecialType.Char ||
+                special == SpecialType.Decimal ||
                 (
-                    !FormattedPInvokeAggregate.IsExcludedFrameworkStruct(type, disabled: true) &&
+                    (IsBlittable(type) && IsUnmanaged(type)) ||
                         (
-                            (IsBlittable(type) && IsUnmanaged(type)) ||
-                                (
-                                    PInvokeBinder.IsStructMarshallingType(type) &&
-                                        FormattedPInvokeAggregate(this, disabled: true).Check(
-                                            type,
-                                            isReturn,
-                                            out _
-                                        ) == nil
-                                )
+                            PInvokeBinder.IsStructMarshallingType(type) &&
+                                FormattedPInvokeAggregate(this, disabled: true).Check(type, isReturn, out _) == nil
                         )
                 ) {
                 return nil
