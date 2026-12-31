@@ -67,6 +67,8 @@ internal class ConversionClassifier {
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
     internal prop CurrentFunction FunctionSymbol? -> getCurrentFunction()
+    internal prop EntryPoint FunctionSymbol? -> binderCtx.RootScope.GetBindingServices().EntryPoint
+    internal prop IsInScopeBody bool -> binderCtx.ScopeFrames.Count > 0
 
     /// Issue #6625: a unique synthetic local name for a binder-produced temporary.
     /// @param prefix The name prefix.
@@ -109,6 +111,7 @@ internal class ConversionClassifier {
     }
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
+    private let recoverBareMethodGroup((NameExpressionSyntax, TypeSymbol) -> BoundExpression?)?
     private let isFormattableStringTargetType(TypeSymbol) -> bool
     private let bindInterpolatedStringAsFormattable(InterpolatedStringExpressionSyntax, TypeSymbol) -> BoundExpression
     private let createErasedFunctionLiteralAdapter(
@@ -164,6 +167,13 @@ internal class ConversionClassifier {
         }
         let diagnosticMark = Diagnostics.Count
         try {
+            if natural is BoundFunctionLiteralExpression{FunctionType: FunctionTypeSymbol naturalType} &&
+                !lambda.IsAsync &&
+                naturalType.ReturnType == target.ReturnType &&
+                naturalType.ParameterTypes.SequenceEqual(target.ParameterTypes) {
+                let convertedNatural = BindConversion(lambda.Location, natural, parameterType, trackNarrowing: false)
+                return convertedNatural is not BoundErrorExpression && !Diagnostics.HasErrorSince(diagnosticMark)
+            }
             let bound = Invariant.Required(
                 bindLambdaWithTarget,
                 "per-candidate literal applicability requires a lambda binder",
@@ -176,13 +186,13 @@ internal class ConversionClassifier {
         }
     }
 
-    private func TryClassifyNilLambdaResult(
+    internal func TryClassifyNilLambdaResult(
         lambda LambdaExpressionSyntax,
         literal BoundFunctionLiteralExpression,
         target FunctionTypeSymbol,
         parameterType TypeSymbol
     ) bool? {
-        if target.Arity != 0 || ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
+        if ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
             return nil
         }
         var result = target.ReturnType
@@ -193,6 +203,17 @@ internal class ConversionClassifier {
             result = awaited
         }
         let isTree = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameterType, out var treeDelegate)
+        if !literal.Function.IsAsync && lambda.Body is not BlockExpressionSyntax {
+            if literal.FunctionType is not FunctionTypeSymbol source ||
+                !CallBindingHandleQueries.HasExactExpressionTreeInputs(literal, source, target) {
+                return if isTree { false } else { default(bool?) }
+            }
+            if isTree && result == TypeSymbol.Void {
+                return false
+            }
+        } else if target.Arity != 0 || !literal.Function.Parameters.IsEmpty {
+            return nil
+        }
         if result == TypeSymbol.Void ||
             result == TypeSymbol.Error ||
             binderCtx.ContainsOutOfScopeTypeParameter(result, getCurrentFunction()) ||
@@ -459,7 +480,8 @@ internal class ConversionClassifier {
                 BoundExpression?,
                 (() -> BoundExpression)?
             ) -> BoundExpression?
-        )? = nil
+        )? = nil,
+        recoverBareMethodGroup((NameExpressionSyntax, TypeSymbol) -> BoundExpression?)? = nil
     ) {
         this.binderCtx = binderCtx ?? throw ArgumentNullException("binderCtx")
         this.getCurrentFunction = getCurrentFunction
@@ -467,6 +489,7 @@ internal class ConversionClassifier {
         this.bindExpression = bindExpression ?? throw ArgumentNullException("bindExpression")
         this.bindExpressionWithTargetType = bindExpressionWithTargetType ??
             throw ArgumentNullException("bindExpressionWithTargetType")
+        this.recoverBareMethodGroup = recoverBareMethodGroup
         this.isFormattableStringTargetType = isFormattableStringTargetType ??
             throw ArgumentNullException("isFormattableStringTargetType")
         this.bindInterpolatedStringAsFormattable = bindInterpolatedStringAsFormattable ??
@@ -500,8 +523,17 @@ internal class ConversionClassifier {
     /// @param argument The bound argument.
     /// @param target The parameter type.
     /// @returns The conversion, or (cref:Conversion.None) when a function value cannot keep its delegate.
-    internal func ClassifyArgumentConversion(argument BoundExpression, target TypeSymbol) Conversion ->
-    ClassifyConvertedDelegate(argument, target, ClassifyArgumentConversion(argument.Type, target))
+    internal func ClassifyArgumentConversion(
+        argument BoundExpression,
+        target TypeSymbol,
+        allowStandardLiteralReturn bool = true
+    ) Conversion ->
+    ClassifyConvertedDelegate(
+        argument,
+        target,
+        ClassifyArgumentConversion(argument.Type, target),
+        allowStandardLiteralReturn
+    )
 
     private prop Diagnostics DiagnosticBag -> binderCtx.Diagnostics
 
@@ -663,7 +695,8 @@ internal class ConversionClassifier {
         type TypeSymbol?,
         allowExplicit bool = false,
         callParameter ParameterSymbol? = nil,
-        trackNarrowing bool = true
+        trackNarrowing bool = true,
+        rejection(Call CallExpressionSyntax, Candidate object)? = nil
     ) BoundExpression {
         var expression = expression
         if tryGetReboundSibling != nil && tryGetReboundSibling!!(expression) is {} reboundSibling {
@@ -676,8 +709,20 @@ internal class ConversionClassifier {
             type,
             allowExplicit,
             callParameter,
-            trackNarrowing
+            trackNarrowing,
+            rejection
         )
+        if result is BoundErrorExpression &&
+            type != nil &&
+            expression is BoundErrorExpression{
+                Syntax: NameExpressionSyntax name,
+                RecoverableNameDiagnostic: {} missing
+            } &&
+            recoverBareMethodGroup?(name, type) is {} recovered &&
+            recovered is not BoundErrorExpression {
+            Diagnostics.SuppressRecoveredDiagnostic(missing)
+            result = recovered
+        }
         if result is BoundErrorExpression conversionError {
             result = PreserveFailedConversionOperand(conversionError, expression)
         }
@@ -1068,7 +1113,8 @@ internal class ConversionClassifier {
         type TypeSymbol?,
         allowExplicit bool,
         callParameter ParameterSymbol?,
-        trackNarrowing bool
+        trackNarrowing bool,
+        rejection(Call CallExpressionSyntax, Candidate object)? = nil
     ) BoundExpression {
         var expression = expression
         var type = ConversionMetadataHelpers.CanonicalizeValueNullable(type)
@@ -1436,6 +1482,26 @@ internal class ConversionClassifier {
         // target delegate signature drives overload selection. Resolve it here,
         // where the expected type is known, before classifying conversions.
         if expression is BoundClrMethodGroupExpression{ResolvedMethod: nil} clrMethodGroup {
+            if !clrMethodGroup.PreferredGroups.IsDefaultOrEmpty {
+                for preferred in clrMethodGroup.PreferredGroups {
+                    let mark = Diagnostics.Count
+                    var ambiguous = false
+                    let MarkAmbiguous = () -> {
+                        ambiguous = true
+                    }
+                    let converted = switch preferred {
+                        case imported is BoundClrMethodGroupExpression:
+                        BindClrMethodGroupConversion(diagnosticLocation, imported, type!!, MarkAmbiguous)
+                        case source is BoundMethodGroupExpression:
+                        BindUserMethodGroupConversion(diagnosticLocation, source, type!!, MarkAmbiguous)
+                        default: BoundErrorExpression(nil)
+                    }
+                    if ambiguous || (converted is not BoundErrorExpression && !Diagnostics.HasErrorSince(mark)) {
+                        return converted
+                    }
+                    Diagnostics.TruncateTo(mark)
+                }
+            }
             return BindClrMethodGroupConversion(diagnosticLocation, clrMethodGroup, type!!)
         }
         // ADR-0063 §9: a user-function method group with multiple candidates
@@ -1463,7 +1529,11 @@ internal class ConversionClassifier {
             ) {
             return BindUserMethodGroupConversion(diagnosticLocation, userMethodGroup, type!!)
         }
-        if TryGetOpenNilLambda(expression, type, out var nilLambda, out _) {
+        if (
+            TryGetOpenNilLambda(expression, type, out var nilLambda, out _) ||
+                TryClassifyNestedNilLambda(expression, type, out nilLambda) == true
+        ) &&
+            nilLambda != nil {
             let active = nilLambdaRebinds ?? HashSet[LambdaExpressionSyntax]()
             nilLambdaRebinds = active
             if !active.Add(nilLambda) {
@@ -1603,7 +1673,13 @@ internal class ConversionClassifier {
             if callParameter == nil {
                 Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
             } else {
-                ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                ReportCallArgumentConversionFailure(
+                    diagnosticLocation,
+                    callParameter,
+                    type!!,
+                    expression.Type,
+                    rejection
+                )
             }
             return BoundErrorExpression(expression.Syntax)
         }
@@ -1628,6 +1704,11 @@ internal class ConversionClassifier {
             ){ForceNonVirtualDispatch = resolvedUserMethodGroup.ForceNonVirtualDispatch, HasTargetDelegateType = true}
             expression = this.createUserMethodGroupAdapter(resolvedUserMethodGroup)
         }
+        if type != nil &&
+            expression is BoundFunctionLiteralExpression nullableResultLiteral &&
+            TryGetFunctionLiteralValueReturnLift(nullableResultLiteral, type, out var liftedResultTarget) {
+            expression = createErasedFunctionLiteralAdapter(nullableResultLiteral, liftedResultTarget, true)
+        }
         if expression is BoundFunctionLiteralExpression &&
             expression.Type != nil &&
             type != nil &&
@@ -1636,101 +1717,53 @@ internal class ConversionClassifier {
             Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type)
             return BoundErrorExpression(expression.Syntax)
         }
-        if expression is BoundFunctionLiteralExpression literal &&
-            type is FunctionTypeSymbol targetFunctionType &&
-            TypeSymbol.ContainsTypeParameter(targetFunctionType) {
-            return createErasedFunctionLiteralAdapter(literal, targetFunctionType, false)
-        }
-        // Issue #2716: a throw-expression lambda naturally has a `never`
-        // result. Shape its synthesized method to the target result type; the
-        // body still throws and therefore needs no value conversion.
-        if expression is BoundFunctionLiteralExpression neverCandidateLiteral {
-            let neverCandidateFnType FunctionTypeSymbol? = neverCandidateLiteral.FunctionType as FunctionTypeSymbol
-            if neverCandidateFnType != nil &&
-                neverCandidateFnType.ReturnType == TypeSymbol.Never &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type!!, out var neverTargetFnType) &&
-                !object.ReferenceEquals(neverTargetFnType.ReturnType, TypeSymbol.Never) &&
-                Conversion.Classify(neverCandidateFnType, neverTargetFnType).IsImplicit {
-                let shaped = createErasedFunctionLiteralAdapter(neverCandidateLiteral, neverTargetFnType, true)
-                if !object.ReferenceEquals(shaped, neverCandidateLiteral) {
-                    return BindConversion(diagnosticLocation, shaped, type, allowExplicit, callParameter)
+        if !isUserMethodGroupSource &&
+            expression is BoundFunctionLiteralExpression literal &&
+            literal.FunctionType is FunctionTypeSymbol sourceFunction &&
+            sourceFunction.ReturnType != TypeSymbol.Error &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(type!!, out var targetFunctionType) &&
+            targetFunctionType.ReturnType != TypeSymbol.Error &&
+            RequiresLiteralDelegateAdapter(literal, targetFunctionType) {
+            if (sourceFunction.ReturnType == TypeSymbol.Void && targetFunctionType.ReturnType != TypeSymbol.Void) ||
+                LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, targetFunctionType) ||
+                !AreRuntimeDelegateParametersCompatible(literal, sourceFunction, targetFunctionType) {
+                if callParameter == nil {
+                    Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
+                } else {
+                    ReportCallArgumentConversionFailure(
+                        diagnosticLocation,
+                        callParameter,
+                        type!!,
+                        expression.Type,
+                        rejection
+                    )
                 }
+                return BoundErrorExpression.WithFailedOperands(expression)
             }
-        }
-        // Issue #889: a `func`/arrow literal whose natural return type carries a
-        // value (e.g. `() -> called = called + 1`, inferred as `() -> int32`)
-        // converts to a void-returning delegate target (System.Action, a named
-        // void delegate, or a `(...) -> void` function type) by discarding the
-        // trailing value — mirroring the `func() { ... }` statement-body form
-        // that already yields void. Void-ize the literal through the erased
-        // adapter (which now drops the return value), then continue the
-        // conversion against the real delegate target.
-        if expression is BoundFunctionLiteralExpression voidCandidateLiteral {
-            let voidCandidateFnType FunctionTypeSymbol? = voidCandidateLiteral.FunctionType as FunctionTypeSymbol
-            if voidCandidateFnType != nil &&
-                voidCandidateFnType.ReturnType != TypeSymbol.Void &&
-                voidCandidateFnType.ReturnType != TypeSymbol.Error &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type!!, out var voidTargetFnType) &&
-                voidTargetFnType.ReturnType == TypeSymbol.Void &&
-                voidTargetFnType.Arity == voidCandidateFnType.Arity &&
-                !object.ReferenceEquals(type, voidCandidateFnType) {
-                if LambdaBinder.IsUnadaptedAsyncVoidLiteral(voidCandidateLiteral, voidTargetFnType) {
+            let mark = Diagnostics.Count
+            let adapted = createErasedFunctionLiteralAdapter(
+                literal,
+                targetFunctionType,
+                !TypeSymbol.ContainsTypeParameter(targetFunctionType.ReturnType)
+            )
+            if Diagnostics.HasErrorSince(mark) {
+                if literal.Syntax is FunctionLiteralExpressionSyntax {
+                    Diagnostics.TruncateTo(mark)
                     if callParameter == nil {
                         Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, type!!)
                     } else {
-                        ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                        ReportCallArgumentConversionFailure(
+                            diagnosticLocation,
+                            callParameter,
+                            type!!,
+                            expression.Type,
+                            rejection
+                        )
                     }
-                    return BoundErrorExpression.WithFailedOperands(expression)
                 }
-                let voidized = createErasedFunctionLiteralAdapter(voidCandidateLiteral, voidTargetFnType, false)
-                if !object.ReferenceEquals(voidized, voidCandidateLiteral) {
-                    return BindConversion(diagnosticLocation, voidized, type, allowExplicit, callParameter)
-                }
+                return BoundErrorExpression.WithFailedOperands(expression)
             }
-        }
-        // Issue #1150: a `func`/arrow literal whose natural numeric return type
-        // implicitly, losslessly widens to the target delegate's return type
-        // (e.g. `(x int32) -> uint16(x)` flowing into a `Func<int32,int64>`
-        // slot) is reshaped through the erased adapter so the produced delegate
-        // is created over a method whose return type already matches the target
-        // — inserting the widening conversion in the adapter body. This mirrors
-        // C#'s implicit numeric conversion of a lambda body to an expected
-        // delegate return type. Without it the literal would materialize as a
-        // narrower-returning delegate flowing into a wider delegate slot.
-        if expression is BoundFunctionLiteralExpression widenCandidateLiteral {
-            let widenCandidateFnType FunctionTypeSymbol? = widenCandidateLiteral.FunctionType as FunctionTypeSymbol
-            if widenCandidateFnType != nil &&
-                widenCandidateFnType.ReturnType != TypeSymbol.Void &&
-                widenCandidateFnType.ReturnType != TypeSymbol.Error &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type!!, out var widenTargetFnType) &&
-                widenTargetFnType.ReturnType != TypeSymbol.Void &&
-                widenTargetFnType.ReturnType != TypeSymbol.Error &&
-                widenTargetFnType.Arity == widenCandidateFnType.Arity &&
-                !object.ReferenceEquals(widenCandidateFnType.ReturnType, widenTargetFnType.ReturnType) &&
-                IsNumericReturnWideningCore(widenCandidateFnType.ReturnType, widenTargetFnType.ReturnType) {
-                let widened = createErasedFunctionLiteralAdapter(widenCandidateLiteral, widenTargetFnType, false)
-                if !object.ReferenceEquals(widened, widenCandidateLiteral) {
-                    return BindConversion(diagnosticLocation, widened, type, allowExplicit, callParameter)
-                }
-            }
-        }
-        if expression is BoundFunctionLiteralExpression adaptedCandidateLiteral {
-            let adaptedCandidateFnType FunctionTypeSymbol? = adaptedCandidateLiteral.FunctionType as FunctionTypeSymbol
-            if adaptedCandidateFnType != nil &&
-                adaptedCandidateFnType.ReturnType != TypeSymbol.Void &&
-                adaptedCandidateFnType.ReturnType != TypeSymbol.Error &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type!!, out var adaptedTargetFnType) &&
-                adaptedTargetFnType.ReturnType != TypeSymbol.Void &&
-                adaptedTargetFnType.ReturnType != TypeSymbol.Error &&
-                adaptedTargetFnType.Arity == adaptedCandidateFnType.Arity &&
-                !object.ReferenceEquals(adaptedCandidateFnType.ReturnType, adaptedTargetFnType.ReturnType) &&
-                !IsNumericReturnWideningCore(adaptedCandidateFnType.ReturnType, adaptedTargetFnType.ReturnType) &&
-                Conversion.Classify(adaptedCandidateFnType.ReturnType, adaptedTargetFnType.ReturnType).IsImplicit {
-                let adapted = createErasedFunctionLiteralAdapter(adaptedCandidateLiteral, adaptedTargetFnType, true)
-                if !object.ReferenceEquals(adapted, adaptedCandidateLiteral) {
-                    return BindConversion(diagnosticLocation, adapted, type, allowExplicit, callParameter)
-                }
-            }
+            expression = adapted
         }
         // Issues #3518/#4741: lift a same-compilation value conversion S -> T
         // to S? -> T?, including reference results. The conversion node owns
@@ -1950,6 +1983,7 @@ internal class ConversionClassifier {
                 targetType != TypeSymbol.Error {
                 if !conversion.IsInvariantArgumentMismatch &&
                     !Conversion.HasIncompatibleCheckedDowncastView(sourceType, targetType) &&
+                    (callParameter == nil || !Conversion.ShareImportedGenericDefinition(sourceType, targetType)) &&
                     !StructuralProjectionPlanner.TryCreate(
                         sourceType,
                         targetType,
@@ -1970,7 +2004,13 @@ internal class ConversionClassifier {
                     if callParameter == nil {
                         Diagnostics.ReportCannotConvert(diagnosticLocation, sourceType, targetType)
                     } else {
-                        ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, targetType, sourceType)
+                        ReportCallArgumentConversionFailure(
+                            diagnosticLocation,
+                            callParameter,
+                            targetType,
+                            sourceType,
+                            rejection
+                        )
                     }
                 }
             }
@@ -1992,7 +2032,13 @@ internal class ConversionClassifier {
             if callParameter == nil {
                 Diagnostics.ReportCannotConvertImplicitly(diagnosticLocation, expression.Type, type!!)
             } else {
-                ReportCallArgumentConversionFailure(diagnosticLocation, callParameter, type!!, expression.Type)
+                ReportCallArgumentConversionFailure(
+                    diagnosticLocation,
+                    callParameter,
+                    type!!,
+                    expression.Type,
+                    rejection
+                )
             }
         }
         if conversion.IsIdentity {
@@ -2677,6 +2723,27 @@ internal class ConversionClassifier {
                     if parameterTypeOverrides != nil {
                         parameterTypeOverrides.TryGetValue(paramIndex, out substituted)
                     }
+                    let selectedSlot = if method != nil {
+                        MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                            receiverType,
+                            method,
+                            paramIndex,
+                            symbolicMethodTypeArgs
+                        )
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    if substituted == nil &&
+                        paramIndex != expandedParamsIndex &&
+                        selectedSlot != nil &&
+                        Conversion.NeedsSymbolicNominalProof(selectedSlot) &&
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, selectedSlot) &&
+                        !(
+                            Conversion.IsReferenceLikeTarget(argument.Type.StripToBareShape()) &&
+                                Conversion.HasClrArgumentRuntimeRelation(argument.Type, selectedSlot)
+                        ) {
+                        substituted = selectedSlot
+                    }
                     if substituted == nil {
                         substituted = TrySubstituteParameterTypeFromReceiver(
                             method,
@@ -2928,12 +2995,7 @@ internal class ConversionClassifier {
                                         ExpressionBinder.IsSynthesizedCollectionAddCall(call)
                                 )
                         ) &&
-                        MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
-                            receiverType,
-                            method,
-                            paramIndex,
-                            symbolicMethodTypeArgs
-                        ) is {} nilTarget {
+                        selectedSlot is {} nilTarget {
                         substituted = nilTarget
                     }
                     let methodSlot TypeSymbol? = substituted ??
@@ -2950,25 +3012,10 @@ internal class ConversionClassifier {
                         methodSlot ??
                         GetClrParameterTargetType(argument.Type, parameters[paramIndex])
                     let rejectionTargetType = substituted ??
+                        selectedSlot ??
                         (
-                            if method != nil {
-                                MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
-                                    receiverType,
-                                    method,
-                                    paramIndex,
-                                    symbolicMethodTypeArgs
-                                ) ??
-                                    (
-                                        if receiverType != nil {
-                                            MemberLookup.GetClrMethodParameterTypeSymbol(
-                                                receiverType,
-                                                method,
-                                                paramIndex
-                                            )
-                                        } else {
-                                            default(TypeSymbol?)
-                                        }
-                                    )
+                            if method != nil && receiverType != nil {
+                                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, method, paramIndex)
                             } else {
                                 default(TypeSymbol?)
                             }
@@ -3014,12 +3061,18 @@ internal class ConversionClassifier {
                     // Invoke signature, the same way it already does for a
                     // user-defined generic function's method-group argument.
                     let isMethodGroupTarget = (argument is BoundMethodGroupExpression or BoundClrMethodGroupExpression)
-                    var effectiveTargetType = if isMethodGroupTarget { rejectionTargetType } else { targetType }
-                    var parameterConversion = Conversion.Classify(argument.Type, effectiveTargetType)
+                    var effectiveTargetType = if isMethodGroupTarget {
+                        rejectionTargetType
+                    } else {
+                        PreserveImportedGenericReferenceInput(parameters[paramIndex], argument.Type, targetType)
+                    }
+                    var parameterConversion = ClassifyArgumentConversion(argument, effectiveTargetType)
                     if !object.ReferenceEquals(rejectionTargetType, effectiveTargetType) &&
-                        (!parameterConversion.Exists || argument is BoundFunctionLiteralExpression) {
-                        let projectedConversion = Conversion.Classify(argument.Type, rejectionTargetType)
-                        if projectedConversion.Exists {
+                        (!parameterConversion.IsImplicit || argument is BoundFunctionLiteralExpression) {
+                        let projectedConversion = ClassifyArgumentConversion(argument, rejectionTargetType)
+                        if projectedConversion.IsImplicit ||
+                            (!parameterConversion.Exists || argument is BoundFunctionLiteralExpression) &&
+                            projectedConversion.Exists {
                             effectiveTargetType = rejectionTargetType
                             parameterConversion = projectedConversion
                         }
@@ -3045,7 +3098,26 @@ internal class ConversionClassifier {
                     } else {
                         rejectionTargetType
                     }
-                    if checkConstrainedNullableArguments &&
+                    if Conversion.IsNonNominalChannelArrayView(argument.Type, rejectionTargetType) ||
+                        HasIncompatibleStoredDelegateSlots(argument, rejectionTargetType) {
+                        Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
+                        rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, rejectionTargetType) != nil &&
+                        TryApplyUserDefinedImplicitArgumentConversion(
+                            argument,
+                            rejectionTargetType,
+                            out var spanArgument
+                        ) {
+                        let spanCall = if spanArgument is BoundConversionExpression conversion {
+                            conversion.Expression
+                        } else {
+                            spanArgument
+                        }
+                        if spanCall is BoundClrConversionCallExpression {
+                            spanCall.ImplicitConversionOperand = argument
+                        }
+                        rebound = spanArgument
+                    } else if checkConstrainedNullableArguments &&
                         (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
                         !Conversion.Classify(argument.Type, unifiedBranchyTarget).IsImplicit {
                         rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
@@ -3055,7 +3127,8 @@ internal class ConversionClassifier {
                             rejectionTargetType.StripReferenceNullability(deep: false)
                         ) {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: true)
-                    } else if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) {
+                    } else if TryGetOpenNilLambda(argument, rejectionTargetType, out _, out _) ||
+                        TryClassifyNestedNilLambda(argument, rejectionTargetType, out _) == true {
                         // A nil-only result supplies no bound. Bind it against the selected delegate.
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if !isExpressionTreeLiteralTarget &&
@@ -3093,6 +3166,11 @@ internal class ConversionClassifier {
                         rebound = BindContextualOpenLiteral(location, argument, targetType)
                     } else if isRuntimeDelegateReturnMismatch {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: false)
+                    } else if !parameters[paramIndex].ParameterType.IsByRef &&
+                        LambdaBinder.TryGetFunctionLiteral(argument, out var callableLiteral) &&
+                        MemberLookup.TryGetDelegateFunctionTypeFromSymbol(rejectionTargetType, out var callableShape) &&
+                        RequiresLiteralDelegateAdapter(callableLiteral, callableShape) {
+                        rebound = BindSelectedDelegateValue(rejectionLocation, callableLiteral, rejectionTargetType)
                     } else if !parameterConversion.IsImplicit &&
                         !CanApplyUserDefinedImplicitArgumentConversion(argument, unifiedBranchyTarget) &&
                         !CanApplyUserDefinedImplicitArgumentConversion(argument, rejectionTargetType) &&
@@ -3121,6 +3199,10 @@ internal class ConversionClassifier {
                         ) {
                         rebound = implicitArg
                     } else if paramIndex != expandedParamsIndex &&
+                        ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
+                        VariadicCarriers.CanUseClrParamsArrayView(argument.Type, rejectionTargetType) {
+                        rebound = argument
+                    } else if paramIndex != expandedParamsIndex &&
                         TryRejectClrPlatformContainerArgument(
                             argument,
                             parameters[paramIndex],
@@ -3129,6 +3211,9 @@ internal class ConversionClassifier {
                             out var rejectedArgument
                         ) {
                         rebound = rejectedArgument
+                    } else if paramIndex != expandedParamsIndex &&
+                        Conversion.CanUseObliviousClrArgumentView(argument.Type, rejectionTargetType) {
+                        rebound = argument
                     } else if argument.Type != effectiveTargetType &&
                         (parameterConversion.Exists || isExpressionTreeLiteralTarget || isMethodGroupTarget) &&
                         !IsNaturalStructuralDelegateTarget(argument.Type, effectiveTargetType) &&
@@ -3208,14 +3293,14 @@ internal class ConversionClassifier {
                         // produced unverifiable IL at imported call sites.
                         rebound = udcArg
                     } else if substituted != nil &&
-                        argument.Type != targetType &&
-                        !IsNaturalStructuralDelegateTarget(argument.Type, targetType) &&
+                        argument.Type != effectiveTargetType &&
+                        !IsNaturalStructuralDelegateTarget(argument.Type, effectiveTargetType) &&
                         (
                             !(
                                 argument is BoundFunctionLiteralExpression ||
                                     ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
                             ) ||
-                                !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out _)
+                                !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(effectiveTargetType, out _)
                         ) {
                         // Issue #2391: overload resolution necessarily sees the
                         // receiver's erased CLR signature, but conversion must
@@ -3230,7 +3315,7 @@ internal class ConversionClassifier {
                         } else {
                             call?.Location ?? default(TextLocation)
                         }
-                        rebound = BindConversion(location, argument, targetType)
+                        rebound = BindConversion(location, argument, effectiveTargetType)
                     } else if argument.Type != targetType &&
                         NeedsBindClrParameterConversion(argument.Type, parameterType, substituted) &&
                         ChannelTypeSymbol.TryGetChannelShape(argument.Type, out _, out _, out _) &&
@@ -3265,6 +3350,26 @@ internal class ConversionClassifier {
                             call?.Location ?? default(TextLocation)
                         }
                         rebound = BindConversion(channelLocation, argument, targetType)
+                    } else if argument.Type != rejectionTargetType &&
+                        (
+                            Conversion.NeedsSymbolicNominalProof(argument.Type) ||
+                                Conversion.NeedsSymbolicNominalProof(rejectionTargetType)
+                        ) &&
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            argument.Type,
+                            rejectionTargetType
+                        ) {
+                        // CLR argument applicability admits nominal array covariance.
+                        let covariantArray = Conversion.IsCovariantArrayUpcast(
+                            argument.Type.StripReferenceNullability(deep: true),
+                            unifiedBranchyTarget.StripReferenceNullability(deep: true)
+                        )
+                        rebound = BindConversion(
+                            rejectionLocation,
+                            argument,
+                            unifiedBranchyTarget,
+                            allowExplicit: covariantArray
+                        )
                     }
                 }
             }
@@ -3434,6 +3539,36 @@ internal class ConversionClassifier {
         expectedType TypeSymbol?,
         out converted BoundExpression
     ) bool {
+        if expectedType != nil &&
+            VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, expectedType) is {} operandType {
+            let bareSource = argument.Type.StripReferenceNullability(deep: true)
+            let bareTarget = expectedType.StripReferenceNullability(deep: true)
+            let bareOperand = operandType.StripReferenceNullability(deep: true)
+            if bareOperand != argument.Type || bareTarget != expectedType {
+                var spanOperand = argument
+                if bareSource != argument.Type {
+                    spanOperand = BoundConversionExpression(nil, bareSource, spanOperand)
+                }
+                if bareOperand != bareSource {
+                    spanOperand = BoundConversionExpression(nil, bareOperand, spanOperand)
+                }
+                if TryApplyImplicitArgumentOperator(spanOperand, bareTarget, out converted) {
+                    if bareTarget != expectedType {
+                        converted = BoundConversionExpression(nil, expectedType, converted)
+                    }
+                    recordConvertedArgument?(argument, converted)
+                    return true
+                }
+            }
+        }
+        return TryApplyImplicitArgumentOperator(argument, expectedType, out converted)
+    }
+
+    private func TryApplyImplicitArgumentOperator(
+        argument BoundExpression,
+        expectedType TypeSymbol?,
+        out converted BoundExpression
+    ) bool {
         if argument.Type.IsStatedNullable &&
             TryResolveLiftedUserDefinedSymbolConversion(
                 argument.Type,
@@ -3582,7 +3717,8 @@ internal class ConversionClassifier {
     func BindClrMethodGroupConversion(
         diagnosticLocation TextLocation,
         group BoundClrMethodGroupExpression,
-        targetType TypeSymbol
+        targetType TypeSymbol,
+        markAmbiguous(() -> void)? = nil
     ) BoundExpression {
         let delegateClr Type? = if MetadataTypeSymbolQueries.TryGetReflectionType(
             targetType,
@@ -3719,6 +3855,12 @@ internal class ConversionClassifier {
         for candidate in group.Candidates {
             closesExtensionReceiver &= candidate.IsStatic
         }
+        let targetFunctionForSymbols FunctionTypeSymbol? = if targetType != nil &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var lambdaTargetFn) {
+            lambdaTargetFn
+        } else {
+            nil
+        }
         let argTypes = [invokeParameterTypes.Length + (if closesExtensionReceiver { 1 } else { 0 })]Type
         if closesExtensionReceiver {
             let receiver = Invariant.Required(
@@ -3742,7 +3884,22 @@ internal class ConversionClassifier {
             argTypes[0] = receiverClr
         }
         for var i = 0; i < invokeParameterTypes.Length; i++ {
-            argTypes[i + (if closesExtensionReceiver { 1 } else { 0 })] = invokeParameterTypes[i]
+            var argumentType = invokeParameterTypes[i]
+            // Project the reduced receiver and delegate inputs consistently.
+            // The symbolic slot check still verifies their real types.
+            if closesExtensionReceiver &&
+                targetParameterRefKinds[i] == RefKind.None &&
+                targetFunctionForSymbols != nil &&
+                i < targetFunctionForSymbols.ParameterTypes.Length &&
+                TypeSymbol.ContainsSameCompilationUserType(targetFunctionForSymbols.ParameterTypes[i]) &&
+                MemberLookup.TryProjectErasedClrType(
+                    targetFunctionForSymbols.ParameterTypes[i],
+                    binderCtx.References,
+                    out var projectedArgument
+                ) {
+                argumentType = projectedArgument
+            }
+            argTypes[i + (if closesExtensionReceiver { 1 } else { 0 })] = argumentType
         }
         let hasByRefTarget = targetParameterRefKinds.Any((kind RefKind) -> kind != RefKind.None)
         let applicable = List[MethodInfo]()
@@ -3835,12 +3992,6 @@ internal class ConversionClassifier {
             // candidate is final. Open generic candidates still need inference.
             using let _ = CallCandidateRecorder.Enter(false)
             var symbolicMethodGroupArgs = default(ImmutableArray[TypeSymbol])
-            let targetFunctionForSymbols FunctionTypeSymbol? = if targetType != nil &&
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var lambdaTargetFn) {
-                lambdaTargetFn
-            } else {
-                default(FunctionTypeSymbol?)
-            }
             let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
                 let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
                 if rawOwner is ByRefTypeSymbol byRefOwner {
@@ -4190,6 +4341,9 @@ internal class ConversionClassifier {
                 return resolved
             }
             if groupResolution is {} failedRes {
+                if failedRes.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
+                    markAmbiguous?.Invoke()
+                }
                 if failedRes.MissingAssemblyReference is {} failedMissingAsm {
                     Diagnostics.ReportMissingAssemblyReference(
                         diagnosticLocation,
@@ -4284,7 +4438,8 @@ internal class ConversionClassifier {
     func BindUserMethodGroupConversion(
         diagnosticLocation TextLocation,
         group BoundMethodGroupExpression,
-        targetType TypeSymbol
+        targetType TypeSymbol,
+        markAmbiguous(() -> void)? = nil
     ) BoundExpression {
         let groupName = group.Function?.Name ?? "<method group>"
         var targetParameterTypes ImmutableArray[TypeSymbol]
@@ -4407,6 +4562,7 @@ internal class ConversionClassifier {
                         !object.ReferenceEquals(pickDefinition, candidateDefinition) {
                         continue
                     }
+                    markAmbiguous?.Invoke()
                     Diagnostics.ReportCannotConvertMethodGroup(
                         diagnosticLocation,
                         groupName,
@@ -4655,7 +4811,8 @@ internal class ConversionClassifier {
         argument BoundExpression,
         expectedType TypeSymbol,
         parameter ParameterSymbol?,
-        argumentIndex int32
+        argumentIndex int32,
+        rejection(Call CallExpressionSyntax, Candidate object)? = nil
     ) BoundExpression {
         let argument = if parameter != nil {
             ByRefStorageMatching.ResolveExplicitInArgument(argument, expectedType, parameter.RefKind)
@@ -4727,7 +4884,7 @@ internal class ConversionClassifier {
             } else if argument is BoundInterpolatedStringExpression && argument.Handler != nil {
                 // Issue #377: a by-ref interpolated-string handler argument is
                 // lowered to the handler local's address later.
-                return BindConversion(location, argument, expectedType, callParameter: parameter)
+                return BindConversion(location, argument, expectedType, callParameter: parameter, rejection: rejection)
             } else if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                 // Issue #4400: an `in` parameter given a plain argument (no
                 // call-site modifier) is passed by readonly reference.
@@ -4747,7 +4904,7 @@ internal class ConversionClassifier {
                 return BoundErrorExpression.WithFailedOperands(argument)
             }
         }
-        return BindConversion(location, argument, expectedType, callParameter: parameter)
+        return BindConversion(location, argument, expectedType, callParameter: parameter, rejection: rejection)
     }
 
     /// Issue #4422: the by-reference argument gate for a G# callee. The
@@ -5205,8 +5362,34 @@ internal class ConversionClassifier {
         location TextLocation,
         parameter ParameterSymbol,
         expectedType TypeSymbol,
-        actualType TypeSymbol
-    ) -> Diagnostics.ReportWrongArgumentType(location, parameter.Name, expectedType, actualType)
+        actualType TypeSymbol,
+        rejection(Call CallExpressionSyntax, Candidate object)? = nil
+    ) {
+        if rejection is {} failed {
+            Diagnostics.ReportInapplicableCall(
+                failed.Call,
+                () -> Diagnostics.ReportWrongArgumentType(location, parameter.Name, expectedType, actualType),
+                failed.Candidate
+            )
+        } else {
+            Diagnostics.ReportWrongArgumentType(location, parameter.Name, expectedType, actualType)
+        }
+    }
+
+    // The selected interop slot supplies the actual delegate type, not its CLR erasure.
+    internal func BindSelectedDelegateValue(
+        location TextLocation,
+        argument BoundExpression,
+        target TypeSymbol
+    ) BoundExpression {
+        if LambdaBinder.TryGetFunctionLiteral(argument, out var literal) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var shape) &&
+            LambdaBinder.IsUnadaptedAsyncVoidLiteral(literal, shape) {
+            let adapted = createErasedFunctionLiteralAdapter(literal, shape, true)
+            return BindConversion(location, adapted, target)
+        }
+        return BindConversion(location, argument, target)
+    }
 
     // ----- Optional / default-value argument shaping -----
     /// ADR-0063: binds, validates, and (when valid) records a user-declared
@@ -5791,6 +5974,25 @@ internal class ConversionClassifier {
         return BindParamsElementConversion(location, value, parameter, target)
     }
 
+    internal func PreserveImportedGenericReferenceInput(
+        parameter ParameterInfo,
+        source TypeSymbol,
+        target TypeSymbol
+    ) TypeSymbol {
+        if source.TryGetReferenceNullableUnderlying(out var sourceBase) &&
+            !target.IsStatedNullable &&
+            ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.IsGenericMethodParameter &&
+            (
+                ClrNullability.GetParameterDeclaredState(parameter) != ClrNullabilityState.NotAnnotated ||
+                    (target.StripToBareShape() is not TypeParameterSymbol && TypeSymbol.ContainsTypeParameter(target))
+            ) &&
+            Conversion.HaveIdenticalTypeArgumentContracts(sourceBase, target.StripToBareShape()) &&
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceBase, target) {
+            return NullabilityImportRule.ApplyAllowNullInput(target.StripToBareShape())
+        }
+        return target
+    }
+
     /// Issue #4480: reports the imported-call form of ADR-0186 §3 rule 3 at an
     /// explicitly supplied argument location.
     /// @param argument The bound argument.
@@ -5961,18 +6163,65 @@ internal class ConversionClassifier {
             TypeSymbol.ContainsNullLiteralType(functionType.ReturnType) {
             return false
         }
-        let effectiveReturn = if lambda.IsAsync &&
-            AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(functionType.ReturnType, out var awaited) {
-            awaited
-        } else {
-            functionType.ReturnType
-        }
-        if effectiveReturn == TypeSymbol.Void && lambda.Body is BlockExpressionSyntax {
+        let isTaskTarget = lambda.IsAsync &&
+            AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(functionType.ReturnType, out var awaited)
+        let effectiveReturn = if isTaskTarget { awaited } else { functionType.ReturnType }
+        if effectiveReturn == TypeSymbol.Void &&
+            lambda.Body is BlockExpressionSyntax block &&
+            (
+                !isTaskTarget ||
+                    block.Expression == nil ||
+                    OverloadResolver.EnumerateExplicitReturns(block, includeTail: true).Any()
+            ) {
             return false
         }
         syntax = lambda
         target = functionType
         return true
+    }
+
+    // Compare a chain of parameterless expression-bodied lambdas without rebinding any body.
+    internal func TryClassifyNestedNilLambda(
+        expression BoundExpression,
+        targetType TypeSymbol?,
+        out syntax LambdaExpressionSyntax?
+    ) bool? {
+        syntax = nil
+        if expression is not BoundFunctionLiteralExpression outer ||
+            outer.Syntax is not LambdaExpressionSyntax lambda ||
+            lambda.Body is not LambdaExpressionSyntax ||
+            outer.Function.IsAsync ||
+            !outer.Function.Parameters.IsEmpty ||
+            !TypeSymbol.ContainsNullLiteralType(outer.Function.Type) ||
+            outer.Body.Statements.Length != 1 ||
+            targetType == nil ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var target) ||
+            target.Arity != 0 ||
+            ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
+            return nil
+        }
+        let isTree = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(targetType, out var treeDelegate)
+        if HasByRefDelegateReturn(treeDelegate ?? targetType) {
+            return nil
+        }
+        if outer.Body.Statements[0] is not BoundReturnStatement nestedReturn ||
+            nestedReturn.Expression is not BoundFunctionLiteralExpression inner {
+            return nil
+        }
+        if isTree && inner.Function.IsAsync {
+            return nil
+        }
+        let result = if inner.HasTargetIndependentNilReturns &&
+            inner.Syntax is LambdaExpressionSyntax innerSyntax &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target.ReturnType, out var innerTarget) {
+            TryClassifyNilLambdaResult(innerSyntax, inner, innerTarget, target.ReturnType)
+        } else {
+            TryClassifyNestedNilLambda(inner, target.ReturnType, out _)
+        }
+        if result == true {
+            syntax = lambda
+        }
+        return result
     }
 
     internal func RequiresRuntimeDelegateReturnValidation(
@@ -8949,7 +9198,8 @@ internal class ConversionClassifier {
 
         private func HasDelegateParameterRefKindMismatch(targetType TypeSymbol, expression BoundExpression) bool {
             let bareTarget = targetType.StripToBareShape()
-            if !(bareTarget is DelegateTypeSymbol) && !ConversionMetadataHelpers.IsDelegateType(bareTarget) {
+            if bareTarget is not(DelegateTypeSymbol or FunctionTypeSymbol) &&
+                !ConversionMetadataHelpers.IsDelegateType(bareTarget) {
                 return false
             }
             if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(bareTarget, out _) {
@@ -9095,6 +9345,45 @@ internal class ConversionClassifier {
             return true
         }
 
+        private func RequiresLiteralDelegateAdapter(
+            literal BoundFunctionLiteralExpression,
+            target FunctionTypeSymbol
+        ) bool {
+            let source = literal.FunctionType
+            if !HaveExactDelegateSignatures(source, target) {
+                return true
+            }
+            if Conversion.Classify(source.ReturnType, target.ReturnType).RequiresPlatformNilCheck {
+                return true
+            }
+            for var i = 0; i < target.Arity; i++ {
+                if Conversion.Classify(target.ParameterTypes[i], source.ParameterTypes[i]).RequiresPlatformNilCheck {
+                    return true
+                }
+            }
+            return false
+        }
+
+        internal func CanAdaptLiteralParameter(
+            incoming TypeSymbol,
+            written TypeSymbol,
+            refKind RefKind,
+            allowExactDelegateView bool = true
+        ) bool {
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(incoming, written) {
+                return true
+            }
+            if refKind != RefKind.None {
+                return false
+            }
+            if MemberLookup.TryGetDelegateFunctionTypeFromSymbol(incoming, out _) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(written, out _) {
+                return allowExactDelegateView && HaveExactDelegateSignatures(incoming, written)
+            }
+            return Conversion.ClassifyNonStructural(incoming, written).IsImplicit ||
+                HasUserDefinedImplicitConversionForTypes(incoming, written)
+        }
+
         /// Issue #5536: a function literal binds its body to the target shape, so it can convert its result. Every
         /// other function value keeps its delegate, which emission can reuse or bind again but cannot convert.
         /// @param expression The converted expression.
@@ -9236,20 +9525,35 @@ internal class ConversionClassifier {
         internal func ClassifyConvertedDelegate(
             expression BoundExpression,
             target TypeSymbol,
-            conversion Conversion
+            conversion Conversion,
+            allowStandardLiteralReturn bool = true
         ) Conversion {
             if HasDelegateParameterRefKindMismatch(target, expression) {
                 return Conversion.None
+            }
+            if HasIncompatibleStoredDelegateSlots(expression, target) {
+                return if conversion.IsExplicit &&
+                    Conversion.HasCheckedReferenceConversion(expression.Type, target) &&
+                    Conversion.ChecksFunctionValueDelegate(expression.Type, target) {
+                    conversion
+                } else {
+                    Conversion.None
+                }
             }
             if (expression is BoundMethodGroupExpression or BoundClrMethodGroupExpression) &&
                 !conversion.IsImplicit &&
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(expression.Type, target) {
                 return Conversion.None
             }
+            if !conversion.IsImplicit &&
+                expression is BoundFunctionLiteralExpression literal &&
+                TryGetFunctionLiteralValueReturnLift(literal, target, out _) {
+                return Conversion.Implicit
+            }
             if !conversion.Exists &&
                 (
                     CanAdaptSynthesizedRefDelegateValue(expression, target) ||
-                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: true)
+                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: allowStandardLiteralReturn)
                 ) {
                 return Conversion.Implicit
             }
@@ -9263,6 +9567,37 @@ internal class ConversionClassifier {
                 Conversion.None
             }
         }
+
+        private func TryGetFunctionLiteralValueReturnLift(
+            literal BoundFunctionLiteralExpression,
+            target TypeSymbol,
+            @NotNullWhen(true) out signature FunctionTypeSymbol?
+        ) bool {
+            signature = nil
+            if literal.FunctionType is FunctionTypeSymbol source &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out var candidate) &&
+                candidate.ReturnType.TryGetStatedNullableUnderlying(out var underlying) &&
+                underlying is TypeParameterSymbol{HasValueTypeConstraint: true} &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source.ReturnType, underlying) &&
+                AreRuntimeDelegateParametersCompatible(literal, source, candidate) {
+                signature = candidate
+                return true
+            }
+            return false
+        }
+
+        private func HasIncompatibleStoredDelegateSlots(expression BoundExpression, target TypeSymbol) bool ->
+        !object.ReferenceEquals(expression.Type, target) &&
+            expression is not(
+                BoundFunctionLiteralExpression or BoundMethodGroupExpression or BoundClrMethodGroupExpression
+            ) &&
+            !LambdaBinder.TryGetFunctionLiteral(expression, out _) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(expression.Type, out var supplied) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var required) &&
+            (
+                HasDelegateParameterRefKindMismatch(target, expression) ||
+                    !Conversion.KeepsFunctionSlotReferences(supplied, required)
+            )
 
         internal func CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
             expression BoundExpression,
@@ -9358,28 +9693,7 @@ internal class ConversionClassifier {
                 } else {
                     RefKind.None
                 }
-                let runtimeEquivalent = TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    targetParameterType,
-                    parameterType
-                )
-                let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
-                let structurallyCompatibleDelegate = parameterType is FunctionTypeSymbol writtenFunctionType &&
-                    !(targetParameterType is FunctionTypeSymbol) &&
-                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                        targetParameterType,
-                        out var targetDelegateFunctionType
-                    ) &&
-                    Conversion.ClassifyNonStructural(targetDelegateFunctionType, writtenFunctionType).IsImplicit
-                let compatible = runtimeEquivalent ||
-                    structurallyCompatibleDelegate ||
-                    (
-                        refKind == RefKind.None &&
-                            (
-                                conversion.IsImplicit ||
-                                    HasUserDefinedImplicitConversionForTypes(targetParameterType, parameterType)
-                            )
-                    )
-                if !compatible {
+                if !CanAdaptLiteralParameter(targetParameterType, parameterType, refKind) {
                     return false
                 }
             }

@@ -17,6 +17,17 @@ import System.Linq
 import System.Reflection
 
 internal partial class OverloadResolver {
+    // The constructor packer needs every fixed argument; it does not fill defaults before packing.
+    private func CanPackReleasedConstructorArguments(
+        candidate FunctionSymbol,
+        argumentCount int32,
+        argumentNames ImmutableArray[string]
+    ) bool ->
+    candidate.Name != ".ctor" ||
+        candidate.Parameters.IsEmpty ||
+        !candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic ||
+        (argumentNames.IsDefault && argumentCount >= candidate.Parameters.Length - 1)
+
     func SelectBestConstructor(
         constructors ImmutableArray[ConstructorSymbol],
         constructedType StructSymbol,
@@ -1415,6 +1426,13 @@ internal partial class OverloadResolver {
             } else {
                 syntax.Identifier.Location
             }
+            if argument is BoundDefaultExpression{
+                Type: var defaultType,
+                Syntax: DefaultExpressionSyntax{TypeClause: nil}
+            } &&
+                defaultType == TypeSymbol.Error {
+                boundArguments[i] = (argument = conversions.BindConversion(argLocation, argument, paramType))
+            }
             let isImplicitIn = RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
                 !(argument is BoundAddressOfExpression) &&
                 !(argument is BoundConditionalAddressExpression)
@@ -1482,7 +1500,10 @@ internal partial class OverloadResolver {
                 convertedArguments.Add(argument)
                 continue
             }
-            if argument.Type != paramType && !conversions.ClassifyArgumentConversion(argument, paramType).IsImplicit {
+            let lambdaSyntax = GetLambdaArgumentSyntax(argumentSyntax)
+            let needsContextualReturn = NeedsContextualLambdaReturn(argument, paramType, lambdaSyntax)
+            if argument.Type != paramType &&
+                (needsContextualReturn || !conversions.ClassifyArgumentConversion(argument, paramType).IsImplicit) {
                 if TryConvertLiteralArgumentToExpressionTree(
                     argument,
                     paramType,
@@ -1505,6 +1526,7 @@ internal partial class OverloadResolver {
                         paramType,
                         argLocation,
                         out var targetTypedLambda,
+                        lambdaSyntax: lambdaSyntax,
                         parameter: parameter
                     ) {
                     convertedArguments.Add(
@@ -2393,7 +2415,10 @@ internal partial class OverloadResolver {
                     RefKind.None
                 }
                 if argRefKind == RefKind.None &&
-                    (argument is BoundAddressOfExpression || argument is BoundConditionalAddressExpression) &&
+                    (
+                        argument is BoundAddressOfExpression{IsUnmanaged: false} ||
+                            argument is BoundConditionalAddressExpression
+                    ) &&
                     parameter.RefKind != RefKind.None {
                     argRefKind = parameter.RefKind
                 }
@@ -2410,12 +2435,25 @@ internal partial class OverloadResolver {
                     convertedArgs.Add(argument)
                     continue
                 }
+                if parameter.RefKind != RefKind.None &&
+                    !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                    RefCapabilities.IsReadOnlyStorage(argument) {
+                    Diagnostics.ReportReadOnlyArgumentForWritableRef(
+                        argLocation,
+                        i + 1,
+                        "init",
+                        refKindToString(parameter.RefKind)
+                    )
+                    hadErrors = true
+                    convertedArgs.Add(argument)
+                    continue
+                }
             }
             // ADR-0060: when the parameter is ref-kind, the bound argument is
             // a BoundAddressOfExpression of type *T; bypass the standard
             // convertibility check so the address is forwarded as-is.
             argument = ByRefStorageMatching.ResolveExplicitInArgument(argument, parameter.Type, parameter.RefKind)
-            if parameter.RefKind != RefKind.None && argument is BoundAddressOfExpression addrInit {
+            if parameter.RefKind != RefKind.None && argument is BoundAddressOfExpression{IsUnmanaged: false} addrInit {
                 let pointee TypeSymbol? = addrInit.Operand?.Type
                 if pointee == TypeSymbol.Error &&
                     argumentSyntax is RefArgumentExpressionSyntax{

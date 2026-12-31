@@ -222,10 +222,7 @@ Console.WriteLine(d.Count)`, "GS0154"}
             // not: a `List[Mode]` / `List[Thing]` / `List[Celsius]` receiver binds
             // its own `Add` through the SYMBOLIC member path, where the argument is
             // converted against the real element type, so a wrong element is
-            // refused with GS0155 before any widening member can be reached — in
-            // the literal form and the author-written form alike, and before this
-            // PR as well as after. Pinned in all three element kinds so the claim
-            // is checked rather than argued.
+            // refused in both forms. GS0155 names both types.
             yield []object{"a-literal-of-a-same-compilation-enum-refuses-a-wrong-element", `package P
 import System
 import System.Collections.Generic
@@ -233,7 +230,7 @@ import System.Collections.Generic
 enum Mode { First }
 
 let xs = List[Mode]{"x"}
-Console.WriteLine(xs.Count)`, "GS0155"}
+Console.WriteLine(xs.Count)`, "GS0155: Cannot convert type 'string' to 'Mode'"}
             yield []object{"a-literal-of-a-same-compilation-class-refuses-a-wrong-element", `package P
 import System
 import System.Collections.Generic
@@ -242,7 +239,7 @@ class Thing {
 }
 
 let xs = List[Thing]{"x"}
-Console.WriteLine(xs.Count)`, "GS0155"}
+Console.WriteLine(xs.Count)`, "GS0155: Cannot convert type 'string' to 'Thing'"}
             yield []object{"an-author-written-add-of-a-same-compilation-element-refuses-it-too", `package P
 import System
 import System.Collections.Generic
@@ -251,7 +248,7 @@ enum Mode { First }
 
 let xs = List[Mode]()
 xs.Add("x")
-Console.WriteLine(xs.Count)`, "GS0155"}
+Console.WriteLine(xs.Count)`, "GS0155: Cannot convert type 'string' to 'Mode'"}
             // GREEN BEFORE (already refused by #4013). The author-written control
             // this issue's Expected section measures itself against: the literal
             // must now report what this reports.
@@ -298,7 +295,7 @@ let list = List[float64](){ ...source }
 Console.WriteLine(array[0])
 Console.WriteLine(list[0])`, []string{"2.5", "2.5"}}
             // Dependency (3): an ERASED RECEIVER, whose own members are surrogates.
-            yield []object{"an-erased-receiver-still-reaches-the-widening-add", `package P
+            yield []object{"an-erased-receiver-still-targets-the-typed-add", `package P
 import System
 import System.Collections.Generic
 

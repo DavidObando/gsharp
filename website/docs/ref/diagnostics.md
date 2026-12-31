@@ -50,7 +50,7 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 | IL3050 | Warning | A `RequiresDynamicCodeAttribute` member was used while AOT analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 | IL3002 | Warning | A `RequiresAssemblyFilesAttribute` member was used while single-file analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 
-The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067, IL2070, IL2072 and IL2075 are advisory: the build reports them only when the source is a bare parameter of the current function or the return value of a call written directly as the argument or receiver (methods declared under `System`, which include the ILLink intrinsics, and generic source methods are not classified), so a clean build does not mean a clean trimmed publish. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
+The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067, IL2070, IL2072 and IL2075 are advisory: the build reports them only when the source is a bare parameter of the current function or the return value of a call written directly as the argument or receiver (methods declared under `System`, which include the ILLink intrinsics, and generic source methods are not classified), so a clean build does not mean a clean trimmed publish. For the `System.Type` reflection methods that take `BindingFlags` (for example `GetConstructors(BindingFlags)` and `GetMethod(string, BindingFlags)`), the `this` requirement comes from a constant flags argument, as in ILLink: `BindingFlags.Public` requires only the public member types. When the build cannot prove the flags value, it uses the metadata annotation, which can report a warning that ILLink does not report. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
 
 ## Unmanaged callbacks
 
@@ -418,7 +418,7 @@ Such a type is emitted with `System.Runtime.CompilerServices.IsByRefLikeAttribut
 
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
-| GS0219 | Error | A by-ref-like (`ref struct`) value is used in a position that would let it escape the stack: boxing or converting it to a reference type (`object`, an interface, a delegate base), storing it in a field of a non-ref-struct (including an auto-property's backing field) or a static field, capturing it in a closure, storing it as a parameter or receiver in an async or iterator state machine, declaring a local in a synchronous iterator, keeping a local live across suspension in an async function or async iterator, using it as a generic type argument, or returning it when its value is explicitly or implicitly `scoped`. A `ref` parameter of ref-struct type is implicitly value-scoped; use `@UnscopedRef` only when its value may intentionally escape. | `var o object = span`; a `Span[int32]` field or auto-property in an ordinary struct; `ref struct X { shared { prop Values Span[int32] } }`; capturing a `ReadOnlySpan[char]` local in a lambda; an async state-machine method with a `Span[int32]` parameter; `List[ReadOnlySpan[int32]]`; `func f(ref s Span[int32]) Span[int32] { return s }`. |
+| GS0219 | Error | A by-ref-like (`ref struct`) value is used in a position that would let it escape the stack: boxing or converting it to a reference type (`object`, an interface, a delegate base), storing it in a field of a non-ref-struct (including an auto-property's backing field) or a static field, capturing it in a closure, storing it as a parameter or receiver in an async or iterator state machine, declaring a local in a synchronous iterator, keeping a local live across suspension in an async function or async iterator, using it as a generic type argument, returning it when its value is explicitly or implicitly `scoped`, or storing a borrow of an inner local slot in an outer local. A `ref` parameter of ref-struct type is implicitly value-scoped; use `@UnscopedRef` only when its value may intentionally escape. | `var o object = span`; a `Span[int32]` field or auto-property in an ordinary struct; `ref struct X { shared { prop Values Span[int32] } }`; capturing a `ReadOnlySpan[char]` local in a lambda; an async state-machine method with a `Span[int32]` parameter; `List[ReadOnlySpan[int32]]`; `func f(ref s Span[int32]) Span[int32] { return s }`. |
 
 A **computed** property of a by-ref-like type is fine — it has no backing field, so nothing reaches the heap — and so is an *instance* auto-property inside a `ref struct`. Indexers cannot reach this rule at all: G# has no auto-indexer form (a bodiless indexer is GS0371), so an indexer never synthesizes a backing field.
 
@@ -510,7 +510,7 @@ Using unavailable types or members still produces ordinary binding errors.
 
 The GS9300–GS9319 block is reserved for the G# analyzer framework host:
 `gsc` loading and running `GSharpDiagnosticAnalyzer` assemblies
-passed via `/gsanalyzer:`. Compiler-intrinsic validation also uses GS9309–GS9312
+passed via `/gsanalyzer:`. Compiler-intrinsic validation also uses GS9309–GS9313
 in this block.
 
 | ID | Severity | Description |
@@ -528,6 +528,7 @@ in this block.
 | GS9310 | Error | An `@If` annotation has an invalid target or predicate, or more than one `@If` applies to the same owner. Predicates accept only `@defined("NAME")`, Boolean literals, `!`, `&&`, `\|\|`, and parentheses. |
 | GS9311 | Error | An `@defined` expression does not have exactly one literal string containing a valid conditional symbol name. |
 | GS9312 | Error | An invalid conditional symbol name was supplied. The compiler descriptor defaults to Error; command-line `/define:` validation reports it as Warning and ignores that entry. A missing overall `/define:` value remains an error. |
+| GS9313 | Error | Invalid `@ObliviousMetadata` annotation. Use it once, without arguments or a target specifier, on a by-value, statically non-null reference property or indexer. Do not combine it with `@Oblivious` on the same declaration. |
 
 ### Source-generator host diagnostics (GS9200–GS9219)
 
@@ -650,7 +651,7 @@ Cause/fix examples:
 | Code | Severity | Message |
 |------|----------|---------|
 | GS0256 | Error | The right-hand side of a 'ref' local declaration must be an lvalue (variable, field, indexer, or dereference). |
-| GS0257 | Error | A 'ref' local cannot be initialized from an expression with a narrower escape scope than the local itself. |
+| GS0257 | Error | A managed reference to a local slot cannot be stored in a reference local declared in an outer block. |
 | GS0258 | Error | A 'ref' local cannot be declared here — only inside non-async, non-iterator function bodies (no top-level, no `const`). |
 
 Cause/fix examples:
@@ -1468,7 +1469,7 @@ blanket-rejection at GS0211 has been retired.
 | ID | Severity | Description | Example trigger |
 |----|----------|------------------------------|-----------------|
 | GS0322 | Error | `@DllImport` requires a non-empty library name as its first positional argument. | `@DllImport func F() int32;` — missing the library name. |
-| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` is not marshallable in v1. |
+| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` needs an explicit supported runtime-marshalling descriptor. |
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
 | GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
 | GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
@@ -2490,12 +2491,13 @@ site. G# spells it with a dedicated keyword rather than C#'s bare `throw;`
 because G# statements are not newline-terminated: a bare `throw` followed by a
 statement on the next line would parse as `throw <that expression>`.
 
-## Catch clause filters and reachability (GS0572, GS0573)
+## Catch clause types, filters and reachability (GS0572, GS0573, GS0706)
 
 | ID | Severity | Meaning | Example |
 | --- | --- | --- | --- |
 | GS0572 | Error | An `await` appears in a `catch` clause's `when` filter. A filter runs during the CLR's *first pass*, on the throwing thread, before any unwinding — there is no suspension point available there, so the filter cannot be asynchronous. Move the `await` into the handler body, or compute the value before the `try`. | `catch (e Exception) when await IsTransient(e) { … }` |
 | GS0573 | Error | A `catch` clause can never run because an earlier, unfiltered clause already catches its exception type. Reorder the clauses so the more specific type comes first, or delete the shadowed clause. | `catch (e Exception) { … } catch (e FormatException) { … }` |
+| GS0706 | Error | A `catch` clause names a type that is not an exception: neither `System.Exception`, a class that derives from it, nor a type parameter whose class constraint or bound is one of them (C# spells the same rule CS0155). Catch `Exception`, or the exception type that the code throws. | `catch (e int32) { … }` |
 
 Catch clauses follow C#. A
 `when` filter is emitted as a real CLR filter region, so it is evaluated before

@@ -398,6 +398,7 @@ exception. B's cancellation is not listed in it.
 
 ```mermaid
 sequenceDiagram
+    accTitle: Failure of one goroutine cancels the others in a scope
     participant Body as scope body
     participant A as Goroutine A
     participant B as Goroutine B
@@ -491,6 +492,7 @@ The `for` loop asks for one value at a time. `numbers` runs only until its next 
 
 ```mermaid
 sequenceDiagram
+    accTitle: A for loop asks an iterator for one value at a time
     participant Consumer as for loop
     participant Iter as numbers()
     Consumer->>Iter: next value?

@@ -3170,17 +3170,7 @@ internal partial class ExpressionBinder {
             }
             case ix is IndexExpressionSyntax {
                 let indexTarget = BindUserTypeStaticAccessorStep(structSym, ix.Target, qualifierSyntax)
-                if indexTarget is BoundErrorExpression {
-                    return indexTarget
-                }
-                if ix.IsNullConditional {
-                    return BindNullConditionalIndexFromBoundTarget(indexTarget, ix)
-                }
-                return if ix.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
-                    BindRectangularIndexAgainstTarget(indexTarget, ix.Indices, ix.Target.Location)
-                } else {
-                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location, targetSyntax: ix.Target)
-                }
+                return BindPostfix(indexTarget, ix)
             }
             default {
                 return BoundErrorExpression(nil)
@@ -4500,12 +4490,26 @@ internal partial class ExpressionBinder {
         return error
     }
 
+    /// Binds the operands of the postfixes of a construction that failed, so that their own errors are reported.
+    /// @param postfixes The postfixes, as (cref:TrySplitQualifiedConstruction) returns them.
+    /// @param error The error that keeps the operands.
+    private func CollectFailedPostfixes(postfixes Stack[ExpressionSyntax], error BoundErrorExpression) {
+        for postfix in postfixes {
+            CollectFailedOperands(postfix, error)
+        }
+    }
+
     private func CollectFailedMemberTailExpressions(memberPart ExpressionSyntax, error BoundErrorExpression) {
+        if PostfixTarget(memberPart) is {} target {
+            CollectFailedMemberTailExpressions(target, error)
+        }
+        CollectFailedOperands(memberPart, error)
+    }
+
+    /// Binds the operands of one part of a failed expression, without the target of a postfix.
+    private func CollectFailedOperands(memberPart ExpressionSyntax, error BoundErrorExpression) {
         switch memberPart {
             case call is CallExpressionSyntax {
-                if call.Callee != nil {
-                    CollectFailedMemberTailExpressions(call.Callee, error)
-                }
                 if call.TypeArgumentList is {} callTypeArguments {
                     for argument in callTypeArguments.Arguments {
                         let _ = bindTypeClause(argument)
@@ -4530,29 +4534,21 @@ internal partial class ExpressionBinder {
                 BindTypeArgumentsForRejectionRecovery(generic)
             }
             case index is IndexExpressionSyntax {
-                CollectFailedMemberTailExpressions(index.Target, error)
                 for indexArgument in index.Indices {
                     error.KeepOperands(BindExpression(indexArgument))
                 }
             }
             case creation is ObjectCreationExpressionSyntax {
-                if creation.Target != nil {
-                    CollectFailedMemberTailExpressions(creation.Target, error)
-                }
                 for initializer in creation.Initializers {
                     CollectFailedInitializerValue(initializer.Value, error)
                 }
             }
             case collection is CollectionInitializerExpressionSyntax {
-                if collection.Target != nil {
-                    CollectFailedMemberTailExpressions(collection.Target, error)
-                }
                 for element in BindCollectionElementValues(collection) {
                     error.KeepOperands(element)
                 }
             }
             case accessor is AccessorExpressionSyntax {
-                CollectFailedMemberTailExpressions(accessor.LeftPart, error)
                 CollectFailedMemberTailExpressions(accessor.RightPart, error)
             }
             case unary is UnaryExpressionSyntax {
@@ -5335,6 +5331,7 @@ internal partial class ExpressionBinder {
         hasStaticQualifier bool = true
     ) BoundExpression {
         let frame = CallCandidateRecorder.Begin(ce, ownerType)
+        let startedLiteralCache = binderCtx.BeginCallLiteralCache(ce)
         binderCtx.ExpectCallArguments(ce.Arguments)
         // ADR-0225 D6.5: the overload and argument reports of this call depend on its candidate set.
         let callDiagnostics = Diagnostics
@@ -5367,10 +5364,26 @@ internal partial class ExpressionBinder {
             PrefixRetarget.NoteCall(ce, PrefixCallKind.Member, bound, ownerType)
             return bound
         } finally {
+            binderCtx.EndRetriedBindingCaches(startedLiteralCache)
             CallCandidateRecorder.End(frame)
             callDiagnostics.PopCallFrame(callFramePushed)
         }
     }
+
+    internal func BindSelectedBareStaticCall(
+        owner StructSymbol,
+        syntax CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+        selected FunctionSymbol
+    ) BoundExpression -> BindUserTypeStaticCallCore(
+        owner,
+        syntax,
+        arguments,
+        preArgumentsNarrowing,
+        hasStaticQualifier: false,
+        selectedOverload: selected
+    )
 
     private func BindUserTypeStaticCallCore(
         ownerType TypeSymbol,
@@ -5378,7 +5391,8 @@ internal partial class ExpressionBinder {
         preboundArguments ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression]),
         preboundNarrowing StatementBinder.NarrowingBindSnapshot = default(StatementBinder.NarrowingBindSnapshot),
         qualifierSyntax ExpressionSyntax? = nil,
-        hasStaticQualifier bool = true
+        hasStaticQualifier bool = true,
+        selectedOverload FunctionSymbol? = nil
     ) BoundExpression {
         let structSym StructSymbol? = ownerType as StructSymbol
         let ifaceSym = ownerType as InterfaceSymbol
@@ -5470,7 +5484,8 @@ internal partial class ExpressionBinder {
                     initialArguments,
                     deferredStaticLambdaIndices,
                     qualifierSyntax,
-                    hasStaticQualifier
+                    hasStaticQualifier,
+                    selectedOverload
                 )
                 if layoutOk && conversions.TryRefreshReboundArguments(initialArguments, out var refreshedArguments) {
                     Diagnostics.TruncateNonReboundSince(overloadDiagMark)
@@ -5484,7 +5499,8 @@ internal partial class ExpressionBinder {
                         refreshedArguments,
                         deferredStaticLambdaIndices,
                         qualifierSyntax,
-                        hasStaticQualifier
+                        hasStaticQualifier,
+                        selectedOverload
                     )
                 }
                 return bound
@@ -5541,7 +5557,8 @@ internal partial class ExpressionBinder {
         arguments ImmutableArray[BoundExpression],
         deferredStaticLambdaIndices List[int32]?,
         qualifierSyntax ExpressionSyntax? = nil,
-        hasStaticQualifier bool = true
+        hasStaticQualifier bool = true,
+        selectedOverload FunctionSymbol? = nil
     ) BoundExpression {
         var arguments = arguments
         // Issue #940: resolve static (shared) method overloads against the FULL
@@ -5554,15 +5571,19 @@ internal partial class ExpressionBinder {
         // for instance methods). A single-candidate group is returned unchanged
         // so the legacy per-position arity/optional/variadic diagnostics below
         // still apply (e.g. genuine arity mismatch on a non-overloaded method).
-        let staticMethodGroup = TypeMemberModel.GetMethods(
-            ownerType,
-            methodName,
-            if structSym != nil {
-                MemberQuery.InheritedStatic(MemberKinds.Method)
-            } else {
-                MemberQuery.Static(MemberKinds.Method)
-            }
-        )
+        let staticMethodGroup = if selectedOverload != nil {
+            ImmutableArray.Create(selectedOverload)
+        } else {
+            TypeMemberModel.GetMethods(
+                ownerType,
+                methodName,
+                if structSym != nil {
+                    MemberQuery.InheritedStatic(MemberKinds.Method)
+                } else {
+                    MemberQuery.Static(MemberKinds.Method)
+                }
+            )
+        }
         if !staticMethodGroup.IsDefaultOrEmpty {
             let selectionGroup = BuildConstructedStaticOverloadGroup(
                 structSym,
@@ -5660,7 +5681,11 @@ internal partial class ExpressionBinder {
             }
             // The type arguments are checked before the value arguments, as C# reports CS0308 (#6186).
             if !method.IsGeneric && ce.TypeArgumentList is {} unexpectedTypeArguments {
-                overloads.ReportTypeArgumentsOnNonGenericFunction(unexpectedTypeArguments, method.Name)
+                overloads.ReportTypeArgumentsOnNonGenericFunction(
+                    unexpectedTypeArguments,
+                    method.Name,
+                    rejectedCall: ce
+                )
                 return BoundErrorExpression(nil)
             }
             // ADR-0101 follow-up / issue #812: a user-declared static method
@@ -5705,11 +5730,16 @@ internal partial class ExpressionBinder {
                     return BoundErrorExpression(nil)
                 }
             } else if arguments.Length < requiredParamCount || arguments.Length > method.Parameters.Length {
-                Diagnostics.ReportWrongArgumentCount(
-                    ce.Location,
-                    method.Name,
-                    method.Parameters.Length,
-                    arguments.Length
+                let selected = method
+                Diagnostics.ReportInapplicableCall(
+                    ce,
+                    () -> Diagnostics.ReportWrongArgumentCount(
+                        ce.Location,
+                        selected.Name,
+                        selected.Parameters.Length,
+                        arguments.Length
+                    ),
+                    selected
                 )
                 return BoundErrorExpression(nil)
             }
@@ -6106,7 +6136,8 @@ internal partial class ExpressionBinder {
                         permutedArgs[i],
                         expectedType,
                         method.Parameters[i],
-                        i + 1
+                        i + 1,
+                        rejection: (Call: ce, Candidate: cast[object](method))
                     )
                 )
             }

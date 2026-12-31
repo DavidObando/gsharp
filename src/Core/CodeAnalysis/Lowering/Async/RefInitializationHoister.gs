@@ -1449,7 +1449,8 @@ shared class RefInitializationHoister {
             prelude ImmutableArray[BoundStatement].Builder,
             forceCapture bool = false
         ) BoundExpression {
-            if !forceCapture && SideEffectAnalyzer.IsPure(expression, ExpressionPurityMode.TriviallyRepeatable) {
+            if RefCapabilities.IsFixedClassReceiver(expression) ||
+                (!forceCapture && SideEffectAnalyzer.IsPure(expression, ExpressionPurityMode.TriviallyRepeatable)) {
                 return expression
             }
             let rewritten = RewriteExpression(expression)
@@ -1476,6 +1477,7 @@ shared class RefInitializationHoister {
                         IsReconstructableStorage(conditional.WhenFalse)
                     case tuple is BoundTupleElementAccessExpression: IsReconstructableStorage(tuple.Receiver)
                     case addr is BoundAddressOfExpression: IsReconstructableStorage(addr.Operand)
+                    case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol}: false
                     case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: nil}: true
                     case BoundClrPropertyAccessExpression{
                         Member: FieldInfo,

@@ -1154,7 +1154,7 @@ in v1. Keep old definitions available when introducing a new ABI.
 
 F1 (#5236) defines the canonical owner as
 `Gsharp.Runtime.Values, Version=<SDK assembly version>, Culture=neutral, PublicKeyToken=null`
-(matching the compiler's own assembly version — originally `0.5.0.0`, now `0.6.0.0`),
+(matching the compiler's own assembly version — originally `0.5.0.0`, now `0.7.0.0`),
 with default sequential packing and no explicit layout size. The runtime
 advertises `AssemblyMetadata("GSharp.FixedArrayAbi", "1")`; a producer
 explicitly claiming fixed shapes advertises

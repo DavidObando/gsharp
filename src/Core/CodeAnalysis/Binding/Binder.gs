@@ -166,6 +166,8 @@ partial class Binder {
                 syntax ExpressionSyntax,
                 targetType TypeSymbol
             ) -> Expressions.BindExpression(syntax, targetType),
+            recoverBareMethodGroup: (name NameExpressionSyntax, target TypeSymbol) ->
+            Expressions.TryRecoverBareMethodGroup(name, target),
             isFormattableStringTargetType: ExpressionBinder.IsFormattableStringTargetType,
             bindInterpolatedStringAsFormattable: (syntax InterpolatedStringExpressionSyntax, targetType TypeSymbol) -> {
                 return Expressions.BindInterpolatedStringAsFormattable(syntax, targetType)
@@ -174,11 +176,13 @@ partial class Binder {
                 literal BoundFunctionLiteralExpression,
                 targetFunctionType FunctionTypeSymbol,
                 exactTargetReturnType bool
-            ) -> Lambdas.CreateErasedFunctionLiteralAdapter(
-                literal,
-                targetFunctionType,
-                exactTargetReturnType: exactTargetReturnType
-            ),
+            ) -> Lambdas
+                .CreateErasedFunctionLiteralAdapter(
+                    literal,
+                    targetFunctionType,
+                    exactTargetReturnType: exactTargetReturnType,
+                    exactSourceSlots: TypeSymbol.ContainsTypeParameter(targetFunctionType)
+                ),
             createClrMethodGroupAdapter: (
                 group BoundClrMethodGroupExpression,
                 targetFunctionType FunctionTypeSymbol
@@ -269,7 +273,8 @@ partial class Binder {
                 explicitTypeArgs []?Type,
                 typeArgSymbols ImmutableArray[TypeSymbol],
                 argumentNames ImmutableArray[string],
-                allowProtectedInherited bool
+                allowProtectedInherited bool,
+                recoveryStatic bool?
             ) -> {
                 result = nil
                 let success = Expressions.TryBindInheritedClrInstanceCall(
@@ -282,7 +287,8 @@ partial class Binder {
                     explicitTypeArgs,
                     typeArgSymbols,
                     argumentNames,
-                    allowProtectedInherited: allowProtectedInherited
+                    allowProtectedInherited: allowProtectedInherited,
+                    recoveryStatic: recoveryStatic
                 )
                 return success
             },
@@ -339,8 +345,18 @@ partial class Binder {
                 structSym StructSymbol,
                 ce CallExpressionSyntax,
                 arguments ImmutableArray[BoundExpression],
-                preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot
+                preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot,
+                selectedOverload FunctionSymbol?
             ) -> {
+                if selectedOverload != nil {
+                    return Expressions.BindSelectedBareStaticCall(
+                        structSym,
+                        ce,
+                        arguments,
+                        preArgumentsNarrowing,
+                        selectedOverload
+                    )
+                }
                 return Expressions.BindUserTypeStaticCall(
                     structSym,
                     ce,
@@ -3131,30 +3147,7 @@ partial class Binder {
     }
 
     private func CreateImportedAdapterContractMethod(method MethodInfo, owner TypeSymbol) FunctionSymbol {
-        let typeParameters = method
-            .GetGenericArguments()
-            .Select(
-                (parameter Type, index int32) -> TypeParameterSymbol(
-                    parameter.Name,
-                    index,
-                    TypeParameterConstraint.Any,
-                    TypeParameterVariance.None
-                ){IsMethodTypeParameter = true}
-            )
-            .ToImmutableArray()
-        if !typeParameters.IsDefaultOrEmpty {
-            ApplyImportedGenericConstraints(
-                method.GetGenericArguments(),
-                typeParameters,
-                CreateImportedMethodTypeParameterMap(
-                    method.GetGenericArguments(),
-                    typeParameters,
-                    method.DeclaringType,
-                    owner
-                ),
-                owner
-            )
-        }
+        let typeParameters = ImportMethodTypeParameters(method, owner)
         let parameters = method
             .GetParameters()
             .Select(
@@ -10895,7 +10888,12 @@ partial class Binder {
                 }
                 // #6269: bodies with anonymous objects, ref-kind function types, or `adapt[I](...)`
                 // register synthesized types and bodies on the pass scope, so they must bind again.
-                let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax)
+                // The body key does not include the base initializer that can assign out parameters.
+                let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax) &&
+                    !(
+                        convenienceConstructor?.Declaration?.HasBaseInitializer == true &&
+                            member.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind == RefKind.Out)
+                    )
                 // Direct read-only reuse from an immutable base BoundProgram avoids SHA-256 hashing (#6269).
                 // When member-group recording is enabled on the fork, only reuse base bodies that were
                 // also bound with recording enabled so GetMemberGroup retains full overload/failed-call data.
@@ -11099,7 +11097,14 @@ partial class Binder {
                     binder.Diagnostics.ReportAllPathsMustReturn(allPathsReturnLocation)
                     binder.Diagnostics.PopPremiseIf(pushed)
                 }
-                AnalyzeFunctionBody(body, lowered, member, binder.Diagnostics, binder.binderCtx.References)
+                AnalyzeFunctionBody(
+                    body,
+                    lowered,
+                    member,
+                    binder.Diagnostics,
+                    binder.binderCtx.References,
+                    convenienceConstructor?.BaseInitializer
+                )
                 return BodyBindResult(lowered, binder.Diagnostics.ToImmutableArray())
             } finally {
                 services.CurrentCallEffectConsumer = previousConsumer
@@ -11479,7 +11484,8 @@ partial class Binder {
             lowered BoundBlockStatement,
             function FunctionSymbol,
             diagnostics DiagnosticBag,
-            references ReferenceResolver
+            references ReferenceResolver,
+            baseInitializer BaseConstructorInitializer? = nil
         ) {
             // Issue #4453: the protected-receiver rule reads the bound body, where
             // every receiver still has the static type the source gave it.
@@ -11489,7 +11495,28 @@ partial class Binder {
             let body = lowered.PreEmitAnalysisBody ?? lowered
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
             LambdaBinder.ReportUnmaterializedNilLambdas(bound, diagnostics)
-            DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
+            let assignmentBody = if baseInitializer is BaseConstructorInitializer{
+                ClrConstructor: {} ctor
+            } initializer &&
+                ctor.DeclaringType is {} owner &&
+                !initializer.Arguments.IsDefaultOrEmpty &&
+                function.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind == RefKind.Out) {
+                let syntax = initializer.Arguments[0].Syntax
+                let call = BoundClrConstructorCallExpression(
+                    syntax,
+                    owner,
+                    ctor,
+                    initializer.Arguments,
+                    TypeSymbol.Void,
+                    initializer.ArgumentRefKinds
+                )
+                let loweredCall = Lowerer.Lower(BoundExpressionStatement(syntax, call), references)
+                let prelude = loweredCall.PreEmitAnalysisBody ?? loweredCall
+                BoundBlockStatement(body.Syntax, prelude.Statements.AddRange(body.Statements))
+            } else {
+                body
+            }
+            DefiniteAssignmentAnalyzer.Analyze(assignmentBody, function, diagnostics)
             RefStructAsyncLivenessAnalyzer.Analyze(
                 body,
                 function,
@@ -13997,6 +14024,38 @@ partial class Binder {
             return type
         }
 
+        /// Creates the type parameters of an imported generic method with their constraints, or an empty array for a
+        /// method that is not generic. `owner` gives the type arguments of the declaring class.
+        internal func ImportMethodTypeParameters(method MethodInfo, owner TypeSymbol?) ImmutableArray[
+            TypeParameterSymbol
+        ] {
+            let typeParameters = method
+                .GetGenericArguments()
+                .Select(
+                    (parameter Type, index int32) -> TypeParameterSymbol(
+                        parameter.Name,
+                        index,
+                        TypeParameterConstraint.Any,
+                        TypeParameterVariance.None
+                    ){IsMethodTypeParameter = true}
+                )
+                .ToImmutableArray()
+            if !typeParameters.IsDefaultOrEmpty {
+                ApplyImportedGenericConstraints(
+                    method.GetGenericArguments(),
+                    typeParameters,
+                    CreateImportedMethodTypeParameterMap(
+                        method.GetGenericArguments(),
+                        typeParameters,
+                        method.DeclaringType,
+                        owner
+                    ),
+                    owner
+                )
+            }
+            return typeParameters
+        }
+
         private func ApplyImportedGenericConstraints(
             source []Type,
             target ImmutableArray[TypeParameterSymbol],
@@ -14917,6 +14976,7 @@ partial class Binder {
                 parent.SetConsumerAssemblyName(globalScope.ConsumerAssemblyName)
             }
             parent.GetBindingServices().SourceNullableAnnotationErrors = globalScope.SourceNullableAnnotationErrors
+            parent.GetBindingServices().EntryPoint = globalScope.EntryPoint
             CopyPriorCellImports(globalScope, parent)
             let scope_ = BoundScope(parent)
             for package_ in globalScope.Packages {
@@ -17048,15 +17108,30 @@ partial class Binder {
             type TypeSymbol,
             substitution Dictionary[TypeParameterSymbol, TypeSymbol],
             mapClrType((Type) -> Type)?
+        ) TypeSymbol -> SubstituteTypeCore(type, substitution, mapClrType, releasedRanking: false)
+
+        // The released backing representation is comparison-only.
+        internal func SubstituteTypeForReleasedRanking(
+            type TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        ) TypeSymbol -> SubstituteTypeCore(type, substitution, nil, releasedRanking: true)
+
+        private func SubstituteTypeCore(
+            type TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            releasedRanking bool
         ) TypeSymbol {
             if type is TypeParameterSymbol tp {
                 return if substitution.TryGetValue(tp, out var concrete) { concrete } else { type }
             }
-            if TypeSymbol.TrySubstituteCompositeType(
-                type,
-                (nested TypeSymbol) -> SubstituteType(nested, substitution, mapClrType),
-                out var composite
-            ) {
+            let SubstituteNested = (nested TypeSymbol) -> SubstituteTypeCore(
+                nested,
+                substitution,
+                mapClrType,
+                releasedRanking
+            )
+            if TypeSymbol.TrySubstituteCompositeType(type, SubstituteNested, out var composite) {
                 return composite
             }
             // Issue #1250: a member-signature type that is itself a constructed
@@ -17072,13 +17147,7 @@ partial class Binder {
                 ss.Definition != nil &&
                 !object.ReferenceEquals(ss.Definition, ss) &&
                 !ss.TypeArguments.IsDefaultOrEmpty {
-                return StructSymbol.SubstituteConstructionArguments(
-                    ss,
-                    (arg TypeSymbol) -> {
-                        return SubstituteType(arg, substitution, mapClrType)
-                    },
-                    mapClrType
-                )
+                return StructSymbol.SubstituteConstructionArguments(ss, SubstituteNested, mapClrType)
             }
             // Issue #1521: a member-signature type that is a reference to a type
             // nested inside the generic being constructed (e.g. the return type
@@ -17087,9 +17156,7 @@ partial class Binder {
             // it surfaces as `Box[int32].Tag`. `Tag` declares no own type arguments,
             // so the emitter parents its use-site references/slots at
             // `Box`1+Tag`1<int32>` rather than the open `Box`1+Tag`1<!0>`.
-            let substituteEnclosingType(TypeSymbol) -> TypeSymbol = (nestedType TypeSymbol) -> {
-                return SubstituteType(nestedType, substitution, mapClrType)
-            }
+            let substituteEnclosingType = SubstituteNested
             if type is StructSymbol nestedRef && nestedRef.TypeArguments.IsDefaultOrEmpty {
                 let newEnclosing = StructSymbol.SubstituteEnclosingArguments(nestedRef, substituteEnclosingType)
                 if !newEnclosing.IsDefault {
@@ -17143,7 +17210,7 @@ partial class Binder {
                 let newDelegateArgs = ImmutableArray.CreateBuilder[TypeSymbol](del.TypeArguments.Length)
                 var delegateChanged = false
                 for arg in del.TypeArguments {
-                    let substituted = SubstituteType(arg, substitution, mapClrType)
+                    let substituted = SubstituteNested(arg)
                     delegateChanged |= !object.ReferenceEquals(substituted, arg)
                     newDelegateArgs.Add(substituted)
                 }
@@ -17158,7 +17225,7 @@ partial class Binder {
                 let substitutedMetaArgs = ImmutableArray.CreateBuilder[TypeSymbol](constructedMeta.TypeArguments.Length)
                 var metaChanged = false
                 for arg in constructedMeta.TypeArguments {
-                    let sub = SubstituteType(arg, substitution, mapClrType)
+                    let sub = SubstituteNested(arg)
                     metaChanged |= !object.ReferenceEquals(sub, arg)
                     substitutedMetaArgs.Add(sub)
                 }
@@ -17179,7 +17246,7 @@ partial class Binder {
                 return type
             }
             if type is MetadataArrayTypeSymbol metaArr {
-                let subElem = SubstituteType(metaArr.ElementType, substitution, mapClrType)
+                let subElem = SubstituteNested(metaArr.ElementType)
                 if !object.ReferenceEquals(subElem, metaArr.ElementType) {
                     let set = metaArr.OwnerImageSet
                     if set != nil && set.IsConsumerIndependent(subElem) {
@@ -17204,7 +17271,7 @@ partial class Binder {
                 var changed = false
                 var anyFree = false
                 for arg in it.TypeArguments {
-                    let substituted = SubstituteType(arg, substitution, mapClrType)
+                    let substituted = SubstituteNested(arg)
                     if !object.ReferenceEquals(substituted, arg) {
                         changed = true
                     }
@@ -17223,7 +17290,8 @@ partial class Binder {
                 // projection, MakeGenericType rejected the mix and the nested
                 // closure fell back to an `object`-erased CLR type, so
                 // `List[List[T]]` over `T = int32` became `List[List[object]]`.
-                let projectClr((Type) -> Type)? = mapClrType ?? DefaultClrProjection(it.OpenDefinition)
+                let projectClr((Type) -> Type)? = mapClrType ??
+                    (if releasedRanking { nil } else { DefaultClrProjection(it.OpenDefinition) })
                 if !anyFree && it.OpenDefinition != nil {
                     let clrArgs = [substitutedArgs.Length]Type
                     var allClr = true
@@ -17271,7 +17339,11 @@ partial class Binder {
                         }
                         clrArgs[i] = if projectClr != nil { projectClr(clr) } else { clr }
                     }
-                    if allClr {
+                    if allClr &&
+                        !(
+                            releasedRanking &&
+                                ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs)
+                        ) {
                         try {
                             let closed = it.OpenDefinition!!.MakeGenericType(clrArgs)
                             // CLR reconstruction also loses unnamed tuple identity in reference slots (#6039).
@@ -17317,7 +17389,11 @@ partial class Binder {
                         }
                         erasedArgs[i] = if projectClr != nil { projectClr(erased) } else { erased }
                     }
-                    if allErased {
+                    if allErased &&
+                        !(
+                            releasedRanking &&
+                                ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, erasedArgs)
+                        ) {
                         try {
                             let erasedClosed = it.OpenDefinition!!.MakeGenericType(erasedArgs)
                             return ImportedTypeSymbol.GetConstructed(erasedClosed, it.OpenDefinition, substitutedArgs)
@@ -17863,6 +17939,9 @@ partial class Binder {
                 effectiveClassConstraint,
                 allowSymbolicErasure: true
             ) is {} constraintClr {
+                if MemberLookup.TryGetSymbolicOpenReceiverView(typeArgument, out var view) {
+                    return SatisfiesImportedClassConstraint(view, effectiveClassConstraint, constraintClr)
+                }
                 if MemberLookupHandleQueries.HasImportedClrMemberSurface(typeArgument) {
                     return SatisfiesImportedClassConstraint(typeArgument!!, effectiveClassConstraint, constraintClr)
                 }
@@ -18800,7 +18879,11 @@ partial class Binder {
                 return metaConstraintOk
             }
             let typeArgClr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
-                typeArgument,
+                if MemberLookup.TryGetSymbolicOpenReceiverView(typeArgument, out var view) {
+                    view
+                } else {
+                    typeArgument
+                },
                 allowSymbolicErasure: true
             )
             let constraintClr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(

@@ -216,6 +216,24 @@ class TypeParameterSymbol : TypeSymbol {
 
     internal prop HasNotNullConstraint bool
 
+    /// Gets or sets the class that bounds the type parameter at the same place of the overridden method, or a type
+    /// parameter of a class when the chain of bounds ends there. It is `nil` when this type parameter is not one of an
+    /// override, or when the overridden one has no such bound. It is never a type parameter of the override itself, so
+    /// a chain of bounds that reaches it does not return to that list.
+    internal prop InheritedBound TypeSymbol?
+
+    /// Gets the next step of the chain of class bounds. The overridden method decides about an override, as in C#,
+    /// where an override does not state its constraints.
+    internal prop Bound TypeSymbol? -> InheritedBound ?? ClassConstraint ?? TypeParameterBound
+
+    /// Gets or sets whether the class bound of this type parameter is unknown because of an error or a warning that is
+    /// reported elsewhere. The named constraint did not bind, it binds to a type that cannot be a constraint (GS0153),
+    /// or it closes a cycle (GS0581). A type parameter of an override has it from the overridden method too, also when
+    /// a constraint there needs an assembly that was not supplied, or when there is no method to override. A check that
+    /// would read the empty constraint slots as "no bound" stays silent then, as the exception test of a `catch` clause
+    /// does.
+    internal prop HasInvalidConstraint bool
+
     /// Gets or sets whether this type parameter declares `allows ref struct` (`GenericParameterAttributes.AllowByRefLike`).
     internal prop AllowsByRefLike bool
 

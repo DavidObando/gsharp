@@ -118,7 +118,16 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
         /// @param leftType The left type symbol.
         /// @param rightType The right type symbol.
         /// @returns A bound unary operator.
-        func Bind(syntaxKind SyntaxKind, leftType TypeSymbol, rightType TypeSymbol) BoundBinaryOperator? {
+        func Bind(syntaxKind SyntaxKind, leftType TypeSymbol, rightType TypeSymbol) BoundBinaryOperator? ->
+        Bind(syntaxKind, leftType, rightType, nil, nil)
+
+        internal func Bind(
+            syntaxKind SyntaxKind,
+            leftType TypeSymbol,
+            rightType TypeSymbol,
+            leftOperand BoundExpression?,
+            rightOperand BoundExpression?
+        ) BoundBinaryOperator? {
             for op in supportedOperators {
                 if op.SyntaxKind == syntaxKind && op.LeftType == leftType && op.RightType == rightType {
                     return op
@@ -402,14 +411,15 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                     leftType != TypeSymbol.Error &&
                     rightType != TypeSymbol.Error {
                     var common TypeSymbol? = nil
-                    let rightToLeft = Conversion.Classify(rightUnderlying, leftUnderlying)
-                    if rightToLeft.Exists && rightToLeft.IsImplicit {
+                    if HasImplicitCoalesceConversion(rightUnderlying, leftUnderlying, rightOperand) {
                         common = leftUnderlying
-                    } else {
-                        let leftToRight = Conversion.Classify(leftUnderlying, rightUnderlying)
-                        if leftToRight.Exists && leftToRight.IsImplicit {
-                            common = rightUnderlying
-                        }
+                    } else if HasImplicitCoalesceConversion(
+                        leftUnderlying,
+                        rightUnderlying,
+                        leftOperand,
+                        preserveDelegateReference: true
+                    ) {
+                        common = rightUnderlying
                     }
                     if common != nil {
                         return BoundBinaryOperator(
@@ -453,6 +463,36 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             }
             return nil
         }
+
+        internal func HasImplicitCoalesceConversion(
+            source TypeSymbol,
+            target TypeSymbol,
+            operand BoundExpression? = nil,
+            preserveDelegateReference bool = false
+        ) bool {
+            let conversion = Conversion.Classify(source, target)
+            if conversion.IsImplicit && !conversion.IsStructuralProjection {
+                if operand is BoundFunctionLiteralExpression {
+                    return true
+                }
+                // Inference can reuse the present left delegate but must not reconstruct it.
+                if preserveDelegateReference &&
+                    source is FunctionTypeSymbol &&
+                    ConversionMetadataHelpers.IsDelegateType(target) {
+                    return Conversion.ReusesFunctionValueDelegate(source, target)
+                }
+                return Conversion.KeepsFunctionValueDelegate(source, target)
+            }
+            if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(source, target) {
+                return true
+            }
+            // Collection members do not expose the elements that a projection would have to copy.
+            return conversion.IsImplicit && !(IsCoalesceCollection(source) && IsCoalesceCollection(target))
+        }
+
+        private func IsCoalesceCollection(type TypeSymbol) bool ->
+        CallBindingHandleQueries.TryGetMetadataCollectionElementType(type, out _) ||
+            StatementBinderHandleQueries.TryGetLegacyEnumerableElementType(type, out _)
 
         /// Issue #1480: builds a target-typed null-coalescing operator whose result
         /// is the supplied [`resultType`](paramref) (the contextual target type)
@@ -540,14 +580,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
         /// @param type The operand type to classify.
         /// @returns `true` when the type participates in reference equality.
         internal func IsReferenceEqualityOperand(type TypeSymbol) bool {
-            let underlying TypeSymbol = if type.TryGetStatedNullableUnderlying(out var nullable) {
-                nullable
-            } else {
-                type
-            }
-            if underlying == nil {
-                return false
-            }
+            let underlying = type.StripTopLevelReferenceNullability()
             if underlying is TypeParameterSymbol tp {
                 return tp.HasReferenceTypeConstraint || tp.ClassConstraint != nil
             }
@@ -555,7 +588,9 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 underlying is DelegateTypeSymbol ||
                 underlying is FunctionTypeSymbol ||
                 underlying is SequenceTypeSymbol ||
-                underlying is AsyncSequenceTypeSymbol {
+                underlying is AsyncSequenceTypeSymbol ||
+                underlying is MapTypeSymbol ||
+                underlying is ChannelTypeSymbol {
                 return true
             }
             if underlying is StructSymbol structSymbol {

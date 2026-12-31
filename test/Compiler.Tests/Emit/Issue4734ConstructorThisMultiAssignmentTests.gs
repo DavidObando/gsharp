@@ -12,6 +12,222 @@ import Xunit
 import GSharp.Compiler.Tests
 
 class Issue4734ConstructorThisMultiAssignmentTests {
+    @Fact
+    func ReadonlyCoalescingAssignmentKeepsTheConstructorReceiver() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package ReadonlyCoalescing
+import System
+class Cell {
+    let Value int32?
+    init() {
+        let first = this.Value ??= 9
+        let second = Value ??= Replacement()
+        Console.Write("$first:$second:$Value")
+    }
+}
+func Replacement() int32 {
+    Console.Write("unexpected:")
+    return 10
+}
+func Main() { let cell = Cell() }
+`, "ReadonlyCoalescing7116", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("9:9:9", fixture.Run(dll))
+    }
+
+    @Fact
+    func FieldInitializerLoopsCanContinue() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package InitializerLoops
+import System
+class Cell {
+    let Value int32 = {
+        var sum = 0
+        for var i = 0; i < 4; i++ {
+            if i == 1 { continue }
+            sum += i
+        }
+        sum
+    }
+    shared {
+        let Count int32 = {
+            var count = 0
+            for var i = 0; i < 4; i++ {
+                if i == 2 { continue }
+                count++
+            }
+            count
+        }
+    }
+}
+func Main() { Console.Write("${Cell().Value}:${Cell.Count}") }
+`, "InitializerLoops7116", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("5:3", fixture.Run(dll))
+    }
+
+    @Fact
+    func BaseConstructorArgumentBlocksPreserveOrderAndTheEvaluationStack() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package BaseArgumentBlocks
+import System
+open class Base {
+    init(a int32, b int32, c int32) { Console.Write("base:$a:$b:$c;") }
+}
+class Cell : Base {
+    init(v int32) : base(Record("first:", 1), {
+        var sum = 0
+        for var i = 0; i < v; i++ {
+            if i == 0 { continue }
+            sum += i
+        }
+        try {
+            Console.Write("second:")
+        } finally {
+            Console.Write("finally:")
+        }
+        sum
+    }, Record("third:", 3)) { Console.Write("derived") }
+}
+func Record(text string, result int32) int32 {
+    Console.Write(text)
+    return result
+}
+func Main() { let cell = Cell(4) }
+`, "BaseArgumentBlocks7116", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("first:second:finally:third:base:1:6:3;derived", fixture.Run(dll))
+    }
+
+    @Fact
+    func ConstructorArgumentsDeclareTheirBranchResultLocals() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package ArgumentBranches
+import System
+open class Base {
+    init(first int32, second int32) { Console.Write("$first:$second;") }
+}
+class Direct : Base {
+    init(v int32) : base(Record(v), if v > 0 { v } else { throw InvalidOperationException("x") }) { }
+    convenience init() { init(if Record(3) > 0 { 3 } else { throw InvalidOperationException("x") }) }
+}
+class Primary(v int32?) : Base(Record(4), Normalize(v ?? {
+    var sum = 0
+    while sum < 7 { sum++ }
+    sum
+})) { }
+class Loops : Base {
+    init(flag bool) : base(Record(5), if flag {
+        var n = 0
+        while n < 8 { n++ }
+        n
+    } else { 0 }) { }
+}
+func Record(value int32) int32 {
+    Console.Write("[$value]")
+    return value
+}
+func Normalize(value int32) int32 -> value
+func Main() {
+    let direct = Direct()
+    let primary = Primary(nil)
+    let loops = Loops(true)
+    try { let bad = Direct(0) } catch (e InvalidOperationException) { Console.Write(e.Message) }
+}
+`, "ArgumentBranches7116", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("[3][3]3:3;[4]4:7;[5]5:8;[0]x", fixture.Run(dll))
+    }
+
+    @Fact
+    func LiftedReadonlyStoresKeepTheOriginalConstructorReceiver() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`package ReadonlyBlockStores
+import System
+import System.Threading.Tasks
+
+struct Inner { var Value int32 }
+struct Outer { var Inner Inner }
+open class Base {
+    let Seed int32
+    init(seed int32) {
+        Seed = if seed > 0 { seed } else { throw ArgumentOutOfRangeException("seed") }
+    }
+}
+class Cell : Base {
+    let Value int32
+    let Nested Outer = Outer{Inner: Inner{Value: 1}}
+    let Items []int32 = []int32{1}
+    var Read () -> int32
+    init(seed int32) : base(seed) {
+        Read = () -> this.Value
+        this.Value = {
+            var z = 0
+            if seed > 0 {
+                Console.Write("value:")
+                z = seed
+            }
+            z
+        }
+        Value += {
+            var z = 1
+            if seed > 0 { z = 2 }
+            z
+        }
+        Value++
+        this.Nested.Inner.Value = {
+            var z = 0
+            if seed > 0 { z = 9 }
+            z
+        }
+        Items[0] = if seed > 0 { 5 } else { throw ArgumentOutOfRangeException("seed") }
+    }
+    convenience init() { init(3) }
+    async func After() int32 {
+        await Task.Yield()
+        return Value
+    }
+    func Values() sequence[int32] {
+        yield Seed
+        yield Items[0]
+    }
+}
+struct WithValue {
+    let Value int32
+    init(seed int32) {
+        this.Value = if seed > 0 { seed } else { throw ArgumentOutOfRangeException("seed") }
+        Value++
+    }
+}
+class Primary(seed int32) {
+    let Value int32 = {
+        var z = 0
+        if seed > 0 { z = seed }
+        z
+    }
+}
+class Initializer {
+    var Raw int32
+    prop Value int32 {
+        get { return Raw }
+        init { Raw = if value > 0 { value } else { throw ArgumentOutOfRangeException("value") } }
+    }
+    shared {
+        let StaticValue int32
+        init { StaticValue = if DateTime.UnixEpoch.Year > 0 { 11 } else { throw Exception() } }
+    }
+}
+func Main() {
+    let cell = Cell()
+    let initializer = Initializer{Value: 10}
+    Console.Write("${cell.Seed}:${cell.Value}:${cell.Read()}:${cell.Nested.Inner.Value}:${WithValue(4).Value}:${Primary(7).Value}:${initializer.Value}:${Initializer.StaticValue}:${cell.After().Result}:")
+    for v in cell.Values() { Console.Write("$v:") }
+}
+`, "ReadonlyBlockStores", executable: true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("value:3:6:6:9:5:7:10:11:6:3:5:", fixture.Run(dll))
+    }
+
     @Theory
     @InlineData("class", "this.", "(3, 7)")
     @InlineData("class", "", "(3, 7)")

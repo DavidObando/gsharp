@@ -129,6 +129,7 @@ A slice descriptor holds its storage, an offset, a length and a capacity. When `
 
 ```mermaid
 flowchart LR
+    accTitle: Storage that slices share, and storage that Append and ToArray allocate
     arr["CLR array T[]"]
     a["slice[T] a"] -- shares --> arr
     b["slice[T] b = a"] -- shares --> arr
@@ -241,6 +242,7 @@ In this class diagram, `Hello` has a default body in `IGreeter` and `Required` i
 
 ```mermaid
 classDiagram
+    accTitle: Classes that use or replace a default interface method
     class IGreeter {
         <<interface>>
         +Hello() string
@@ -335,6 +337,7 @@ class Combined : ILeft, IRight {
 
 ```mermaid
 classDiagram
+    accTitle: A class that implements two interfaces with the same default method
     class ILeft {
         <<interface>>
         +Tag() string

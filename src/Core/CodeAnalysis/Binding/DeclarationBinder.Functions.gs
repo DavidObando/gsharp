@@ -23,6 +23,7 @@ internal partial class DeclarationBinder {
         ownerType TypeSymbol? = nil,
         $package PackageSymbol? = nil
     ) ImmutableArray[ParameterSymbol] {
+        ValidateVariadicParameterShape(propSyntax.Parameters)
         let indexerParamBuilder = ImmutableArray.CreateBuilder[ParameterSymbol]()
         let seenIndexParamNames = HashSet[string]()
         for indexParamSyntax in propSyntax.Parameters {
@@ -56,7 +57,12 @@ internal partial class DeclarationBinder {
             }
             let indexerParam = ParameterSymbol(
                 indexParamName,
-                indexParamType,
+                if indexParamSyntax.IsVariadic {
+                    VariadicCarriers.ResolveDeclaredParameterType(indexParamType)
+                } else {
+                    indexParamType
+                },
+                isVariadic: indexParamSyntax.IsVariadic,
                 declaringSyntax: indexParamSyntax.Identifier,
                 isScoped: indexParamSyntax.IsScoped,
                 refKind: indexParamRefKind
@@ -1153,6 +1159,8 @@ internal partial class DeclarationBinder {
                 symbol.HasValueTypeConstraint = false
                 symbol.HasDefaultConstructorConstraint = false
                 symbol.HasUnmanagedConstraint = false
+                symbol.HasInvalidConstraint = false
+                symbol.InheritedBound = nil
             }
             return existingSymbols
         }
@@ -1385,6 +1393,7 @@ internal partial class DeclarationBinder {
                     // self-referential `[T T]` those coincide.
                     Diagnostics.ReportCircularConstraintDependency(location, start.Name, current.Name)
                     start.TypeParameterBound = nil
+                    start.HasInvalidConstraint = true
                     break
                 }
                 current = next!!
@@ -1537,6 +1546,7 @@ internal partial class DeclarationBinder {
         let resolved TypeSymbol? = bindTypeClause(constraintClause)
         if resolved == nil || object.ReferenceEquals(resolved, TypeSymbol.Error) {
             // bindTypeClause already reported the failure (e.g. undefined type).
+            symbol.HasInvalidConstraint = true
             return
         }
         let unwrappedResolved = if resolved.TryGetStatedNullableUnderlying(out var nullableResolved) {
@@ -1570,6 +1580,7 @@ internal partial class DeclarationBinder {
         }
         // Resolved to something that is not a legal constraint (a struct, enum,
         // or other value type).
+        symbol.HasInvalidConstraint = true
         Diagnostics.ReportConstraintNotInterface(p.Constraint?.Location ?? p.Identifier.Location, resolved.Name)
     }
 
@@ -2346,6 +2357,74 @@ internal partial class DeclarationBinder {
                 map_[baseTps[i]] = overrideTypeParameters[i]
             }
             return map_
+        }
+
+        /// Gives each type parameter of an override the bound of the type parameter at the same place of the overridden
+        /// method (cref:TypeParameterSymbol.InheritedBound), as C# does. The chain of bounds is followed to its end
+        /// here, through the overridden method's own list. O(n * d) for n type parameters and a chain of d bounds.
+        /// @param overridden The type parameters of the overridden method.
+        /// @param overriding The type parameters of the override.
+        /// @param declaring The class that declares the overridden method, with its type arguments, or `nil` when
+        /// `overridden` states them already.
+        private func InheritBounds(
+            overridden ImmutableArray[TypeParameterSymbol],
+            overriding ImmutableArray[TypeParameterSymbol],
+            declaring StructSymbol?
+        ) {
+            if overridden.IsDefaultOrEmpty || overriding.IsDefaultOrEmpty || overridden.Length != overriding.Length {
+                return
+            }
+            let substitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
+            for var i = 0; i < overridden.Length; i++ {
+                substitution[overridden[i]] = overriding[i]
+            }
+            for var i = 0; i < overridden.Length; i++ {
+                var bound TypeSymbol? = overridden[i]
+                while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(bound) is TypeParameterSymbol parameter &&
+                    overridden.Contains(parameter) {
+                    overriding[i].HasInvalidConstraint |= parameter.HasInvalidConstraint
+                    bound = parameter.Bound
+                }
+                overriding[i].InheritedBound = if bound is {} end {
+                    Binder.SubstituteType(declaring?.SubstituteMemberType(end) ?? end, substitution)
+                } else {
+                    nil
+                }
+            }
+        }
+
+        /// Gets the base class of `derived` that declares `method`, with the type arguments that `derived` gives it.
+        private func DeclaringBase(derived StructSymbol, method FunctionSymbol) StructSymbol? {
+            let declaring = method.ReceiverType as StructSymbol
+            for ancestor in derived.GetHierarchy() {
+                if object.ReferenceEquals(ancestor.Definition ?? ancestor, declaring?.Definition ?? declaring) {
+                    return ancestor
+                }
+            }
+            return nil
+        }
+
+        /// Gives each type parameter of an override of an imported method the bound of that method. The method that
+        /// introduced the slot is read, because the metadata of a G# override does not repeat a constraint that its
+        /// source leaves out. A constraint that needs an assembly that was not supplied, which is only a warning
+        /// (GS9100), leaves the bounds unknown.
+        private func InheritImportedBounds(
+            overridden MethodInfo,
+            owner TypeSymbol?,
+            overriding ImmutableArray[TypeParameterSymbol]
+        ) {
+            try {
+                let introducing = ClrSignatureMetadata.GetBaseSlotDefinition(overridden)
+                InheritBounds(Binder.ImportMethodTypeParameters(introducing, owner), overriding, nil)
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                MarkBoundsUnknown(overriding)
+            }
+        }
+
+        private func MarkBoundsUnknown(typeParameters ImmutableArray[TypeParameterSymbol]) {
+            for parameter in typeParameters {
+                parameter.HasInvalidConstraint = true
+            }
         }
 
         /// Issue #1055: builds the substitution mapping each base class's generic

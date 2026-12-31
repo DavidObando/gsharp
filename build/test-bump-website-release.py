@@ -57,9 +57,7 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
         )
         (tmp / "website/static/downloads/trail-0.5.767.zip").write_bytes(b"PK-trail")
         (tmp / "website/static/downloads/concurrency-patterns-0.5.767.zip").write_bytes(b"PK-conc")
-        (tmp / "build/check-release-version-refs.py").write_text(
-            'HISTORICAL_FILES = {\n    DOWNLOADS + "trail-0.4.591.zip":\n        "abc",\n}\n'
-        )
+        (tmp / "website/src/data/historical-download-hashes.json").write_text("{}\n")
         for root in ("website/docs", "website/versioned_docs/version-0.5"):
             (tmp / root / "getting-started/install.md").write_text(
                 "published **0.5.767**\nGsharp.Templates::0.5.767\nGsharp.NET.Sdk/0.5.767\n"
@@ -112,7 +110,8 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             self.assertTrue(result["refreshedSnapshot"])
             self.assertEqual(result["version"], "0.5.812")
             self.assertEqual(sorted(result["archivedDownloads"]), ["concurrency-patterns-0.5.767.zip", "trail-0.5.767.zip"])
-            self.assertIn("trail-0.5.767.zip", (root / "build/check-release-version-refs.py").read_text())
+            hashes = json.loads((root / "website/src/data/historical-download-hashes.json").read_text())
+            self.assertEqual(hashes["trail-0.5.767.zip"], bumper.sha256_file(root / "website/static/downloads/trail-0.5.767.zip"))
             self.assertIn("Gsharp.NET.Sdk/0.5.812", (root / "samples/Trail/Trail.gsproj").read_text())
             self.assertIn("Gsharp.Templates::0.5.812", (root / ".devcontainer/devcontainer.json").read_text())
             self.assertEqual(
@@ -243,6 +242,40 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
                 bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.87", "--against-ref", "chore/website-release"]),
                 0,
             )
+            self.assertEqual(
+                bumper.main([
+                    "--check-upgrade", "--refresh-highlights", "--root", str(root),
+                    "--tag", "v0.5.767", "--against-ref", "chore/website-release",
+                ]),
+                1,
+            )
+
+    def test_refresh_highlights_changes_only_notes_for_exact_current_tag(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            notes = root / "highlights.md"
+            notes.write_text("### Highlights\n\n- Revised highlights.\n")
+            args = ["--refresh-highlights", "--root", str(root)]
+            tag_args = ["--tag", "v0.5.767"]
+            self.assertEqual(bumper.main(["--check-upgrade", *args, *tag_args]), 0)
+            for other_tag in ("v0.5.766", "v0.5.768", "0.5.767"):
+                with self.subTest(tag=other_tag):
+                    self.assertEqual(bumper.main(["--check-upgrade", *args, "--tag", other_tag]), 1)
+
+            before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            self.assertEqual(
+                bumper.main([*args, "--tag", "v0.5.766", "--highlights-file", str(notes)]), 1,
+            )
+            self.assertEqual({p: (root / p).read_bytes() for p in before}, before)
+            self.assertEqual(bumper.main([*args, *tag_args, "--highlights-file", str(notes)]), 0)
+            changed = {p for p, data in before.items() if (root / p).read_bytes() != data}
+            self.assertEqual(changed, {
+                Path("website/docs/release-notes.md"),
+                Path("website/versioned_docs/version-0.5/release-notes.md"),
+            })
+            for path in changed:
+                self.assertIn("- Revised highlights.", (root / path).read_text())
+                self.assertIn("Tracked on GitHub.", (root / path).read_text())
 
     def test_sanitize_mdx_markdown_escapes_bare_braces_and_angles_but_preserves_code(self) -> None:
         raw = (
@@ -251,11 +284,74 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
         )
         out = bumper.sanitize_mdx_markdown(raw)
         self.assertIn(
-            r"Support List&lt;T> and Type\{ expr \} in `List<T>` and `Type{ a }` ([https://example.com](https://example.com))",
+            "Support List&lt;T> and Type&#123; expr &#125; in `List<T>` and `Type{ a }` (&lt;https://example.com>)",
             out,
         )
         self.assertNotIn("<https://example.com>", out)
         self.assertIn("let x = List<int>{ 1 }", out)
+
+    def test_sanitize_respects_code_span_run_lengths(self) -> None:
+        payload = "{sentinel}<img onError={sentinel}>"
+        escaped = "&#123;sentinel&#125;&lt;img onError=&#123;sentinel&#125;>"
+        for start in range(1, 7):
+            for end in range(1, 7):
+                with self.subTest(start=start, end=end):
+                    raw = "prefix " + "`" * start + payload + "`" * end
+                    clean = bumper.sanitize_mdx_markdown(raw)
+                    self.assertIn(payload if start == end else escaped, clean)
+                    self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
+
+    def test_sanitize_tracks_the_fence_character_and_minimum_closing_length(self) -> None:
+        for char, mixed in (("`", "~"), ("~", "`")):
+            for size in range(3, 7):
+                with self.subTest(char=char, size=size):
+                    opener = char * size
+                    raw = "\n".join((
+                        opener, mixed * (size + 1), char * (size - 1), "{inside}<inside>",
+                        "  " + char * (size + 1), "{outside}<outside>",
+                    ))
+                    clean = bumper.sanitize_mdx_markdown(raw)
+                    self.assertIn("\n{inside}<inside>\n", clean)
+                    self.assertIn("&#123;outside&#125;&lt;outside>", clean)
+                    self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
+
+    def test_sanitize_escapes_esm_and_cannot_extend_unterminated_code(self) -> None:
+        raw = "import Help from './untrusted.js'\n> export const example = {value: 1}\n```\n{code}"
+        clean = bumper.sanitize_mdx_markdown(raw)
+        self.assertIn("&#105;mport Help", clean)
+        self.assertIn("> &#101;xport const example = &#123;value: 1&#125;", clean)
+        self.assertTrue(clean.endswith("\n```\n{code}\n```"), clean)
+        self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
+
+    def test_sanitize_preserves_code_after_links_in_the_known_issue_bullet(self) -> None:
+        bullet = (
+            "- Builds can take longer than with 0.6.174, because the source generator step analyzes the code a second "
+            "time ([#7180](https://github.com/DavidObando/gsharp/issues/7180)). If your project does not use source "
+            "generators, set `GsharpRunSourceGenerators` to `false`."
+        )
+        self.assertEqual(bumper.sanitize_mdx_markdown(bullet), bullet)
+        line = '[example](https://example.test/a_(b) "A title (") then `Type{T}`'
+        self.assertEqual(bumper.sanitize_mdx_markdown(line), line)
+
+    def test_sanitize_table_spans_and_indented_fence_closers(self) -> None:
+        row = "| Key | `List<T>{ value }` |"
+        self.assertEqual(bumper.sanitize_mdx_markdown(row), "| Key | `List&lt;T>&#123; value &#125;` |")
+        for indent in ("    ", "\t", " \t "):
+            with self.subTest(indent=indent):
+                raw = f"```gsharp\n{{code}}\n{indent}````\n{{prose}}<markup>"
+                self.assertEqual(bumper.sanitize_mdx_markdown(raw), "```gsharp\n{code}\n````\n&#123;prose&#125;&lt;markup>")
+
+    def test_sanitize_makes_unsafe_links_plain_text(self) -> None:
+        for dest in ("javascript:example", "<JaVaScRiPt:example>", "java&#x73;cript&#58;example", "data:text/plain,x"):
+            with self.subTest(dest=dest):
+                raw = f"[bad]({dest}) and `code`"
+                clean = bumper.sanitize_mdx_markdown(raw)
+                self.assertIn("[bad]&#40;", clean)
+                self.assertTrue(clean.endswith(" and `code`"), clean)
+                self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
+        self.assertIn("[bad]&#58;", bumper.sanitize_mdx_markdown("[bad]:\n  javascript:example"))
+        raw = "[good](https://example.test/data:sample) and `code`"
+        self.assertEqual(bumper.sanitize_mdx_markdown(raw), raw)
 
     def test_stage_new_release_artifacts_tracks_untracked_zips(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
