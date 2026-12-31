@@ -3939,6 +3939,13 @@ internal class MemberLookup {
                             TypeSymbol.RequiresSymbolicProjection(inferredType) ||
                             TypeSymbol.ContainsTupleType(inferredType) ||
                             TypeSymbol.ContainsSourceArrayShape(inferredType) ||
+                            // A synthetic array of Nullable<T> can lack reflection's interface projection.
+                        ConversionMetadataHelpers.TryGetValueNullableUnderlying(inferredType, out _) &&
+                            symbolicArgTypes.Any(
+                                (symbolic TypeSymbol) ->
+                                Conversion.OneDimensionalArrayElement(symbolic) is {} element &&
+                                    DeclarationBinder.TypeSignaturesEquivalent(element, inferredType)
+                            ) ||
                             symbolicArgTypes.Any(
                                 (symbolic TypeSymbol) -> symbolic != nil && TypeSymbol.ContainsNullLiteralType(symbolic)
                             )

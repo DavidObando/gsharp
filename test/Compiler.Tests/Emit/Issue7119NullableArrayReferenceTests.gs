@@ -37,6 +37,7 @@ namespace VariadicReferenceInterop {
 }`, "VariadicReferenceInterop")
         let program = fixture.Compile(`import System
 import System.Collections.Generic
+import System.Linq
 import VariadicReferenceInterop
 class Expanded : BaseParams { init() : base(7, nil) {} }
 class Forward : BaseParams { init(values []int32?) : base(values) {} }
@@ -48,6 +49,8 @@ let pairs IEnumerable[KeyValuePair[string, S]?] = []KeyValuePair[string, S]?{nil
 Console.WriteLine(slices != nil)
 Console.WriteLine(pairs != nil)
 Console.WriteLine(Api.Count[DateTime?](dates))
+Console.WriteLine(Api.Count(dates))
+Console.WriteLine(dates.Count())
 Console.WriteLine(Expanded().Count)
 Console.WriteLine(Forward([]int32?{nil}).Count)
 Console.WriteLine(Span([]int32{7}).Count)
@@ -57,7 +60,7 @@ Console.WriteLine(Span([]int32{7}).Count)
             .ToArray())
         IlVerifier.Verify(program, []string{producer})
         Assert.Equal(
-            Encoding.UTF8.GetBytes("True\nTrue\n2\n2\n1\n1\n".ReplaceLineEndings(Environment.NewLine)),
+            Encoding.UTF8.GetBytes("True\nTrue\n2\n2\n2\n2\n1\n1\n".ReplaceLineEndings(Environment.NewLine)),
             fixture.RunBytes(program)
         )
     }
