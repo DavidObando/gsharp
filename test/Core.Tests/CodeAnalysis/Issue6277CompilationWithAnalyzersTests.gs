@@ -1314,6 +1314,13 @@ class UnmarkedAnalyzer : GSharpDiagnosticAnalyzer {
         let analyzers = AnalyzerAssemblyLoader.Shared.LoadAnalyzers(paths, out var hostDiags)
         let summary = (d Diagnostic) -> (d.Id, d.Severity, d.Message)
         Assert.Equal(beforeDiags.Select(summary).ToArray(), hostDiags.Select(summary).ToArray())
+        Assert.All(
+            hostDiags,
+            (d Diagnostic) -> {
+                Assert.Equal(DiagnosticDescriptors.AnalyzerCoreVersionMismatch.Id, d.Id)
+                Assert.Equal(DiagnosticSeverity.Warning, d.Severity)
+            }
+        )
         Assert.Equal(before.Length, analyzers.Length)
     }
 
