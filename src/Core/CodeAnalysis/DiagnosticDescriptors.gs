@@ -1332,7 +1332,7 @@ internal shared class DiagnosticDescriptors {
     internal let StructLayoutInvalidLayoutKind DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0346",
         DiagnosticSeverity.Error,
-        "'@StructLayout(LayoutKind.{0})' is not supported; use 'LayoutKind.Sequential' or 'LayoutKind.Explicit'."
+        "'@StructLayout(LayoutKind.{0})' is not supported; use 'LayoutKind.Auto', 'LayoutKind.Sequential', or 'LayoutKind.Explicit'."
     )
     internal let FieldOffsetRequiredOnExplicitLayout DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0347",

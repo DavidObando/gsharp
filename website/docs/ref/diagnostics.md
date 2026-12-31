@@ -1905,20 +1905,20 @@ continue to apply for the surrounding signature.
 
 | ID | Severity | Description |
 |----|----------|-------------|
-| GS0346 | Error | `@StructLayout(LayoutKind.{value})` is not supported; v1 accepts only `LayoutKind.Sequential` and `LayoutKind.Explicit`. `LayoutKind.Auto` is rejected because the CLR may reorder fields, breaking ABI. |
+| GS0346 | Error | `@StructLayout(LayoutKind.{value})` is not supported; use `LayoutKind.Auto`, `LayoutKind.Sequential`, or `LayoutKind.Explicit`. |
 | GS0347 | Error | Field `{field}` of explicit-layout struct `{type}` is missing a `@FieldOffset(N)` annotation; every field of an `Explicit`-layout type must carry one. |
 | GS0348 | Error | `@FieldOffset` on field `{field}` of `{type}` is only valid inside an `Explicit`-layout type; declare `@StructLayout(LayoutKind.Explicit)` on the enclosing struct or drop the annotation. |
-| GS0349 | Error | Type `{type}` does not have a supported P/Invoke layout. Use a blittable layout or a formatted value type with supported field representations for this signature position. |
+| GS0349 | Error | Type `{type}` does not have a supported P/Invoke layout. Use a Sequential or Explicit layout with supported fields for this signature position, including the pointee of a raw pointer. |
 | GS0350 | Error | `@FieldOffset({value})` value is not a valid non-negative `int32`. |
 | GS0351 | Error | Class `{type}` cannot be used as the return type of a P/Invoke function; return a struct or `nint` instead. |
 | GS0710 | Warning | `DisableRuntimeMarshalling` ignores the indicated field's `@MarshalAs` descriptor. The call uses the unmanaged layout of the field. |
 
 Cause/fix:
 
-- **GS0346** — `LayoutKind.Auto` is rejected because the CLR is free to
-  reorder fields, which breaks the bit-for-bit ABI contract the native
-  side relies on. Pick `Sequential` for "matches the C declaration
-  order" or `Explicit` for "I'm describing a union or padded layout".
+- **GS0346** — use a declared `LayoutKind` value. `Auto` is available for
+  managed code, but not for native signatures. Pick `Sequential` for
+  "matches the C declaration order" or `Explicit` for "I'm describing a
+  union or padded layout".
 - **GS0347** — Explicit layout means *every* field's offset is your
   responsibility; an unannotated field would land at offset 0 by
   default and silently alias the first explicitly-placed field. Add the

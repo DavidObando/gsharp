@@ -5044,7 +5044,7 @@ partial class Binder {
         if pointeeType == TypeSymbol.Void ||
             TypeSymbol.IsLegalPointeeType(pointeeType) ||
             pointeeType is PointerTypeSymbol ||
-            BlittableDetector.IsBlittableValueStructPointee(pointeeType) ||
+            BlittableDetector.IsManagedValueStructPointee(pointeeType) ||
             (pointeeType is TypeParameterSymbol && pointeeType.HasUnmanagedConstraint == true) {
             return false
         }

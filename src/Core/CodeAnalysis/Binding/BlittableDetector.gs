@@ -493,6 +493,14 @@ internal class BlittableDetector {
         /// at a managed reference, which is not a raw unmanaged pointer target.
         /// @param type The candidate pointee type.
         /// @returns `true` when the type is a blittable value-type struct.
+        internal func IsManagedValueStructPointee(type TypeSymbol) bool ->
+        IsBlittableValueStructPointee(type) ||
+            (
+                InteropLayout.IsAutoLayout(type) &&
+                    BlittableDetector().IsUnmanaged(type) &&
+                    !InteropLayout.HasPlaceholderLayout(type)
+            )
+
         func IsBlittableValueStructPointee(type TypeSymbol?) bool {
             if type == nil {
                 return false

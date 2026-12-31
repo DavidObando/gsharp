@@ -19,7 +19,7 @@ import Xunit
 
 class Issue3520ImportedBlittablePointerEmitTests {
     @Fact
-    func ImportedSequentialNestedAndExplicitStructPointers_RunAndVerify() {
+    func ImportedSequentialNestedExplicitAndAutoStructPointers_RunAndVerify() {
         using let artifacts = Issue3520ImportedBlittablePointerEmitTests.TestArtifacts()
         const source = `package Issue3520.Consumer
 import System
@@ -35,6 +35,10 @@ unsafe func ReadNested(value *NestedBlittablePair) int64 {
 
 unsafe func ReadExplicit(value *ExplicitBlittablePair) int32 {
     return value->X + value->Y
+}
+
+unsafe func ReadAuto(value *AutoLayoutPair) int32 {
+    return value->Value
 }
 
 unsafe func Main() {
@@ -55,6 +59,11 @@ unsafe func Main() {
     explicitPair.Y = 9
     var explicitValues = []ExplicitBlittablePair{explicitPair}
     Console.WriteLine(ReadExplicit(&explicitValues[0]))
+
+    var autoPair = AutoLayoutPair()
+    autoPair.Value = 42
+    var autoValues = []AutoLayoutPair{AutoLayoutPair(), autoPair}
+    Console.WriteLine(ReadAuto(&autoValues[1]))
 }`
         let compilation = Compile(artifacts, source, target: "exe")
         Assert.True(compilation.ExitCode == 0, (`gsc failed:
@@ -65,7 +74,7 @@ unsafe func Main() {
             ignoredErrorCodes: UnsafeIlVerifyIgnored
         )
         Assert.Equal(
-            "42${Environment.NewLine}50${Environment.NewLine}16${Environment.NewLine}",
+            "42${Environment.NewLine}50${Environment.NewLine}16${Environment.NewLine}42${Environment.NewLine}",
             Run(compilation.OutputPath)
         )
     }
@@ -77,14 +86,13 @@ unsafe func Main() {
 import Issue3520.Library
 
 unsafe func ReadManaged(value *ManagedPair) int32 -> 0
-unsafe func ReadAuto(value *AutoLayoutPair) int32 -> 0
 unsafe func ReadRef(value *RefPair) int32 -> 0
 unsafe func ReadNullable(value *NullablePair) int32 -> 0
 unsafe func ReadBool(value *BoolPair) int32 -> 0
 unsafe func ReadGeneric(value *GenericPair[string]) int32 -> 0`
         let compilation = Compile(artifacts, source, target: "library")
         Assert.NotEqual(0, compilation.ExitCode)
-        Assert.Equal(6, Regex.Matches(compilation.Diagnostics, "\\berror GS0398:").Count)
+        Assert.Equal(5, Regex.Matches(compilation.Diagnostics, "\\berror GS0398:").Count)
         Assert.DoesNotContain("GS9998", compilation.Diagnostics, StringComparison.Ordinal)
     }
 

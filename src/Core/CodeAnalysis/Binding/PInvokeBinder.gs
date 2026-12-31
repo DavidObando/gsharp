@@ -184,7 +184,8 @@ internal shared class PInvokeBinder {
             if i < parameterSyntaxes.Count && parameterSyntaxes[i].Type is {} typeClause {
                 typeLocation = typeClause.Location
             }
-            if RejectExcludedFrameworkLayout(parameter.Type, typeLocation, diagnostics) {
+            if RejectExcludedFrameworkLayout(parameter.Type, typeLocation, diagnostics) ||
+                RejectAutoLayout(parameter.Type, typeLocation, diagnostics) {
                 continue
             }
 
@@ -288,6 +289,7 @@ internal shared class PInvokeBinder {
             // return as `unmanaged[CC] (...) -> R` or `nint` and use
             // `Marshal.GetDelegateForFunctionPointer` manually.
             if RejectExcludedFrameworkLayout(function.Type, returnLocation, diagnostics) ||
+                RejectAutoLayout(function.Type, returnLocation, diagnostics) ||
                 IsSafeHandleType(function.Type) ||
                 (!isLibraryImport && IsExplicitlyMarshalledObject(function.Type, function.ReturnMarshalAsMetadata)) {
                 // ADR-0086 §2 / issue #1208: SafeHandle return — the CLR
@@ -416,6 +418,9 @@ internal shared class PInvokeBinder {
         detector BlittableDetector,
         diagnostics DiagnosticBag
     ) {
+        if RejectAutoLayout(type, location, diagnostics) {
+            return
+        }
         if marshalAs is {} descriptor && !MatchesNoConversionScalar(type, descriptor.UnmanagedType) {
             diagnostics.ReportMarshalAsRejected(
                 attribute?.Syntax.Location ?? location,
@@ -453,6 +458,18 @@ internal shared class PInvokeBinder {
             return
         }
         diagnostics.ReportPInvokeUnsupportedMarshallingType(location, type.Name, runtimeMarshallingDisabled: true)
+    }
+
+    private func RejectAutoLayout(type TypeSymbol, location TextLocation, diagnostics DiagnosticBag) bool {
+        if InteropLayout.FindAutoLayout(type) is not{} autoLayout {
+            return false
+        }
+        diagnostics.ReportPInvokeNonBlittableType(
+            location,
+            type.Name,
+            "'${autoLayout.Name}' has Auto layout; use Sequential or Explicit layout for interop"
+        )
+        return true
     }
 
     private func RejectExcludedFrameworkLayout(type TypeSymbol, location TextLocation, diagnostics DiagnosticBag) bool {

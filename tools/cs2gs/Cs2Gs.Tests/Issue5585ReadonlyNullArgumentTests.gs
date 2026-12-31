@@ -228,6 +228,32 @@ public class Holder {
     }
 
     @Fact
+    func ExplicitAutoLayoutSurvivesTranslationAndBinds() {
+        let compilation = Compile(`
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Auto, Pack = 2)]
+public struct Entry {
+    public bool Flag;
+    public long Value;
+}
+`)
+        let tree = Assert.Single(compilation.SyntaxTrees)
+        let model = compilation.GetSemanticModel(tree)
+        let printed = Cs2Gs
+            .CodeModel
+            .Printing
+            .GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument(tree.FilePath, tree, model),
+                    TranslationContext(compilation, model, tree.FilePath)
+                )
+            )
+        Assert.Contains("LayoutKind.Auto", printed)
+        Assert.DoesNotContain(BindDiagnostics(printed), (diagnostic GSharpDiagnostic) -> diagnostic.IsError)
+    }
+
+    @Fact
     func DynamicallyBoundComparison_DoesNotProveAReadonlyFieldNonNull() {
         let compilation = Compile(`
 #nullable enable
