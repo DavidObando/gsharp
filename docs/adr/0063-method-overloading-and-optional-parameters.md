@@ -142,7 +142,7 @@ For member-call syntax `x.Foo(...)`:
 
 1. resolve against accessible instance/static members on the receiver type, including inherited source and CLR members,
 2. remove applicable members introduced in an ancestor of another applicable member's introducing type,
-3. only if no applicable member exists, consider extension functions.
+3. keep the existing extension lookup order, including source extensions before the inherited CLR fallback on source receivers.
 
 Extension functions therefore remain lower priority than real members, even if an extension overload would otherwise be applicable.
 

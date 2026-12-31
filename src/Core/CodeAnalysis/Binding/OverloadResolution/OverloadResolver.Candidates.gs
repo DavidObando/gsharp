@@ -1548,6 +1548,7 @@ internal partial class OverloadResolver {
                 deferExpressionTreeLambdas: treePair,
                 allowMixedInStorage: allowMixedInStorage,
                 verifyContextualLambdaBodies: tierCandidates != nil,
+                checkDeclaringTierLambdas: tierCandidates != nil,
                 releasedRanking: releasedRanking
             ) {
                 continue
@@ -2154,7 +2155,8 @@ internal partial class OverloadResolver {
         receiverPrepended bool = false,
         bindLambdasPerCandidate bool = true,
         requireApplicable bool = false,
-        releasedRanking bool = false
+        releasedRanking bool = false,
+        useDeclaringTiers bool = true
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
@@ -2265,12 +2267,14 @@ internal partial class OverloadResolver {
                     receiverPrepended,
                     compareExpressionTreeTargets: treePair,
                     allowMixedInStorage: allowMixed,
-                    verifyContextualLambdaBodies: releasedRanking || verifyBody
+                    verifyContextualLambdaBodies: releasedRanking || verifyBody,
+                    checkDeclaringTierLambdas: verifyBody
                 )
         }
-        let originalCandidateCount = candidates.Length
+        let originalCandidates = candidates
         var candidates = candidates
-        if !releasedRanking &&
+        if useDeclaringTiers &&
+            !releasedRanking &&
             !receiverPrepended &&
             candidates.Length > 1 &&
             !candidates[0].IsExtension &&
@@ -2326,12 +2330,12 @@ internal partial class OverloadResolver {
             }
         }
         // Stage A uses the source selection policy before #6752 (8e702ff9).
-        if !releasedRanking && bindLambdasPerCandidate && !requireApplicable && originalCandidateCount > 1 {
+        if !releasedRanking && bindLambdasPerCandidate && !requireApplicable && originalCandidates.Length > 1 {
             let snapshot = CaptureNarrowingBindSnapshot()
             using let diagnostics = Diagnostics.BeginTransaction()
             try {
                 let released = SelectBestUserOverloadCore(
-                    candidates,
+                    originalCandidates,
                     argumentCount,
                     argumentNames,
                     boundArguments.ToImmutable().ToBuilder(),
@@ -2345,8 +2349,44 @@ internal partial class OverloadResolver {
                     bindLambdasPerCandidate: false,
                     releasedRanking: true
                 )
-                if released != nil {
+                if released != nil && candidates.Contains(released) {
                     return released
+                }
+                let survivingOwner = if candidates.Length == 1 {
+                    GetSourceOverloadSlotOwner(candidates[0])
+                } else {
+                    nil
+                }
+                let hasTierPeers = candidates.Length > 1 ||
+                    survivingOwner != nil &&
+                    originalCandidates.Any(
+                        peer -> !object.ReferenceEquals(peer, candidates[0]) &&
+                            IsApplicableUserCallable(peer, argumentCount, argumentNames) &&
+                            DeclarationBinder.TypeSignaturesEquivalent(GetSourceOverloadSlotOwner(peer), survivingOwner)
+                    )
+                if hasTierPeers && candidates.Length != originalCandidates.Length {
+                    // This pass changes the tier, not the ranking among its members.
+                    let compatible = SelectBestUserOverloadCore(
+                        originalCandidates,
+                        argumentCount,
+                        argumentNames,
+                        boundArguments.ToImmutable().ToBuilder(),
+                        callSyntax,
+                        out var compatibleAmbiguity,
+                        out _,
+                        explicitTypeArgCount,
+                        explicitTypeArguments,
+                        receiverType,
+                        receiverPrepended,
+                        useDeclaringTiers: false
+                    )
+                    if compatible != nil && candidates.Contains(compatible) {
+                        return compatible
+                    }
+                    if compatibleAmbiguity {
+                        ambiguous = true
+                        return nil
+                    }
                 }
             } finally {
                 RestoreNarrowingBindSnapshot(snapshot)
@@ -2892,7 +2932,8 @@ internal partial class OverloadResolver {
                 explicitTypeArguments,
                 receiverType,
                 receiverPrepended,
-                bindLambdasPerCandidate: false
+                bindLambdasPerCandidate: false,
+                useDeclaringTiers: useDeclaringTiers
             )
         }
         if lambdaApplicableCount > 0 {
@@ -3185,18 +3226,58 @@ internal partial class OverloadResolver {
         allowMixedInStorage bool = false,
         releasedRanking bool = false,
         verifyContextualLambdaBodies bool = false,
+        checkDeclaringTierLambdas bool = false,
         onRejectedReleasedQuote Action? = nil
     ) bool {
-        // Generic candidates may carry unsubstituted method type parameters in
-        // their signature; rely on the existing #1124 inference filter instead.
-        if candidate.IsGeneric && substitution == nil {
-            return true
-        }
         let parameterOffset = if candidate.ExplicitReceiverParameter == nil { 0 } else { 1 }
         let paramLen = candidate.Parameters.Length - parameterOffset
         let isVariadic = paramLen > 0 && candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic
         let fixedParamCount = if isVariadic { paramLen - 1 } else { paramLen }
         let adaptsQuotedResult = candidate.IsInstanceMethod && !receiverPrepended && substitution != nil
+        let onlyLambdaInference = checkDeclaringTierLambdas &&
+            candidate.IsGeneric &&
+            callSyntax?.TypeArgumentList == nil &&
+            argumentCount <= boundArguments.Count &&
+            Enumerable
+                .Range(0, argumentCount)
+                .All(
+                    index ->
+                    GetLambdaArgumentSyntax(
+                        GetCallArgumentSyntax(callSyntax, index, receiverPrepended) ??
+                            boundArguments[index]?.Syntax as ExpressionSyntax
+                    ) != nil
+                )
+        if onlyLambdaInference {
+            for var i = 0; i < argumentCount; i++ {
+                let slot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
+                if slot < 0 || slot >= paramLen {
+                    continue
+                }
+                let parameter = candidate.Parameters[parameterOffset + slot]
+                let formal = if parameter.IsVariadic {
+                    VariadicCarriers.GetElementType(parameter.Type)
+                } else {
+                    parameter.Type
+                }
+                if formal is TypeParameterSymbol tp &&
+                    candidate.TypeParameters.Contains(tp) &&
+                    GetLambdaArgumentSyntax(
+                        GetCallArgumentSyntax(callSyntax, i, receiverPrepended) ??
+                            boundArguments[i]?.Syntax as ExpressionSyntax
+                    ) is {} lambda &&
+                    !CallBindingHandleQueries.CanLambdaEstablishDeclaringTier(
+                        lambda,
+                        nil,
+                        targetDependsOnInferredLambda: true
+                    ) {
+                    return false
+                }
+            }
+        }
+        // A non-tier probe can leave unsubstituted method type parameters to inference.
+        if candidate.IsGeneric && substitution == nil {
+            return true
+        }
         if verifyContextualLambdaBodies || onRejectedReleasedQuote != nil {
             // Detect a rejected quotation even after an earlier argument
             // would fail the inexpensive conversion check.
@@ -3317,6 +3398,12 @@ internal partial class OverloadResolver {
             let lambdaSyntax = GetLambdaArgumentSyntax(
                 rawCallArgSyntax ?? boundArguments[i]?.Syntax as ExpressionSyntax
             )
+            if checkDeclaringTierLambdas && lambdaSyntax != nil {
+                let _ = MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType!!, out var tierTarget)
+                if !CallBindingHandleQueries.CanLambdaEstablishDeclaringTier(lambdaSyntax, tierTarget) {
+                    return false
+                }
+            }
             if lambdaSyntax?.IsAsync == true &&
                 MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) {
                 return false
@@ -3537,6 +3624,12 @@ internal partial class OverloadResolver {
                     }
                     let rawTailSyntax = GetCallArgumentSyntax(callSyntax, i, receiverPrepended)
                     let tailLambdaSyntax = GetLambdaArgumentSyntax(rawTailSyntax ?? tailArg?.Syntax as ExpressionSyntax)
+                    if checkDeclaringTierLambdas && tailLambdaSyntax != nil {
+                        let _ = MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(elementType, out var tierTarget)
+                        if !CallBindingHandleQueries.CanLambdaEstablishDeclaringTier(tailLambdaSyntax, tierTarget) {
+                            return false
+                        }
+                    }
                     if tailArg != nil && !IsLambdaReturnShapeCompatible(tailArg, elementType, tailLambdaSyntax) {
                         return false
                     }
@@ -3745,16 +3838,17 @@ internal partial class OverloadResolver {
             if ancestor is InterfaceSymbol {
                 return classOwner.IsClass
             }
+            let ancestorClass = ancestor as StructSymbol
+            let ancestorDefinition = ancestorClass?.Definition ?? ancestorClass
+            if object.ReferenceEquals(classOwner.Definition ?? classOwner, ancestorDefinition) {
+                return false
+            }
             var next StructSymbol? = classOwner
             while next is {} level {
                 if level.BaseClass is {} parent &&
                     (
                         DeclarationBinder.TypeSignaturesEquivalent(parent, ancestor) ||
-                            (
-                                ancestor is StructSymbol declaration &&
-                                    declaration.Definition == nil &&
-                                    object.ReferenceEquals(parent.Definition, declaration)
-                            )
+                            object.ReferenceEquals(parent.Definition ?? parent, ancestorDefinition)
                     ) {
                     return true
                 }
@@ -5402,7 +5496,7 @@ internal partial class OverloadResolver {
             return callSyntax.Arguments[syntaxIndex]
         }
 
-        private func IsApplicableUserCallable(
+        internal func IsApplicableUserCallable(
             candidate FunctionSymbol,
             argumentCount int32,
             argumentNames ImmutableArray[string]

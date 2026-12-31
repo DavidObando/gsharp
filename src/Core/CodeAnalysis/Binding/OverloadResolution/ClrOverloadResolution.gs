@@ -1264,6 +1264,12 @@ internal shared class ClrOverloadResolution {
             }
         }
         // The released and modern selectors share the same declaring-type tier.
+        var unfilteredLegacy List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ]? = nil
+        var unfilteredApplicable List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ]? = nil
         if !preferDerivedDeclaringType && candidateList.Count > 1 {
             let owners = Dictionary[MethodBase, Type?]()
             for candidate in candidateList {
@@ -1275,17 +1281,89 @@ internal shared class ClrOverloadResolution {
             if owners.Values.Any(
                 (derived Type?) -> owners.Values.Any((ancestor Type?) -> OverloadOwnerHides(derived, ancestor))
             ) {
+                let HasTierLambdaShape = (method T, targets []Type, mapping []?int32, expanded bool) -> {
+                    for var i = 0; i < targets.Length; i++ {
+                        if GetCallLambda(contextualCall, boundArguments, i - boundArgumentOffset) is {} lambda {
+                            var targetDependsOnInferredLambda = false
+                            if explicitTypeArgs == nil &&
+                                method is MethodInfo{IsGenericMethod: true} generic &&
+                                GetOpenMethodDefinition(generic) is {} openMethod &&
+                                lambda.Parameters.Any(parameter -> parameter.Type == nil) &&
+                                Enumerable
+                                    .Range(0, targets.Length)
+                                    .All(
+                                        index ->
+                                        GetCallLambda(
+                                            contextualCall,
+                                            boundArguments,
+                                            index - boundArgumentOffset
+                                        ) != nil
+                                    ) {
+                                let parameters = openMethod.GetParameters()
+                                let tail = parameters.Length - (trailingParameterCountToIgnore?(method) ?? 0) - 1
+                                let slot = MapArgumentToParameter(mapping, i, tail, expanded)
+                                let formal = if expanded && slot == tail {
+                                    GetParamsElementClrType(parameters[slot].ParameterType)
+                                } else {
+                                    parameters[slot].ParameterType
+                                }
+                                targetDependsOnInferredLambda =
+                                formal != nil && formal.IsGenericParameter && formal.DeclaringMethod != nil
+                            }
+                            let _ = MemberLookup.TryGetLambdaTargetFunctionType(targets[i], out var target)
+                            if !CallBindingHandleQueries.CanLambdaEstablishDeclaringTier(
+                                lambda,
+                                target,
+                                targetDependsOnInferredLambda
+                            ) {
+                                return false
+                            }
+                        }
+                    }
+                    return true
+                }
                 let forms = applicable.ToList()
                 for candidate in expandedCandidates {
                     forms.AddRange(Expand(candidate).Forms)
                 }
                 FinalizeMixedNilApplicability(forms, argTypes.Count)
+                let beforeApplicability = forms.ToList()
                 forms.RemoveAll(
-                    form -> HasDelegateRefKindMismatch(form.Conversions) ||
+                    form -> !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) ||
+                        HasDelegateRefKindMismatch(form.Conversions) ||
                         HasUserDefinedConversionNullabilityMismatch(form.Conversions) ||
                         HasContainerNullabilityMismatch(form.Conversions) ||
                         HasSymbolicConversionMismatch(form.Conversions)
                 )
+                let HasApplicableAlternative = (method T) -> owners.TryGetValue(
+                    GetOverloadMethodDefinition(method),
+                    out var owner
+                ) &&
+                    forms.Any(
+                        form -> owners.TryGetValue(GetOverloadMethodDefinition(form.Method), out var ancestor) &&
+                            (ClrTypeUtilities.AreSame(owner, ancestor) || OverloadOwnerHides(owner, ancestor))
+                    )
+                let beforeTier = legacy.ToList()
+                legacy.RemoveAll(
+                    form -> !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) &&
+                        HasApplicableAlternative(form.Method)
+                )
+                unmaterializedSpans?.RemoveAll(
+                    form ->
+                    !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) &&
+                        HasApplicableAlternative(form.Method)
+                )
+                applicable.RemoveAll(
+                    form -> !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) &&
+                        HasApplicableAlternative(form.Method)
+                )
+                for candidate in expandedCandidates {
+                    Expand(candidate).Forms.RemoveAll(
+                        form ->
+                        !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded) &&
+                            HasApplicableAlternative(form.Method)
+                    )
+                }
                 let hasSpanAlternative = forms.Any(
                     form -> IsMaterializableSpanAlternative(form.Method, form.Conversions, staticRecoveryContext)
                 )
@@ -1315,6 +1393,12 @@ internal shared class ClrOverloadResolution {
                     unmaterializedSpans?.RemoveAll(form -> IsHidden(form.Method))
                     applicable.RemoveAll(form -> IsHidden(form.Method))
                     expandedCandidates.RemoveAll(IsHidden)
+                }
+                if beforeTier.Count != legacy.Count {
+                    unfilteredLegacy = beforeTier
+                }
+                if hiddenOwners.Count > 0 {
+                    unfilteredApplicable = beforeApplicability
                 }
             }
         }
@@ -1348,7 +1432,20 @@ internal shared class ClrOverloadResolution {
                     releasedShapeProbe: releasedOnly
                 )
             }
-            let released = SelectReleased(legacy)
+            let released = if unfilteredLegacy != nil {
+                FinalizeMixedNilApplicability(unfilteredLegacy, argTypes.Count)
+                let beforeTier = SelectReleased(unfilteredLegacy)
+                if beforeTier.Best is {} winner &&
+                    !legacy.Any(
+                        form -> object.ReferenceEquals(form.Method, winner) && form.IsExpanded == beforeTier.IsExpanded
+                    ) {
+                    SelectReleased(legacy)
+                } else {
+                    beforeTier
+                }
+            } else {
+                SelectReleased(legacy)
+            }
             if released.Outcome == ResolutionOutcome.Resolved &&
                 !(
                     releasedIndexerRanking &&
@@ -1591,20 +1688,43 @@ internal shared class ClrOverloadResolution {
                 missingArgHierarchy.MissingConstraintMethod
             )
         }
-        return SelectApplicable(
-            applicable,
-            argTypes,
-            argumentNames,
-            trailingParameterCountToIgnore,
-            symbolicParameterType,
-            recoverSymbols,
-            symbolicArgTypes,
-            anonymousFunctionArgumentCheck,
-            preferDerivedDeclaringType,
-            requireUniqueApplicable,
-            staticRecoveryContext,
-            modernRanking: true
-        )
+        let RankModern = func(
+            pool List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ]
+        ) Result[T] {
+            return SelectApplicable(
+                pool,
+                argTypes,
+                argumentNames,
+                trailingParameterCountToIgnore,
+                symbolicParameterType,
+                recoverSymbols,
+                symbolicArgTypes,
+                anonymousFunctionArgumentCheck,
+                preferDerivedDeclaringType,
+                requireUniqueApplicable,
+                staticRecoveryContext,
+                modernRanking: true
+            )
+        }
+        if unfilteredApplicable != nil && applicable.Count > 1 {
+            let beforeTier = RankModern(unfilteredApplicable)
+            if beforeTier.Best is {} winner &&
+                applicable.Any(
+                    form ->
+                    object.ReferenceEquals(form.Method, winner) && form.IsExpanded == beforeTier.IsExpanded
+                ) {
+                return beforeTier
+            }
+            if beforeTier.Outcome == ResolutionOutcome.Ambiguous {
+                let alternatives = applicable.Select(form -> form.Method).Distinct().ToImmutableArray()
+                if alternatives.Length > 1 {
+                    return Result[T].AmbiguousResult(alternatives)
+                }
+            }
+        }
+        return RankModern(applicable)
     }
 
     internal func IsUnsupportedReleasedIndexerCarrier(carrier Type?) bool ->

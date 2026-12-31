@@ -644,6 +644,43 @@ internal shared class CallBindingHandleQueries {
     // Well-known / authenticated BCL predicates
     // -------------------------------------------------------------------------
 
+    // A non-statement value body cannot make a void-returning tier applicable.
+    internal func CanLambdaEstablishDeclaringTier(
+        lambda LambdaExpressionSyntax,
+        target FunctionTypeSymbol?,
+        targetDependsOnInferredLambda bool = false
+    ) bool {
+        if target == nil || targetDependsOnInferredLambda {
+            for parameter in lambda.Parameters {
+                if parameter.Type == nil {
+                    return false
+                }
+            }
+        }
+        if target == nil {
+            return true
+        }
+        if target.ReturnType != TypeSymbol.Void && !(lambda.IsAsync && IsNonGenericTaskReturnType(target.ReturnType)) {
+            return true
+        }
+        let body = AssignmentTargetSyntaxFacts.UnwrapParentheses(lambda.Body)
+        return body is BlockExpressionSyntax or
+            ThrowExpressionSyntax or
+            AwaitExpressionSyntax or
+            ObjectCreationExpressionSyntax or
+            AssignmentExpressionSyntax or
+            MemberFieldAssignmentExpressionSyntax or
+            FieldAssignmentExpressionSyntax or
+            IndexAssignmentExpressionSyntax or
+            MemberIndexAssignmentExpressionSyntax or
+            IndirectAssignmentExpressionSyntax or
+            NullCoalescingAssignmentExpressionSyntax or
+            CompoundIndexAssignmentExpressionSyntax or
+            IndirectCompoundAssignmentExpressionSyntax or
+            EventSubscriptionExpressionSyntax ||
+            AssignmentTargetSyntaxFacts.IsCallResult(body)
+    }
+
     /// Tells whether [`type`](paramref) represents non-generic `System.Threading.Tasks.Task`
     /// or `System.Threading.Tasks.ValueTask` from a trusted BCL/core library module.
     internal func IsNonGenericTaskReturnType(type TypeSymbol?) bool {

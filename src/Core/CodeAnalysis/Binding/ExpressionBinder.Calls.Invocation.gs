@@ -5497,7 +5497,23 @@ internal partial class ExpressionBinder {
                 ) {
                 return symbolicNullableCall
             }
-            // Inherited CLR instance members take precedence over extensions.
+            let deferUserExtensions = deferredSource.HasInstanceOverloads ||
+                this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
+            if TryBindExtensionFunctionOverload(
+                receiver,
+                methodName,
+                arguments,
+                ce,
+                argumentNames,
+                out var userExtResult,
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+                typeArgSymbols: typeArgSymbols,
+                deferFailureIfInapplicable: deferUserExtensions,
+                deferredFailure: deferredSource
+            ) {
+                return userExtResult
+            }
+            // Inherited CLR instance members take precedence over imported extensions.
             // Issue #1136: when the user class/struct declares no explicit
             // imported base, every .NET type still inherits System.Object's
             // instance members (GetType/ToString/GetHashCode/Equals). Fall back
@@ -5517,16 +5533,10 @@ internal partial class ExpressionBinder {
             // without this check protected inherited members would be
             // callable through any receiver expression, leaking accessibility.
             let inheritedDerived StructSymbol? = receiver?.Type as StructSymbol
-            var deferredInaccessibleBase Type? = nil
             if inheritedDerived != nil {
                 let inheritedBaseClr = GetInheritedClrBaseType(inheritedDerived, $scope.References) ?? typeof(object)
                 let allowProtectedInherited = IsCurrentThisReceiver(receiver) ||
                     IsFamilyAccessibleClrMember(inheritedBaseClr, receiver)
-                // An inaccessible candidate cannot hide an extension. Keep its diagnostic if neither binds.
-                if !allowProtectedInherited &&
-                    !$scope.TryLookupExtensionFunctions(inheritedDerived, methodName).IsDefaultOrEmpty {
-                    deferredInaccessibleBase = inheritedBaseClr
-                }
                 if !hasUnresolvedTypeArguments &&
                     TryBindInheritedClrInstanceCall(
                         receiver!!,
@@ -5538,12 +5548,7 @@ internal partial class ExpressionBinder {
                         explicitTypeArgs,
                         typeArgSymbols,
                         argumentNames,
-                        allowProtectedInherited: allowProtectedInherited,
-                        includeCandidate: if deferredInaccessibleBase != nil {
-                            (candidate MethodInfo) -> candidate.IsPublic
-                        } else {
-                            nil
-                        }
+                        allowProtectedInherited: allowProtectedInherited
                     ) {
                     return inheritedCall
                 }
@@ -5561,38 +5566,6 @@ internal partial class ExpressionBinder {
                 ) {
                     return inheritedDelegateCall
                 }
-            }
-            let deferUserExtensions = deferredSource.HasInstanceOverloads ||
-                this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
-            if TryBindExtensionFunctionOverload(
-                receiver,
-                methodName,
-                arguments,
-                ce,
-                argumentNames,
-                out var userExtResult,
-                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
-                typeArgSymbols: typeArgSymbols,
-                deferFailureIfInapplicable: deferUserExtensions,
-                deferredFailure: deferredSource
-            ) {
-                return userExtResult
-            }
-            if deferredInaccessibleBase != nil &&
-                receiver != nil &&
-                !hasUnresolvedTypeArguments &&
-                TryBindInheritedClrInstanceCall(
-                    receiver,
-                    deferredInaccessibleBase,
-                    methodName,
-                    arguments,
-                    ce,
-                    out var inaccessibleInheritedCall,
-                    explicitTypeArgs,
-                    typeArgSymbols,
-                    argumentNames
-                ) {
-                return inaccessibleInheritedCall
             }
             // Issue #1218: an enum value is a CLR value type whose base chain is
             // System.Enum -> System.ValueType -> System.Object. Its inherited
@@ -8477,10 +8450,11 @@ internal partial class ExpressionBinder {
         ) ||
             (
                 receiver.Type is StructSymbol sourceClass &&
-                    GetInheritedClrBaseType(sourceClass, $scope.References) is {} importedBase &&
-                    ClrTypeUtilities
-                        .SafeGetMethods(importedBase, BindingFlags.Public | BindingFlags.Instance)
-                        .Any((method MethodInfo) -> method.Name == methodName)
+                    GetInheritedClrBaseType(sourceClass, $scope.References) != nil &&
+                    !instanceOverloads.Any(
+                        (candidate FunctionSymbol) ->
+                        OverloadResolver.IsApplicableUserCallable(candidate, arguments.Length, argumentNames)
+                    )
             )
         if !mayHaveImportedBase && !HasAnyExtensionCandidateForName(receiver.Type, methodName) {
             let selected FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(

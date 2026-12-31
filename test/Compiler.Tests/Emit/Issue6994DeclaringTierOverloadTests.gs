@@ -104,7 +104,7 @@ for line in Witness.Mixed() { Console.WriteLine(line) }
         let expected =
         "middle\nroot optional\nmiddle\nlocal\ninherited method\ninaccessible fallback\nmiddle index\nmiddle setter\n" +
             "closer index\nprotected index\noverride protected test\n"
-        Assert.Equal(expected + expected, fixture.Run(mixed))
+        Assert.Equal(expected.Replace("inherited method", "not an extension") + expected, fixture.Run(mixed))
     }
 
     private func AssertWitness(fixture NativeSliceLanguageTests.Fixture, program string, api string) {
