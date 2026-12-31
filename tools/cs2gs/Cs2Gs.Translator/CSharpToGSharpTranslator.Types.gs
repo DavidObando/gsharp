@@ -83,6 +83,46 @@ partial class CSharpToGSharpTranslator {
             return this.TranslateLambda(lambda, exactTargetInvoke)
         }
 
+        private func CapturesEnclosingQuotedParameter(lambda AnonymousFunctionExpressionSyntax) bool {
+            if this.context.SemanticModel.GetOperation(lambda) is not IAnonymousFunctionOperation nested {
+                return false
+            }
+            let treeParameters = HashSet[IParameterSymbol](SymbolEqualityComparer.Default)
+            for var ancestor = nested.Parent; ancestor != nil; ancestor = ancestor?.Parent {
+                if ancestor is IAnonymousFunctionOperation outer &&
+                    (
+                        outer.Syntax is AnonymousFunctionExpressionSyntax explicitLambda &&
+                            this.IsExpressionTreeLambda(explicitLambda) ||
+                            outer.Parent is IConversionOperation conversion &&
+                            IsExpressionTreeType(
+                                TranslationContext.GetRawCSharpOpType(
+                                    conversion,
+                                    RawRoslynTypeReason.CSharpConversionClassification
+                                )
+                            )
+                    ) {
+                    treeParameters.UnionWith(outer.Symbol.Parameters)
+                }
+            }
+            if treeParameters.Count == 0 {
+                return false
+            }
+            for reference in nested.DescendantsAndSelf().OfType[IParameterReferenceOperation]() {
+                if !treeParameters.Contains(reference.Parameter) {
+                    continue
+                }
+                for var parent = reference.Parent; parent != nil; parent = parent?.Parent {
+                    if parent is INameOfOperation {
+                        break
+                    }
+                    if object.ReferenceEquals(parent, nested) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         private func TranslateLambda(
             lambda AnonymousFunctionExpressionSyntax,
             exactTargetInvoke IMethodSymbol?
@@ -93,11 +133,22 @@ partial class CSharpToGSharpTranslator {
                     .GetRawCSharpConvertedType(lambda, RawRoslynTypeReason.CSharpConversionClassification)
                     ?.TypeKind == TypeKind.Delegate &&
                 (this.IsWithinExpressionTreeLambda(lambda) || this.IsWithinQuotedQueryClause(lambda)) {
-                this.context.ReportUnsupported(
-                    lambda,
-                    "A nested delegate argument in an expression tree would become a delegate constant instead of a lambda node.",
-                    diagnosticId: "CS2GS-QUOTED-DELEGATE"
-                )
+                if this.CapturesEnclosingQuotedParameter(lambda) {
+                    this.context.ReportUnsupported(
+                        lambda,
+                        "G# cannot quote a nested delegate that captures a parameter of the enclosing expression tree.",
+                        diagnosticId: "CS2GS-QUOTED-DELEGATE"
+                    )
+                } else {
+                    this.context.Report(
+                        TranslationDiagnostic(
+                            lambda.Kind().ToString(),
+                            "G# emits this nested delegate argument as a delegate constant instead of a lambda node.",
+                            lambda.GetLocation(),
+                            TranslationSeverity.Warning
+                        ){DiagnosticId = "CS2GS-QUOTED-DELEGATE"}
+                    )
+                }
             }
             let parameters = List[Parameter]()
             let projectedParameters = List[IParameterSymbol]()

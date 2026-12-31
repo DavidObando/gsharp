@@ -2,22 +2,37 @@
 
 package Cs2Gs.Tests
 
+import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import System.Linq
 import Xunit
+import Xunit.Sdk
 
 open class Issue7020QuotedQueryTests {
     @Theory
-    @InlineData(`public static Expression<Func<int[], bool>> E() => xs => xs.Any(x => x > 0);`)
+    @InlineData(`public static Expression<Func<int[], bool>> E() => xs => xs.Any(x => x > 0);`, "x => x > 0", false)
     @InlineData(
-        `public static IQueryable<int[]> Q(IQueryable<int[]> rows) => from xs in rows where xs.Any(x => x > 0) select xs;`
+        `public static IQueryable<Row> Q(IQueryable<Row> rows) => from row in rows where row.Ns.Any(x => x > 0) select row;`,
+        "x => x > 0",
+        false
     )
-    func NestedDelegateArgument_ReportsLossOfLambdaNode(member string) {
+    @InlineData(
+        `public static Expression<Func<int[], bool>> E() => xs => xs.Any(x => x > nameof(xs).Length);`,
+        "x => x > nameof(xs).Length",
+        false
+    )
+    @InlineData(
+        `public static Expression<Func<int[], bool>> E() => xs => xs.Any(x => x > xs.Length);`,
+        "x => x > xs.Length",
+        true
+    )
+    func NestedDelegateArgument_ReportsLossOfLambdaNode(member string, sourceSpan string, capturesParameter bool) {
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", `
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+public sealed class Row { public int[] Ns { get; } = new[] { 1, 2 }; }
 public static class Probe {
     MEMBER
 }
@@ -25,16 +40,35 @@ public static class Probe {
         Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-        var _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         let diagnostic = Assert.Single(
-            context.Diagnostics.Where((item TranslationDiagnostic) -> item.Severity == TranslationSeverity.Unsupported)
+            context.Diagnostics.Where((item TranslationDiagnostic) -> item.DiagnosticId == "CS2GS-QUOTED-DELEGATE")
         )
-        Assert.Equal("CS2GS-QUOTED-DELEGATE", diagnostic.DiagnosticId)
-        Assert.Contains("instead of a lambda node", diagnostic.Message)
         Assert.Equal(
-            "x => x > 0",
+            sourceSpan,
             diagnostic.Location!!.SourceTree!!.GetText().ToString(diagnostic.Location!!.SourceSpan)
         )
+        if capturesParameter {
+            Assert.Equal(TranslationSeverity.Unsupported, diagnostic.Severity)
+            let failure = Assert.Throws[TrueException](() -> TranslationTestValidation.AssertBinds(printed))
+            Assert.Contains("a nested lambda that captures the expression-tree parameter", failure.Message)
+        } else {
+            Assert.Equal(TranslationSeverity.Warning, diagnostic.Severity)
+            Assert.DoesNotContain(context.Diagnostics, (item TranslationDiagnostic) -> item.IsUnsupported)
+            TranslationTestValidation.AssertBinds(printed)
+        }
+    }
+
+    @Fact
+    func NestedDelegateArgument_RunsThroughInMemoryQueryable() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System.Linq;
+public sealed class Row { public int[] Ns { get; } = new[] { 1, 2 }; }
+public static class Demo {
+    public static string Run() =>
+        new[] { new Row() }.AsQueryable().Where(row => row.Ns.Any(x => x > 1)).Count().ToString();
+}
+`, expectedOutput: "1", referenceQueryable: true)
     }
 
     @Fact
