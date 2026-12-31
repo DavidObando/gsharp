@@ -392,6 +392,8 @@ Console.WriteLine(counter)
 
 `out` variables need not be definitely assigned before the call: passing `&result` at an `out` position is allowed even when `result` was never written, and after the call the variable is considered definitely assigned. Variables passed at a `ref` (not `out`) position must already be definitely assigned.
 
+A by-ref-like `out` result can borrow storage from a return-only input, including a temporary supplied to an `in` parameter. The result cannot outlive that storage. A return-only input can flow into a return value or an `out` result, but not into a value written through a `ref` parameter.
+
 At the CLR metadata level, `*T` maps to `ELEMENT_TYPE_BYREF` — a managed reference, the same encoding as C#'s `ref T` — and not to `ELEMENT_TYPE_PTR` (an unmanaged pointer). No unmanaged-pointer semantics (arithmetic, pinning, `fixed`) are implied.
 
 ### Limitations

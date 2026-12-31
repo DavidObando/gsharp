@@ -2887,6 +2887,7 @@ internal partial class StatementBinder {
         private let fallbackLocalIsScoped bool
         // The lexical pass tracks the deepest borrowed slot. The function pass uses depths 0 and 1.
         private let trackLexicalSlots bool
+        private let trackReturnOnly bool
         private var tryTaintedAccumulator FlowState?
         private var enclosingCatchFilterTaints FlowState = FlowState()
         private let tryFilterPrepassCache Dictionary[
@@ -2903,13 +2904,15 @@ internal partial class StatementBinder {
             diagnostics DiagnosticBag?,
             fallbackLocalIsScoped bool = false,
             trackLexicalSlots bool = false,
-            reportedStores HashSet[TextLocation]? = nil
+            reportedStores HashSet[TextLocation]? = nil,
+            trackReturnOnly bool = false
         ) {
             this.function = function
             this.diagnostics = diagnostics
             this.fallbackLocalIsScoped = fallbackLocalIsScoped
             this.trackLexicalSlots = trackLexicalSlots
             this.reportedStores = reportedStores
+            this.trackReturnOnly = trackReturnOnly
         }
 
         private let reportedStores HashSet[TextLocation]?
@@ -2966,11 +2969,35 @@ internal partial class StatementBinder {
             return depth
         }
 
+        private func ReadLocalStorageScope(local LocalVariableSymbol, syntax SyntaxNode?) EscapeScope ->
+        EscapeScope{
+            Depth: if syntax != nil && local.DeclaringSyntax == nil && ConversionClassifier.IsImplicitInTemp(local) {
+                ImplicitInTemporaryDepth(syntax.Parent)
+            } else {
+                SlotDepth(local)
+            }
+        }
+
+        private func ImplicitInTemporaryDepth(node SyntaxNode?) int32 {
+            var current = node
+            // A value arm does not own the temporary that supplies its result.
+            while current != nil &&
+                (
+                    !IsSlotScope(current) ||
+                        current.Kind is SyntaxKind.BlockExpression or
+                        SyntaxKind.SwitchExpressionArm or
+                        SyntaxKind.IfLetExpression
+                ) {
+                current = current.Parent
+            }
+            return SyntaxDepth(current)
+        }
+
         private func IsFunctionScopedLocal(local LocalVariableSymbol) bool ->
         !trackLexicalSlots && IsExplicitlyScopedLocal(local)
 
         private func CheckSlotBorrowStore(local VariableSymbol, borrowed EscapeScope, location TextLocation) {
-            if !trackLexicalSlots || borrowed.Depth == 0 {
+            if !trackLexicalSlots || trackReturnOnly || borrowed.Depth == 0 {
                 return
             }
             let destinationDepth = SlotDepth(local)
@@ -2994,12 +3021,14 @@ internal partial class StatementBinder {
             visited HashSet[LocalVariableSymbol]?
         ) EscapeScope {
             switch expression {
-                case BoundVariableExpression{Variable: ParameterSymbol} {
-                    return false
+                case BoundVariableExpression{Variable: ParameterSymbol parameter} {
+                    return trackReturnOnly &&
+                        !parameter.IsReceiverParameter &&
+                        parameter.GetEffectiveRefScope() == ParameterRefScope.ReturnOnly
                 }
-                case BoundVariableExpression{Variable: LocalVariableSymbol local} {
+                case BoundVariableExpression{Variable: LocalVariableSymbol local} variable {
                     if local.RefKind == RefKind.None && local.Type is not ByRefTypeSymbol {
-                        return EscapeScope{Depth: SlotDepth(local)}
+                        return !trackReturnOnly & ReadLocalStorageScope(local, variable.Syntax)
                     }
                     if TryReadCapturedAliasFromState(local, state) is {} captured {
                         return captured.HasScopedTarget
@@ -3456,7 +3485,9 @@ internal partial class StatementBinder {
                 case varExpr is BoundVariableExpression {
                     switch varExpr.Variable {
                         case parameter is ParameterSymbol {
-                            if trackLexicalSlots {
+                            if trackReturnOnly && IsReturnChannel(parameter) {
+                                captured.Targets.Add(parameter)
+                            } else if trackLexicalSlots {
                                 captured.HasCallerTarget = true
                             } else if parameter.IsReceiverParameter {
                                 if IsExplicitlyScopedReceiver(parameter) {
@@ -5233,7 +5264,7 @@ internal partial class StatementBinder {
             switch variable {
                 case parameter is ParameterSymbol {
                     if trackLexicalSlots {
-                        return false
+                        return if trackReturnOnly { ReadLocalScope(state, parameter) } else { false }
                     }
                     if parameter.IsReceiverParameter {
                         return IsExplicitlyScopedReceiver(parameter)
@@ -6761,6 +6792,16 @@ internal partial class StatementBinder {
                     arg is BoundAddressOfExpression ||
                     arg.Type is ByRefTypeSymbol
                 let argOperand = if isByRef && arg is BoundAddressOfExpression addr { addr.Operand } else { arg }
+                if trackLexicalSlots &&
+                    isByRef &&
+                    argOperand is BoundBlockExpression{
+                        Syntax: nil,
+                        Expression: BoundVariableExpression{Variable: LocalVariableSymbol temp}
+                    } &&
+                    ConversionClassifier.IsImplicitInTemp(temp) {
+                    // An omitted argument has no syntax of its own.
+                    slotDepths[temp] = ImplicitInTemporaryDepth(callExpression.Syntax)
+                }
                 let argPointeeType = UnwrapByRefType(argOperand.Type)
                 let argValScoped = EvaluateExpression(argOperand, state, emitDiagnostics, visited)
                 let capturedTarget = if isByRef {
@@ -6849,15 +6890,22 @@ internal partial class StatementBinder {
                 }
             }
             let escapeInputs = List[
-                (SourceIndex int32, IsRefStorage bool, Location TextLocation, Type TypeSymbol, Scope EscapeScope)
+                (
+                    SourceIndex int32,
+                    IsRefStorage bool,
+                    Location TextLocation,
+                    Type TypeSymbol,
+                    Scope EscapeScope,
+                    ReturnOnly bool
+                )
             ]()
             if receiver != nil {
                 let recvLoc = receiver.Syntax?.Location ?? callExpression.Syntax?.Location ?? default(TextLocation)
                 if TypeSymbol.IsByRefLike(receiver.Type) && (receiverValueScoped.Depth != 0) {
-                    escapeInputs.Add((-1, false, recvLoc, receiver.Type, receiverValueScoped))
+                    escapeInputs.Add((-1, false, recvLoc, receiver.Type, receiverValueScoped, false))
                 }
                 if receiverRefScoped {
-                    escapeInputs.Add((-1, true, recvLoc, receiver.Type, receiverRefScoped))
+                    escapeInputs.Add((-1, true, recvLoc, receiver.Type, receiverRefScoped, false))
                 }
             }
             var returnFromArgsScoped EscapeScope = false
@@ -6903,7 +6951,7 @@ internal partial class StatementBinder {
                 }
                 if entry.IsByRefLike && canEscapeValue && (argValScoped.Depth != 0) {
                     returnFromArgsScoped = returnFromArgsScoped | argValScoped
-                    escapeInputs.Add((entry.ArgIndex, false, argLoc, entry.PointeeType, argValScoped))
+                    escapeInputs.Add((entry.ArgIndex, false, argLoc, entry.PointeeType, argValScoped, false))
                     if !entry.IsByRef || effectiveRefScope == ParameterRefScope.FunctionLocal {
                         nonTrackedRefReturnScoped = true
                     }
@@ -6935,9 +6983,16 @@ internal partial class StatementBinder {
                             ) {
                             returnFromArgsScoped = returnFromArgsScoped | storageScope
                         }
-                        if refScope == ParameterRefScope.Caller {
-                            escapeInputs.Add((entry.ArgIndex, true, argLoc, entry.PointeeType, storageScope))
-                        }
+                        escapeInputs.Add(
+                            (
+                                entry.ArgIndex,
+                                true,
+                                argLoc,
+                                entry.PointeeType,
+                                storageScope,
+                                refScope == ParameterRefScope.ReturnOnly
+                            )
+                        )
                     }
                     let refKind = if param != nil {
                         param.RefKind
@@ -6969,7 +7024,8 @@ internal partial class StatementBinder {
                 var otherLoc = default(TextLocation)
                 var otherType TypeSymbol? = nil
                 for input in escapeInputs {
-                    if (input.SourceIndex != -1 || (input.IsRefStorage && receiverMayStoreOwnStorage)) &&
+                    if !input.ReturnOnly &&
+                        (input.SourceIndex != -1 || (input.IsRefStorage && receiverMayStoreOwnStorage)) &&
                         input.Scope.Depth > otherScope.Depth {
                         otherScope = input.Scope
                         otherLoc = input.Location
@@ -7012,7 +7068,9 @@ internal partial class StatementBinder {
                 var otherLoc = default(TextLocation)
                 var otherType TypeSymbol? = nil
                 for input in escapeInputs {
-                    if (input.SourceIndex != output.ArgIndex || input.IsRefStorage) &&
+                    // An out value is a return channel; an ordinary ref write is not.
+                    if (!input.ReturnOnly || output.IsOut) &&
+                        (input.SourceIndex != output.ArgIndex || input.IsRefStorage) &&
                         input.Scope.Depth > otherScope.Depth {
                         otherScope = input.Scope
                         otherLoc = input.Location
@@ -7321,6 +7379,9 @@ internal partial class StatementBinder {
             return handlerScoped
         }
 
+        private func IsReturnChannel(parameter ParameterSymbol) bool -> parameter.RefKind == RefKind.Out ||
+            (parameter.IsReceiverParameter && function?.Name == ".ctor")
+
         private func ApplyVariableStore(
             variable VariableSymbol,
             sourceIsFunctionLocal EscapeScope,
@@ -7333,6 +7394,14 @@ internal partial class StatementBinder {
         ) {
             switch variable {
                 case parameter is ParameterSymbol {
+                    if trackReturnOnly && IsReturnChannel(parameter) {
+                        if isWholeOverwrite {
+                            StoreLocalScope(state, parameter, sourceIsFunctionLocal)
+                        } else {
+                            MarkLocalScoped(state, parameter, sourceIsFunctionLocal)
+                        }
+                        return
+                    }
                     if sourceIsFunctionLocal.Depth == 0 {
                         return
                     }
@@ -7631,6 +7700,9 @@ internal partial class StatementBinder {
         }
 
         private func ReportReturnEscape(location TextLocation, type TypeSymbol) {
+            if trackReturnOnly {
+                return
+            }
             if trackLexicalSlots {
                 return
             }
@@ -7642,14 +7714,18 @@ internal partial class StatementBinder {
         }
 
         private func ReportStoreEscape(location TextLocation, type TypeSymbol) {
-            if trackLexicalSlots {
+            if trackLexicalSlots && (!trackReturnOnly || reportedStores?.Contains(location) == true) {
                 return
             }
             reportedStores?.Add(location)
             diagnostics?.ReportByRefLikeEscape(
                 location,
                 type,
-                "be assigned to a target with wider safe-to-escape scope (value has function-local safe-to-escape scope)"
+                if trackReturnOnly {
+                    "be stored outside a return channel because it borrows a return-only input"
+                } else {
+                    "be assigned to a target with wider safe-to-escape scope (value has function-local safe-to-escape scope)"
+                }
             )
         }
     }
@@ -8848,6 +8924,21 @@ internal partial class StatementBinder {
                     trackLexicalSlots: true,
                     reportedStores: reportedStores
                 ).Analyze(lowered)
+                // A source body must keep the same return-only promise that callers read from metadata.
+                if function != nil &&
+                    function.Parameters.Any(p -> p.GetEffectiveRefScope() == ParameterRefScope.ReturnOnly) &&
+                    (
+                        function.Parameters.Any(p -> p.RefKind == RefKind.Ref && TypeSymbol.IsByRefLike(p.Type)) ||
+                            TypeSymbol.IsByRefLike(function.ReceiverType)
+                    ) {
+                    ByRefLikeEscapeAnalyzer(
+                        function,
+                        diagnostics,
+                        trackLexicalSlots: true,
+                        reportedStores: reportedStores,
+                        trackReturnOnly: true
+                    ).Analyze(lowered)
+                }
             }
         }
 
