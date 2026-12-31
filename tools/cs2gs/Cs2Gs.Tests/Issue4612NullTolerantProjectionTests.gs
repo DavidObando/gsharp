@@ -14,20 +14,15 @@ import Xunit
 
 /// Issue #4612: the #4671 audit of the self-migration corpus found translator
 /// and pipeline source that projects a possible null through a LINQ lambda
-/// and filters it out afterwards. C# stores the null and drops it; the
-/// migrated G# asserts the lambda result (a value stored into the delegate's
-/// type-parameter result slot) and throws first. The source now keeps the
-/// null out of the projection. These tests pin both shapes so the reason for
-/// the rewrite stays visible.
+/// and filters it out afterwards. Preserve C# behavior with or without the
+/// source rewrites that keep null out of the projection.
 /// @remarks Fixed sites: `SdkCompileRunner.ResolveMirrorRoot` (a root path's null
 /// `GetDirectoryName`), `DeclaredProjectItem` (a project without a
 /// path), and `AnalyzerProjectDetector.IsAnalyzerProject` (a declaration
 /// without a symbol, filtered by `OfType`).
 open class Issue4612NullTolerantProjectionTests {
-    /// The old shape: a possible null projected and filtered afterwards keeps
-    /// its fail-fast assertion on the lambda result.
     @Fact
-    func NullProjectedThenFiltered_KeepsFailFastAssertion() {
+    func NullProjectedThenFiltered_PassesNullToTheFilter() {
         let printed = TranslateUnit(`using System.Linq;
 
 public static class C
@@ -35,7 +30,13 @@ public static class C
     public static int Count(string[] paths) =>
         paths.Select(path => Directory(path)).Where(d => !string.IsNullOrEmpty(d)).Count();
 ` + MaybeNullHelper + "\n}")
-        Assert.Contains("Directory(path)!!", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Directory(path)!!", printed, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            `System.Console.WriteLine(C.Count([]string{"x", "path"}))`,
+            "1",
+            rejectRedundantAssertions: true
+        )
     }
 
     /// The shape the source now uses: the null maps to a value the filter

@@ -1097,6 +1097,7 @@ internal class ReflectionMetadataEmitter {
             this.customAttrEncoder.EmitMethodNullability,
             this.customAttrEncoder.EmitTupleElementNamesAttribute,
             this.customAttrEncoder.EmitUserAttributes,
+            this.customAttrEncoder.EmitVariadicParameterAttribute,
             (handle EntityHandle) -> this.customAttrEncoder.EmitStringAttribute(
                 handle,
                 "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute",
