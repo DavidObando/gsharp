@@ -1615,7 +1615,7 @@ internal partial class OverloadResolver {
         internal func PackOrPassThroughVariadicArguments(
             conversions ConversionClassifier,
             diagnostics DiagnosticBag,
-            callSyntax SyntaxNode,
+            callSyntax SyntaxNode?,
             boundArguments ImmutableArray[BoundExpression],
             fixedCount int32,
             carrierType TypeSymbol,

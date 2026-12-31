@@ -179,6 +179,13 @@ to the current website tag and requires an existing reviewed block.
 
 Order matters: publish first, then point the website at the published package.
 
+Before tagging, check Marketplace trusted publishing on publisher `gsharplang`:
+owner `DavidObando`, repository `gsharp`, workflow file `build.yml`, environment
+empty. The jobs request audience `marketplace.visualstudio.com`. For a token
+request or exchange failure, check the job's `id-token: write` permission and
+the policy fields. The workflow has no PAT fallback. Delete the `VSCE_PAT` GitHub
+secret after the first stable release publishes both extensions through OIDC.
+
 1. Tag and publish the release: push tag `vM` on the commit whose
    `build.yml` run printed `M`. The `publish-*` jobs in `build.yml` do the
    rest, one job per destination (ADR-0218); the GitHub release stays a draft

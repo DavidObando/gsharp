@@ -283,10 +283,18 @@ shared class GeneratorRunner {
                 failures.Add(GeneratorFailure("generator '$name' threw", perGenerator.Exception))
             }
             diagnostics.AddRange(perGenerator.Diagnostics)
+            let generatorType = perGenerator.Generator.GetGeneratorType()
+            let jsonContracts = if generatorType.FullName == "System.Text.Json.SourceGeneration.JsonSourceGenerator" &&
+                generatorType.Assembly.GetName().Name == "System.Text.Json.SourceGeneration" {
+                JsonSliceContracts(generatedCompilation, stubTree, perGenerator.GeneratedSources)
+            } else {
+                nil
+            }
             for source in perGenerator.GeneratedSources {
                 interceptorLocations.SourceModel = generatedCompilation.GetSemanticModel(source.SyntaxTree)
                 interceptorLocations.HasUnmappedLocation = false
-                let root = interceptorLocations.Visit(source.SyntaxTree.GetRoot())
+                let sourceRoot = source.SyntaxTree.GetRoot()
+                var root = interceptorLocations.Visit(sourceRoot)
                 if interceptorLocations.HasUnmappedLocation {
                     diagnostics.Add(
                         Diagnostic.Create(
@@ -302,6 +310,9 @@ shared class GeneratorRunner {
                         )
                     )
                     continue
+                }
+                if jsonContracts != nil && root == sourceRoot {
+                    root = jsonContracts.Rewrite(sourceRoot)
                 }
                 let tree = source.SyntaxTree.WithRootAndOptions(root, source.SyntaxTree.Options)
                 documents.Add(GeneratedCsDocument(source.HintName, tree.GetText(), tree))

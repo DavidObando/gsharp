@@ -35,6 +35,8 @@ class Result {
     prop Items []Item
     prop Nested [][]int32
     prop OptionalValues []int32?
+    prop MaybeItems []?Item
+    prop OptionalElements []Item?
 }
 
 @JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)
@@ -46,7 +48,9 @@ func Main() {
         Values: []float64{1.5},
         Items: []Item{Item{Label: "i"}},
         Nested: [][]int32{[]int32{2, 3}},
-        OptionalValues: []int32?{nil, 4}
+        OptionalValues: []int32?{nil, 4},
+        MaybeItems: nil,
+        OptionalElements: []Item?{nil, Item{Label: "j"}}
     }
     let typeInfo = ResultContext.Default.Result
     let json = JsonSerializer.Serialize(result, typeInfo)
@@ -62,6 +66,6 @@ if [[ "$build" == *SYSLIB1225* ]]; then
     exit 1
 fi
 output=$(dotnet run --project JsonSlices.gsproj -c Release --no-build --no-restore)
-expected='{"values":[1.5],"items":[{"label":"i"}],"nested":[[2,3]],"optionalValues":[null,4]}'
+expected='{"values":[1.5],"items":[{"label":"i"}],"nested":[[2,3]],"optionalValues":[null,4],"maybeItems":null,"optionalElements":[null,{"label":"j"}]}'
 [[ "$output" == "$expected"$'\n'"$expected" ]] || { printf 'Expected two copies of %s, got:\n%s\n' "$expected" "$output"; exit 1; }
 echo 'Generated JSON context round-tripped slice properties.'

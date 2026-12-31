@@ -261,10 +261,16 @@ internal partial class ExpressionBinder {
             }
             return false
         }
-        if arityMatches.Count == 1 && !hasInheritedClrIndexer {
-            indexer = arityMatches[0].Indexer
+        if arityMatches.Count == 1 &&
+            !hasInheritedClrIndexer &&
+            (!deferNoApplicableDiagnostic || !arityMatches[0].Indexer.Parameters[^1].IsVariadic) {
+            let onlyIndexer = arityMatches[0].Indexer
+            indexer = onlyIndexer
             substitution = arityMatches[0].Substitution
             view = arityMatches[0].View
+            if onlyIndexer.Parameters[^1].IsVariadic {
+                boundArguments = bindArguments()
+            }
             return true
         }
         boundArguments = bindArguments()
@@ -353,6 +359,9 @@ internal partial class ExpressionBinder {
         substitution = byFunction[selected].Substitution
         view = byFunction[selected].View
         for var i = 0; i < boundArguments.Length && i < resolvedIndexer.Parameters.Length; i++ {
+            if resolvedIndexer.Parameters[i].IsVariadic {
+                break
+            }
             let parameterType = SubstituteIndexerType(resolvedIndexer.Parameters[i].Type, substitution)
             if boundArguments[i] is BoundDefaultExpression &&
                 boundArguments[i].Type == TypeSymbol.Error &&
@@ -515,6 +524,14 @@ internal partial class ExpressionBinder {
         parameterType TypeSymbol,
         argumentIndex int32
     ) BoundExpression {
+        if parameter.IsVariadic {
+            let arguments = if preBoundArguments.IsDefault {
+                ImmutableArray.Create(fallbackPreBound ?? BindIndexArgumentExpression(syntax))
+            } else {
+                preBoundArguments
+            }
+            return PackUserIndexerArguments(syntax, arguments, argumentIndex, parameter, parameterType)
+        }
         var preBound BoundExpression? = fallbackPreBound
         if !preBoundArguments.IsDefault && argumentIndex < preBoundArguments.Length {
             preBound = preBoundArguments[argumentIndex]
@@ -598,6 +615,28 @@ internal partial class ExpressionBinder {
         return converted
     }
 
+    private func PackUserIndexerArguments(
+        syntax SyntaxNode?,
+        arguments ImmutableArray[BoundExpression],
+        fixedCount int32,
+        parameter ParameterSymbol,
+        parameterType TypeSymbol
+    ) BoundExpression {
+        var hasErrors = false
+        let packed = OverloadResolver.PackOrPassThroughVariadicArguments(
+            conversions,
+            Diagnostics,
+            syntax,
+            arguments,
+            fixedCount,
+            parameterType,
+            parameter.Name,
+            (i int32) -> arguments[i].Syntax?.Location ?? syntax?.Location ?? default(TextLocation),
+            &hasErrors
+        )
+        return if hasErrors { BoundErrorExpression(syntax) } else { packed[^1] }
+    }
+
     private func CaptureUserIndexerArgument(
         argument BoundExpression,
         statements ImmutableArray[BoundStatement].Builder
@@ -650,14 +689,13 @@ internal partial class ExpressionBinder {
         callerInfo CallerInfoContext = default(CallerInfoContext)
     ) BoundExpression {
         if parameter.IsVariadic {
-            let elem = VariadicCarriers.GetElementType(parameterType)
-            if elem != TypeSymbol.Error {
-                return BoundArrayCreationExpression(
-                    nil,
-                    parameterType as SliceTypeSymbol ?? SliceTypeSymbol.Get(elem),
-                    ImmutableArray[BoundExpression].Empty
-                )
-            }
+            return PackUserIndexerArguments(
+                parameter.DeclaringSyntax,
+                ImmutableArray[BoundExpression].Empty,
+                0,
+                parameter,
+                parameterType
+            )
         }
         let defaultArgument = OverloadResolver.CreateOptionalUserDefaultArgument(parameter, parameterType, callerInfo)
         if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
@@ -1594,12 +1632,13 @@ internal partial class ExpressionBinder {
         // arguments when its extra trailing parameters all declare defaults,
         // exactly as a C# optional indexer parameter does.
         private func AcceptsIndexArgumentCount(candidate PropertySymbol, argumentCount int32) bool {
-            if candidate.Parameters.Length < argumentCount {
+            let isVariadic = !candidate.Parameters.IsEmpty && candidate.Parameters[^1].IsVariadic
+            if !isVariadic && candidate.Parameters.Length < argumentCount {
                 return false
             }
-            for var i = argumentCount; i < candidate.Parameters.Length; i++ {
-                if !candidate.Parameters[i].HasExplicitDefaultValue &&
-                    !(i == candidate.Parameters.Length - 1 && candidate.Parameters[i].IsVariadic) {
+            let fixedCount = candidate.Parameters.Length - (if isVariadic { 1 } else { 0 })
+            for var i = argumentCount; i < fixedCount; i++ {
+                if !candidate.Parameters[i].HasExplicitDefaultValue {
                     return false
                 }
             }

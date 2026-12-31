@@ -939,6 +939,11 @@ internal partial class DeclarationBinder {
                 continue
             }
             refKindsBuilder.Add(RefKind.None)
+            // The expanded slot was already packed using the selected parameter's element type and carrier.
+            if isExpanded && i == ctorParams.Length - 1 {
+                convertedArgs.Add(orderedArgs[i])
+                continue
+            }
             var targetType = ClrNullability.GetParameterTypeSymbol(ctorParams[i])
             // Issue #3984: for a GENERIC base the erased CLR parameter type
             // above is not what the emitter writes. `List[T]`'s CLR shape is
@@ -973,15 +978,14 @@ internal partial class DeclarationBinder {
             // the same recovery #1471 applies to an explicit `default`
             // argument, and the reason it matters is identical: `default(T)`
             // must reify over the real slot rather than lower to `ldnull`.
-            if symbolicTarget != nil && i >= suppliedArgumentCount && !(isExpanded && i == ctorParams.Length - 1) {
+            if symbolicTarget != nil && i >= suppliedArgumentCount {
                 orderedArg = ConversionClassifier.CreateOptionalDefaultArgument(
                     ctorParams[i],
                     parameterType: symbolicTarget,
                     callerInfo: baseCtorCallerInfoForLoop
                 )
             }
-            if !isExpanded &&
-                ClrOverloadResolution.IsParamsArrayParameter(ctorParams[i]) &&
+            if ClrOverloadResolution.IsParamsArrayParameter(ctorParams[i]) &&
                 VariadicCarriers.CanUseClrParamsArrayView(orderedArg.Type, targetType) {
                 convertedArgs.Add(orderedArg)
                 continue
@@ -996,10 +1000,6 @@ internal partial class DeclarationBinder {
                 convertedArgs.Add(rejectedValueArgument)
                 continue
             }
-            // Issue #506 follow-up: when the synthesised params array already
-            // carries the exact CLR type of the parameter (SliceTypeSymbol(T)
-            // → T[]), skip the rebinding so the emitter sees the original
-            // array-creation expression without an extra conversion wrapper.
             if symbolicTarget == nil &&
                 DeclarationBinderHandleQueries.MatchesReflectionType(orderedArg.Type, clrParamType, $scope.References) {
                 convertedArgs.Add(orderedArg)

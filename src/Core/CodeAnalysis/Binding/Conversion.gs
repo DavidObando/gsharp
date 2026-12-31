@@ -2208,14 +2208,14 @@ class Conversion {
                 return Conversion.Implicit
             }
             if from is SliceTypeSymbol sliceForIface && ConversionMetadataHelpers.IsInterfaceType(to) {
-                if (
-                    !NeedsSymbolicNominalProof(sliceForIface) &&
-                        !NeedsSymbolicNominalProof(to) &&
-                        !RequiresSymbolicTypeArgumentIdentity(to) &&
-                        MetadataTypeSymbolQueries.HasLegacyClrType(sliceForIface) &&
-                        SliceImplementsInterface(sliceForIface, to)
-                ) ||
-                    SliceConvertsToInterfaceSymbolically(sliceForIface, to) {
+                if SliceConvertsToInterfaceSymbolically(sliceForIface, to) ||
+                    (
+                        !NeedsSymbolicNominalProof(sliceForIface) &&
+                            !NeedsSymbolicNominalProof(to) &&
+                            !RequiresSymbolicTypeArgumentIdentity(to) &&
+                            MetadataTypeSymbolQueries.HasLegacyClrType(sliceForIface) &&
+                            SliceImplementsInterface(sliceForIface, to)
+                    ) {
                     return Conversion.Implicit
                 }
                 return if allowExplicitReference &&
@@ -9089,7 +9089,7 @@ class Conversion {
             if !MetadataTypeSymbolQueries.TryGetLegacyClrType(slice, out var fallbackSliceClrType) {
                 return false
             }
-            for iface in fallbackSliceClrType.GetInterfaces() {
+            for iface in ClrTypeUtilities.SafeGetInterfaces(fallbackSliceClrType) {
                 if !iface.IsGenericType {
                     continue
                 }

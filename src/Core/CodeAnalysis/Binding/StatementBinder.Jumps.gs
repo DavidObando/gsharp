@@ -2920,7 +2920,11 @@ internal partial class StatementBinder {
 
         internal func ValidateFieldInitializer(field FieldSymbol, initializer BoundExpression) {
             let state = NewState()
-            let initScoped = EvaluateExpression(initializer, state, emitDiagnostics: true)
+            let initScoped = EvaluateExpression(
+                Lowerer.LowerInitializerExpression(initializer),
+                state,
+                emitDiagnostics: true
+            )
             if (initScoped.Depth != 0) &&
                 (TypeSymbol.IsByRefLike(UnwrapByRefType(initializer.Type)) || TypeSymbol.IsByRefLike(field.Type)) {
                 let location = initializer.Syntax?.Location ?? default(TextLocation)
@@ -8156,6 +8160,17 @@ internal partial class StatementBinder {
                 }
                 case idx is BoundIndexExpression {
                     return false
+                }
+                case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol, Receiver: {} receiver} {
+                    // The field contains a reference; it is not the receiver's own storage.
+                    return HasFunctionLocalReferentScope(
+                        receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
                     return field.Receiver != nil &&

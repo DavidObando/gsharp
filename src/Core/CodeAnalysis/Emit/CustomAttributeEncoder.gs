@@ -331,6 +331,17 @@ internal class CustomAttributeEncoder {
             )
     }
 
+    internal func EmitVariadicParameterAttribute(handle ParameterHandle, parameter ParameterSymbol) {
+        if !parameter.IsVariadic {
+            return
+        }
+        if VariadicCarriers.GetCarrierKind(parameter.Type) == VariadicCarriers.CarrierKind.Array {
+            EmitParamArrayAttributeOnParameter(handle)
+        } else {
+            EmitParamCollectionAttributeOnParameter(handle)
+        }
+    }
+
     /// Issue #1354: emits a per-field
     /// `System.Runtime.CompilerServices.NullableAttribute` on a Field row
     /// when [`type`](paramref) has at least one position that deviates from

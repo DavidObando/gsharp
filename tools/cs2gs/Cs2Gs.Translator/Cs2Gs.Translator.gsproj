@@ -3,6 +3,8 @@
   <PropertyGroup>
     <TargetFramework>$(NetCoreAppTargetFramework)</TargetFramework>
     <RootNamespace>Cs2Gs.Translator</RootNamespace>
+    <!-- Roslyn's experimental collection-element placeholder calls no member; the pragma analysis must recognize it. -->
+    <NoWarn>$(NoWarn);RSEXPERIMENTAL006</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
