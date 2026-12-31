@@ -49,6 +49,31 @@ public static class Demo {
     }
 
     @Fact
+    func GuardedQuotedLetFeedsMaterializersAndContinuations() {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System.Linq;
+public static class Demo {
+    public static string Run() {
+        var xs = new[] { "ab", "missing", "cd" }.AsQueryable();
+        var plain = from x in xs let n = x == "missing" ? null : x
+                    where n != null let key = (n)
+                    select new { n = key, Length = key.Length };
+        var dictionary = plain.ToDictionary(x => x.n, x => x.Length);
+        var grouped = from x in xs let n = x == "missing" ? null : x
+                      where n != null group x by n into g
+                      select new { g.Key, Count = g.Count() };
+        var continued = from x in xs let n = x == "missing" ? null : x
+                        where n != null select n into k let length = k.Length
+                        select new { k, length };
+        return dictionary["ab"] + ":" + grouped.First().Key.Length + ":" +
+               continued.ToList().Sum(x => x.length);
+    }
+}
+`, expectedOutput: "2:2:4", referenceQueryable: true)
+    }
+
+    @Fact
     func OuterExpressionTreeDoesNotQuoteEnumerableSelectors() {
         let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable disable

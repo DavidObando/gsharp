@@ -498,6 +498,10 @@ partial class CSharpToGSharpTranslator {
                             includePromotedValue: this.LambdaTargetIsTranslatedSourceOrSiblingSlot(lambda)
                         )
                     }
+                    if expressionBody is NonNullAssertionExpression &&
+                        bodyExpression is not PostfixUnaryExpressionSyntax {
+                        this.ReportFixedLocalListSelector(lambda, bodyExpression)
+                    }
                 } finally {
                     this.state.PendingSpillPrologue = savedSeam
                     this.state.FunctionArgumentOutDeclarations = savedOutDeclarations
@@ -4030,7 +4034,10 @@ partial class CSharpToGSharpTranslator {
             let previousQueryNode QueryExpressionSyntax? = this.state.CurrentQueryNode
             let previousQuotedScope = this.state.CurrentQueryUsesQuotedScope
             this.state.CurrentQueryNode = query
-            this.state.CurrentQueryUsesQuotedScope = this.QueryUsesQuotedScope(query.Body)
+            this.state.CurrentQueryUsesQuotedScope = CSharpTypeMapper.QueryUsesQuotedScope(
+                query.Body,
+                this.context.SemanticModel
+            )
             try {
                 current = this.LowerQueryBody(query.Body, scope_, current)
             } finally {
@@ -4038,26 +4045,6 @@ partial class CSharpToGSharpTranslator {
                 this.state.CurrentQueryUsesQuotedScope = previousQuotedScope
             }
             return current
-        }
-
-        private func QueryUsesQuotedScope(body QueryBodySyntax) bool {
-            for clause in body.Clauses {
-                if clause is not(LetClauseSyntax or FromClauseSyntax or JoinClauseSyntax) {
-                    continue
-                }
-                if this.context.SemanticModel.GetQueryClauseInfo(clause).OperationInfo.Symbol is IMethodSymbol op &&
-                    op.Parameters.Any(
-                        (parameter IParameterSymbol) -> IsExpressionTreeType(
-                            TranslationContext.GetRawCSharpParameterType(
-                                parameter,
-                                RawRoslynTypeReason.OverloadResolution
-                            )
-                        )
-                    ) {
-                    return true
-                }
-            }
-            return body.Continuation is {} continuation && this.QueryUsesQuotedScope(continuation.Body)
         }
 
         // Determines a query range variable's element type. The emitted
@@ -4553,6 +4540,25 @@ partial class CSharpToGSharpTranslator {
                 out var effectiveLetType,
                 param
             )
+            let useQuotedLetContract = this.state.CurrentQueryUsesQuotedScope &&
+                this.state.CurrentQueryNode?.Body.Continuation == nil &&
+                CSharpTypeMapper.IsQueryableQueryClause($let, this.context.SemanticModel) &&
+                !this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext($let.Expression.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled)
+            if useQuotedLetContract && effectiveLetType is {IsReferenceType: true} reference {
+                if CSharpTypeMapper.QuotedLetReadIsGuarded(
+                    Unparenthesize($let.Expression),
+                    this.context.SemanticModel
+                ) {
+                    effectiveLetType = NullabilityImportAdapter.WithDeclaredNonNull(reference)
+                } else if this.AnonymousInitializerAcceptsNil($let.Expression) ||
+                    this.IsNullablePromotedValue($let.Expression) {
+                    effectiveLetType = NullabilityImportAdapter.WithDeclaredNullable(reference)
+                }
+            }
             let letType GTypeReference? = if effectiveLetType is {} t {
                 this.typeMapper.Map(t, this.context, $let.GetLocation())
             } else {
@@ -4566,7 +4572,8 @@ partial class CSharpToGSharpTranslator {
                 letValue!!,
                 []Parameter{param},
                 prologue,
-                inferQuotedMemberType: effectiveLetType?.IsReferenceType == true
+                inferQuotedMemberType: effectiveLetType?.IsReferenceType == true &&
+                    (!useQuotedLetContract || letType?.IsNullable != true)
             )
             current = InvocationExpression(MemberAccessExpression(current, "Select"), List[GExpression]{lambda})
             $scope.Add(letBinding)

@@ -5876,6 +5876,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 if sink == nil || sinkType == nil {
                     if requireInferredReadProof {
+                        if model == this.context.SemanticModel &&
+                            whole is InvocationExpressionSyntax materialization &&
+                            this.TryGetLocalListMaterialization(materialization, out var listLocal, out var isArray) &&
+                            this.LocalListReadsAcceptNullableElements(listLocal, isArray) {
+                            return false
+                        }
                         if parent is MemberAccessExpressionSyntax member && member.Expression == whole {
                             return model.GetSymbolInfo(member).Symbol is not IPropertySymbol property ||
                                 MentionsTypeParameter(
