@@ -5557,16 +5557,28 @@ internal partial class ExpressionBinder {
                     !clrParameterType.IsByRef &&
                     nativeConversions != nil &&
                     boundArguments[argIndex] is BoundFunctionLiteralExpression{
-                        Syntax: LambdaExpressionSyntax fixedLambda
+                        Syntax: LambdaExpressionSyntax
                     } literal &&
                     !literal.Function.IsAsync &&
                     sourceType is FunctionTypeSymbol naturalSignature &&
+                    !FunctionTypeSymbol.IsVoidReturn(naturalSignature.ReturnType) &&
+                    naturalSignature.ReturnType != TypeSymbol.Never &&
                     MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
                     !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                         naturalSignature.ReturnType,
                         fixedSignature.ReturnType
                     ) &&
-                    nativeConversions.IsLambdaApplicableToTarget(fixedLambda, fixedSignature, nativeTarget, literal) {
+                    (
+                        !MemberLookupHandleQueries.TryGetLegacyClrType(naturalSignature, out var naturalClr) ||
+                            Conversion.NeedsSymbolicNominalProof(naturalSignature) ||
+                            !ClrOverloadResolution.HasOrdinaryLambdaConversion(clrParameterType, naturalClr)
+                    ) &&
+                    nativeConversions.HasConvertibleBoundLambdaReturns(
+                        literal,
+                        naturalSignature,
+                        fixedSignature,
+                        nativeTarget
+                    ) {
                     return ClrOverloadResolution.ImplicitConversionKind.ExplicitLambdaBodyApplicability
                 }
                 if (

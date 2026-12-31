@@ -7354,6 +7354,10 @@ internal shared class ClrOverloadResolution {
     /// body boxing into an `object?` return) still binds the expression
     /// tree. A `void` return on either side, a parameter mismatch, or a
     /// non-convertible return yields `false`.
+    internal func HasOrdinaryLambdaConversion(target Type, source Type) bool ->
+    ClassifyImplicit(target, source) != ImplicitConversionKind.None ||
+        IsLambdaBodyConvertibleToDelegate(target, source, supplementaryInterfaceCheck: nil)
+
     private func IsLambdaBodyConvertibleToDelegate(
         targetDelegate Type,
         source Type,
