@@ -443,7 +443,8 @@ internal partial class StatementBinder {
         (variable VariableSymbol) -> NamesClosureAssignedStorage(variable),
         knownStatements,
         (call BoundExpression, root VariableSymbol?) -> CallMayWrite(call, root),
-        binderCtx.References
+        binderCtx.References,
+        trackLoopCaptureCalls: HasLoopCaptureFacts
     )
 
     /// ADR-0208 R12 (#5171): removes the callable aliases that [`collector`](paramref) assigns, and
@@ -699,7 +700,11 @@ internal partial class StatementBinder {
             !dropAllMemberPaths &&
             (
                 statementCollector == nil ||
-                    (!statementCollector.MayMutateReferenceStorage && !statementCollector.HasCallReferenceEffects)
+                    (
+                        !statementCollector.MayMutateReferenceStorage &&
+                            !statementCollector.HasCallReferenceEffects &&
+                            !statementCollector.HasLoopCaptureCall
+                    )
             ) &&
             !dropAllRoots &&
             !dropGlobalRoots &&
@@ -3874,7 +3879,8 @@ internal partial class StatementBinder {
         )
 
     private func MayBeMutatedByUnknownWrite(mutations AssignedRootsCollector, path AccessPath) bool ->
-    MayBeMutatedByUnknownWrite(mutations.MayMutateAnyRoot, mutations.MayMutateAnyRootViaPointer, path) ||
+    (mutations.MayCallBeforeFinalWrite(path.Root) && LoopCaptureCanStoreNil(path.Root)) ||
+        MayBeMutatedByUnknownWrite(mutations.MayMutateAnyRoot, mutations.MayMutateAnyRootViaPointer, path) ||
         (mutations.MayRunEscapedClosureOn(path.Root) && MayBeMutatedByEscapedClosure(path.Root))
 
     // ADR-0208 R15 (#5237): a node that runs source code can run a closure that escaped and assigns [`root`](paramref),
@@ -5807,6 +5813,15 @@ internal partial class StatementBinder {
         // assignment replaces the value afterwards, so its own postcondition survives (`x = Make()`).
         private let enclosingAssignments Stack[VariableSymbol] = Stack[VariableSymbol]()
         private var escapedClosureProtectedRoots HashSet[VariableSymbol]?
+        private let trackLoopCaptureCalls bool
+        private var loopCallProtectedRoots HashSet[VariableSymbol]?
+        internal prop HasLoopCaptureCall bool {
+            get;
+            private set;
+        }
+
+        internal func MayCallBeforeFinalWrite(root VariableSymbol) bool ->
+        HasLoopCaptureCall && loopCallProtectedRoots?.Contains(root) != true
         private var tryAssignedVariables HashSet[VariableSymbol]?
         private var functionLiteralReturnState(Normal CallableAliasState, AllEntry CallableAliasState)?
         private var functionLiteralTryReturnState(Normal CallableAliasState, AllEntry CallableAliasState)?
@@ -5846,13 +5861,15 @@ internal partial class StatementBinder {
             isClosureAssigned((VariableSymbol) -> bool)? = nil,
             knownStatements Dictionary[BoundStatement, StatementEffects]? = nil,
             callMayWrite((BoundExpression, VariableSymbol?) -> bool)? = nil,
-            references ReferenceResolver? = nil
+            references ReferenceResolver? = nil,
+            trackLoopCaptureCalls bool = false
         ) {
             this.knownStatements = knownStatements
             this.mayShareStorage = mayShareStorage
             this.isClosureAssigned = isClosureAssigned
             this.callMayWrite = callMayWrite
             this.references = references
+            this.trackLoopCaptureCalls = trackLoopCaptureCalls
             Roots = HashSet[VariableSymbol]()
             WritableReferenceRoots = HashSet[VariableSymbol]()
             VisitedCatchFilters = List[ExpressionSyntax]()
@@ -6331,6 +6348,7 @@ internal partial class StatementBinder {
             !MayMutateMemberPaths &&
             !MayMutateReferenceStorage &&
             !HasCallReferenceEffects &&
+            !HasLoopCaptureCall &&
             !MayMutateAnyRoot &&
             !MayMutateGlobalRoots &&
             !MayRunEscapedClosure &&
@@ -7672,7 +7690,9 @@ internal partial class StatementBinder {
                 RecordCallSiteAliasing(call)
             }
 
-            let needsPostChecks = runsEscapedClosureHere || node is BoundCallOperationExpression
+            let needsPostChecks = runsEscapedClosureHere ||
+                node is BoundCallOperationExpression ||
+                (trackLoopCaptureCalls && IsLoopCaptureCall(node))
             if IsLeafExpression(node.Kind) {
                 if needsPostChecks {
                     ProcessExpressionPostChecks(node, runsEscapedClosureHere)
@@ -8132,7 +8152,23 @@ internal partial class StatementBinder {
             default: false
         }
 
+        private func IsLoopCaptureCall(node BoundExpression) bool -> node is BoundCallOperationExpression or
+            BoundIndirectCallExpression or
+            BoundFunctionPointerInvocationExpression or
+            BoundBaseClassCallExpression or
+            BoundBaseInterfaceCallExpression or
+            BoundConstructorCallExpression or
+            BoundClrConstructorCallExpression
+
         private func ProcessExpressionPostChecks(node BoundExpression, runsEscapedClosureHere bool) {
+            if trackLoopCaptureCalls && IsLoopCaptureCall(node) {
+                HasLoopCaptureCall = true
+                if loopCallProtectedRoots is {} protectedRoots {
+                    protectedRoots.IntersectWith(enclosingAssignments)
+                } else {
+                    loopCallProtectedRoots = enclosingAssignments.ToHashSet()
+                }
+            }
             if runsEscapedClosureHere {
                 InvalidateCallableStateForUnknownClosure()
             }

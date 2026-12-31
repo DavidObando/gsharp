@@ -4880,7 +4880,9 @@ internal partial class StatementBinder {
         }
         // ADR-0208 amendment A3: a plain call does not kill the fact of a by-reference parameter. A callable of
         // unknown origin and user code the table lists (a getter, a constructor, a loop header) keep the full kill.
-        let unknownWrite = if indirectCall {
+        let unknownWrite = if (callLike || indirectCall) && LoopCaptureCanStoreNil(root) {
+            true
+        } else if indirectCall {
             MayBeMutatedByUnknownWrite(mayMutateAnyRoot, effects.ContainsPointerWrite, path)
         } else {
             MayBeMutatedByUnknownWrite(
