@@ -291,6 +291,7 @@ For native `.gsproj` projects, `gsgen` hosts Roslyn source generators outside `g
 
 ```mermaid
 sequenceDiagram
+    accTitle: Build order of the source generator and the compiler
     participant MSBuild as dotnet build
     participant Gsgen as gsgen
     participant Gsc as gsc
