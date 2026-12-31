@@ -785,9 +785,7 @@ class CSharpTypeMapper {
             AddImportedNamespace(import_.Name)
         }
         for importedNamespace in importedNamespaces {
-            for type in importedNamespace.GetTypeMembers() {
-                this.explicitImportedTypeNames.Add(names.GetName(type)!!)
-            }
+            this.explicitImportedNamespaces.Add(importedNamespace)
         }
         // Analyzer rewrites can synthesize imports from member/attribute
         // shapes that carry no mapped G# type symbol in the C# syntax. Reserve
@@ -1029,7 +1027,7 @@ class CSharpTypeMapper {
     internal func MergeScopeReservationsFrom(other CSharpTypeMapper) {
         this.reservedImportedNamespaces.UnionWith(other.reservedImportedNamespaces)
         this.reservedImportedTypeNames.UnionWith(other.reservedImportedTypeNames)
-        this.explicitImportedTypeNames.UnionWith(other.explicitImportedTypeNames)
+        this.explicitImportedNamespaces.UnionWith(other.explicitImportedNamespaces)
         for pair in other.reservedTypeAliases {
             if !this.reservedTypeAliases.TryGetValue(pair.Key, out var targets) {
                 targets = HashSet[string](StringComparer.Ordinal)
@@ -1146,10 +1144,20 @@ class CSharpTypeMapper {
         return this.Map(type, context, location)
     }
 
-    private let explicitImportedTypeNames HashSet[string] = HashSet[string](StringComparer.Ordinal)
+    private let explicitImportedNamespaces HashSet[INamespaceSymbol] = HashSet[INamespaceSymbol](
+        SymbolEqualityComparer.Default
+    )
 
-    internal func HasExplicitlyImportedTypeName(name string) bool ->
-    this.explicitImportedTypeNames.Contains(name) || this.reservedTypeAliases.ContainsKey(name)
+    internal func HasConflictingImportedStaticMember(typeName string, memberName string) bool {
+        if !this.reservedImportedTypeNames.Contains(typeName) {
+            return false
+        }
+        return this.explicitImportedNamespaces.Any(
+            (namespace_ INamespaceSymbol) -> namespace_
+                .GetTypeMembers(typeName)
+                .Any((type INamedTypeSymbol) -> type.GetMembers(memberName).Any((member ISymbol) -> member.IsStatic))
+        )
+    }
 
     internal func GetOrCreateImportedTypeAlias(
         named INamedTypeSymbol?,

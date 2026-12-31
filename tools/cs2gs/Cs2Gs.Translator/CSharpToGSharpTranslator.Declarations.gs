@@ -666,6 +666,19 @@ partial class CSharpToGSharpTranslator {
             if symbol == nil {
                 return Visibility.Default
             }
+            let overridden ISymbol? = switch symbol {
+                case method is IMethodSymbol: method.OverriddenMethod
+                case property is IPropertySymbol: property.OverriddenProperty
+                default: nil
+            }
+            if overridden?.DeclaredAccessibility == Accessibility.ProtectedOrInternal &&
+                this.TryGetDeclaringRepositoryMember(overridden, out _, out _) {
+                context.ReportUnsupported(
+                    node,
+                    "'${symbol.Name}' overrides a 'protected internal' member in another migrated assembly. G# translates that member as 'internal', which prevents the override.",
+                    "CS2GS-PROTECTED-INTERNAL-OVERRIDE"
+                )
+            }
             switch symbol.DeclaredAccessibility {
                 case Accessibility.Public {
                     // public is the canonical default for both top-level and member
@@ -710,17 +723,6 @@ partial class CSharpToGSharpTranslator {
                     return Visibility.Protected
                 }
                 case Accessibility.ProtectedOrInternal, Accessibility.ProtectedAndInternal {
-                    if symbol.DeclaredAccessibility == Accessibility.ProtectedOrInternal &&
-                        symbol is IMethodSymbol method &&
-                        (method.IsVirtual || method.IsAbstract || (method.IsOverride && !method.IsSealed)) &&
-                        IsExternallyVisible(method.ContainingType) {
-                        context.ReportUnsupported(
-                            node,
-                            "'${symbol.Name}' is 'protected internal'. G# cannot preserve both assembly access and cross-assembly overrides. Translating it as 'internal' prevents external overrides.",
-                            "CS2GS-PROTECTED-INTERNAL-OVERRIDE"
-                        )
-                        return Visibility.Internal
-                    }
                     // `protected internal` (family-or-assembly) and
                     // `private protected` (family-and-assembly) have no single
                     // G# spelling; map to the nearest accessibility 'internal'.

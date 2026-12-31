@@ -10567,6 +10567,10 @@ partial class CSharpToGSharpTranslator {
                 this.RejectRefReassignment(refAssignment) is {} rejection {
                 return ThrowStatement(rejection)
             }
+            if expression is ConditionalAccessExpressionSyntax conditional &&
+                this.ReportUnsupportedConditionalDelegateUpdate(conditional) {
+                return RawStatement("// unsupported: conditional delegate compound assignment")
+            }
             if expression != nil && this.IsElidedInvocation(expression) {
                 this.RecordConditionalInvocation(expression)
                 return nil
@@ -10831,6 +10835,28 @@ partial class CSharpToGSharpTranslator {
                     return ExpressionStatement(this.TranslateExpression(expression), isVoid: isVoid)
                 }
             }
+        }
+
+        private func ReportUnsupportedConditionalDelegateUpdate(conditional ConditionalAccessExpressionSyntax) bool {
+            if conditional.WhenNotNull is not AssignmentExpressionSyntax assignment ||
+                !(
+                    assignment.IsKind(SyntaxKind.AddAssignmentExpression) ||
+                        assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
+                ) ||
+                this.context.GetSymbolInfo(assignment.Left).Symbol is IEventSymbol ||
+                this
+                    .context
+                    .GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.TypeKind !=
+            TypeKind.Delegate {
+                return false
+            }
+            this.context.ReportUnsupported(
+                assignment,
+                "G# has no conditional delegate compound assignment. Use an explicit receiver guard.",
+                "CS2GS-CONDITIONAL-DELEGATE-UPDATE"
+            )
+            return true
         }
 
         private func TranslateVoidConditionalAccessWithLocalAssignmentSeam(

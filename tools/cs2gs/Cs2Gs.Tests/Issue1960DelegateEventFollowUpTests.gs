@@ -111,6 +111,7 @@ public sealed class Channel {
         get { Log += "g"; return handler; }
         set { Log += "s"; handler = value; }
     }
+
     public void Close() => handler?.Invoke(this, EventArgs.Empty);
 }
 public static class Demo {
@@ -125,6 +126,28 @@ public static class Demo {
     }
 }
 `, expectedOutput: "gshgs")
+    }
+
+    @Fact
+    func ConditionalDelegatePropertyUpdateReportsAGap() {
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", `using System;
+class C {
+    public Action A { get; set; }
+    public static void Run(C c, Action handler) {
+        c?.A += handler;
+    }
+}
+`)})
+        Assert.True(project.BoundWithoutErrors)
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let gap = Assert.Single(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-CONDITIONAL-DELEGATE-UPDATE"
+        )
+        Assert.Equal(4, gap.Location!!.GetLineSpan().StartLinePosition.Line)
+        Assert.DoesNotContain("+= handler", printed, StringComparison.Ordinal)
     }
 
     @Fact

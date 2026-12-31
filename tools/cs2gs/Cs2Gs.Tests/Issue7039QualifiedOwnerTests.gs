@@ -2,9 +2,34 @@
 
 package Cs2Gs.Tests
 
+import System
 import Xunit
 
 open class Issue7039QualifiedOwnerTests {
+    @Fact
+    func OrdinaryMemberNamesDoNotAcquireReceivers() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+using System.IO;
+using System.Text;
+using System.Diagnostics;
+using System.Threading.Tasks;
+public sealed class Demo {
+    string Path => "p";
+    string Encoding => "e";
+    string Task => "t";
+    string Version => "v";
+    string Stream => "s";
+    string Exception => "x";
+    string Trace => "r";
+    string Array => "a";
+    public static string Run() => new Demo().Read();
+    string Read() => Path + Encoding + Task + Version + Stream + Exception + Trace + Array;
+}
+`, expectedOutput: "petvsxra")
+        Assert.DoesNotContain("this.", printed, StringComparison.Ordinal)
+    }
+
     @Fact
     func QualifiedTypeAndBarePropertyBindToTheirCSharpSymbols() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`

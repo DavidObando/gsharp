@@ -370,10 +370,11 @@ Defaults: top-level declarations default to `public` (ADR-0014); top-level `priv
 | `protected` | `internal` + triage note (no top-level `protected`) | `protected` (issue #950) |
 | `protected internal` / `private protected` | `internal` + triage note | `internal` + triage note |
 
-For an externally visible `protected internal` virtual method, cs2gs
-reports `CS2GS-PROTECTED-INTERNAL-OVERRIDE`: `internal` keeps assembly access
-but prevents overrides from another assembly. `protected` would instead
-remove assembly access for callers outside the inheritance chain.
+For a cross-assembly override of a `protected internal` method, property,
+or indexer in another migrated project, cs2gs reports
+`CS2GS-PROTECTED-INTERNAL-OVERRIDE` on the override. The base declaration still
+receives a warning: `internal` keeps assembly access but prevents overrides
+from another assembly.
 
 Since issue #950, G# has a first-class `protected` member modifier (CIL
 `family`), so the translator maps C# `protected` members directly to G#

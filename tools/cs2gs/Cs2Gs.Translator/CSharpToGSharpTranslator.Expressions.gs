@@ -234,7 +234,9 @@ partial class CSharpToGSharpTranslator {
             }
             let name = this.EmittedName(identifier, identifier.Identifier)
             if name != nil &&
-                this.typeMapper.HasExplicitlyImportedTypeName(name) &&
+                identifier.Parent is MemberAccessExpressionSyntax access &&
+                access.Expression == identifier &&
+                this.typeMapper.HasConflictingImportedStaticMember(name, access.Name.Identifier.ValueText) &&
                 this.context.GetSymbolInfo(identifier).Symbol
             is (IFieldSymbol or IPropertySymbol or IEventSymbol) and {IsStatic: false} {
                 return MemberAccessExpression(ThisExpression(), name)

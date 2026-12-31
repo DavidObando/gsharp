@@ -388,6 +388,9 @@ partial class CSharpToGSharpTranslator {
                     return this.TranslatePredefinedTypeExpression(predefinedType)
                 }
                 case conditionalAccess is ConditionalAccessExpressionSyntax {
+                    if this.ReportUnsupportedConditionalDelegateUpdate(conditionalAccess) {
+                        return LiteralExpression.Null()
+                    }
                     // ADR-0169 analyzer mode: `namespaceSymbol?.ToDisplayString()`
                     // collapses to the receiver — G#'s ContainingNamespace is
                     // already the (nullable) display string.
