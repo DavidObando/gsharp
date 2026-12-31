@@ -46,6 +46,104 @@ internal shared class VariadicCarriers {
         targetName == "System.ReadOnlySpan`1" &&
         sourceName == "System.Span`1"
 
+    // A writable span must use the exact element type. A read-only span can use a covariant array view.
+    internal func GetImplicitArraySpanOperand(source TypeSymbol, target TypeSymbol) TypeSymbol? {
+        let name = GetOpenDefinitionFullName(target)
+        if !IsSpanInferencePair(name, "[]") ||
+            !ConversionMetadataHelpers.IsCoreLibrarySymbol(target) ||
+            Conversion.OneDimensionalArrayElement(source) is not{} element {
+            return nil
+        }
+        let targetElement = GetElementType(target)
+        if targetElement == TypeSymbol.Error {
+            return nil
+        }
+        let elementConversion = Conversion.Classify(element, targetElement)
+        if !elementConversion.IsImplicit || elementConversion.RequiresPlatformNilCheck {
+            return nil
+        }
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(element, targetElement) {
+            return if name == "System.ReadOnlySpan`1" || Conversion.Classify(targetElement, element).IsImplicit {
+                if source.StripToBareShape() is ArrayTypeSymbol {
+                    cast[TypeSymbol](SliceTypeSymbol.Get(targetElement.StripReferenceNullability(deep: true)))
+                } else {
+                    source
+                }
+            } else {
+                nil
+            }
+        }
+        if name == "System.ReadOnlySpan`1" && Conversion.ProvesNominalReference(element, targetElement) {
+            return SliceTypeSymbol.Get(targetElement.StripReferenceNullability(deep: true))
+        }
+        return nil
+    }
+
+    internal func IsExactArraySpanAlternative(source TypeSymbol, target TypeSymbol) bool ->
+    (
+        !Conversion.NeedsSymbolicNominalProof(source) &&
+            !Conversion.NeedsSymbolicNominalProof(target) &&
+            ConversionMetadataHelpers.AreSameTypeIdentity(source, target)
+    ) ||
+        (
+            Conversion.OneDimensionalArrayElement(source.StripReferenceNullability(deep: false)) is {} sourceElement &&
+                Conversion.OneDimensionalArrayElement(
+                    target.StripReferenceNullability(deep: false)
+                ) is {} targetElement &&
+                (
+                    target.StripToBareShape() is not ArrayTypeSymbol ||
+                        !Conversion.IsRejectedFixedArrayShapeMismatch(source, target)
+                ) &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    sourceElement.StripReferenceNullability(deep: true),
+                    targetElement.StripReferenceNullability(deep: true)
+                )
+        )
+
+    internal func CanUseClrParamsArrayView(source TypeSymbol, target TypeSymbol) bool {
+        if target.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
+            source.ReferenceNullability != ReferenceNullabilityKind.NotNull ||
+            Conversion.OneDimensionalArrayElement(source.StripTopLevelReferenceNullability()) is not{} sourceElement ||
+            Conversion.OneDimensionalArrayElement(target.StripTopLevelReferenceNullability()) is not{} targetElement {
+            return false
+        }
+        let elementConversion = Conversion.Classify(sourceElement, targetElement)
+        // A normal-form CLR params argument can use the covariant array view.
+        return elementConversion.IsImplicit &&
+            !elementConversion.RequiresPlatformNilCheck &&
+            (
+                IsExactArraySpanAlternative(source, target) ||
+                    Conversion.IsCovariantArrayUpcast(
+                        source.StripReferenceNullability(deep: true),
+                        target.StripReferenceNullability(deep: true)
+                    ) ||
+                    (
+                        Conversion.IsReferenceLikeTarget(sourceElement.StripToBareShape()) &&
+                            Conversion.IsReferenceLikeTarget(targetElement.StripToBareShape()) &&
+                            Conversion.HasClrArgumentRuntimeRelation(sourceElement, targetElement)
+                    )
+            )
+    }
+
+    internal func CompareImplicitArraySpanTargets(left TypeSymbol, right TypeSymbol) int32 {
+        let leftReadOnly = GetOpenDefinitionFullName(left) == "System.ReadOnlySpan`1"
+        let rightReadOnly = GetOpenDefinitionFullName(right) == "System.ReadOnlySpan`1"
+        let leftElement = GetElementType(left)
+        let rightElement = GetElementType(right)
+        if leftReadOnly != rightReadOnly &&
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(leftElement, rightElement) {
+            return if leftReadOnly { -1 } else { 1 }
+        }
+        if leftReadOnly && rightReadOnly {
+            let leftToRight = Conversion.ProvesNominalReference(leftElement, rightElement)
+            let rightToLeft = Conversion.ProvesNominalReference(rightElement, leftElement)
+            if leftToRight != rightToLeft {
+                return if leftToRight { -1 } else { 1 }
+            }
+        }
+        return 0
+    }
+
     private let InterfaceCarrierNames ImmutableHashSet[string] = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         "System.Collections.Generic.IEnumerable`1",
@@ -112,13 +210,16 @@ internal shared class VariadicCarriers {
     /// @returns The element type; (cref:TypeSymbol.Error) when the shape is unrecognized.
     internal func GetElementType(carrierType TypeSymbol) TypeSymbol {
         let stripped = StripReferenceNullability(carrierType)
+        // Array symbols already know their element, even when their CLR type is synthetic.
+        if stripped is not(SliceTypeSymbol or ArrayTypeSymbol or MetadataArrayTypeSymbol) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(carrierType, out var clr) &&
+            TryGetCustomCollectionElement(carrierType, clr, out var reflectedElement) {
+            return reflectedElement
+        }
         return switch stripped {
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
             case metaArray is MetadataArrayTypeSymbol: metaArray.ElementType
-            // Symbolic arrays do not need reflection collection metadata.
-            case _ when MetadataTypeSymbolQueries.TryGetLegacyClrType(carrierType, out var clr) &&
-                TryGetCustomCollectionElement(carrierType, clr, out var reflectedElement): reflectedElement
             case ImportedTypeSymbol{TypeArguments: [var symbolicElement]}: symbolicElement
             case _ when BindingAuxHandleQueries.TryGetVariadicCarrierElementType(
                 carrierType,

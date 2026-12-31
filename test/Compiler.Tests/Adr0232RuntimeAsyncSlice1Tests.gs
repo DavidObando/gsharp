@@ -133,6 +133,17 @@ public async func Main() int32 {
     }
 
     @Fact
+    func AsyncLambdaInfersGenericVariadicArrayElement() {
+        using let work = Workspace()
+        let appPath = work.CompileApp("VariadicAsync.dll", "VariadicAsync.gs", `import System
+func F[T](a ...T) int32 -> a.Length
+Console.WriteLine(F(async () -> 5))
+`, runtimeAsync: true)
+        IlVerifier.Verify(appPath, Array.Empty[string]())
+        Assert.Equal("1" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
+    @Fact
     func DuckTypedAwaiters_NotifyAndCriticalNotify_SyncAsyncAndLoops_ExecuteOnNet11() {
         using let work = Workspace()
         using let fixture = CSharpFixture(`using System;
