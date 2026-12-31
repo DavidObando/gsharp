@@ -1410,7 +1410,7 @@ internal partial class ExpressionBinder {
             )
             var symbolicProbeArguments = default(ImmutableArray[TypeSymbol])
             let recoverProbeTypeArguments = func(method MethodInfo) ImmutableArray[TypeSymbol?] {
-                if !method.IsGenericMethod {
+                if nilTreeProbeCall != ce || !method.IsGenericMethod {
                     return default(ImmutableArray[TypeSymbol?])
                 }
                 if symbolicProbeArguments.IsDefault {
@@ -1472,7 +1472,6 @@ internal partial class ExpressionBinder {
             var useReleasedProbe = false
             if releasedProbe.Best is {} releasedMethod {
                 let parameters = releasedMethod.GetParameters()
-                let methodTypeArguments = recoverProbeTypeArguments(releasedMethod)
                 useReleasedProbe = deferredIndices.All(
                     idx -> {
                         let slot = MapSourceArgumentToParameter(parameters, ce, idx, offset)
@@ -1483,12 +1482,11 @@ internal partial class ExpressionBinder {
                             return false
                         }
                         let delegateType = StripTopLevelNullability(
-                            MemberLookup.GetClrMethodParameterTypeSymbol(
-                                receiverType ?? TypeSymbol.Error,
-                                releasedMethod,
-                                slot,
-                                methodTypeArguments
-                            )
+                            if receiverType != nil {
+                                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, releasedMethod, slot)
+                            } else {
+                                ClrNullability.GetParameterTypeSymbol(parameters[slot])
+                            }
                         )
                         return MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) &&
                             target != nil &&
@@ -1968,7 +1966,6 @@ internal partial class ExpressionBinder {
                 shape = closedMethod
             }
             let parameters = shape.GetParameters()
-            let methodTypeArguments = recoverProbeTypeArguments(shape)
             let targets = Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]()
             var applicable = true
             for idx in deferredIndices {
@@ -1982,12 +1979,36 @@ internal partial class ExpressionBinder {
                     parameters[paramIndex].ParameterType.IsByRef {
                     return false
                 }
-                let parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(
-                    receiverType ?? TypeSymbol.Error,
-                    shape,
-                    paramIndex,
-                    methodTypeArguments
-                )
+                var parameterType = if receiverType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, shape, paramIndex)
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                }
+                if nilTreeProbeCall == ce &&
+                    shape.IsGenericMethod &&
+                    IsDirectNilLambda(lambda) &&
+                    MemberLookup.TryGetExpressionTreeDelegateType(parameters[paramIndex].ParameterType, out _) &&
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameterType, out var naturalShape) &&
+                    naturalShape != nil &&
+                    naturalShape.ReturnType != TypeSymbol.Void {
+                    let methodTypeArguments = recoverProbeTypeArguments(shape)
+                    if !methodTypeArguments.IsDefaultOrEmpty &&
+                        !methodTypeArguments.Any(
+                            (argument TypeSymbol?) -> argument != nil &&
+                                (
+                                    TypeSymbol.ContainsTypeParameter(argument) ||
+                                        Conversion.OneDimensionalArrayElement(argument) != nil
+                                )
+                        ) {
+                        parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                            receiverType ?? TypeSymbol.Error,
+                            shape,
+                            paramIndex,
+                            methodTypeArguments
+                        )
+                        nilTreeProbeUsed = true
+                    }
+                }
                 let delegateType = StripTopLevelNullability(parameterType)
                 if method.IsGenericMethod &&
                     TypeSymbol.ContainsTypeParameter(delegateType) ||
@@ -3396,6 +3417,17 @@ internal partial class ExpressionBinder {
         return call
     }
 
+    private var nilTreeProbeCall CallExpressionSyntax?
+    private var nilTreeProbeUsed bool
+
+    private func IsDirectNilLambda(lambda LambdaExpressionSyntax) bool {
+        var body = lambda.Body
+        while body is ParenthesizedExpressionSyntax parenthesized {
+            body = parenthesized.Expression
+        }
+        return body is LiteralExpressionSyntax{LiteralToken: {Kind: SyntaxKind.NilKeyword}}
+    }
+
     private func BindAccessorCallWithArgumentRefresh(
         receiver BoundExpression?,
         classSymbol ImportedClassSymbol?,
@@ -3890,9 +3922,46 @@ internal partial class ExpressionBinder {
         }
         let prevSelectedProp = lastSelectedCallablePropertyLoad
         let prevSelectedIndexed = lastSelectedIndexedCalleeLoad
+        let previousProbeCall = nilTreeProbeCall
+        let previousProbeUsed = nilTreeProbeUsed
         lastSelectedCallablePropertyLoad = nil
         lastSelectedIndexedCalleeLoad = nil
+        nilTreeProbeCall = if layoutOk &&
+            !hasUnresolvedTypeArguments &&
+            classSymbol != nil &&
+            ce.Arguments.Any(
+                (arg ExpressionSyntax) ->
+                OverloadResolver.GetLambdaArgumentSyntax(OverloadResolver.UnwrapNamedArgumentValue(arg)) is {} lambda &&
+                    IsDirectNilLambda(lambda)
+            ) {
+            ce
+        } else {
+            nil
+        }
+        nilTreeProbeUsed = false
+        let RefreshArguments = func(calleeEffects BoundExpression?) BoundExpression {
+            lastSelectedCallablePropertyLoad = nil
+            lastSelectedIndexedCalleeLoad = nil
+            return Diagnostics.ReplaceDiagnosticsIn(
+                ce.Location,
+                () -> {
+                    for arg in ce.Arguments {
+                        $scope.RemoveVariablesDeclaredInSpan(arg.SyntaxTree, arg.Span)
+                    }
+                    RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
+                    if calleeEffects != nil {
+                        ApplySubExpressionNarrowingEffects(ce.Identifier, calleeEffects)
+                    }
+                    if hasUnresolvedTypeArguments && ce.TypeArgumentList is {} failedTypeArguments {
+                        let _ = TryResolveExplicitMethodTypeArgs(failedTypeArguments, out _, out _)
+                    }
+                    return bindArgumentsAndDispatch()
+                }
+            )
+        }
         try {
+            let probeDiagnosticMark = Diagnostics.Count
+            let probeLiteralMark = literalTargetDiagnostics.Count
             var result = bindArgumentsAndDispatch()
             let selectedCalleeEffectsLoad BoundExpression? = if lastSelectedIndexedCalleeLoad is {} indexedLoad {
                 indexedLoad
@@ -3902,22 +3971,18 @@ internal partial class ExpressionBinder {
                 default(BoundExpression?)
             }
             if layoutOk && selectedCalleeEffectsLoad != nil && ce.Arguments.Count > 0 {
-                lastSelectedCallablePropertyLoad = nil
-                lastSelectedIndexedCalleeLoad = nil
-                result = Diagnostics.ReplaceDiagnosticsIn(
-                    ce.Location,
-                    () -> {
-                        for arg in ce.Arguments {
-                            $scope.RemoveVariablesDeclaredInSpan(arg.SyntaxTree, arg.Span)
-                        }
-                        RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
-                        ApplySubExpressionNarrowingEffects(ce.Identifier, selectedCalleeEffectsLoad)
-                        if hasUnresolvedTypeArguments && ce.TypeArgumentList is {} failedTypeArguments {
-                            let _ = TryResolveExplicitMethodTypeArgs(failedTypeArguments, out _, out _)
-                        }
-                        return bindArgumentsAndDispatch()
-                    }
-                )
+                result = RefreshArguments(selectedCalleeEffectsLoad)
+            }
+            if nilTreeProbeUsed && (result.Type == TypeSymbol.Error || Diagnostics.HasErrorSince(probeDiagnosticMark)) {
+                nilTreeProbeCall = nil
+                nilTreeProbeUsed = false
+                if literalTargetDiagnostics.Count > probeLiteralMark {
+                    literalTargetDiagnostics.RemoveRange(
+                        probeLiteralMark,
+                        literalTargetDiagnostics.Count - probeLiteralMark
+                    )
+                }
+                result = RefreshArguments(nil)
             }
             if !layoutOk {
                 Diagnostics.TruncateTo(layoutDiagMark)
@@ -3941,6 +4006,8 @@ internal partial class ExpressionBinder {
         } finally {
             lastSelectedCallablePropertyLoad = prevSelectedProp
             lastSelectedIndexedCalleeLoad = prevSelectedIndexed
+            nilTreeProbeCall = previousProbeCall
+            nilTreeProbeUsed = previousProbeUsed
         }
     }
 
