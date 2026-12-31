@@ -12,6 +12,64 @@ import Xunit
 
 class Issue7059ExplicitNullableOutTests {
     @Theory
+    @InlineData(`Console.WriteLine(v!.Length);`, "3")
+    @InlineData(`Console.WriteLine(Length(v!));`, "3")
+    @InlineData(`Console.WriteLine(new List<string> { v! }[0].Length);`, "3")
+    @InlineData(`Console.WriteLine(new string[] { v! }[0].Length);`, "3")
+    @InlineData(`foreach (var c in v!) Console.Write(c); Console.WriteLine();`, "one")
+    @InlineData(`Console.WriteLine(v!.Substring(1));`, "ne")
+    @InlineData(`try { Console.WriteLine(v!.Length); } finally { }`, "3")
+    func ConditionalOut_JoinedReadKeepsTheRequiredAssertion(body string, expected string) {
+        let printed = Render(`#nullable enable
+using System;
+using System.Collections.Generic;
+public static class Probe {
+    static int Length(string value) => value.Length;
+    public static void Run() {
+        var d = new Dictionary<int, string> { [1] = "one" };
+        if (d.TryGetValue(1, out string? v)) Console.WriteLine("found");
+        BODY
+    }
+}
+`.Replace("BODY", body), enabledProject: true)
+        Assert.Contains("v!!", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Probe.Run()",
+            "found\n" + expected,
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Theory
+    @InlineData(`if (!d.TryGetValue(1, out string? v)) Fail(); Console.WriteLine(v.Length);`, true)
+    @InlineData(`if (d.TryGetValue(1, out string? v) && Other()) { } Console.WriteLine(v!.Length);`, true)
+    @InlineData(`if (d.TryGetValue(1, out string? v) && Other()) Console.WriteLine(v!.Length);`, false)
+    @InlineData(`if (!d.TryGetValue(1, out string? v)) return; Console.WriteLine(v!.Length);`, false)
+    @InlineData(
+        `if (d.TryGetValue(1, out string? v)) { } Func<int> read = () => v!.Length; Console.WriteLine(read());`,
+        false
+    )
+    @InlineData(`if (d.TryGetValue(1, out string? v)) { } int Read() => v!.Length; Console.WriteLine(Read());`, false)
+    func ConditionalOut_UsesOnlyTheGuardsGSharpCanProve(body string, requiresAssertion bool) {
+        let printed = Render(`#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+public static class Probe {
+    [DoesNotReturn] static void Fail() => throw new InvalidOperationException();
+    static bool Other() => true;
+    public static void Run() {
+        var d = new Dictionary<int, string> { [1] = "one" };
+        BODY
+    }
+}
+`.Replace("BODY", body), enabledProject: true)
+        Assert.Equal(requiresAssertion, printed.Contains("v!!.Length"))
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "Probe.Run()", "3", rejectRedundantAssertions: true)
+    }
+
+    @Theory
     @MemberData("OutConsumerCases")
     func ExplicitOutStorage_OnlyKeepsNullableTypeWhenWritten(expression string, nullableWrite string, expected int32) {
         let printed = Render(`#nullable enable

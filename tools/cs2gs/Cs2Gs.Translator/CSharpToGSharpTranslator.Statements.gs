@@ -9243,7 +9243,7 @@ partial class CSharpToGSharpTranslator {
             return OutArgumentExpression("out var", name)
         }
 
-        private func ExplicitOutLocalStorageAcceptsNil(expression ExpressionSyntax?) bool? {
+        private func ExplicitOutLocalStorageAcceptsNil(expression ExpressionSyntax?, inferredOnly bool = false) bool? {
             if Unparenthesize(expression) is IdentifierNameSyntax identifier &&
                 this.context.GetSymbolInfo(identifier).Symbol is ILocalSymbol local &&
                 local
@@ -9252,11 +9252,14 @@ partial class CSharpToGSharpTranslator {
                     ?.GetSyntax() is SingleVariableDesignationSyntax{
                         Parent: DeclarationExpressionSyntax{Type: NullableTypeSyntax, Parent: ArgumentSyntax argument}
                     } single {
-                if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) {
-                    return acceptsNil
-                }
                 if this.state.OutLocalStorageInProgress.Contains(local) {
                     return false
+                }
+                if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) {
+                    if inferredOnly && acceptsNil {
+                        return nil
+                    }
+                    return acceptsNil || this.InferredOutReadMayBeNil(identifier, argument, local, single)
                 }
                 if this.context.IsFlowNonNull(identifier) &&
                     this.ExplicitOutParameter(argument) is {} parameter &&
@@ -9264,17 +9267,57 @@ partial class CSharpToGSharpTranslator {
                     !this.OutDeclarationRequiresNullablePredeclaration(single, local) {
                     let (requiresNullableStorage, hasValueWrite) = this.ClassifyOutLocalWrites(single, local)
                     if requiresNullableStorage {
-                        return true
+                        return if inferredOnly { default(bool?) } else { true }
                     }
                     if !hasValueWrite &&
                         NullabilityImportAdapter.IsDeclaredNonNull(
                             TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
                         ) {
-                        return false
+                        return this.InferredOutReadMayBeNil(identifier, argument, local, single)
                     }
                 }
             }
             return nil
+        }
+
+        private func InferredOutReadMayBeNil(
+            read IdentifierNameSyntax,
+            argument ArgumentSyntax,
+            local ILocalSymbol,
+            declaration SingleVariableDesignationSyntax
+        ) bool {
+            let attributeType = this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute")
+            let parameter = this.ExplicitOutParameter(argument)
+            if attributeType == nil || parameter == nil {
+                return false
+            }
+            for attribute in parameter.GetAttributes() {
+                if !SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, attributeType) ||
+                    attribute.ConstructorArguments.Length != 1 ||
+                    attribute.ConstructorArguments[0].Value is not bool maybeNullWhen {
+                    continue
+                }
+                let scope_ = this.GetNullabilityScope(local) ?? this.GetPredeclaredOutBodyScope(declaration)
+                // A capture has the declared type, not the call's flow-dependent type.
+                if !this.IsEmittedScopeCandidate(read, scope_, excludeNested: true) {
+                    return false
+                }
+                // A fixed declared type does not establish the postcondition of the call.
+                // Reuse the same guard regions and invalidation as ordinary smart casts.
+                return argument.Parent?.Parent is not InvocationExpressionSyntax invocation ||
+                    !this
+                        .ComputeBooleanFlowRegions(invocation, !maybeNullWhen)
+                        .Any((region SyntaxNode) -> region.Span.Contains(read.Span)) ||
+                    this.GetScopeGotoIndex(scope_).HasLabels ||
+                    this.GetScopeGotoIndex(scope_).Jumps.Count > 0 ||
+                    this.ClosureAssignedLocalLosesNarrowing(local, invocation, read, scope_) ||
+                    this.SymbolIsWrittenBetween(local, invocation, read, scope_) ||
+                    this.HasLoopCarriedWrite(read, local, scope_, invocation)
+            }
+            return false
         }
 
         private func ExplicitOutParameter(argument ArgumentSyntax) IParameterSymbol? ->

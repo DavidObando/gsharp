@@ -3846,6 +3846,7 @@ partial class CSharpToGSharpTranslator {
                         !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(recv) &&
                         (
                             this.ComposedReceiverMayBeNull(recv) ||
+                                this.ExplicitOutLocalStorageAcceptsNil(recv, inferredOnly: true) == true ||
                                 this.ReceiverNeedsNullForgiveness(recv, isDereferenceReceiver: true) ||
                                 this.ReceiverIsNullableReferenceFieldOrProperty(recv) ||
                                 this.NullableReferenceValueMayBeNull(recv)
@@ -14946,8 +14947,8 @@ partial class CSharpToGSharpTranslator {
             if checkNullableForEachBinding && this.IsNullableForEachBindingUse(expression) {
                 return false
             }
-            if this.ExplicitOutLocalStorageAcceptsNil(expression) == false {
-                return true
+            if this.ExplicitOutLocalStorageAcceptsNil(expression, inferredOnly: true) is {} outAcceptsNil {
+                return !outAcceptsNil || this.IsGSharpFlowNarrowedLocal(expression, requireRoslynFlowNotNull: false)
             }
             // Issue #5537: G# types an element of oblivious container storage `T?`.
             if this.ReadsObliviousContainerStorageElement(expression) {
