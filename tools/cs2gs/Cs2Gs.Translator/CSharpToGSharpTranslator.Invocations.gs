@@ -5805,7 +5805,17 @@ partial class CSharpToGSharpTranslator {
             let unambiguous = this.CastUsesCheckedReferenceConversion(cast) ||
                 (
                     (conversion.IsUserDefined || conversion.IsUnboxing) &&
-                        targetSymbol is INamedTypeSymbol{SpecialType: SpecialType.None}
+                        targetSymbol is INamedTypeSymbol{
+                            SpecialType: SpecialType.None,
+                            TypeKind: not TypeKind.Enum
+                        } named &&
+                        named.InstanceConstructors.Any(
+                            (constructor IMethodSymbol) -> constructor.Parameters.Length > 0 &&
+                                constructor
+                                    .Parameters
+                                    .Skip(1)
+                                    .All((parameter IParameterSymbol) -> parameter.IsOptional || parameter.IsParams)
+                        )
                 ) ||
                 targetSymbol is INamedTypeSymbol &&
                 targetSymbol.IsTupleType == true ||
