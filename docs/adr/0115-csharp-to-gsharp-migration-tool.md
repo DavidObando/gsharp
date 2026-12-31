@@ -496,6 +496,10 @@ comparison also works when `T` closes over a value type. The named data classes
 that represent C# anonymous objects carry a generated-code marker; the
 compiler uses their primary properties, in constructor order, for
 `NewExpression.Members`. Ordinary named data classes do not get this list.
+Units in one assembly share a declaration for each ordered anonymous shape
+with matching emitted member contracts. A reference from another package
+qualifies the name if the owning unit declares a package. Different
+assemblies retain separate declarations.
 String indexing quotes a call to `String.get_Chars`, not an array access.
 Quoted `Nullable<T>.Value` reads retain the CLR property; ordinary code still
 uses `!!` to read the value.

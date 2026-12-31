@@ -82,7 +82,7 @@ class CSharpTypeMapper {
     /// Issue #2292: a shape already declared by an EARLIER file sharing this
     /// mapper's (cref:anonymousTypeRegistry) is intentionally NOT
     /// re-added here (see (cref:GetOrCreateAnonymousDataClass)) so the
-    /// data class is declared exactly once per package, in the first file
+    /// data class is declared exactly once per assembly, in the first unit
     /// that needed it, instead of once per file (which would itself be a
     /// GS0102 duplicate-declaration collision even for an IDENTICAL shape).
     private let pendingAnonymousDataClasses List[TypeDeclaration] = List[TypeDeclaration]()
@@ -91,6 +91,8 @@ class CSharpTypeMapper {
     // document re-translated for ADR-0192 pair reconciliation declares each
     // of its shapes exactly once.
     private let declaredAnonymousShapes HashSet[string] = HashSet[string](StringComparer.Ordinal)
+
+    internal var AnonymousOutputPackage string = ""
 
     private let anonymousShapeContracts ObliviousNullabilityAnalyzer
         .ScopedCompilationCache[
@@ -192,8 +194,8 @@ class CSharpTypeMapper {
 
     /// Initializes a new instance of the (cref:CSharpTypeMapper) class
     /// sharing [`anonymousTypeRegistry`](paramref) with every other
-    /// mapper translating a document into the same G# package (issue #2292).
-    /// @param anonymousTypeRegistry The package-scoped registry of already-synthesized anonymous-type
+    /// mapper translating a unit of the same assembly.
+    /// @param anonymousTypeRegistry The assembly-scoped registry of already-synthesized anonymous-type
     /// shapes.
     convenience init(anonymousTypeRegistry AnonymousTypeRegistry) {
         init(anonymousTypeRegistry, nil)
@@ -1556,7 +1558,7 @@ class CSharpTypeMapper {
         let hasContractVariant = nullability.Contains('?') || nullability.Contains('@')
         let shapeKey = AnonymousShapeKey(properties) +
             (if hasContractVariant { "#nullable:" + nullability } else { "" })
-        // A shape synthesized by an earlier file in the same package is reused
+        // A shape synthesized by an earlier unit in the assembly is reused
         // without redeclaration. A new shape gets the same deterministic name
         // in every document or project that translates it (#2598).
         //
@@ -1564,9 +1566,9 @@ class CSharpTypeMapper {
         // the SAME translator (so its registry still holds this document's
         // shapes). The document that first declared a shape owns it and must
         // declare it again when it is re-translated — once per translation.
-        if this.anonymousTypeRegistry.TryGetExisting(shapeKey, out var existing) &&
+        if this.anonymousTypeRegistry.TryGetExisting(shapeKey, this.AnonymousOutputPackage, out var existing) &&
             (
-                !this.anonymousTypeRegistry.IsOwnedBy(shapeKey, context.FilePath) ||
+                !this.anonymousTypeRegistry.IsOwnedBy(shapeKey, context.FilePath, this.AnonymousOutputPackage) ||
                     this.declaredAnonymousShapes.Contains(shapeKey)
             ) {
             return (existing, properties, mappedPropertyTypes)
@@ -1644,9 +1646,9 @@ class CSharpTypeMapper {
             }
         )
         let reference = NamedTypeReference(syntheticName)
-        this.anonymousTypeRegistry.Register(shapeKey, reference, context.FilePath)
+        this.anonymousTypeRegistry.Register(shapeKey, reference, context.FilePath, this.AnonymousOutputPackage)
         if hasContractVariant {
-            this.anonymousTypeRegistry.RegisterContractVariant(reference)
+            this.anonymousTypeRegistry.RegisterContractVariant(reference, this.AnonymousOutputPackage)
         }
         this.declaredAnonymousShapes.Add(shapeKey)
         this.pendingAnonymousDataClasses.Add(declaration)
@@ -6345,7 +6347,7 @@ class CSharpTypeMapper {
                             registry.IsContractVariant(named.Name) ||
                                 inspectionContractVariants?.Contains(named.Name) == true
                         ) {
-                        "@" + named.Name
+                        "@" + named.Name.Substring(named.Name.LastIndexOf('.') + 1)
                     } else {
                         ""
                     }
@@ -6617,15 +6619,18 @@ class AnonymousTypeRegistry {
         StringComparer.Ordinal
     )
 
-    // The document (file path) that first declared each shape.
-    private let ownerByShape Dictionary[string, string] = Dictionary[string, string](StringComparer.Ordinal)
+    private let ownerByShape Dictionary[string, (FilePath string?, Package string)] =
+    Dictionary[string, (FilePath string?, Package string)](StringComparer.Ordinal)
     // Outer shapes must retain the actual contracts of generated types they contain.
     private let contractVariants HashSet[string] = HashSet[string](StringComparer.Ordinal)
 
     internal func IsContractVariant(name string) bool -> this.contractVariants.Contains(name)
 
-    internal func RegisterContractVariant(reference NamedTypeReference) {
+    internal func RegisterContractVariant(reference NamedTypeReference, package_ string) {
         this.contractVariants.Add(reference.Name)
+        if package_.Length > 0 {
+            this.contractVariants.Add(package_ + "." + reference.Name)
+        }
     }
 
     /// Looks up an already-synthesized data-class reference for
@@ -6633,12 +6638,20 @@ class AnonymousTypeRegistry {
     /// member-name+type shape), reused verbatim regardless of which file
     /// (sharing this registry) first synthesized it.
     /// @param shapeKey The structural shape key.
-    /// @param existing The reused reference, when found.
+    /// @param package_ The package that needs the reference.
+    /// @param existing The reused reference, qualified when necessary.
     /// @returns `true` when a data class already exists for this shape.
-    func TryGetExisting(shapeKey string, out existing NamedTypeReference) bool -> this.byShape.TryGetValue(
-        shapeKey,
-        out existing
-    )
+    func TryGetExisting(shapeKey string, package_ string, out existing NamedTypeReference) bool {
+        if !this.byShape.TryGetValue(shapeKey, out existing) {
+            return false
+        }
+        let owner = this.ownerByShape[shapeKey]
+        // The compiler resolves declarations in an unnamed unit by simple name.
+        if owner.Package.Length > 0 && owner.Package != package_ {
+            existing = NamedTypeReference(owner.Package + "." + existing.Name)
+        }
+        return true
+    }
 
     /// Records that [`shapeKey`](paramref) now resolves to
     /// [`reference`](paramref), so any later file sharing this registry
@@ -6647,11 +6660,10 @@ class AnonymousTypeRegistry {
     /// @param shapeKey The structural shape key.
     /// @param reference The synthesized data class's type reference.
     /// @param ownerFilePath The document that declares the data class.
-    func Register(shapeKey string, reference NamedTypeReference, ownerFilePath string?) {
+    /// @param package_ The G# package that owns the declaration.
+    func Register(shapeKey string, reference NamedTypeReference, ownerFilePath string?, package_ string) {
         this.byShape[shapeKey] = reference
-        if ownerFilePath != nil {
-            this.ownerByShape.TryAdd(shapeKey, ownerFilePath)
-        }
+        this.ownerByShape.TryAdd(shapeKey, (ownerFilePath, package_))
     }
 
     /// Whether [`filePath`](paramref) is the document that first declared
@@ -6660,9 +6672,11 @@ class AnonymousTypeRegistry {
     /// @param shapeKey The structural shape key.
     /// @param filePath The document being translated.
     /// @returns `true` for the owning document.
-    func IsOwnedBy(shapeKey string, filePath string?) bool -> filePath != nil &&
+    /// @param package_ The package of the translated unit.
+    func IsOwnedBy(shapeKey string, filePath string?, package_ string) bool -> filePath != nil &&
         this.ownerByShape.TryGetValue(shapeKey, out var owner) &&
-        string.Equals(owner, filePath, StringComparison.Ordinal)
+        owner.Package == package_ &&
+        string.Equals(owner.FilePath, filePath, StringComparison.Ordinal)
 
     shared {
         /// Produces a deterministic synthetic name from the complete ordered shape.

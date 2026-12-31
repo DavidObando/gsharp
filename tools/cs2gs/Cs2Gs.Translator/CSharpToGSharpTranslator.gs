@@ -154,12 +154,8 @@ partial class CSharpToGSharpTranslator {
     // every cross-project use site).
     private let preserveEntryType bool
 
-    // One registry per resolved G# package deduplicates declarations across
-    // documents (#2292). Synthetic names themselves are derived from the full
-    // ordered shape (#2598), so distinct shapes cannot reuse a simple name
-    // across imported packages or independently translated projects.
-    private let anonymousTypeRegistriesByPackage Dictionary[object, Dictionary[string, AnonymousTypeRegistry]] =
-    Dictionary[object, Dictionary[string, AnonymousTypeRegistry]](ReferenceEqualityComparer.Instance)
+    private let anonymousTypeRegistries Dictionary[object, AnonymousTypeRegistry] =
+    Dictionary[object, AnonymousTypeRegistry](ReferenceEqualityComparer.Instance)
 
     /// Initializes a new instance of the (cref:CSharpToGSharpTranslator) class.
     /// @param preservePartialParts When `true` (default), each C# `partial`
@@ -404,26 +400,21 @@ partial class CSharpToGSharpTranslator {
         let imports = this.TranslateImports(root, extraUsingTrees, context, nameAllocator)
         let openBases = GetOrCollectSubclassedBaseTypes(context.Compilation)
         let staticUsingTargets = CollectStaticUsingTargets(root, context)
-        // Share the anonymous-type registry with every other
-        // document already translated (by this same translator instance)
-        // into the same package, so distinct/identical shapes across FILES
-        // never collide (see `anonymousTypeRegistriesByPackage`'s comment).
-        // `package` is null for a file with no namespace declaration (the
-        // global namespace, e.g. a top-level-statements `Program.cs`) — a
-        // Dictionary key cannot be null, so the global namespace is keyed by
-        // the empty string instead (still one shared registry for every
-        // global-namespace file in this translator's project, exactly
-        // mirroring the non-null-package case).
-        let registryKey = package_ ?? string.Empty
-        if !this.anonymousTypeRegistriesByPackage.TryGetValue(context.DeclarationIdentity, out var registries) {
-            registries = Dictionary[string, AnonymousTypeRegistry](StringComparer.Ordinal)
-            this.anonymousTypeRegistriesByPackage.Add(context.DeclarationIdentity, registries)
+        // Package-split migration translates all units of one compilation together.
+        // Other callers keep their independent translator sessions.
+        let anonymousTypeRegistry = if this.emitPartialMethodPairs {
+            context.PackageSplitAnonymousTypes
+        } else if this.anonymousTypeRegistries.TryGetValue(context.DeclarationIdentity, out var existingRegistry) {
+            existingRegistry
+        } else {
+            let registry = AnonymousTypeRegistry()
+            this.anonymousTypeRegistries.Add(context.DeclarationIdentity, registry)
+            registry
         }
-        if !registries.TryGetValue(registryKey, out var anonymousTypeRegistry) {
-            anonymousTypeRegistry = AnonymousTypeRegistry()
-            registries[registryKey] = anonymousTypeRegistry
+        let typeMapper = CSharpTypeMapper(anonymousTypeRegistry, nameAllocator){
+            AnalyzerApiMode = this.analyzerApiMode,
+            AnonymousOutputPackage = package_ ?? string.Empty
         }
-        let typeMapper = CSharpTypeMapper(anonymousTypeRegistry, nameAllocator){AnalyzerApiMode = this.analyzerApiMode}
         typeMapper.SetTopLevelStatementsEntryPoint(
             if keptTopLevelProgram == nil { default(IMethodSymbol?) } else { entryPoint }
         )
