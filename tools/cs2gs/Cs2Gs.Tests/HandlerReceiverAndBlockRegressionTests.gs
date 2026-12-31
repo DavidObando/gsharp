@@ -635,20 +635,18 @@ public static class Demo {
         USE
     }
 }
-`
-            .Replace("GETTER", getter)
-            .Replace(
-                "USE",
-                if interfaceOnly {
-                    "IBox b = new Box(); return (b.P is null).ToString();"
-                } else {
-                    "var b = new Box(); b.P = null; return $\"{b.SawNull}:{b.P is null}\";"
-                }
-            ), library: "namespace External { public interface IBox { string P { get; set; } } }", expectedOutput: if interfaceOnly {
-                "True"
+`.Replace("GETTER", getter).Replace(
+            "USE",
+            if interfaceOnly {
+                "IBox b = new Box(); return (b.P is null).ToString();"
             } else {
-                "True:True"
-            }, nullableContext: NullableContextOptions.Disable)
+                "var b = new Box(); b.P = null; return $\"{b.SawNull}:{b.P is null}\";"
+            }
+        ), library: "namespace External { public interface IBox { string P { get; set; } } }", expectedOutput: if interfaceOnly {
+            "True"
+        } else {
+            "True:True"
+        }, nullableContext: NullableContextOptions.Disable)
     }
 
     @Fact

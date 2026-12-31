@@ -108,19 +108,9 @@ public static class Host {
         try { System.Console.Write(Demo.Use.Read(new Demo.Entry(new Demo.Node(), 7))); }
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
-}`, "node|node|write|NRE", (
-            printed string
-        ) -> {
-            Assert.DoesNotContain(
-                "kept Node?",
-                printed,
-                StringComparison.Ordinal
-            )
-            Assert.Contains(
-                "var changed Node?",
-                printed,
-                StringComparison.Ordinal
-            )
+}`, "node|node|write|NRE", (printed string) -> {
+            Assert.DoesNotContain("kept Node?", printed, StringComparison.Ordinal)
+            Assert.Contains("var changed Node?", printed, StringComparison.Ordinal)
         })
     }
 
@@ -158,19 +148,9 @@ public static class Host {
         try { System.Console.Write(Demo.Use.Read(new Demo.Entry(new Demo.Node(), 7))); }
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
-}`, "R|node|stored|NRE", (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "var changed Node?",
-                printed,
-                StringComparison.Ordinal
-            )
-            Assert.Contains(
-                "return changed!!.ToString()",
-                printed,
-                StringComparison.Ordinal
-            )
+}`, "R|node|stored|NRE", (printed string) -> {
+            Assert.Contains("var changed Node?", printed, StringComparison.Ordinal)
+            Assert.Contains("return changed!!.ToString()", printed, StringComparison.Ordinal)
         })
     }
 
@@ -194,19 +174,9 @@ public static class Host {
         try { System.Console.Write(Demo.Use.Read(new Demo.Entry(null, 7))); }
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
-}`, "node7|NRE", (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "let item Node?",
-                printed,
-                StringComparison.Ordinal
-            )
-            Assert.Contains(
-                "return item!!.ToString()",
-                printed,
-                StringComparison.Ordinal
-            )
+}`, "node7|NRE", (printed string) -> {
+            Assert.Contains("let item Node?", printed, StringComparison.Ordinal)
+            Assert.Contains("return item!!.ToString()", printed, StringComparison.Ordinal)
         })
     }
 
@@ -281,19 +251,9 @@ public static class Host {
         try { Demo.Use.Read(new Demo.Entry(new Demo.Node(), 7)); }
         catch (System.NullReferenceException) { System.Console.Write("NRE"); }
     }
-}`, "bridge|node|nil", (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "var changed Node =",
-                printed,
-                StringComparison.Ordinal
-            )
-            Assert.Contains(
-                "var changed Node? =",
-                printed,
-                StringComparison.Ordinal
-            )
+}`, "bridge|node|nil", (printed string) -> {
+            Assert.Contains("var changed Node =", printed, StringComparison.Ordinal)
+            Assert.Contains("var changed Node? =", printed, StringComparison.Ordinal)
         }, nativeExpected: "stored|NRE")
     }
 }

@@ -10874,9 +10874,7 @@ public class Child: Parent<` + (if valid { "string?" } else { "string" }) + `> {
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
-` + (
-            if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }
-        ) + (
+` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + (
             if memberCarrier {
                 `
 public interface Parent<T> { Leaf<T> Item { get; } }

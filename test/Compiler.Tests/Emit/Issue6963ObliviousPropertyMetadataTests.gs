@@ -41,8 +41,7 @@ class Issue6963ObliviousPropertyMetadataTests {
 
             let imported = fixture.TryCompile(`import Model
 func Read(value Entity) string -> value.Name!!
-`, if assembly ==
-                model {
+`, if assembly == model {
                 "RuntimeConsumer"
             } else {
                 "ReferenceConsumer"

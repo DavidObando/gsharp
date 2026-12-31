@@ -233,22 +233,10 @@ public class P {
         string _ = "unused";
         Console.WriteLine("done");
     }
-}`, (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "out _",
-                printed,
-                StringComparison.Ordinal
-            )
-            Assert.DoesNotContain(
-                "underscore",
-                printed,
-                StringComparison.Ordinal
-            )
-            Issue5875ReadabilityCounters.AssertNoSynthetics(
-                printed
-            )
+}`, (printed string) -> {
+            Assert.Contains("out _", printed, StringComparison.Ordinal)
+            Assert.DoesNotContain("underscore", printed, StringComparison.Ordinal)
+            Issue5875ReadabilityCounters.AssertNoSynthetics(printed)
         })
     }
 }

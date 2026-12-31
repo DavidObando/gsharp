@@ -13151,13 +13151,8 @@ public static class P
         Console.WriteLine(Payload().GetAwaiter().GetResult() == null);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (
-            printed string
-        ) -> {
-            Assert.DoesNotContain(
-                "Payload()!!",
-                printed
-            )
+}`, verifyTranslation: (printed string) -> {
+            Assert.DoesNotContain("Payload()!!", printed)
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "3", "3", "null", "True", "5"}
@@ -13188,25 +13183,11 @@ public static class P
         Console.WriteLine(StructResult().Result == null);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "func Empty() Task[string]?",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func Empty() Task[string?]?",
-                printed
-            )
-            Assert.Contains(
-                "func Both() Task[string?]?",
-                printed
-            )
-            Assert.DoesNotContain(
-                "ValueTask[string?]?",
-                printed
-            )
+}`, verifyTranslation: (printed string) -> {
+            Assert.Contains("func Empty() Task[string]?", printed)
+            Assert.DoesNotContain("func Empty() Task[string?]?", printed)
+            Assert.Contains("func Both() Task[string?]?", printed)
+            Assert.DoesNotContain("ValueTask[string?]?", printed)
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "2"}
@@ -13243,17 +13224,9 @@ public static class P
         Console.WriteLine(NonNull().Result);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (
-            printed string
-        ) -> {
-            Assert.DoesNotContain(
-                "Empty()!!",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func NonNull() Task[int32]?",
-                printed
-            )
+}`, verifyTranslation: (printed string) -> {
+            Assert.DoesNotContain("Empty()!!", printed)
+            Assert.DoesNotContain("func NonNull() Task[int32]?", printed)
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "2", "1"}
@@ -13586,33 +13559,13 @@ public static class P
         Console.WriteLine(Fallback().Result);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "func Forward() Task[int32]?",
-                printed
-            )
-            Assert.Contains(
-                "func Again() Task[int32]?",
-                printed
-            )
-            Assert.Contains(
-                "func TextForward() Task[string]?",
-                printed
-            )
-            Assert.DoesNotContain(
-                "Task[string?]",
-                printed
-            )
-            Assert.DoesNotContain(
-                "Empty()!!",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func Fallback() Task[int32]?",
-                printed
-            )
+}`, verifyTranslation: (printed string) -> {
+            Assert.Contains("func Forward() Task[int32]?", printed)
+            Assert.Contains("func Again() Task[int32]?", printed)
+            Assert.Contains("func TextForward() Task[string]?", printed)
+            Assert.DoesNotContain("Task[string?]", printed)
+            Assert.DoesNotContain("Empty()!!", printed)
+            Assert.DoesNotContain("func Fallback() Task[int32]?", printed)
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "True", "True", "9", "5"}
@@ -13695,29 +13648,12 @@ public static class P
         Console.WriteLine(AsyncForward().GetAwaiter().GetResult() == null);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "func Empty() Task[string]?",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func Empty() Task[string?]?",
-                printed
-            )
-            Assert.Contains(
-                "func Outer() Task[string?]?",
-                printed
-            )
-            Assert.Contains(
-                "func ResultOnly() Task[string?]",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func ResultOnly() Task[string?]?",
-                printed
-            )
+}`, verifyTranslation: (printed string) -> {
+            Assert.Contains("func Empty() Task[string]?", printed)
+            Assert.DoesNotContain("func Empty() Task[string?]?", printed)
+            Assert.Contains("func Outer() Task[string?]?", printed)
+            Assert.Contains("func ResultOnly() Task[string?]", printed)
+            Assert.DoesNotContain("func ResultOnly() Task[string?]?", printed)
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "True", "4"}
@@ -13754,17 +13690,9 @@ public static class P
         Console.WriteLine(Local() == null);
         Console.WriteLine(reader() == null);
     }
-}`, verifyTranslation: (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "@return:MaybeNull",
-                printed
-            )
-            Assert.DoesNotContain(
-                "Value()!!",
-                printed
-            )
+}`, verifyTranslation: (printed string) -> {
+            Assert.Contains("@return:MaybeNull", printed)
+            Assert.DoesNotContain("Value()!!", printed)
         })
     }
 
@@ -13804,57 +13732,19 @@ public static class P
         Console.WriteLine(Envelope() == null);
         Console.WriteLine(Plain());
     }
-}`, verifyTranslation: (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "func Missing() []?string",
-                printed
-            )
-            Assert.Contains(
-                "func Nested() []?string?",
-                printed
-            )
-            Assert.Contains(
-                "func Number() int32",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func Number() int32?",
-                printed
-            )
-            Assert.Contains(
-                "func Reference[T class]() T?",
-                printed
-            )
-            Assert.Contains(
-                "func Identity[T](value T) T",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func Identity[T](value T) T?",
-                printed
-            )
-            Assert.Contains(
-                "func StructIdentity[T struct](value T) T",
-                printed
-            )
-            Assert.Contains(
-                "func Envelope() Task[string]?",
-                printed
-            )
-            Assert.DoesNotContain(
-                "Task[string?]",
-                printed
-            )
-            Assert.Contains(
-                "func Plain() string",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func Plain() string?",
-                printed
-            )
+}`, verifyTranslation: (printed string) -> {
+            Assert.Contains("func Missing() []?string", printed)
+            Assert.Contains("func Nested() []?string?", printed)
+            Assert.Contains("func Number() int32", printed)
+            Assert.DoesNotContain("func Number() int32?", printed)
+            Assert.Contains("func Reference[T class]() T?", printed)
+            Assert.Contains("func Identity[T](value T) T", printed)
+            Assert.DoesNotContain("func Identity[T](value T) T?", printed)
+            Assert.Contains("func StructIdentity[T struct](value T) T", printed)
+            Assert.Contains("func Envelope() Task[string]?", printed)
+            Assert.DoesNotContain("Task[string?]", printed)
+            Assert.Contains("func Plain() string", printed)
+            Assert.DoesNotContain("func Plain() string?", printed)
         })
     }
 
@@ -13894,21 +13784,10 @@ public static class P
         Console.WriteLine(new Value().Read() == null);
         Console.WriteLine(new InheritedValue().Read());
     }
-}`, verifyTranslation: (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "func Read() string?",
-                printed
-            )
-            Assert.Contains(
-                "func Read() string? -> \"value\"",
-                printed
-            )
-            Assert.DoesNotContain(
-                "Read()!!",
-                printed
-            )
+}`, verifyTranslation: (printed string) -> {
+            Assert.Contains("func Read() string?", printed)
+            Assert.Contains("func Read() string? -> \"value\"", printed)
+            Assert.DoesNotContain("Read()!!", printed)
         })
     }
 
@@ -13949,34 +13828,14 @@ namespace Other
         public override string Covariant() => "covariant";
     }
 }
-`, verifyTranslation: (
-            printed string
-        ) -> {
-            if printed
-                .Contains(
-                    "shared class Source"
-                ) {
-                Assert.Contains(
-                    "func Value() string? -> nil",
-                    printed
-                )
-                Assert.Contains(
-                    "func Value() string -> \"value\"",
-                    printed
-                )
-                Assert.Contains(
-                    "func Covariant() string -> \"covariant\"",
-                    printed
-                )
+`, verifyTranslation: (printed string) -> {
+            if printed.Contains("shared class Source") {
+                Assert.Contains("func Value() string? -> nil", printed)
+                Assert.Contains("func Value() string -> \"value\"", printed)
+                Assert.Contains("func Covariant() string -> \"covariant\"", printed)
             }
-            Assert.Contains(
-                "func Read() string",
-                printed
-            )
-            Assert.DoesNotContain(
-                "func Read() string?",
-                printed
-            )
+            Assert.Contains("func Read() string", printed)
+            Assert.DoesNotContain("func Read() string?", printed)
         }, librarySource: `
 #nullable enable
 namespace Library

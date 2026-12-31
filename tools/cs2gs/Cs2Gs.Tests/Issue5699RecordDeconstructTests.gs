@@ -708,16 +708,14 @@ namespace RecordDeconstruction {
             return resultText + $"{R.Stored},{b},{c},{R.Events}";
         }
     }
-}`)
-            .Replace("KIND", kind)
-            .Replace(
-                "ASSIGNMENT",
-                if valuePosition {
-                    "var result = ((R.Stored, (b, c)) = (9, new R())); var resultText = $\"{result.Item2.Item1.GetType().Name},{result.Item2.Item1};\";"
-                } else {
-                    "(R.Stored, (b, c)) = (9, new R()); var resultText = \"\";"
-                }
-            ))
+}`).Replace("KIND", kind).Replace(
+            "ASSIGNMENT",
+            if valuePosition {
+                "var result = ((R.Stored, (b, c)) = (9, new R())); var resultText = $\"{result.Item2.Item1.GetType().Name},{result.Item2.Item1};\";"
+            } else {
+                "(R.Stored, (b, c)) = (9, new R()); var resultText = \"\";"
+            }
+        ))
     }
 
     @Fact

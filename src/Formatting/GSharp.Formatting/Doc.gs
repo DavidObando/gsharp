@@ -399,6 +399,7 @@ internal abstract class Doc {
             var remaining = remaining
             var endsAtNewline = measuredThrough == nil
             var canBreak = false
+            var isAfterFirst = false
             let pending = Stack[RenderItem]()
             var remainingItems = rest.GetEnumerator()
             pending.Push(first)
@@ -408,6 +409,7 @@ internal abstract class Doc {
                         return true
                     }
                     pending.Push(remainingItems.Current)
+                    isAfterFirst = true
                 }
                 let item = pending.Pop()
                 endsAtNewline = endsAtNewline || object.ReferenceEquals(item.Document, measuredThrough)
@@ -443,7 +445,9 @@ internal abstract class Doc {
                         }
                     }
                     case HardLineDoc {
-                        return item.Mode != RenderMode.Flat
+                        // No layout of first holds a newline on one line. After first, the newline ends the line, also in
+                        // a flat list: a text with newlines ends the check of the list before the block of an `if`.
+                        return isAfterFirst
                     }
                     case concat is ConcatDoc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, concat.Right))

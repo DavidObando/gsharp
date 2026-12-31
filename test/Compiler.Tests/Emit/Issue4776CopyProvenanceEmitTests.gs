@@ -1915,10 +1915,11 @@ public class Api {
         public func PropertySugar(value Derived[string?]) Derived[string?] -> value.copy(Other: 11)
     }
 }
-`).Replace(
-            "MEMBER",
-            member
-        ), "Api", executable: false, "/assemblyname:Api", "/r:" + if useReference { reference } else { contract })
+`).Replace("MEMBER", member), "Api", executable: false, "/assemblyname:Api", "/r:" + if useReference {
+            reference
+        } else {
+            contract
+        })
         let caller = fixture.CompileCSharp((`using CopyMembers5405;
 using CopyMembersApi5405;
 using System;

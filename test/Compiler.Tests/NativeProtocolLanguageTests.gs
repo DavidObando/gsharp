@@ -108,12 +108,9 @@ public struct Payload {}
 public func Make() P -> Payload{}
 public class API {
 ` + if instance {
-            methods +
-                "\n}"
+            methods + "\n}"
         } else {
-            "shared {\n" +
-                methods +
-                "\n} }"
+            "shared {\n" + methods + "\n} }"
         }, "OptionalNative", executable: false, "/refout:" + reference)
         let receiver = if instance { "API()" } else { "API" }
         for image in[]string{implementation, reference} {

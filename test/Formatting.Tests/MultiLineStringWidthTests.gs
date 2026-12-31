@@ -99,6 +99,49 @@ class MultiLineStringWidthTests {
         )
     }
 
+    // The list stays on its line because its check ends at the first newline of the string, and the condition fits
+    // behind the string. The first condition is that of Issue6963ObliviousPropertyMetadataTests.
+    @Theory
+    @InlineData("assembly == model")
+    @InlineData("a && b")
+    @InlineData("a <= b || c + d > e")
+    func Format_KeepsAConditionBehindAStringWhenTheValuesBreak(condition string) {
+        let first = "\"" + String('x', 60) + "\""
+        let second = "\"" + String('y', 60) + "\""
+        let statement = "let t = verify(`first\nsecond`, if " +
+            condition +
+            " {\n        " +
+            first +
+            "\n    } else {\n        " +
+            second +
+            "\n    })"
+        FormatterAssertions.Formats(Function(statement), Function(statement))
+    }
+
+    // A block behind the string is laid out as any other block, as in Issue6801ReferencePackGenericSubstitutionTests.
+    @Fact
+    func Format_KeepsTheCallsInABlockBehindAString() {
+        let statement = "run(`first\nsecond`, (appPath string) -> {\n        Verify(appPath)\n        let (exit, output) = RunDotnet(appPath)\n        Assert.True(exit == 0, output)\n    })"
+        FormatterAssertions.Formats(Function(statement), Function(statement))
+    }
+
+    // The condition breaks when it does not fit behind the string.
+    @Fact
+    func Format_BreaksAConditionThatDoesNotFitBehindAString() {
+        let left = String('a', 60)
+        let right = String('b', 60)
+        FormatterAssertions.Formats(
+            Function("let t = verify(`first\nsecond`, if " + left + " == " + right + " { \"x\" } else { \"y\" })"),
+            Function(
+                "let t = verify(`first\nsecond`, if " +
+                    left +
+                    " ==\n        " +
+                    right +
+                    " {\n        \"x\"\n    } else {\n        \"y\"\n    })"
+            )
+        )
+    }
+
     // Function returns a function whose body is statement.
     private func Function(statement string) string -> "func Run(source string, a string, b string) {\n    " +
         statement +

@@ -3410,15 +3410,12 @@ public static class Caller {
         public int GetHashCode(int x) { clear(); return x; }
     }
     public static Dictionary<int,int> Create(Action clear) => new Dictionary<int,int>(new Comparer(clear)) { [1] = 1 };
-}`, runtimeOnlyLibrary: true, inspect: (
-            context TranslationContext
-        ) -> {
-            Assert
-                .DoesNotContain(
-                    context.Compilation.References,
-                    (reference MetadataReference) ->
-                    context.Compilation.GetAssemblyOrModuleSymbol(reference)?.Name == "HiddenCaller5326"
-                )
+}`, runtimeOnlyLibrary: true, inspect: (context TranslationContext) -> {
+            Assert.DoesNotContain(
+                context.Compilation.References,
+                (reference MetadataReference) ->
+                context.Compilation.GetAssemblyOrModuleSymbol(reference)?.Name == "HiddenCaller5326"
+            )
         })
         Assert.Contains("return value!!.Length", printed)
     }

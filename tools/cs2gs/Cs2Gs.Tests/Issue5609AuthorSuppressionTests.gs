@@ -78,29 +78,12 @@ public static class Host {
             Read(() => P.Is(null)) + "|" + Read(() => P.Arm(null)) + "|" + Read(() => P.Case(null)) + "|" +
             Read(() => P.Property(new Holder(null))) + "|" + Read(() => P.Callable(null)) + "|" + P.Guarded(null));
     }
-}`, "NRE|NRE|NRE|NRE|NRE|NRE|NRE|nil", (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "func Direct(ns string?) object -> ns!!",
-                printed
-            )
-            Assert.Contains(
-                "return x!!",
-                printed
-            )
-            Assert.Contains(
-                "c!!",
-                printed
-            )
-            Assert.Contains(
-                "return read()!!",
-                printed
-            )
-            Assert.DoesNotContain(
-                "return ns!!",
-                printed
-            )
+}`, "NRE|NRE|NRE|NRE|NRE|NRE|NRE|nil", (printed string) -> {
+            Assert.Contains("func Direct(ns string?) object -> ns!!", printed)
+            Assert.Contains("return x!!", printed)
+            Assert.Contains("c!!", printed)
+            Assert.Contains("return read()!!", printed)
+            Assert.DoesNotContain("return ns!!", printed)
         }, nativeExpected: "nil|nil|nil|nil|nil|nil|nil|nil", analyzerApiMode: true)
     }
 
@@ -143,21 +126,10 @@ public static class Host {
             P.Generic(new Box<Node>(null)), P.GenericProperty(new Box<Node>(null))
         }));
     }
-}`, "taken|taken|taken|taken|taken|taken|taken|taken|taken|taken", (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "func Direct(p Node)",
-                printed
-            )
-            Assert.Contains(
-                "prop Child Node {",
-                printed
-            )
-            Assert.DoesNotContain(
-                "!!",
-                printed
-            )
+}`, "taken|taken|taken|taken|taken|taken|taken|taken|taken|taken", (printed string) -> {
+            Assert.Contains("func Direct(p Node)", printed)
+            Assert.Contains("prop Child Node {", printed)
+            Assert.DoesNotContain("!!", printed)
         })
     }
 
@@ -191,21 +163,10 @@ public static class Host {
     public static void Main() {
         System.Console.Write(Read(P.Direct) + "|" + Read(P.Is) + "|" + Read(P.Arm) + "|" + Read(P.Case));
     }
-}`, "taken:NRE|taken:NRE|taken:NRE|taken:NRE", (
-            printed string
-        ) -> {
-            Assert.Contains(
-                "func Direct(q Node?)",
-                printed
-            )
-            Assert.Contains(
-                "Items.Add(q!!)",
-                printed
-            )
-            Assert.Contains(
-                "Add(c!!)",
-                printed
-            )
+}`, "taken:NRE|taken:NRE|taken:NRE|taken:NRE", (printed string) -> {
+            Assert.Contains("func Direct(q Node?)", printed)
+            Assert.Contains("Items.Add(q!!)", printed)
+            Assert.Contains("Add(c!!)", printed)
         }, nativeExpected: "taken:taken|taken:taken|taken:taken|taken:taken")
     }
 
