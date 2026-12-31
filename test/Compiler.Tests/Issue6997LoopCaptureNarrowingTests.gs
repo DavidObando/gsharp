@@ -11,7 +11,7 @@ class Issue6997LoopCaptureNarrowingTests {
     @InlineData("let _ = b.P", "int32?", "nil", true)
     @InlineData("b.P = 3", "int32?", "nil", true)
     @InlineData("b.P += 1", "int32?", "nil", true)
-    @InlineData("let _ = \"$b\"", "int32?", "nil", true)
+    @InlineData(`let _ = "$b"`, "int32?", "nil", true)
     @InlineData("if b.P > 0 { /* done */ }", "int32?", "nil", true)
     @InlineData("let _ = []int32{b.P}", "int32?", "nil", true)
     @InlineData("let _ = b.Auto", "int32?", "nil", false)
