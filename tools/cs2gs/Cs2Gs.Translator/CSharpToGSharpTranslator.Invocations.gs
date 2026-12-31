@@ -4671,6 +4671,7 @@ partial class CSharpToGSharpTranslator {
                 this.YieldsValueNilableBeyondItsCSharpType(valueExpression)
             return if (
                 emittedNilableValue ||
+                    this.ExplicitOutLocalStorageAcceptsNil(valueExpression) == true ||
                     this.NullableReferenceValueMayBeNull(
                         valueExpression,
                         respectDeclaredAnnotations: conversionOperator != nil,
