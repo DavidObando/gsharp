@@ -2395,9 +2395,13 @@ internal shared class BindingAuxHandleQueries {
             !ClrTypeUtilities.IsDelegateType(clrType)
     }
 
-    /// Tells whether [`source`](paramref) and [`target`](paramref) are distinct closed constructions
+    /// Tells whether [`source`](paramref) and [`target`](paramref) are distinct constructions
     /// of the same imported generic definition (#4014).
     internal func IsDistinctConstructionOfSameImportedGeneric(source TypeSymbol, target TypeSymbol) bool {
+        if Conversion.NeedsSymbolicNominalProof(source) || Conversion.NeedsSymbolicNominalProof(target) {
+            return Conversion.ShareImportedGenericDefinition(source, target) &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target)
+        }
         if source is ConstructedMetadataTypeSymbol srcCon && target is ConstructedMetadataTypeSymbol tgtCon {
             if !MetadataTypeSymbolQueries.AreSameDefinition(srcCon.Definition, tgtCon.Definition) {
                 return false

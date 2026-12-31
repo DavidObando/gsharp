@@ -680,11 +680,22 @@ internal shared class DeclarationBinderHandleQueries {
         if operandType == nil {
             return false
         }
-        if operandType is StructSymbol or InterfaceSymbol or EnumSymbol or DelegateTypeSymbol {
+        if operandType is StructSymbol or
+            InterfaceSymbol or
+            EnumSymbol or
+            DelegateTypeSymbol or
+            MapTypeSymbol or
+            ChannelTypeSymbol {
             return true
         }
         if MetadataTypeSymbolQueries.TryGetOwnerImageSet(operandType, out _) {
             return true
+        }
+        if operandType.TryGetStatedNullableUnderlying(out var underlying) {
+            return IsBindableAttributeTypeOfOperand(underlying)
+        }
+        if operandType is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol {
+            return TypeSymbol.GetWrappedTypes(operandType).All(IsBindableAttributeTypeOfOperand)
         }
         return MetadataTypeSymbolQueries.HasLegacyClrType(operandType)
     }

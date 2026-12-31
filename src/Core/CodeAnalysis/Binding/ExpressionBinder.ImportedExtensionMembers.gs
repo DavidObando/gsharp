@@ -4732,6 +4732,7 @@ internal partial class ExpressionBinder {
         )
         let trailingIgnored = MakeWriteOnlyTrailingParameterIgnore(writeOnlySetters)
         let receiverAndArgClassifier = MakeExtensionReceiverAndArgumentClassifier(
+            target,
             receiverType,
             boundIndices,
             argumentOffset: 1
@@ -4848,6 +4849,7 @@ internal partial class ExpressionBinder {
         let symbolicArgs = ImmutableArray.Create(receiverType)
         let trailingIgnored = MakeWriteOnlyTrailingParameterIgnore(writeOnlySetters)
         let receiverClassifier = MakeExtensionReceiverAndArgumentClassifier(
+            receiver,
             receiverType,
             default(ImmutableArray[BoundExpression]),
             argumentOffset: 1
@@ -5309,7 +5311,7 @@ internal partial class ExpressionBinder {
                             ClrTypeUtilities.IsAssignableByName(pattern, targetClrType)
                     )
             ) &&
-                !IsErasedArgumentApplicabilityMismatch(targetType, pattern) {
+                !IsErasedArgumentApplicabilityMismatch(targetType, pattern, requireImplicit: true) {
                 closedReceiverClr = pattern
                 return true
             }
@@ -6280,6 +6282,7 @@ internal partial class ExpressionBinder {
     }
 
     private func MakeExtensionReceiverAndArgumentClassifier(
+        receiver BoundExpression,
         receiverType TypeSymbol,
         boundIndices ImmutableArray[BoundExpression],
         argumentOffset int32,
@@ -6340,6 +6343,38 @@ internal partial class ExpressionBinder {
                     }
                 }
                 return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if index == 0 &&
+                argumentOffset != 0 &&
+                !targetClr.IsByRef &&
+                Conversion.OneDimensionalArrayElement(receiverType) != nil &&
+                parameter.Member is MethodInfo method {
+                let span = targetClr.IsGenericType &&
+                    VariadicCarriers.IsSpanInferencePair(targetClr.GetGenericTypeDefinition().FullName, "[]")
+                let symbolicArray = Conversion.NeedsSymbolicNominalProof(receiverType)
+                if span || (symbolicArray && (targetClr.IsArray || targetClr.IsInterface)) {
+                    let methodTypeArguments = if !explicitMethodTypeArguments.IsDefaultOrEmpty {
+                        ImmutableArray.CreateRange[TypeSymbol?](explicitMethodTypeArguments)
+                    } else {
+                        resolvedTypeArgSymbols
+                    }
+                    let target = MemberLookup.GetClrMethodParameterTypeSymbol(
+                        receiverType,
+                        method,
+                        parameter.Position,
+                        methodTypeArguments
+                    )
+                    if span && VariadicCarriers.GetImplicitArraySpanOperand(receiverType, target) != nil {
+                        return ClassifyArrayToSpanCallArgument(
+                            function,
+                            if boundIndices.IsDefault { ImmutableArray[BoundExpression].Empty } else { boundIndices },
+                            -1
+                        )
+                    }
+                    if symbolicArray {
+                        return ClassifySubstitutedCallArgument(receiver, target, conversions)
+                    }
+                }
             }
             return baseClassifier?(index, targetClr, parameter, resolvedTypeArgSymbols)
         }

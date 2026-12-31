@@ -1322,13 +1322,7 @@ shared class SpillSequenceSpiller {
                             clrGroup.SymbolicMethodTypeArguments
                         ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
                     } else {
-                        BoundClrMethodGroupExpression(
-                            clrGroup.Syntax,
-                            spilledRecv.Value,
-                            clrGroup.DeclaringType,
-                            clrGroup.MethodName,
-                            clrGroup.Candidates
-                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                        clrGroup.WithUnresolvedReceiver(spilledRecv.Value, clrGroup.DeclaringTypeSymbol)
                     }
                     return BoundSpillSequenceExpression(nil, spilledRecv.Locals, spilledRecv.SideEffects, rebuilt)
                 }
@@ -1859,14 +1853,24 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillFieldAssignment(assign BoundFieldAssignmentExpression) BoundSpillSequenceExpression {
-            let receiver = assign.ReceiverExpression ??
-                (
-                    if includeControlFlowInBlockExpressions && assign.Receiver is {} variable {
-                        cast[BoundExpression](BoundVariableExpression(nil, variable))
-                    } else {
-                        default(BoundExpression?)
-                    }
-                )
+            let directReceiver = if assign.ReceiverExpression is BoundVariableExpression{NarrowedType: nil} variable {
+                variable.Variable
+            } else {
+                assign.Receiver
+            }
+            let isThis = RefCapabilities.IsImplicitThisParameter(directReceiver)
+            let receiver = if isThis {
+                default(BoundExpression?)
+            } else {
+                assign.ReceiverExpression ??
+                    (
+                        if includeControlFlowInBlockExpressions && assign.Receiver is {} variable {
+                            cast[BoundExpression](BoundVariableExpression(nil, variable))
+                        } else {
+                            default(BoundExpression?)
+                        }
+                    )
+            }
             if receiver != nil {
                 return SpillTwoOperand(
                     assign,
@@ -1907,7 +1911,7 @@ shared class SpillSequenceSpiller {
             } else {
                 BoundFieldAssignmentExpression(
                     nil,
-                    assign.Receiver,
+                    if isThis { directReceiver } else { assign.Receiver },
                     BoundNodeForm.DeclaringType(assign),
                     assign.Field,
                     spilled.Value,
@@ -4267,6 +4271,9 @@ shared class SpillSequenceSpiller {
                 sideEffects.Add(BoundExpressionStatement(nil, value))
                 return BoundThrowExpression(nil, BoundLiteralExpression(nil, value: nil))
             }
+            if RefCapabilities.IsFixedClassReceiver(value) {
+                return value
+            }
             if value is BoundAddressOfExpression{IsUnmanaged: false} address &&
                 SideEffectSpiller.IsInPlaceStorageWriteReceiver(address.Operand) &&
                 !RefCapabilities.LocationNeedsBorrow(address.Operand) {
@@ -4462,7 +4469,8 @@ shared class SpillSequenceSpiller {
 
             private func CanDeferAcrossLift(expression BoundExpression) bool -> expression is BoundLiteralExpression ||
                 expression is BoundUtf8StringExpression ||
-                expression is BoundDefaultExpression
+                expression is BoundDefaultExpression ||
+                RefCapabilities.IsFixedClassReceiver(expression)
 
             private func Trivial(value BoundExpression) BoundSpillSequenceExpression {
                 return BoundSpillSequenceExpression(
