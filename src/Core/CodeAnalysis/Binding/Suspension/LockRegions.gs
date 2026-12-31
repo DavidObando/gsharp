@@ -15,8 +15,7 @@ internal shared class LockRegions {
             if parent is FunctionDeclarationSyntax or FunctionLiteralExpressionSyntax or LambdaExpressionSyntax {
                 return false
             }
-            if parent is GoStatementSyntax ||
-                (parent is LockStatementSyntax locked && object.ReferenceEquals(child, locked.Body)) ||
+            if (parent is LockStatementSyntax locked && object.ReferenceEquals(child, locked.Body)) ||
                 (parent is FixedStatementSyntax pinned && object.ReferenceEquals(child, pinned.Body)) {
                 return true
             }
