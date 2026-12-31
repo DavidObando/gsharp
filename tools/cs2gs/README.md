@@ -60,6 +60,10 @@ null comparison can narrow a `let` member in later clauses of the same query
 body. Query continuations keep their existing type handling. Operators that
 take delegates keep the tuple lowering even inside an expression tree.
 
+An inferred `Queryable.Select` or `GroupBy` selector can retain the nullable
+type of an emitted anonymous member. A later dereference of a nullable
+grouping key checks it at the use, not when constructing the group.
+
 A nested lambda passed to a delegate parameter inside a quoted expression
 produces a `CS2GS-QUOTED-DELEGATE` warning when G# emits a delegate constant.
 Compiled trees and in-memory queries can invoke that delegate. Providers that
@@ -83,7 +87,11 @@ managed reference, across suspension. A value-type receiver keeps its
 storage; a reference-type receiver keeps the object selected before the update.
 Numeric increments and decrements also capture unstable generic receivers once.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
-G# enum declarations themselves are still `int32`-backed.
+G# enum declarations themselves are still `int32`-backed. Numeric casts from
+`uint`-backed enums reinterpret the stored bits before converting. Enum
+constants without a bit-preserving `int32` representation block migration
+with `CS2GS-WIDE-ENUM-VALUE`.
+
 Lifted enum compound assignments preserve a missing value and evaluate the
 right operand once. Lifted updates of `uint`, `long`, or `ulong` enums report
 `CS2GS-WIDE-ENUM-UPDATE` when the result can exceed G#'s enum storage.
@@ -91,6 +99,10 @@ Lifted increments and decrements keep an absent value absent.
 Calling `ToString()` on an absent nullable enum produces
 the empty string. A nullable enum `ToString` method group boxes the current
 value when it creates the delegate, including C#'s nil-receiver check.
+
+An anonymous member whose type still depends on an enclosing type parameter
+reports `CS2GS-ANONYMOUS-TYPE-PARAMETER`; the generated data class cannot name
+that parameter.
 
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep

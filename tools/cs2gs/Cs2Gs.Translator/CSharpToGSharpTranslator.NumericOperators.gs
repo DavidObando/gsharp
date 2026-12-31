@@ -842,12 +842,45 @@ partial class CSharpToGSharpTranslator {
             return this.PreserveProjectChecked(resultValue, source)
         }
 
-        private func TranslateNarrowEnumCast(
+        private func TranslateEnumCast(
             source CastExpressionSyntax,
             value GExpression?,
             from ITypeSymbol?,
             to ITypeSymbol?
         ) GExpression? {
+            let location = source.GetLocation()
+            if EnumUnderlying(from) is {SpecialType: SpecialType.System_UInt32} unsignedWidth &&
+                TryGetNumericKind(to, out var destinationKind) &&
+                (
+                    this.IsInCheckedContext(source) ||
+                        destinationKind is (
+                            SpecialType.System_Int64 or
+                                SpecialType.System_UInt64 or
+                                SpecialType.System_Single or
+                                SpecialType.System_Double or
+                                SpecialType.System_Decimal
+                        )
+                ) {
+                if this.context.SemanticModel.GetConstantValue(source.Expression).Value is uint32 constantValue &&
+                    constantValue <= uint32(int32.MaxValue) {
+                    return nil
+                }
+                let width = if SymbolEqualityComparer.Default.Equals(from, UnwrapNullable(from)) {
+                    unsignedWidth
+                } else {
+                    this.NullableOperatorType(unsignedWidth)
+                }
+                // Reinterpret storage as uint32 before the C# numeric conversion, even in a checked context.
+                let unsigned = CheckedExpression(
+                    this.ConvertNumericWidth(value, from, width, location),
+                    isChecked: false
+                )
+                return if SymbolEqualityComparer.Default.Equals(width, to) {
+                    unsigned
+                } else {
+                    this.PreserveProjectChecked(this.ConvertNumericWidth(unsigned, width, to, location), source)
+                }
+            }
             let underlying = NarrowEnumUnderlying(to)
             if underlying == nil ||
                 SymbolEqualityComparer.Default.Equals(from, to) ||
@@ -855,7 +888,6 @@ partial class CSharpToGSharpTranslator {
                 this.context.SemanticModel.GetOperation(source) is not IConversionOperation{OperatorMethod: nil} {
                 return nil
             }
-            let location = source.GetLocation()
             let width = if SymbolEqualityComparer.Default.Equals(to, UnwrapNullable(to)) {
                 underlying
             } else {

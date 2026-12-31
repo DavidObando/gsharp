@@ -649,7 +649,8 @@ partial class CSharpToGSharpTranslator {
                     let forEachInfo = this.context.SemanticModel.GetForEachStatementInfo(forEach)
                     if (forEach.Type.IsVar || forEachInfo.ElementConversion.IsIdentity) &&
                         this.GetProjectedForEachElementType(forEach, forEachInfo) is {} forEachElement &&
-                        this.GetProjectedBindingType(
+                        this.GetProjectedForEachBindingType(
+                            forEach,
                             forEachElement,
                             local.Type,
                             forEachInfo.ElementConversion
