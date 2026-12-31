@@ -131,14 +131,12 @@ func native_point(ref p Point) int32;
 
     @Fact
     func DllImport_With_Ref_NonBlittableStruct_Parameter_Reports_GS0349() {
-        // No `@StructLayout` => default `Auto` => non-blittable for P/Invoke.
-        // `bool` field also forces non-blittable.
         const source = `
 package P
 import System.Runtime.InteropServices
 
 struct Bad {
-    var Flag bool
+    var Text string
 }
 
 @DllImport("libc", EntryPoint: "native_bad")
