@@ -6,11 +6,13 @@ package GSharp.GeneratorHost.Tests
 
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
+import System.Text.Json
 import GSharp.GeneratorHost
 import GSharp.Gsgen.Cli
 import Microsoft.CodeAnalysis
@@ -291,6 +293,43 @@ func Probe() int32 -> Math.Abs(-2)
         Assert.Single(discovery.Generators)
         Assert.Empty(discovery.Failures)
         Assert.True(discovery.RequiresWitnesses)
+    }
+
+    @Fact
+    func SyntaxKindOnlyGeneratorReferenceRequiresWitnesses() {
+        const fixture = `
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+namespace System.Text.Json.SourceGeneration;
+[Generator]
+public sealed class JsonSourceGenerator : IIncrementalGenerator {
+    public void Initialize(IncrementalGeneratorInitializationContext context) {
+        SYNTAX_PROVIDER
+    }
+}
+`
+        const syntaxProvider = `
+        var invocations = context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node.IsKind(SyntaxKind.InvocationExpression),
+            static (ctx, _) => ctx.Node);
+        context.RegisterSourceOutput(invocations,
+            static (output, _) => output.AddSource("Observed", "class Observed {}"));
+`
+        let publicKey = ImmutableArray.CreateRange(typeof(JsonSerializer).Assembly.GetName().GetPublicKey()!!)
+        let safeDir = Directory.CreateDirectory(Path.Combine(this.workDir, "declarations"))
+        const name = "System.Text.Json.SourceGeneration.dll"
+        let safe = Path.Combine(safeDir.FullName, name)
+        let candidate = Path.Combine(this.workDir, name)
+        WriteWitnessFixture(safe, fixture.Replace("SYNTAX_PROVIDER", ""), publicKey)
+        WriteWitnessFixture(candidate, fixture.Replace("SYNTAX_PROVIDER", syntaxProvider), publicKey)
+        using let declarations = GeneratorRunner.Discover([]string{safe})
+        Assert.Single(declarations.Generators)
+        Assert.Empty(declarations.Failures)
+        Assert.False(declarations.RequiresWitnesses)
+        using let invocations = GeneratorRunner.Discover([]string{candidate})
+        Assert.Single(invocations.Generators)
+        Assert.Empty(invocations.Failures)
+        Assert.True(invocations.RequiresWitnesses)
     }
 
     @Fact
@@ -789,7 +828,11 @@ namespace GsgenTestGenerators
     }
 
     shared {
-        private func WriteWitnessFixture(path string, source string) {
+        private func WriteWitnessFixture(
+            path string,
+            source string,
+            publicKey ImmutableArray[uint8] = default(ImmutableArray[uint8])
+        ) {
             let references = RuntimeReferencePaths().Select(
                 (p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p))
             )
@@ -798,6 +841,8 @@ namespace GsgenTestGenerators
                 []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source)},
                 references,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithCryptoPublicKey(publicKey)
+                    .WithPublicSign(!publicKey.IsDefaultOrEmpty)
             )
             using let stream = File.Create(path)
             let emit = compilation.Emit(stream)

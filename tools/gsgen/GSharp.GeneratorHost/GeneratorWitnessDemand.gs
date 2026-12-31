@@ -19,6 +19,7 @@ internal shared class GeneratorWitnessDemand {
     private const InvocationOperation int32 = 2
     private const OperationLookup int32 = 4
     private const InterceptorApi int32 = 8
+    private const SyntaxProvider int32 = 16
     private let Scans ConcurrentDictionary[
         string,
         (Modified DateTime, Length int64, ModuleId Guid, References int32)
@@ -116,6 +117,7 @@ internal shared class GeneratorWitnessDemand {
                 let member = metadata.GetMemberReference(handle)
                 references |= switch metadata.GetString(member.Name) {
                     case "GetOperation": OperationLookup
+                    case "CreateSyntaxProvider": SyntaxProvider
                     case "GetInterceptableLocation" or "GetInterceptsLocationAttributeSyntax": InterceptorApi
                     default: 0
                 }
