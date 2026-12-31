@@ -38,6 +38,9 @@ argument reads, implicit conversions, and `ref`/`out`/`in` aliases in C# source
 order. Spills stay inside conditional calls and repeated loop conditions.
 Storage for reordered `out` declarations stays in its enclosing statement or
 function body, independently of the guarded argument evaluation.
+For a conditional `out var` call, reads after the `if` need no assertion when
+the call's success and the failure arm both prove a non-null value. The
+failure-arm analysis recognizes simple assignments and nested `if` statements.
 Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
@@ -54,6 +57,13 @@ LINQ query syntax uses anonymous scope objects when the selected operator
 quotes its selectors. A `let` reference member can infer its nullable type
 from the emitted expression. Operators that take delegates keep the tuple
 lowering even if the query is inside an expression tree.
+A nested lambda passed to a delegate parameter inside a quoted expression
+produces a `CS2GS-QUOTED-DELEGATE` warning when G# emits a delegate constant.
+Compiled trees and in-memory queries can invoke that delegate. Providers that
+translate the tree, such as EF, can fail because the shape differs from C#.
+#6960 tracks preserving the lambda node. Capturing an enclosing tree parameter
+remains an error. A nested `Expression<TDelegate>` argument otherwise keeps
+its quote.
 
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
