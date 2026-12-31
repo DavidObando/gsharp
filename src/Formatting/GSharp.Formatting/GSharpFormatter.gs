@@ -1528,7 +1528,7 @@ shared class GSharpFormatter {
                         // Keep operand groups inside the enclosing line or list-element group.
                         let operands = Operands(segment, breaks, 0, segment.Count)
                         if group {
-                            Doc.Group(operands)
+                            Doc.Group(operands, LastConditionBreak(segment, breaks))
                         } else {
                             operands
                         }
@@ -1566,6 +1566,21 @@ shared class GSharpFormatter {
                 return Doc.Concat(operands)
             }
 
+            // LastConditionBreak returns the last break of a group of conditions, through which it is measured: a
+            // condition behind a string with newlines still has to fit. It returns nil for operators that bind
+            // tighter, because the parts of a text, `a` + name + `b`, stay together, and for the newline after a line
+            // comment, which is always used.
+            // O(n) time for n breaks.
+            private func LastConditionBreak(segment List[Doc], breaks List[OperandBreak]) Doc? {
+                let level = breaks.Min((item OperandBreak) -> item.Level)
+                let last = segment[breaks.FindLast((item OperandBreak) -> item.Level == level).Index]
+                return if level >= ComparisonLevel || object.ReferenceEquals(last, continuedOperand) {
+                    nil
+                } else {
+                    last
+                }
+            }
+
             // Operand lays out one operand with the break before it. A right operand nests when that break is used,
             // so a chain that breaks inside the operand indents its links from the operand, not from the statement.
             private func Operand(
@@ -1577,7 +1592,7 @@ shared class GSharpFormatter {
                 isSingle bool
             ) Doc {
                 let operand = if breaks.Count > 0 {
-                    Doc.InnerGroup(Operands(segment, breaks, start, end))
+                    Doc.InnerGroup(Operands(segment, breaks, start, end), LastConditionBreak(segment, breaks))
                 } else {
                     Doc.GroupLinks(segment.GetRange(start, end - start))
                 }

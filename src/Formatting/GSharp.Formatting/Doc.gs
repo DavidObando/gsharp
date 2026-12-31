@@ -165,7 +165,7 @@ internal abstract class Doc {
 
     // A group that stays flat when the group around it is flat.
     private class InnerGroupDoc : GroupDoc {
-        init(document Doc) : base(document, nil) { }
+        init(document Doc, measuredThrough Doc?) : base(document, measuredThrough) { }
     }
 
     shared {
@@ -229,11 +229,13 @@ internal abstract class Doc {
             cast[Doc](NestDoc(indentation, document))
         }
 
-        func Group(document Doc) Doc -> GroupDoc(document, nil)
+        // Group is laid out on one line when it fits. The check ends at the first newline in a text, but not before
+        // measuredThrough, a break of the group: the line after such a text has to fit too.
+        func Group(document Doc, measuredThrough Doc? = nil) Doc -> GroupDoc(document, measuredThrough)
 
         // InnerGroup is a part of a group that breaks on its own, but only when the group around it breaks. A Group
         // is measured again there, and can break behind a text with newlines that ended the check of the outer one.
-        func InnerGroup(document Doc) Doc -> InnerGroupDoc(document)
+        func InnerGroup(document Doc, measuredThrough Doc? = nil) Doc -> InnerGroupDoc(document, measuredThrough)
 
         // LastLinkBreak nests document, the break before the last dot of a chain, for GroupLinks.
         func LastLinkBreak(indentation int32, document Doc) Doc -> LastLinkBreakDoc(indentation, document)

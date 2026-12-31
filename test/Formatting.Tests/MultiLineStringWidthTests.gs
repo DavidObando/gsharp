@@ -142,6 +142,31 @@ class MultiLineStringWidthTests {
         )
     }
 
+    // The conditions behind the string have 128 columns on one line. As an operand of `||` they break on their own.
+    @Theory
+    @InlineData("", "        ")
+    @InlineData("||", "            ")
+    func Format_BreaksConditionsThatDoNotFitBehindAString(outer string, indentation string) {
+        let first = String('n', 70)
+        let second = String('m', 48)
+        let start = if outer == "" { "let ok = " } else { "let ok = " + String('a', 110) + " ||\n        " }
+        FormatterAssertions.Formats(
+            Function(start + "text == `first\ny` && " + first + " && " + second),
+            Function(start + "text == `first\ny` &&\n" + indentation + first + " &&\n" + indentation + second)
+        )
+    }
+
+    // The parts of a text stay together, also on a line of 123 columns, and so do conditions that fit.
+    @Theory
+    @InlineData("text == `first\nsecond` && a && b")
+    @InlineData(
+        "`first\n` + nameOfTheFirstPart + `\nsecond ` + nameOfTheSecondPartOfTheText + ` and ` + nameOfTheThirdPartOfTheText + ` and ` + nameOfTheLastPartOfTheWholeText"
+    )
+    func Format_KeepsTheOperandsBehindAStringTogether(expression string) {
+        let statement = "let ok = " + String('a', 110) + " ||\n        " + expression
+        FormatterAssertions.Formats(Function(statement), Function(statement))
+    }
+
     // Function returns a function whose body is statement.
     private func Function(statement string) string -> "func Run(source string, a string, b string) {\n    " +
         statement +
