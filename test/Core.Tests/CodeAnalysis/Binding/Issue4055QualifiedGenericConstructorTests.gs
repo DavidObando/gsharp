@@ -383,6 +383,26 @@ let value = System.` + call + "(true, true, true)" + postfix).Select((diagnostic
         Assert.Equal("own${Environment.NewLine}", result.Output)
     }
 
+    /// A call that goes to the program's function does not use the obsolete type of a reference that has rejected it.
+    /// A call that the type keeps does. The type has no constructor to call, so its use is queued for each argument.
+    /// @param argument The argument of the call.
+    /// @param ids The IDs of all diagnostics, in order.
+    @Theory
+    @InlineData("\"own\"", "")
+    @InlineData("nope", "GS0125 GS0204")
+    func ObsoleteTypeThatRejectsTheCall_IsUsedOnlyWhenItKeepsTheCall(argument string, ids string) {
+        let library = EmitLibrary(
+            "package Lib.Ui\nimport System\n@Obsolete(\"old\")\nopen class Refresh { open func F(); }",
+            "ObsoleteReference",
+            "ObsoleteUi"
+        )
+        let result = EmittedOracle.Evaluate(
+            "package P\nimport System\nimport Lib\nclass Ui { shared { func Refresh(s string) string { return s } } }\nConsole.WriteLine(Ui.Refresh(${argument}))",
+            []string{library}
+        )
+        Assert.Equal(ids, string.Join(" ", result.Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id).Order()))
+    }
+
     /// An error behind a call that the program's function takes is the only error.
     @Fact
     func MistakeBehindAProgramCall_IsTheOnlyError() {

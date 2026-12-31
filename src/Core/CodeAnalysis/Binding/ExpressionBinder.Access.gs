@@ -214,6 +214,7 @@ internal partial class ExpressionBinder {
         }
         let diagnosticMark = Diagnostics.Count
         let entryNarrowing = CaptureNarrowingBindSnapshot()
+        let useSiteMark = binderCtx.PendingUseSites.Count
         let frame = CallCandidateRecorder.Begin(terminalCall, constructedTarget)
         binderCtx.ExpectCallArguments(terminalCall.Arguments)
         var handled = false
@@ -274,6 +275,7 @@ internal partial class ExpressionBinder {
                 namespacePrefix,
                 diagnosticMark,
                 entryNarrowing,
+                useSiteMark,
                 out var programCall
             ) {
             result = programCall
@@ -303,6 +305,7 @@ internal partial class ExpressionBinder {
     /// @param prefix The dotted name in front of the called name.
     /// @param mark The number of diagnostics before the import was tried.
     /// @param entryNarrowing The narrowing state before the import was tried.
+    /// @param useSiteMark The number of queued uses before the import was tried.
     /// @param result The bound accessor expression, with what follows the call.
     /// @returns Whether the call was bound without an error.
     private func TryBindProgramCallAfterImport(
@@ -311,6 +314,7 @@ internal partial class ExpressionBinder {
         prefix string,
         mark int32,
         entryNarrowing StatementBinder.NarrowingBindSnapshot,
+        useSiteMark int32,
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
@@ -340,7 +344,10 @@ internal partial class ExpressionBinder {
         let importVariables = $scope.GetDeclaredVariables()
         let importPatternNames = binderCtx.PatternVariableNames.ToArray()
         let importNarrowing = CaptureNarrowingBindSnapshot()
+        let useSites = binderCtx.PendingUseSites
+        let importUseSites = useSites.GetRange(useSiteMark, useSites.Count - useSiteMark)
         Diagnostics.TruncateTo(mark)
+        useSites.RemoveRange(useSiteMark, importUseSites.Count)
         $scope.RemoveVariablesDeclaredInSpan(call.SyntaxTree, call.Span)
         RestoreNarrowingBindSnapshot(entryNarrowing)
         let bound = BindAccessorExpressionCore(syntax, importFailed: true)
@@ -354,6 +361,8 @@ internal partial class ExpressionBinder {
         }
         Diagnostics.TruncateTo(mark)
         Diagnostics.AddRange(importErrors)
+        useSites.RemoveRange(useSiteMark, useSites.Count - useSiteMark)
+        useSites.AddRange(importUseSites)
         // The code behind the call is bound again, but an ambiguous name is reported once for each place.
         Diagnostics.AddRange(
             errors.Where(
