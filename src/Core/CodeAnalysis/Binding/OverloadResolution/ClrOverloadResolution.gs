@@ -14958,8 +14958,19 @@ internal shared class ClrOverloadResolution {
                 TryGetChannelViewElement(openDef, argumentType, out var channelElement) {
                 return UnifyForInference(paramArgs[0], channelElement, bounds, boundKind, effectiveBounds)
             }
-            if matched != nil {
-                let matchedArgs = matched.GetGenericArguments()
+            let matchedArgs = if matched != nil {
+                matched.GetGenericArguments()
+            } else if paramArgs.Length == 1 &&
+                argumentType.IsSZArray &&
+                IsSzArrayGenericInterfaceName(openDef.FullName) &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(openDef.Assembly) &&
+                argumentType.GetElementType() is {} arrayElement {
+                // A synthetic array can expose its element but not its reflected interfaces.
+                []Type{arrayElement}
+            } else {
+                default([]?Type)
+            }
+            if matchedArgs != nil {
                 let genericParameters = openDef.GetGenericArguments()
                 let isTuple = openDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true
                 for var i = 0; i < paramArgs.Length && i < matchedArgs.Length; i++ {
