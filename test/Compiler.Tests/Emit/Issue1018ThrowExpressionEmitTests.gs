@@ -427,7 +427,7 @@ func bad(s string?) string {
             let source = "package P\nimport System\nopen class Fault : Exception { init(message string) : base(message) { } }\n" +
                 "open class Base { open func Fail[T Exception](error T) { } }\n" +
                 "${header} {\n${body}\n}\n${end}\ntry { ${target}(Fault(\"raised\")) } catch (e Fault) { Console.WriteLine(e.Message) }"
-            Assert.Equal("raised${Environment.NewLine}", CompileAndRun(source))
+            Assert.Equal("raised\n", ProgramOutput.Text(CompileAndRun(source)))
         }
     }
 
