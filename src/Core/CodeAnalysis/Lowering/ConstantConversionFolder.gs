@@ -25,6 +25,12 @@ import System.Collections.Immutable
 /// The decision and the folded shape come from
 /// (cref:ConstantExpressionEvaluator.TryFoldFloatingConstantConversionToLiteral), the same helper that
 /// the emitter and the expression-tree lowerer use.
+///
+/// The pass also replaces each predefined unary or binary operator whose operands are constant with
+/// the literal of its value (issue #7199, ECMA-334 §12.23). Thus `BindingFlags.Public | BindingFlags.Instance`
+/// emits one `ldc.i4.s 20` and not `ldc.i4.s 16; ldc.i4.4; or`. ILLink reads only a constant
+/// `BindingFlags` argument, so without the fold it reports a false IL2070. The decision and the value come
+/// from (cref:ConstantExpressionEvaluator.TryFoldOperatorToLiteral), which uses the `const` evaluation rule.
 internal class ConstantConversionFolder : NestedFunctionBodyRewriter {
     /// ```xmldoc
     /// <inheritdoc />
@@ -34,6 +40,40 @@ internal class ConstantConversionFolder : NestedFunctionBodyRewriter {
             return folded
         }
         return base.RewriteConversionExpression(node)
+    }
+
+    /// ```xmldoc
+    /// <inheritdoc />
+    /// ```
+    protected override func RewriteUnaryExpression(node BoundUnaryExpression) BoundExpression {
+        // Try the largest constant tree first. If it does not fold, fold its constant subtrees. A subtree that
+        // becomes a literal, for example a folded floating conversion, can let the operator fold.
+        if ConstantExpressionEvaluator.TryFoldOperatorToLiteral(node, out var folded) {
+            return folded
+        }
+        let rewritten = base.RewriteUnaryExpression(node)
+        if !object.ReferenceEquals(rewritten, node) &&
+            ConstantExpressionEvaluator.TryFoldOperatorToLiteral(rewritten, out var refolded) {
+            return refolded
+        }
+        return rewritten
+    }
+
+    /// ```xmldoc
+    /// <inheritdoc />
+    /// ```
+    protected override func RewriteBinaryExpression(node BoundBinaryExpression) BoundExpression {
+        // Try the largest constant tree first. If it does not fold, fold its constant subtrees. A subtree that
+        // becomes a literal, for example a folded floating conversion, can let the operator fold.
+        if ConstantExpressionEvaluator.TryFoldOperatorToLiteral(node, out var folded) {
+            return folded
+        }
+        let rewritten = base.RewriteBinaryExpression(node)
+        if !object.ReferenceEquals(rewritten, node) &&
+            ConstantExpressionEvaluator.TryFoldOperatorToLiteral(rewritten, out var refolded) {
+            return refolded
+        }
+        return rewritten
     }
 
     private func RewriteTypeTrees(structSym StructSymbol) bool {
@@ -110,7 +150,8 @@ internal class ConstantConversionFolder : NestedFunctionBodyRewriter {
 
     shared {
         /// Produces a copy of [`program`](paramref) in which each foldable constant floating
-        /// conversion is a literal. Returns the original instance when nothing changed.
+        /// conversion and each foldable constant operator is a literal. Returns the original instance when
+        /// nothing changed.
         /// @param program The bound program to lower.
         /// @returns The lowered program (or the original when nothing changed).
         func Lower(program BoundProgram) BoundProgram {

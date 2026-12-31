@@ -5,6 +5,7 @@
 package GSharp.GeneratorHost
 
 import Compilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Binding
 import Microsoft.CodeAnalysis
 import System
@@ -31,13 +32,8 @@ shared class GsToCSharpProjection {
     /// @param renderer The renderer that produced the stub, for fallback/note inspection.
     /// @returns A C# compilation-unit string prefixed with `#nullable enable`.
     func ProjectToCSharp(compilation Compilation, out renderer GsStubRenderer) string {
-        ArgumentNullException.ThrowIfNull(compilation, paramName: "compilation")
-        // Binding the global scope resolves declaration signatures and
-        // attributes. Its diagnostics (which include not-yet-generated body
-        // references) are intentionally not consulted here.
-        let scope_ = compilation.GlobalScope
-        renderer = GsStubRenderer()
-        return InvocationProjection.Append(compilation, renderer.RenderStub(scope_))
+        let stub = ProjectDeclarations(compilation, out renderer)
+        return InvocationProjection.Append(compilation, stub)
     }
 
     /// Projects [`compilation`](paramref) and keeps only the invocation witnesses that Roslyn,
@@ -53,12 +49,19 @@ shared class GsToCSharpProjection {
         out renderer GsStubRenderer,
         out diagnostics IReadOnlyList[GeneratorHostDiagnostic]
     ) string {
-        ArgumentNullException.ThrowIfNull(compilation, paramName: "compilation")
         ArgumentNullException.ThrowIfNull(references, paramName: "references")
-        let scope_ = compilation.GlobalScope
-        renderer = GsStubRenderer()
+        let stub = ProjectDeclarations(compilation, out renderer)
         let notes = List[GeneratorHostDiagnostic]()
         diagnostics = notes
-        return InvocationProjection.Append(compilation, renderer.RenderStub(scope_), references, notes)
+        using let witnesses = CompilationMeasurements.BeginPhase("generator.witnesses")
+        return InvocationProjection.Append(compilation, stub, references, notes)
+    }
+
+    internal func ProjectDeclarations(compilation Compilation, out renderer GsStubRenderer) string {
+        ArgumentNullException.ThrowIfNull(compilation, paramName: "compilation")
+        let scope_ = compilation.GlobalScope
+        using let render = CompilationMeasurements.BeginPhase("generator.stub_render")
+        renderer = GsStubRenderer()
+        return renderer.RenderStub(scope_)
     }
 }

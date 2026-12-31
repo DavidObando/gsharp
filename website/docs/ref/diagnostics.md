@@ -510,7 +510,7 @@ Using unavailable types or members still produces ordinary binding errors.
 
 The GS9300–GS9319 block is reserved for the G# analyzer framework host:
 `gsc` loading and running `GSharpDiagnosticAnalyzer` assemblies
-passed via `/gsanalyzer:`. Compiler-intrinsic validation also uses GS9309–GS9312
+passed via `/gsanalyzer:`. Compiler-intrinsic validation also uses GS9309–GS9313
 in this block.
 
 | ID | Severity | Description |
@@ -528,6 +528,7 @@ in this block.
 | GS9310 | Error | An `@If` annotation has an invalid target or predicate, or more than one `@If` applies to the same owner. Predicates accept only `@defined("NAME")`, Boolean literals, `!`, `&&`, `\|\|`, and parentheses. |
 | GS9311 | Error | An `@defined` expression does not have exactly one literal string containing a valid conditional symbol name. |
 | GS9312 | Error | An invalid conditional symbol name was supplied. The compiler descriptor defaults to Error; command-line `/define:` validation reports it as Warning and ignores that entry. A missing overall `/define:` value remains an error. |
+| GS9313 | Error | Invalid `@ObliviousMetadata` annotation. Use it once, without arguments or a target specifier, on a by-value, statically non-null reference property or indexer. Do not combine it with `@Oblivious` on the same declaration. |
 
 ### Source-generator host diagnostics (GS9200–GS9219)
 
