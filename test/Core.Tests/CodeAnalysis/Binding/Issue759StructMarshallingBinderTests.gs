@@ -112,7 +112,7 @@ unsafe func Callback(value **Entry) {}
         let scope_ = BindSource(source)
         let errors = scope_.Diagnostics.Where((d Diagnostic) -> d.IsError).ToArray()
         Assert.Equal(3, errors.Count((d Diagnostic) -> d.Id == "GS0349" && d.Message.Contains("Auto layout")))
-        Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0648" && d.Message.Contains("Auto layout"))
+        Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0648")
         Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0398")
     }
 

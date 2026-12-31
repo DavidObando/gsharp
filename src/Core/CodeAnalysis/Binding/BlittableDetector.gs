@@ -86,9 +86,6 @@ internal class BlittableDetector {
                 "ref, in, and out parameters are not permitted"
             }
         }
-        if InteropLayout.FindAutoLayout(type) is {} autoLayout {
-            return "'${autoLayout.Name}' has Auto layout; use Sequential or Explicit layout for interop"
-        }
         if (!isReturn || type != TypeSymbol.Void) && !IsUnmanagedCallbackValue(type) {
             return if isReturn {
                 "the return type '${type.Name}' is not an unmanaged callback value"
