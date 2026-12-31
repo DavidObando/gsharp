@@ -1000,10 +1000,22 @@ internal partial class MethodBodyEmitter {
         // To decimal: every numeric source has either an `op_Implicit`
         // (integrals, char) or an `op_Explicit` (float, double).
         if to.IsSameAs(typeof(decimal)) {
-            let op MethodInfo? = typeof(decimal).GetMethod("op_Implicit", []Type{from}) ??
-                typeof(decimal).GetMethod("op_Explicit", []Type{from})
+            let carrier = if from.IsSameAs(typeof(nint)) {
+                typeof(int64)
+            } else if from.IsSameAs(typeof(nuint)) {
+                typeof(uint64)
+            } else {
+                from
+            }
+            let op MethodInfo? = typeof(decimal).GetMethod("op_Implicit", []Type{carrier}) ??
+                typeof(decimal).GetMethod("op_Explicit", []Type{carrier})
             if op == nil {
                 return false
+            }
+            if from.IsSameAs(typeof(nint)) {
+                this.il.OpCode(ILOpCode.Conv_i8)
+            } else if from.IsSameAs(typeof(nuint)) {
+                this.il.OpCode(ILOpCode.Conv_u8)
             }
             this.il.Call(this.outer.memberRefs.GetMethodEntityHandle(op))
             return true
