@@ -6151,7 +6151,25 @@ internal partial class ExpressionBinder {
                 )
         }
 
-        internal func HasPendingResultSyntax(syntax ExpressionSyntax) bool {
+        internal func BindPotentiallyPendingResult(
+            context BinderContext,
+            syntax ExpressionSyntax,
+            allowPending bool,
+            bind() -> BoundExpression
+        ) BoundExpression {
+            if !allowPending || !HasPendingResultSyntax(syntax) {
+                return bind()
+            }
+            let previous = context.DeferTargetlessConditional
+            context.DeferTargetlessConditional = true
+            try {
+                return bind()
+            } finally {
+                context.DeferTargetlessConditional = previous
+            }
+        }
+
+        internal func HasPendingResultSyntax(syntax ExpressionSyntax, includeNil bool = true) bool {
             var value = syntax
             while true {
                 if value is ParenthesizedExpressionSyntax parenthesized {
@@ -6165,7 +6183,7 @@ internal partial class ExpressionBinder {
                 }
             }
             return (IsTargetTypedBranchyArgumentSyntax(value) || value is TupleLiteralExpressionSyntax) &&
-                IsTargetDependentExpressionSyntax(value, onlyDefault: true, includeNil: true)
+                IsTargetDependentExpressionSyntax(value, onlyDefault: true, includeNil)
         }
 
         /// Issue #3355: returns true when a block argument's trailing value cannot

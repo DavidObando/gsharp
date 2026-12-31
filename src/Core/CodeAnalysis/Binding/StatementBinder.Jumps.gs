@@ -2347,16 +2347,12 @@ internal partial class StatementBinder {
             function?.IsReturnTypeInferred == true &&
             value.FirstAncestorOrSelf[LambdaExpressionSyntax]() is {} lambda &&
             LambdaBinder.GetOwningCallLocation(lambda) != nil
-        if !awaitsOverloadTarget || !ExpressionBinder.HasPendingResultSyntax(value) {
-            return bindExpression(value, false)
-        }
-        let previous = binderCtx.DeferTargetlessConditional
-        binderCtx.DeferTargetlessConditional = true
-        try {
-            return bindExpression(value, false)
-        } finally {
-            binderCtx.DeferTargetlessConditional = previous
-        }
+        return ExpressionBinder.BindPotentiallyPendingResult(
+            binderCtx,
+            value,
+            awaitsOverloadTarget,
+            () -> bindExpression(value, false)
+        )
     }
 
     private func HasFunctionLocalRefScope(expr BoundExpression) bool -> HasFunctionLocalRefScope(

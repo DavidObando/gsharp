@@ -9,6 +9,49 @@ class Issue7093DefaultBranchEmitTests {
     @Theory
     @InlineData(false)
     @InlineData(true)
+    func NilWithATypedArmKeepsNaturalLambdaInference(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq
+import System.Threading.Tasks
+var no = false
+func U[T](f () -> T) T -> f()
+func F(f () -> int64?) string -> "long"
+func F(f () -> object?) string -> "object"
+func N(f () -> int64) string -> "long"
+func N(f () -> object) string -> "object"
+Console.WriteLine(Task.Run(() -> { return if no { 7 } else { nil } }).Result == nil)
+let xs = []int32{7}
+for y in xs.Select(x -> { return if no { x } else { nil } }) { Console.WriteLine(y == nil) }
+Console.WriteLine(U(() -> { return if no { 7 } else { nil } }) == nil)
+Console.WriteLine(F(() -> if no { 7 } else { nil }))
+Console.WriteLine(F(() -> { return if no { 7 } else { nil } }))
+Console.WriteLine(N(() -> if no { 7 } else { nil }))
+`, "NaturalNilBranchInference", true, fixture.ReferencePackArguments(explicitReferences))
+        IlVerifier.Verify(program)
+        Assert.Equal("True\nTrue\nTrue\nobject\nobject\nobject\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ExpressionAndBlockLambdaResultsShareTheBranchTarget(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+func Fl(f () -> int32?) bool -> f() == nil
+var no = false
+Console.WriteLine(Fl(() -> if no { nil } else if no { 7 } else { default }))
+Console.WriteLine(Fl(() -> { return if no { nil } else if no { 7 } else { default } }))
+Console.WriteLine(Fl(() -> if no { 7 } else if no { nil } else { default }))
+Console.WriteLine(Fl(() -> { return if no { 7 } else if no { nil } else { default } }))
+`, "SharedLambdaBranchTarget", true, fixture.ReferencePackArguments(explicitReferences))
+        IlVerifier.Verify(program)
+        Assert.Equal("True\nTrue\nTrue\nTrue\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
     func PendingMixedReturnDoesNotChangeOverloadRanking(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System

@@ -1534,9 +1534,7 @@ internal partial class ExpressionBinder {
     }
 
     private func IsPendingResultArm(value BoundExpression) bool ->
-    value.Type == TypeSymbol.Null ||
-        GetUntypedDefaultSyntax(value) != nil ||
-        IsDeferredBranchyArgumentPlaceholder(value, out _)
+    GetUntypedDefaultSyntax(value) != nil || IsDeferredBranchyArgumentPlaceholder(value, out _)
 
     private func DeferPendingConditional(
         syntax ExpressionSyntax,
@@ -2098,6 +2096,18 @@ internal partial class ExpressionBinder {
     /// synthesized (cref:BoundLiteralExpression) placeholder of type
     /// (cref:TypeSymbol.Void).
     internal func BindLambdaBodyExpression(bodySyntax ExpressionSyntax, targetType TypeSymbol? = nil) BoundExpression {
+        let awaitsOverloadTarget = targetType == nil &&
+            bodySyntax.FirstAncestorOrSelf[LambdaExpressionSyntax]() is {} lambda &&
+            LambdaBinder.GetOwningCallLocation(lambda) != nil
+        return BindPotentiallyPendingResult(
+            binderCtx,
+            bodySyntax,
+            awaitsOverloadTarget,
+            () -> BindLambdaBodyWithContext(bodySyntax, targetType)
+        )
+    }
+
+    private func BindLambdaBodyWithContext(bodySyntax ExpressionSyntax, targetType TypeSymbol?) BoundExpression {
         if bodySyntax is BlockExpressionSyntax block {
             let trailingTarget = if block.Expression is {} tail &&
                 (IsNestedLambdaExpression(tail) || IsTargetDependentExpressionSyntax(tail, onlyDefault: true)) {
@@ -2111,7 +2121,8 @@ internal partial class ExpressionBinder {
                 }
             )
         }
-        return if targetType == nil || !(IsNestedLambdaExpression(bodySyntax) || HasPendingResultSyntax(bodySyntax)) {
+        return if targetType == nil ||
+            !(IsNestedLambdaExpression(bodySyntax) || HasPendingResultSyntax(bodySyntax, includeNil: false)) {
             BindExpression(bodySyntax, canBeVoid: true)
         } else {
             BindExpression(bodySyntax, targetType)
