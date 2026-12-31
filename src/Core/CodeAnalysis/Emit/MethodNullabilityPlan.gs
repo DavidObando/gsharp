@@ -30,16 +30,20 @@ import System.Collections.Immutable
 /// rows read the enclosing type's `[NullableContext(1)]`, so they use
 /// (cref:NeedsAttribute) against (cref:NullableFlagsBuilder.NotAnnotated).
 internal class MethodNullabilityPlan {
+    private let explicitObliviousSequenceNumber int32?
+
     private init(
         returnFlags ImmutableArray[uint8],
         parameterFlags ImmutableArray[ImmutableArray[uint8]],
         effectiveDefault uint8,
-        contextByteToEmit uint8?
+        contextByteToEmit uint8?,
+        explicitObliviousSequenceNumber int32? = nil
     ) {
         ReturnFlags = returnFlags
         ParameterFlags = parameterFlags
         EffectiveDefault = effectiveDefault
         ContextByteToEmit = contextByteToEmit
+        this.explicitObliviousSequenceNumber = explicitObliviousSequenceNumber
     }
 
     /// Gets the return position's DFS pre-order nullability bytes. Empty for
@@ -68,13 +72,39 @@ internal class MethodNullabilityPlan {
 
     /// Gets a value indicating whether the return position needs its own
     /// `[Nullable]`, and therefore a sequence-0 `Param` row to carry it.
-    prop ReturnNeedsAttribute bool -> NeedsAttribute(ReturnFlags, EffectiveDefault)
+    prop ReturnNeedsAttribute bool -> explicitObliviousSequenceNumber == 0 ||
+        NeedsAttribute(ReturnFlags, EffectiveDefault)
 
     /// Gets a value indicating whether the parameter at [`index`](paramref)
     /// needs its own `[Nullable]`.
     /// @param index The zero-based index into (cref:ParameterFlags).
     /// @returns `true` when its bytes are not all the method's default.
-    func ParameterNeedsAttribute(index int32) bool -> NeedsAttribute(ParameterFlags[index], EffectiveDefault)
+    func ParameterNeedsAttribute(index int32) bool ->
+    explicitObliviousSequenceNumber == index + 1 || NeedsAttribute(ParameterFlags[index], EffectiveDefault)
+
+    // Rewrite the property's value slot after planning, so the method context stays unchanged.
+    func WithObliviousPropertyValue(isGetter bool?) MethodNullabilityPlan {
+        if isGetter == nil {
+            return this
+        }
+        if isGetter == true {
+            return MethodNullabilityPlan(
+                ReturnFlags.SetItem(0, NullableFlagsBuilder.Oblivious),
+                ParameterFlags,
+                EffectiveDefault,
+                ContextByteToEmit,
+                0
+            )
+        }
+        let valueIndex = ParameterFlags.Length - 1
+        return MethodNullabilityPlan(
+            ReturnFlags,
+            ParameterFlags.SetItem(valueIndex, ParameterFlags[valueIndex].SetItem(0, NullableFlagsBuilder.Oblivious)),
+            EffectiveDefault,
+            ContextByteToEmit,
+            valueIndex + 1
+        )
+    }
 
     shared {
         /// Plans a non-generic signature from its declared return type and parameters.
