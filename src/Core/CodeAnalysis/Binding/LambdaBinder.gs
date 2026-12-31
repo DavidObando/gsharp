@@ -628,15 +628,7 @@ internal class LambdaBinder {
         if synthetic.ReturnRefKind == RefKind.None {
             body = SynthesizeFunctionLiteralTrailingReturn(cast[BoundBlockStatement](body), syntax, synthetic.Type)
         }
-        if synthetic.ReturnRefKind != RefKind.None || StatementBinder.MayNeedByRefLikeEscapeAnalysis(body, synthetic) {
-            let loweredForEscape = BodyFacts.LowerLambdaBody(cast[BoundBlockStatement](body))
-            StatementBinder.ValidateRefReturnEscapes(
-                body,
-                loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
-                synthetic,
-                Diagnostics
-            )
-        }
+        ValidateLiteralEscapes(cast[BoundBlockStatement](body), synthetic)
         if !hasInvalidGoto {
             CheckAllPathsReturn(cast[BoundBlockStatement](body), synthetic.Type, syntax.Body.Location)
         }
@@ -1216,19 +1208,12 @@ internal class LambdaBinder {
             parameterType
         )
         let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
-        let structurallyCompatibleDelegate = allowStructurallyCompatibleDelegate &&
-            refKind == RefKind.None &&
-            ConversionClassifier.HaveExactDelegateSignatures(targetParameterType, parameterType)
-        let compatible = runtimeEquivalent ||
-            structurallyCompatibleDelegate ||
-            (
-                refKind == RefKind.None &&
-                    (
-                        conversion.IsImplicit ||
-                            conversions.HasUserDefinedImplicitConversion(targetParameterType, parameterType)
-                    )
-            )
-        if !compatible {
+        if !ConversionClassifier.CanAdaptLiteralParameter(
+            targetParameterType,
+            parameterType,
+            refKind,
+            allowStructurallyCompatibleDelegate
+        ) {
             requiresAdapter = false
             let parameterMark = Diagnostics.Count
             if conversion.Exists {
@@ -1692,6 +1677,7 @@ internal class LambdaBinder {
         }
         let placeholder = FunctionSymbol(syntheticName, parameterSymbols.ToImmutable(), placeholderReturnType)
         placeholder.IsAsync = isAsync
+        placeholder.IsExpressionTreeBody = isExpressionTreeTarget
         placeholder.IsReturnTypeInferred = placeholderReturnType == TypeSymbol.Error
         // Issue #5569: a speculative bind converts its `return` values after the body, so the body binds once for
         // both the target and the natural function type.
@@ -1817,6 +1803,23 @@ internal class LambdaBinder {
         setCurrentFunction(outerFunction)
         if placeholder.IsReturnTypeInferred {
             boundBody = DelegateRefKindUtilities.UnwrapSynthesizedRefDelegateBranch(boundBody, conversions)
+            if GetMixedReturnValue(boundBody, syntax.Body) is {} mixedReturn {
+                if !Diagnostics.HasErrorSince(startMark) {
+                    Diagnostics.ReportInvalidReturnExpression(mixedReturn, "lambda")
+                }
+                return InvalidLambdaReturnBody(boundBody)
+            }
+        } else if placeholderReturnType == TypeSymbol.Void &&
+            (
+                GetMixedReturnValue(boundBody, syntax.Body) != nil ||
+                    boundBody is BoundBlockExpression{Expression: {Type: var tailType}} &&
+                    tailType == TypeSymbol.Null
+            ) &&
+            Diagnostics
+                .VisibleSince(startMark)
+                .Any((diagnostic Diagnostic) -> diagnostic.Id == DiagnosticDescriptors.InvalidReturnExpression.Id) {
+            Diagnostics.MarkLambdaResultFailureSince(startMark, GetOwningCallLocation(syntax))
+            return InvalidLambdaReturnBody(boundBody)
         }
         // ADR-0076 / issue #716: infer the lambda's return type from
         // (a) the bound body's trailing-expression type, combined with
@@ -1824,13 +1827,24 @@ internal class LambdaBinder {
         // body lambda with explicit `return` statements, the void trailing
         // produced by the body-binding pipeline is replaced by the common
         // type of all return-statement expressions.
+        let inferenceMark = Diagnostics.Count
         var returnType = InferLambdaReturnType(
             boundBody,
             syntax,
             if inferReturnTypeFromBody { default(FunctionTypeSymbol?) } else { targetFunctionType },
             isAsync,
-            Scope
+            Scope,
+            returnDiagnostics: if targetFunctionType == nil &&
+                GetOwningCallLocation(syntax) == nil &&
+                !Diagnostics.HasErrorSince(startMark) {
+                Diagnostics
+            } else {
+                nil
+            }
         )
+        if Diagnostics.HasErrorSince(inferenceMark) {
+            return InvalidLambdaReturnBody(boundBody)
+        }
         if defersReturnConversion {
             // Issue #5569: convert the returns as an eager target bind does. When a return or the trailing value
             // does not convert, the literal keeps its natural type only if no other error occurred and another
@@ -1992,14 +2006,7 @@ internal class LambdaBinder {
             setCurrentFunction(outerFunction)
         }
         let bodyBlock = BoundBlockStatement(syntax.Body, bodyStatements.ToImmutable())
-        if StatementBinder.MayNeedByRefLikeEscapeAnalysis(bodyBlock, synthetic) {
-            let loweredForEscape = BodyFacts.LowerLambdaBody(bodyBlock)
-            StatementBinder.ValidateByRefLikeEscapes(
-                loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
-                synthetic,
-                Diagnostics
-            )
-        }
+        ValidateLiteralEscapes(bodyBlock, synthetic)
         if !hasInvalidGoto {
             CheckAllPathsReturn(bodyBlock, returnType, syntax.Body.Location)
         }
@@ -2028,9 +2035,8 @@ internal class LambdaBinder {
         let literal = BoundFunctionLiteralExpression(syntax, synthetic, fnType, bodyBlock, captured){
             DeferredExpressionTreeReturnValidation = deferredRuntimeReturnValidation,
             BodyBindingFunction = placeholder,
-            HasTargetIndependentNilReturns = targetFunctionType == nil &&
+            HasTargetIndependentNilReturns = (targetFunctionType == nil || inferReturnTypeFromBody) &&
                 returnType == TypeSymbol.Null &&
-                placeholder.Parameters.IsEmpty &&
                 Diagnostics.Count == startMark &&
                 HasOnlyBareNilReturns(bodyBlock, syntax.Body)
         }
@@ -2076,7 +2082,7 @@ internal class LambdaBinder {
     /// their target type without generic-erasure preservation.
     /// @param exactTargetReturnType Whether the adapter must expose the
     /// target return type exactly instead of preserving symbolic erasure.
-    /// @param exactSourceSlots Whether resolved slots come from source, where `object` is not erased.
+    /// @param exactSourceSlots Whether the target slots are resolved types, not reflection placeholders.
     /// @returns The adapter literal; its
     /// (cref:BoundFunctionLiteralExpression.CapturedVariables)
     /// match the original literal's captures.
@@ -2137,7 +2143,7 @@ internal class LambdaBinder {
         for var i = 0; i < literal.Function.Parameters.Length - closedParamOffset; i++ {
             let original = literal.Function.Parameters[i + closedParamOffset]
             let targetSlot = targetFunctionType.ParameterTypes[i]
-            let useExactTargetParameterType = (exactSourceSlots && !TypeSymbol.ContainsTypeParameter(targetSlot)) ||
+            let useExactTargetParameterType = exactSourceSlots ||
                 (
                     !exactTargetParameterSlots.IsDefault &&
                         i < exactTargetParameterSlots.Length &&
@@ -2153,6 +2159,17 @@ internal class LambdaBinder {
                 targetSlot
             } else {
                 GetAdapterSlotType(original.Type, targetSlot)
+            }
+            if original.RefKind == RefKind.None &&
+                !ConversionClassifier.CanAdaptLiteralParameter(adapterParameterType, original.Type, original.RefKind) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(adapterParameterType, out _) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(original.Type, out _) {
+                Diagnostics.ReportCannotConvert(
+                    original.DeclaringSyntax?.Location ?? literalLocation,
+                    adapterParameterType,
+                    original.Type
+                )
+                return literal
             }
             let adapterParameter = ParameterSymbol(original, adapterParameterType, original.DeclaringSyntax)
             if original.HasExplicitDefaultValue &&
@@ -2222,8 +2239,9 @@ internal class LambdaBinder {
         } else {
             (
                 if exactTargetReturnType ||
+                    exactSourceSlots ||
                     (
-                        (exactSourceSlots || targetFunctionType.ReturnType != TypeSymbol.Object) &&
+                        targetFunctionType.ReturnType != TypeSymbol.Object &&
                             !TypeSymbol.ContainsTypeParameter(targetFunctionType.ReturnType)
                     ) {
                     targetFunctionType.ReturnType
@@ -3414,6 +3432,15 @@ internal class LambdaBinder {
         return element
     }
 
+    private func ValidateLiteralEscapes(body BoundBlockStatement, function FunctionSymbol) {
+        if function.ReturnRefKind == RefKind.None &&
+            !StatementBinder.MayNeedByRefLikeEscapeAnalysis(body, function, includeManagedPointers: true) {
+            return
+        }
+        let lowered = BodyFacts.LowerLambdaBody(body)
+        StatementBinder.ValidateRefReturnEscapes(body, lowered.PreEmitAnalysisBody ?? lowered, function, Diagnostics)
+    }
+
     private func CheckAllPathsReturn(body BoundBlockStatement, returnType TypeSymbol, location TextLocation) {
         if returnType != TypeSymbol.Void &&
             returnType != TypeSymbol.Error &&
@@ -3635,6 +3662,11 @@ internal class LambdaBinder {
             return
         }
         let trailingLocation = (syntax.Body as BlockExpressionSyntax)?.Expression?.Location ?? syntax.Body.Location
+        if trailing.Type == TypeSymbol.Void {
+            Diagnostics.ReportCannotConvert(trailingLocation, trailing.Type, returnType)
+            bodyStatements.Add(BoundReturnStatement(syntax.Body, BoundErrorExpression(syntax.Body)))
+            return
+        }
         let trailingConverted = if trailing.Type == returnType {
             trailing
         } else if (
@@ -6312,12 +6344,39 @@ internal class LambdaBinder {
         // diagnostic will fire on the offending return). When a target return
         // type is provided AND every candidate is convertible to it, prefer the
         // target.
+        private func InvalidLambdaReturnBody(body BoundExpression) BoundErrorExpression {
+            let error = BoundErrorExpression.WithFailedOperands(body)
+            error.InvalidLambdaReturns = true
+            return error
+        }
+
+        private func GetMixedReturnValue(body BoundExpression, bodySyntax ExpressionSyntax) TextLocation? {
+            if body is not BoundBlockExpression block {
+                return nil
+            }
+            let returns = ReturnTypeCollector()
+            returns.Visit(body)
+            if returns.ReturnTypes.Count == returns.ReturnExpressions.Count {
+                return nil
+            }
+            for value in returns.ReturnExpressions {
+                if value.Type != TypeSymbol.Never {
+                    return value.Syntax?.Location ?? bodySyntax.Location
+                }
+            }
+            if block.Expression.Type == TypeSymbol.Null && bodySyntax is BlockExpressionSyntax syntaxBlock {
+                return syntaxBlock.Expression?.Location
+            }
+            return nil
+        }
+
         private func InferLambdaReturnType(
             boundBody BoundExpression,
             syntax LambdaExpressionSyntax,
             targetFunctionType FunctionTypeSymbol?,
             isAsync bool,
-            boundScope BoundScope
+            boundScope BoundScope,
+            returnDiagnostics DiagnosticBag? = nil
         ) TypeSymbol {
             if boundBody is BoundErrorExpression {
                 return TypeSymbol.Error
@@ -6498,6 +6557,9 @@ internal class LambdaBinder {
                     significant.Add(candidate)
                 }
             }
+            if hasNullCandidate && significant.Contains(TypeSymbol.Void) {
+                return TypeSymbol.Error
+            }
             var result TypeSymbol? = ExpressionBinder.JoinTupleArmsWithNilElements(significant)
             if result != nil &&
                 hasNullCandidate &&
@@ -6508,7 +6570,18 @@ internal class LambdaBinder {
             if result == nil {
                 result = candidates[0]
                 for var i = 1; i < candidates.Count; i++ {
-                    result = ComputeLambdaCommonType(result, candidates[i])
+                    let candidate = candidates[i]
+                    let previous = result
+                    result = ComputeLambdaCommonType(previous, candidate)
+                    if result == nil &&
+                        returnDiagnostics != nil &&
+                        previous != nil &&
+                        previous != TypeSymbol.Void &&
+                        candidate != TypeSymbol.Void &&
+                        candidate != TypeSymbol.Error {
+                        returnDiagnostics.ReportCannotConvert(syntax.ArrowToken.Location, candidate, previous)
+                        return TypeSymbol.Error
+                    }
                     if result == TypeSymbol.Error {
                         return TypeSymbol.Error
                     }

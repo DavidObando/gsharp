@@ -5,7 +5,9 @@
 package GSharp.Core.Tests.CodeAnalysis.Emit
 
 import System
+import System.Buffers.Binary
 import System.IO
+import System.IO.Compression
 import System.Linq
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
@@ -704,6 +706,69 @@ func main() {
 /// A `const`-declared binding with a literal initializer must produce a
 /// `LocalConstant` row in the Portable PDB and must NOT occupy an IL slot.
 open class PortablePdbLocalConstantTests {
+    @Theory
+    @InlineData(false, false)
+    @InlineData(true, false)
+    @InlineData(false, true)
+    @InlineData(true, true)
+    func EmptyLocalLists_StartAtTheNextRow(onlyConstants bool, embedded bool) {
+        let source = if onlyConstants { ConstOnlyScopesProgram } else { MixedScopesProgram }
+        let methodNames = if onlyConstants {
+            []string{"First", "Last"}
+        } else {
+            []string{"First", "Nested", "Middle", "Consecutive", "VariableOnly", "Last"}
+        }
+        let variableCounts = if onlyConstants { []int32{0, 0} } else { []int32{0, 2, 0, 0, 1, 0} }
+        let constantCounts = if onlyConstants { []int32{1, 1} } else { []int32{1, 1, 1, 1, 0, 1} }
+        using let peStream = MemoryStream()
+        using let pdbStream = MemoryStream()
+        let format = if embedded { DebugInformationFormat.Embedded } else { DebugInformationFormat.Portable }
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source, "main.gs"))){
+            DebugInformation = DebugInformationOptions{Format: format}
+        }
+        let result = compilation.Emit(peStream, pdbStream, nil)
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.Message)))
+        peStream.Position = 0
+        using let pe = PEReader(peStream)
+        let peReader = pe.GetMetadataReader()
+        let bytes = if embedded {
+            let entry = pe
+                .ReadDebugDirectory()
+                .Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.EmbeddedPortablePdb)
+            let payload = pe.GetSectionData(entry.DataRelativeVirtualAddress).GetContent(8, entry.DataSize - 8)
+            using let compressed = MemoryStream(payload.ToArray())
+            using let decompressor = DeflateStream(compressed, CompressionMode.Decompress)
+            using let expanded = MemoryStream()
+            decompressor.CopyTo(expanded)
+            expanded.ToArray()
+        } else {
+            pdbStream.ToArray()
+        }
+        using let pdb = MetadataReaderProvider.FromPortablePdbStream(MemoryStream(bytes))
+        let reader = pdb.GetMetadataReader()
+        Assert.Equal(methodNames.Length, reader.LocalScopes.Count)
+        Assert.Equal(variableCounts.Sum(), reader.LocalVariables.Count)
+        Assert.Equal(constantCounts.Sum(), reader.LocalConstants.Count)
+        let rowSize = reader.GetTableRowSize(TableIndex.LocalScope)
+        Assert.Equal(16, rowSize)
+        let tableStart = reader.GetTableMetadataOffset(TableIndex.LocalScope)
+        var index = 0
+        var nextVariable = 1
+        var nextConstant = 1
+        for handle in reader.LocalScopes {
+            let scope_ = reader.GetLocalScope(handle)
+            Assert.Equal(methodNames[index], peReader.GetString(peReader.GetMethodDefinition(scope_.Method).Name))
+            Assert.Equal(variableCounts[index], scope_.GetLocalVariables().Count)
+            Assert.Equal(constantCounts[index], scope_.GetLocalConstants().Count)
+            let offset = tableStart + index * rowSize
+            Assert.Equal(nextVariable, int32(BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(offset + 4))))
+            Assert.Equal(nextConstant, int32(BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(offset + 6))))
+            nextVariable += variableCounts[index]
+            nextConstant += constantCounts[index]
+            index++
+        }
+    }
+
     @Fact
     func Const_Float_Produces_LocalConstant_Row() {
         using let peStream = MemoryStream()
@@ -857,6 +922,51 @@ open class PortablePdbLocalConstantTests {
     }
 
     shared {
+        private const ConstOnlyScopesProgram string = `package main
+func First() int32 {
+    const FirstValue = 1
+    return FirstValue
+}
+func Last() int32 {
+    const LastValue = 2
+    return LastValue
+}
+func main() {}
+`
+
+        private const MixedScopesProgram string = `package main
+func First() int32 {
+    const FirstValue = 1
+    return FirstValue
+}
+func Nested(value int32) int32 {
+    let outer = value + 1
+    if value > 0 {
+        const InnerValue = 2
+        let inner = outer + InnerValue
+        return inner
+    }
+    return outer
+}
+func Middle() int32 {
+    const MiddleValue = 3
+    return MiddleValue
+}
+func Consecutive() int32 {
+    const ConsecutiveValue = 4
+    return ConsecutiveValue
+}
+func VariableOnly(value int32) int32 {
+    let last = value + 5
+    return last
+}
+func Last() int32 {
+    const LastValue = 6
+    return LastValue
+}
+func main() {}
+`
+
         private const ConstFloatProgram string = `package main
 
 func main() {

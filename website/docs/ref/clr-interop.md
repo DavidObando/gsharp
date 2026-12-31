@@ -81,6 +81,8 @@ Later cs2gs adoption remains tracked by #5242 and #5218.
 
 Imported instance members use ordinary member syntax. Static members are accessed through the imported type. Properties and indexers bind as property/index expressions or assignments.
 
+In a class with an imported base, a bare call that has no applicable overload can use an inherited method. Normal lookup runs first at each call site. In a nested class, an inherited static method can take precedence over a static method of an enclosing class.
+
 ```gsharp
 import System
 import System.Collections.Generic
@@ -98,6 +100,12 @@ Overload resolution considers imported methods, constructors, conversion operato
 ## Extension methods
 
 G# receiver functions are declared with `func (receiver T) Name(...) ...`. Imported CLR extension methods marked with `[Extension]` can also dispatch through instance syntax when their containing namespace is imported.
+
+For an array receiver, an applicable extension method takes precedence over a method exposed only by an explicit interface implementation. A call through an interface-typed receiver can still select that interface method.
+
+If an implicit array-to-span conversion would keep a span live while a later argument suspends, overload resolution excludes that candidate when another applicable candidate avoids the problem. If no such alternative applies, the compiler reports the span lifetime error.
+
+For example, `items.Contains(await GetItem())` on an array uses `Enumerable.Contains`; the default equality comparer calls `Equals(object)` for ordinary types that do not implement `IEquatable[T]`.
 
 ```gsharp
 import System
@@ -269,6 +277,10 @@ domain.ProcessExit += func(sender object, e EventArgs) {
 Event accessors on user types are declared with the G# `event` member form; imported CLR events bind through reflection metadata.
 
 ## Operator overloads and conversions
+
+Implicit conversions between imported generic types compare the actual type
+arguments, including open type parameters and nested generic arguments. Sharing
+the same reflection representation does not make two type arguments compatible.
 
 Imported CLR operator overloads and conversion operators participate in binding. User-defined G# operator declarations use receiver or in-body syntax and map to CLR `op_*` names for emit and interop. Compound-assignment operators (`operator +=`, `-=`, `*=`, and related forms) are void instance members with exactly one parameter; they mutate the receiver in place and interoperate with the corresponding C# operator metadata.
 
