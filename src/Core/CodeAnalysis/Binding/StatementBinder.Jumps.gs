@@ -3022,9 +3022,7 @@ internal partial class StatementBinder {
         ) EscapeScope {
             switch expression {
                 case BoundVariableExpression{Variable: ParameterSymbol parameter} {
-                    return trackReturnOnly &&
-                        !parameter.IsReceiverParameter &&
-                        parameter.GetEffectiveRefScope() == ParameterRefScope.ReturnOnly
+                    return trackReturnOnly && IsReturnOnlyBorrowParameter(parameter)
                 }
                 case BoundVariableExpression{Variable: LocalVariableSymbol local} variable {
                     if local.RefKind == RefKind.None && local.Type is not ByRefTypeSymbol {
@@ -7074,7 +7072,7 @@ internal partial class StatementBinder {
                         input.Scope.Depth > otherScope.Depth {
                         otherScope = input.Scope
                         otherLoc = input.Location
-                        otherType = input.Type
+                        otherType = if input.IsRefStorage { output.PointeeType } else { input.Type }
                     }
                 }
                 if otherScope {
@@ -7731,6 +7729,9 @@ internal partial class StatementBinder {
     }
 
     shared {
+        private func IsReturnOnlyBorrowParameter(parameter ParameterSymbol) bool ->
+        !parameter.IsReceiverParameter && parameter.GetEffectiveRefScope() == ParameterRefScope.ReturnOnly
+
         private func IsSlotScope(node SyntaxNode) bool -> node.Kind is SyntaxKind.BlockStatement or
             SyntaxKind.BlockExpression or
             SyntaxKind.CompilationUnit or
@@ -8925,8 +8926,9 @@ internal partial class StatementBinder {
                     reportedStores: reportedStores
                 ).Analyze(lowered)
                 // A source body must keep the same return-only promise that callers read from metadata.
-                if function != nil &&
-                    function.Parameters.Any(p -> p.GetEffectiveRefScope() == ParameterRefScope.ReturnOnly) &&
+                if reportedStores.Count == 0 &&
+                    function != nil &&
+                    function.Parameters.Any((p ParameterSymbol) -> IsReturnOnlyBorrowParameter(p)) &&
                     (
                         function.Parameters.Any(p -> p.RefKind == RefKind.Ref && TypeSymbol.IsByRefLike(p.Type)) ||
                             TypeSymbol.IsByRefLike(function.ReceiverType)

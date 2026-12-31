@@ -72,6 +72,13 @@ func SourceOut(in value int32, out result ReadOnlySpan[int32]) {
             Assert.NotEqual(0, code)
             Assert.Contains("(10,25,10,26): error GS0219:", log)
         }
+        let (_, escapeLog) = fixture.TryCompile(`import System
+import OutputBorrows
+func Probe(out destination ReadOnlySpan[int32]) {
+    Borrow.Out(1 + 2, out destination)
+}
+`, "direct-output-escape", false, refs)
+        Assert.Contains("GS0219: By-ref-like type 'System.ReadOnlySpan[int32]'", escapeLog)
         let exe = fixture.Compile(`import System
 import OutputBorrows
 var r = ReadOnlySpan[char]()
@@ -89,13 +96,16 @@ Console.WriteLine(a[0])
         Assert.Equal("12\n4\n9\n", fixture.Run(exe))
     }
 
-    @Fact
-    func ASourceRefOutputCannotForwardAReturnOnlyInput() {
+    @Theory
+    @InlineData("int32", "value", "(4,14,4,43): error GS0219:")
+    @InlineData("Carrier", "value.Value", "(4,14,4,49): error GS0219:")
+    func ASourceRefOutputCannotForwardAReturnOnlyInput(type string, value string, diagnostic string) {
         Reject(`import System
-func Probe(in value int32, ref result ReadOnlySpan[int32]) {
-    result = ReadOnlySpan[int32](in value)
+ref struct Carrier { var Value int32 }
+func Probe(in value TYPE, ref result ReadOnlySpan[int32]) {
+    result = ReadOnlySpan[int32](in VALUE)
 }
-`, "(3,14,3,43): error GS0219:", "/target:library")
+`.Replace("TYPE", type).Replace("VALUE", value), diagnostic, "/target:library")
     }
 
     @Theory
