@@ -4,7 +4,6 @@
 
 package GSharp.Core.Tests.CodeAnalysis.Binding
 
-import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import Xunit

@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -226,7 +227,7 @@ class B(Value object)
     @InlineData("(ConstructorLibrary.Outer(default) == nil)", "True")
     func EndToEnd_LibraryConversionOfBareDefault_RunsCorrectly(expression string, expected string) {
         let source = ImportedConstructorProgram("Console.WriteLine($expression)", "import ConstructorLibrary\n")
-        Assert.Equal(expected + Environment.NewLine, CompileAndRun(source, ConstructorLibrary))
+        Assert.Equal(expected + "\n", ProgramOutput.Text(CompileAndRun(source, ConstructorLibrary)))
     }
 
     /// A struct has its primary constructor not in its metadata, so too few arguments stay an error. A conversion to an
