@@ -173,22 +173,30 @@ partial class Foo {
         Assert.Equal(Path.GetFullPath(single), Path.GetFullPath(manifestEntry))
     }
 
-    @Fact
-    func FrameworkRegexSkipsWitnessesWithoutChangingOutput() {
+    @Theory
+    @InlineData("")
+    @InlineData(".nuget/packages/microsoft.netcore.app.ref/10.0.0/analyzers/dotnet/cs")
+    func FrameworkRegexSkipsWitnessesWithoutChangingOutput(layout string) {
         let references = RefPackReferencePaths()
         if references.Count == 0 {
             return
         }
         let pack = DirectoryInfo(Path.GetDirectoryName(references[0])!!).Parent!!.Parent!!
-        let regex = Path.Combine(
+        let installed = Path.Combine(
             pack.FullName,
             "analyzers",
             "dotnet",
             "cs",
             "System.Text.RegularExpressions.Generator.dll"
         )
-        if !File.Exists(regex) {
+        if !File.Exists(installed) {
             return
+        }
+        var regex = installed
+        if layout.Length != 0 {
+            let directory = Directory.CreateDirectory(Path.Combine(this.workDir, layout))
+            regex = Path.Combine(directory.FullName, Path.GetFileName(installed))
+            File.Copy(installed, regex)
         }
         let gs = this.WriteGs("Regexes.gs", `package App
 import System
@@ -238,6 +246,29 @@ func Probe() int32 -> Math.Abs(-2)
         } finally {
             Environment.SetEnvironmentVariable(force, previous)
         }
+    }
+
+    @Fact
+    func LibraryPackageLayoutDoesNotRequireWitnesses() {
+        let references = RefPackReferencePaths()
+        if references.Count == 0 {
+            return
+        }
+        let pack = DirectoryInfo(Path.GetDirectoryName(references[0])!!).Parent!!.Parent!!
+        const name = "System.Text.Json.SourceGeneration.dll"
+        let installed = Path.Combine(pack.FullName, "analyzers", "dotnet", "cs", name)
+        if !File.Exists(installed) {
+            return
+        }
+        let directory = Directory.CreateDirectory(
+            Path.Combine(this.workDir, ".nuget/packages/system.text.json/10.0.0/analyzers/dotnet/roslyn4.4/cs")
+        )
+        let analyzer = Path.Combine(directory.FullName, name)
+        File.Copy(installed, analyzer)
+        using let discovery = GeneratorRunner.Discover([]string{analyzer})
+        Assert.Single(discovery.Generators)
+        Assert.Empty(discovery.Failures)
+        Assert.False(discovery.RequiresWitnesses)
     }
 
     @Fact

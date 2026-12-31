@@ -20,7 +20,8 @@ A mapped identity contains the source file name, source checksum, and call posit
 The compiler rejects ambiguous identities instead of selecting a call by hash iteration order.
 The host translates generated C# as before, after it replaces projected location data with the mapped identity.
 
-When all loaded generators are audited declaration-driven generators from the .NET or ASP.NET Core reference packs, the host skips invocation projection and still runs the Roslyn driver.
+When all loaded generators are audited declaration-driven generators, the host skips invocation projection and still runs the Roslyn driver.
+The same audited generator can come from an installed reference pack, a restored reference pack, or a library package.
 The host requires a match on assembly name, Microsoft public key token, and generator type, and falls back to full projection if the assembly references a call-observing API not present in the audit.
 Unknown generators, including the invocation-driven request-delegate and configuration binder generators, keep full projection even when mixed with audited generators.
 The detailed MSBuild log reports the chosen projection. For diagnosis, set `GSHARP_FORCE_INVOCATION_WITNESSES=1` and rebuild to force full projection.

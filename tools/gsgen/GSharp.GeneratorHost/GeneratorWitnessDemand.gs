@@ -43,8 +43,7 @@ internal shared class GeneratorWitnessDemand {
                 ) {
                 return false
             }
-            let pack = FrameworkPack(path)
-            let accepted = AuditedReferences(pack, name.Name ?? "", Convert.ToHexString(token), type.FullName ?? "")
+            let accepted = AuditedReferences(name.Name ?? "", Convert.ToHexString(token), type.FullName ?? "")
             return accepted >= 0 && HasOnlyAuditedReferences(path, accepted, type.Module.ModuleVersionId)
         } catch (ex Exception) when ex is IOException or
             BadImageFormatException or
@@ -57,39 +56,14 @@ internal shared class GeneratorWitnessDemand {
         }
     }
 
-    private func FrameworkPack(path string) string {
-        let directory = FileInfo(path).Directory
-        let dotnet = directory?.Parent
-        let analyzers = dotnet?.Parent
-        let pack = analyzers?.Parent?.Parent
-        return if directory?.Name == "cs" &&
-            dotnet?.Name == "dotnet" &&
-            analyzers?.Name == "analyzers" &&
-            pack?.Parent?.Name == "packs" {
-            pack?.Name ?? ""
-        } else {
-            ""
-        }
-    }
-
     // Checked against the framework generator initialization and parser sources.
     // Regex/Interop also ship analyzers or syntax emitters with the listed references.
     // The metadata guard cannot see inlined SyntaxKind constants or what a generic
     // DescendantNodes walk inspects. An audited identity is necessary even with no matches.
-    private func AuditedReferences(pack string, assembly string, token string, type string) int32 {
-        if pack == "Microsoft.AspNetCore.App.Ref" {
-            return if assembly == "Microsoft.AspNetCore.App.SourceGenerators" &&
-                token == MicrosoftExtensions &&
-                type == "Microsoft.AspNetCore.SourceGenerators.PublicProgramSourceGenerator" {
-                0
-            } else {
-                -1
-            }
-        }
-        if pack != "Microsoft.NETCore.App.Ref" {
-            return -1
-        }
+    private func AuditedReferences(assembly string, token string, type string) int32 {
         return switch assembly {
+            case "Microsoft.AspNetCore.App.SourceGenerators" when token == MicrosoftExtensions &&
+                type == "Microsoft.AspNetCore.SourceGenerators.PublicProgramSourceGenerator": 0
             case "Microsoft.Extensions.Logging.Generators" when token == MicrosoftExtensions &&
                 type == "Microsoft.Extensions.Logging.Generators.LoggerMessageGenerator": 0
             case "Microsoft.Extensions.Options.SourceGeneration" when token == MicrosoftExtensions &&
