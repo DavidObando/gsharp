@@ -299,6 +299,13 @@ internal partial class MethodBodyEmitter {
     private func EmitBinary(b BoundBinaryExpression) {
         // Issue #941 / Phase 3.C.3: `??` (NullCoalesce). Short-circuit on the left.
         if b.Op.Kind == BoundBinaryOperatorKind.NullCoalesce {
+            if b.Left.Type == TypeSymbol.Null && b.Type is TupleTypeSymbol {
+                // Preserve evaluation of the nil operand without a reference/value stack join.
+                this.EmitExpression(b.Left)
+                this.il.OpCode(ILOpCode.Pop)
+                this.EmitExpression(b.Right)
+                return
+            }
             // P3-5 / Issue #420: `dup; brtrue` is only legal for object
             // references and primitive integers — it is invalid IL for
             // struct stack values. When the LHS is a value-type
