@@ -5368,7 +5368,18 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             let literalElementType GTypeReference? = this.PromoteElementTypeForNullElements(
-                elementType,
+                if creation.Initializer.Expressions.Count == 1 &&
+                    Unparenthesize(creation.Initializer.Expressions[0]) is InvocationExpressionSyntax materializer &&
+                    this.IsWidenedLocalListMaterialization(materializer, arraySink: true) {
+                    PromoteNestedPositions(
+                        elementType,
+                        elementTypeSymbol,
+                        HashSet[string](StringComparer.Ordinal){"0"},
+                        ""
+                    )
+                } else {
+                    elementType
+                },
                 elementTypeSymbol,
                 creation.Initializer.Expressions,
                 creation

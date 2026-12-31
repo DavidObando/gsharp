@@ -164,6 +164,7 @@ open class Issue4612StoreBridgeInventoryTests {
             expected["BuildPatternNarrowingReplacement"] = 4
             expected["TranslateConditionalAccessWithLocalAssignmentSeam"] = 1
             expected["TranslateExpression"] = 1
+            expected["TranslateIdentifierName"] = 1
             expected["TranslateReceiverWithNullForgiveness"] = 2
             expected["TranslateRecursivePatternTest"] = 3
             expected["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = 1
@@ -237,7 +238,7 @@ open class Issue4612StoreBridgeInventoryTests {
                 2,
                 "cached and local intermediate receivers after extended-property pattern guards"
             ),
-            ["TranslateIdentifierName"] = (1, "recursive local function reference"),
+            ["TranslateIdentifierName"] = (2, "recursive local function reference and a guarded quoted query binding"),
             ["TranslateInitializedEventRead"] = (1, "unconditional dereference of an event delegate"),
             ["TranslateInvocationCore"] = (2, "call receiver"),
             ["TranslateLambda"] = (
