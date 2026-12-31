@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -109,7 +110,7 @@ open class Mapper : Exception {
 func (m Mapper) Map(f (string) -> string) string { return "extension" }
 `
         let use = "func Use[T ${bound}](value ${type}) {\n${statements}\n}\nfunc Main() { Use[${bound}](${argument}) }"
-        Assert.Equal("${expected}${Environment.NewLine}", CompileAndRun(declarations + use))
+        Assert.Equal("${expected}\n", ProgramOutput.Text(CompileAndRun(declarations + use)))
     }
 
     shared {
