@@ -178,6 +178,53 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
     }
 
     @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func ImportedFormattedLayoutsFollowTheDeclaringAssembliesMarshallingMode(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = CSharpFixture(Contract)
+            let enabled = Compile(fixture.DirectoryPath, "EnabledAggregate", `import Contracts
+import System
+import System.Runtime.InteropServices
+@DllImport("unused") func Value(value Annotated) Annotated;
+@DllImport("unused") func Reference(ref value Annotated);
+@DllImport("unused") func Input(in value Contracts.Char);
+@DllImport("unused") func Output(out value Bool);
+@DllImport("unused") func Text(value InlineText) InlineText;
+@DllImport("unused") func GuidValue(value Guid) Guid;
+@DllImport("unused") func GuidReference(ref value Guid);
+@DllImport("unused") func NativeLong(value CLong) CLong;
+`, fixture.AssemblyPath)
+            Assert.True(enabled.ExitCode == 0, enabled.Diagnostics)
+            IlVerifier.Verify(enabled.OutputPath, additionalReferences: []string{fixture.AssemblyPath})
+            let disabled = Compile(fixture.DirectoryPath, "DisabledAggregate", `import Contracts
+import System
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+@assembly: DisableRuntimeMarshalling
+@DllImport("unused") func Value(value Annotated) Annotated;
+@DllImport("unused") func GuidValue(value Guid) Guid;
+@DllImport("unused") func NativeLong(value CLong) CLong;
+`, fixture.AssemblyPath)
+            Assert.True(disabled.ExitCode == 0, disabled.Diagnostics)
+            Assert.Equal(2, Regex.Matches(disabled.Diagnostics, "warning GS0710:").Count)
+            IlVerifier.Verify(disabled.OutputPath, additionalReferences: []string{fixture.AssemblyPath})
+            let excluded = Compile(fixture.DirectoryPath, "ExcludedAggregate", `import Contracts
+import System
+import System.Runtime.InteropServices
+@DllImport("unused") func Date(value DateTimeOffset);
+@DllImport("unused") func Nested(value NestedDate);
+`, fixture.AssemblyPath)
+            Assert.NotEqual(0, excluded.ExitCode)
+            Assert.Equal(2, Regex.Matches(excluded.Diagnostics, "error GS0349:").Count)
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
+    @Theory
     @InlineData("DllImport")
     @InlineData("LibraryImport")
     func ManagedAndUnsupportedLayouts_AreRejectedAtEverySignaturePosition(attribute string) {
@@ -206,7 +253,8 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
             "int32?"
         } {
             for position in[]string{"ref", "out", "in", "value", "return"} {
-                if type == "LocalClass" && position == "value" {
+                if (type == "LocalClass" && position == "value") ||
+                    (attribute == "DllImport" && (type == "Bool" || type == "Char") && position != "return") {
                     continue
                 }
                 let declaration = if position == "return" {
@@ -380,6 +428,10 @@ namespace Contracts {
     [StructLayout(LayoutKind.Auto)] public struct Auto { public uint Value; }
     public struct Bool { public bool Value; }
     public struct Char { public char Value; }
+    public struct Annotated { [MarshalAs(UnmanagedType.U1)] public bool Value; }
+    public struct NestedDate { public System.DateTime Value; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct InlineText { [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 5)] public string Value; }
     public struct Decimal { public decimal Value; }
     public struct Optional { public int? Value; }
     public ref struct RefLike { public uint Value; }

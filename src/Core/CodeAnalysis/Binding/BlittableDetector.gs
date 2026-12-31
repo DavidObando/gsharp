@@ -371,6 +371,9 @@ internal class BlittableDetector {
             if !unmanaged && !type.IsLayoutSequential && !type.IsExplicitLayout {
                 return false
             }
+            if !unmanaged && FormattedPInvokeAggregate.IsExcludedFrameworkStruct(symbol, disabled: false) {
+                return false
+            }
             added = visiting.Add(symbol)
             if !added {
                 return false

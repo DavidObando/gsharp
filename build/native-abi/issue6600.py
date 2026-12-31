@@ -1,9 +1,13 @@
 """ADR-0243: compare CoreCLR aggregate marshalling with a native C ABI."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 
-from support import WINDOWS, execute, native_library, project
+from support import WINDOWS, build, execute, invoke, native_library, project
 
 
 @dataclass(frozen=True)
@@ -107,7 +111,7 @@ API void {name}_output({name} *value) {{ {name} blank = {{0}}; *value = {name}_r
 """
 
 
-def managed_case(case, name, explicit):
+def managed_layout(case, name, explicit):
     layout = "Explicit" if explicit else "Sequential"
     lead = "[FieldOffset(0)] " if explicit else ""
     fields = [f"{lead}public byte Lead;"]
@@ -119,6 +123,13 @@ def managed_case(case, name, explicit):
         fields = ["public byte Lead;", "public MultipleSequential Payload;"]
     tail = f"[FieldOffset({8 + 12 * len(case.fields)})] " if explicit else ""
     fields.append(f"{tail}public int Tail;")
+    return (
+        f"[StructLayout(LayoutKind.{layout}, CharSet = CharSet.{case.charset})]\n"
+        f"public struct {name} {{ {' '.join(fields)} }}\n"
+    )
+
+
+def managed_case(case, name, explicit):
     declarations = [
         ("int", "layout", "int size, int first, int tail", "layout"),
         ("int", "check", f"{name} value", "check"),
@@ -150,8 +161,7 @@ def managed_case(case, name, explicit):
         initial = ", ".join(f"Field{i} = {item.before}" for i, item in enumerate(case.fields))
         changed = " && ".join(f"value.Field{i} == {item.after}" for i, item in enumerate(case.fields))
     return f"""
-[StructLayout(LayoutKind.{layout}, CharSet = CharSet.{case.charset})]
-public struct {name} {{ {' '.join(fields)} }}
+{managed_layout(case, name, explicit)}
 {imports}
 private static bool {name}_changed({name} value) => value.Lead == 32 && value.Tail == 54321 && {changed};
 private static unsafe void Verify{name}() {{
@@ -172,6 +182,137 @@ private static unsafe void Verify{name}() {{
     {f'Require({name}_changed({name}_result()), "{name} return");' if case.returns else ''}
 }}
 """
+
+
+def gsharp_case(case, name, explicit, library, *, disabled=False, imported=False):
+    layout = "Explicit" if explicit else "Sequential"
+
+    def field(name, type_, offset, descriptor=""):
+        prefix = f"@FieldOffset({offset}) " if explicit else ""
+        if descriptor:
+            prefix += f"@MarshalAs(UnmanagedType.{descriptor.replace(' =', ':')}) "
+        return f"    {prefix}var {name} {type_}"
+
+    fields = [field("Lead", "uint8", 0)]
+    for i, item in enumerate(case.fields):
+        desc = "Bool" if disabled and i == 0 else item.descriptor
+        fields.append(field(f"Field{i}", item.managed, 8 + 12 * i, desc))
+    if case.nested:
+        fields = [field("Lead", "uint8", 0), field("Payload", "MultipleSequential", 0)]
+    fields.append(field("Tail", "int32", 8 + 12 * len(case.fields)))
+    declarations = [("int32", "check", f"value {name}", "check")]
+    if not disabled:
+        declarations += [
+            ("int32", "layout", "size int32, first int32, tail int32", "layout"),
+            ("int32", "change", f"ref value {name}", "change"),
+            ("int32", "input", f"in value {name}", "change"),
+            ("", "output", f"out value {name}", "output"),
+        ]
+    if case.returns:
+        declarations.append((name, "result", "", "result"))
+    imports = "\n".join(
+        f'@DllImport({json.dumps(library.as_posix())}, EntryPoint: "{name}_{native}", '
+        f'ExactSpelling: true, CallingConvention: CallingConvention.Cdecl)\n'
+        f'func {name}_{managed}({arguments}) {result};'
+        for result, managed, arguments, native in declarations
+    )
+    initial = ", ".join(f"Field{i}: {item.before}" for i, item in enumerate(case.fields))
+    target = "value.Payload" if case.nested else "value"
+    changed = " && ".join(f"{target}.Field{i} == {item.after}" for i, item in enumerate(case.fields))
+    if case.nested:
+        initial = f"Payload: MultipleSequential{{Lead: 31, Tail: 12345, {initial}}}"
+        changed += " && value.Payload.Lead == 32 && value.Payload.Tail == 54321"
+    first = (
+        f'Marshal.OffsetOf[{name}]("Payload").ToInt32() + '
+        'Marshal.OffsetOf[MultipleSequential]("Field0").ToInt32()'
+        if case.nested else f'Marshal.OffsetOf[{name}]("Field0").ToInt32()'
+    )
+    extra = "" if disabled else f"""
+    Require({name}_layout(Marshal.SizeOf[{name}](), {first}, Marshal.OffsetOf[{name}]("Tail").ToInt32()) == 1, "{name} layout")
+    Require({name}_input(in value) == 1, "{name} in")
+    let wrote = {name}_changed(value)
+    Require(wrote || {name}_check(value) == 1, "{name} in: partially written")
+    Console.WriteLine("{name}: in writes visible=" + wrote.ToString())
+    value = original
+    Require({name}_change(ref value) == 1 && {name}_changed(value), "{name} ref")
+    {name}_output(out value)
+    Require({name}_changed(value), "{name} out")
+"""
+    suffix = f'Require({name}_changed({name}_result()), "{name} return")' if case.returns else ""
+    fields_text = "\n".join(fields)
+    definition = "" if imported else f"""
+@StructLayout(LayoutKind.{layout}, CharSet: CharSet.{case.charset})
+struct {name} {{
+{fields_text}
+}}
+"""
+    return f"""
+{definition}
+{imports}
+func {name}_changed(value {name}) bool -> value.Lead == 32 && value.Tail == 54321 && {changed}
+func Verify{name}() {{
+    let original = {name}{{Lead: 31, Tail: 12345, {initial}}}
+    var value = original
+    Require({name}_check(value) == 1, "{name} by value")
+{extra}
+    {suffix}
+}}
+"""
+
+
+def run_gsharp(directory, gsc, rows, disabled=False, contract=None):
+    filename = "Disabled" if disabled else "Enabled"
+    if contract:
+        filename += "Imported"
+    source = directory / (filename + ".gs")
+    output = directory / (filename + ".dll")
+    header = """import System
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+"""
+    if contract:
+        header += "import AbiContracts\n"
+    if disabled:
+        header += "@assembly: DisableRuntimeMarshalling\n"
+    header += """func Require(condition bool, label string) {
+    if !condition { throw InvalidOperationException(label) }
+}
+"""
+    source.write_text(
+        header
+        + "".join(gsharp_case(*row, disabled=disabled, imported=contract is not None) for row in rows)
+        + "\n"
+        + "\n".join(f"Verify{name}()" for _, name, _, _ in rows)
+        + "\n",
+        encoding="utf-8",
+    )
+    sdks = subprocess.check_output(["dotnet", "--list-sdks"], text=True).splitlines()
+    sdk_root = Path(next(row for row in reversed(sdks) if row.startswith("11.")).split("[", 1)[1][:-1]).parent
+    packs = sorted((sdk_root / "packs/Microsoft.NETCore.App.Ref").glob("11.*/ref/net11.0"))
+    refs = ["/r:" + str(path) for path in sorted(packs[-1].glob("*.dll"))]
+    assert refs, "required .NET 11 reference pack"
+    if contract:
+        refs.append(f"/r:{contract}")
+    for mode in ("handles", "mlc"):
+        compilation = subprocess.run(
+            ["dotnet", str(gsc), "/target:exe", "/targetframework:net11.0",
+             f"/out:{output}", *refs, str(source)],
+            cwd=directory, capture_output=True, text=True, timeout=120,
+            env=dict(os.environ, GSHARP_METADATA_MODEL=mode),
+        )
+        diagnostics = compilation.stdout + compilation.stderr
+        if compilation.returncode:
+            raise RuntimeError(f"G# compilation failed ({mode}):\n{diagnostics}")
+        if disabled:
+            assert diagnostics.count("warning GS0710:") == 2, diagnostics
+        result = subprocess.run(["dotnet", str(output)], cwd=directory, capture_output=True,
+                                text=True, timeout=45)
+        if result.returncode:
+            raise RuntimeError(f"G# native probe failed ({mode}):\n{result.stdout}{result.stderr}")
+        origin = "imported" if contract else "source"
+        print(f"G# ({mode}): {len(rows)} {origin} aggregate layouts round-tripped.")
+        yield dict(line.split(": in writes visible=") for line in result.stdout.splitlines()
+                   if ": in writes visible=" in line)
 
 
 NATIVE_HEADER = """\
@@ -230,8 +371,35 @@ def run(directory: Path) -> None:
     }}
 }}
 """
-    execute(project(directory / "enabled", managed, unsafe=True), str(library))
+    enabled_project = project(directory / "enabled", managed, unsafe=True)
+    build(enabled_project)
+    enabled_result = invoke(enabled_project, str(library))
+    print(enabled_result.stdout, end="")
+    assert enabled_result.returncode == 0, enabled_result.stderr
     execute(project(directory / "disabled", DISABLED, unsafe=True), str(library))
+    gsc = os.environ.get("GSHARP_ABI_GSC")
+    if gsc:
+        expected = {
+            line.split(":", 1)[0]: line.rsplit("in writes visible=", 1)[1]
+            for line in enabled_result.stdout.splitlines() if "in writes visible=" in line
+        }
+        disabled_layout = replace(disabled, fields=(replace(disabled.fields[0], descriptor="Bool"), disabled.fields[1]))
+        contract_project = project(
+            directory / "contract",
+            "using System.Runtime.InteropServices;\nnamespace AbiContracts;\n"
+            + "".join(managed_layout(*row) for row in matrix)
+            + managed_layout(disabled_layout, "Disabled", False),
+            library=True,
+        )
+        build(contract_project)
+        contract = directory / "Probe.dll"
+        shutil.copy2(contract_project.parent / "bin/Release/net11.0/Probe.dll", contract)
+        for origin in (None, contract):
+            for actual in run_gsharp(directory, Path(gsc).resolve(), [(*row, library) for row in matrix], contract=origin):
+                assert actual == expected, (actual, expected)
+            for _ in run_gsharp(directory, Path(gsc).resolve(), [(disabled, "Disabled", False, library)],
+                                disabled=True, contract=origin):
+                pass
 
 
 DISABLED = """

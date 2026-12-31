@@ -1342,7 +1342,12 @@ internal shared class DiagnosticDescriptors {
     internal let PInvokeNonBlittableType DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0349",
         DiagnosticSeverity.Error,
-        "Type '{0}' is not blittable and cannot appear in a P/Invoke signature in v1; declare it with '@StructLayout(LayoutKind.Sequential)' (or 'Explicit') and ensure every field has a blittable type."
+        "Type '{0}' does not have a supported P/Invoke layout: {1}."
+    )
+    internal let PInvokeIgnoredFieldMarshalAs DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0710",
+        DiagnosticSeverity.Warning,
+        "DisableRuntimeMarshalling ignores the MarshalAs descriptor on field '{1}' of '{0}'."
     )
     internal let FieldOffsetInvalidValue DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0350",
