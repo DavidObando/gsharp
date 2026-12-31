@@ -2470,6 +2470,7 @@ above retain their longer explanations and examples.
 | GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |
 | GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage.  | |
+| GS0707 | Warning | A member may change a struct stored in a `let` receiver today, but will work on a copy in a later version. | Use `var` to keep changes. |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |
 | GS0505 | Error | Historical nullable-iterator specialization diagnostic. Unsupported source annotations now report GS0641. | |

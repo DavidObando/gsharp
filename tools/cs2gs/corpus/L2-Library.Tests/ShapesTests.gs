@@ -27,7 +27,7 @@ class ShapesTests {
 
     @Fact
     func Point_DistanceTo_Is_Euclidean() {
-        let a = Point(0.0, 0.0)
+        var a = Point(0.0, 0.0)
         let b = Point(3.0, 4.0)
         Assert.Equal(5.0, a.DistanceTo(b))
     }

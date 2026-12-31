@@ -21,7 +21,7 @@ class RepositoryPathsTests {
     @Fact
     func PathBelow_ComparesAsPathOf() {
         let root = Path.GetTempPath()
-        let path = RepositoryPaths.PathBelow(root, Path.Combine(root, "src", "A.cs"))
+        var path = RepositoryPaths.PathBelow(root, Path.Combine(root, "src", "A.cs"))
         Assert.True(path.Equals(RepositoryPaths.PathOf("src/A.cs")))
         Assert.Equal(this.ignoresCase, path.Equals(RepositoryPaths.PathOf("SRC/a.cs")))
     }

@@ -318,7 +318,7 @@ partial class CSharpToGSharpTranslator {
             nullableConversionResult bool,
             isNonSyntacticParameter bool
         ) {
-            let nullableContext = this.context.SemanticModel.GetNullableContext(value.SpanStart)
+            var nullableContext = this.context.SemanticModel.GetNullableContext(value.SpanStart)
             if nullableContext.HasFlag(NullableContext.AnnotationsEnabled) ||
                 nullableContext.HasFlag(NullableContext.WarningsEnabled) ||
                 !this.TargetContractIsFrozenInMetadata(parameter.ContainingSymbol) ||

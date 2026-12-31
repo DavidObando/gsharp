@@ -13,7 +13,47 @@ import System.Linq
 import System.Reflection
 import System.Runtime.CompilerServices
 
+internal enum MemberReceiverStorage {
+    Reference,
+    Writable,
+    ReadOnly,
+    Let,
+    Temporary
+}
+
 internal shared class RefCapabilities {
+    internal func ClassifyMemberReceiver(receiver BoundExpression) MemberReceiverStorage {
+        if Binder.IsReferenceTypeForConstraint(receiver.Type) {
+            return MemberReceiverStorage.Reference
+        }
+        if !ExpressionBinder.IsLvalue(receiver) && !IsRefReturningAccess(receiver) {
+            return MemberReceiverStorage.Temporary
+        }
+        if IsLetStorage(receiver) {
+            return MemberReceiverStorage.Let
+        }
+        return if IsReadOnlyStorage(receiver) { MemberReceiverStorage.ReadOnly } else { MemberReceiverStorage.Writable }
+    }
+
+    private func IsLetStorage(receiver BoundExpression) bool -> switch receiver {
+        case BoundVariableExpression{Variable: LocalVariableSymbol local}: local is not ParameterSymbol &&
+            local.RefKind == RefKind.None &&
+            local.IsReadOnly &&
+            !local.Name.StartsWith("<", StringComparison.Ordinal) &&
+            !local.Name.StartsWith("$", StringComparison.Ordinal)
+        case field is BoundFieldAccessExpression: field.Field.IsReadOnly ||
+            (
+                field.Receiver != nil &&
+                    !Binder.IsReferenceTypeForConstraint(field.Receiver.Type) &&
+                    IsLetStorage(field.Receiver)
+            )
+        case tuple is BoundTupleElementAccessExpression: IsLetStorage(tuple.Receiver)
+        case block is BoundBlockExpression: IsLetStorage(block.Expression)
+        case conditional is BoundConditionalExpression:
+        IsLetStorage(conditional.WhenTrue) || IsLetStorage(conditional.WhenFalse)
+        default: false
+    }
+
     private let UnscopedRefPropertyAccessors ConditionalWeakTable[
         Type,
         HashSet[(Module Module, MetadataToken int32)]

@@ -2,7 +2,13 @@
 
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Symbols
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import System
+import System.IO
+import System.Linq
+import System.Text.RegularExpressions
 import Xunit
 
 /// #6851: like Roslyn CS1612, a struct property setter can't run through a receiver that isn't writable storage
@@ -120,5 +126,150 @@ func GetS() S -> S{}
 `
         let dll = fixture.Compile(source, "writable6851", true)
         Assert.Equal("4\n14\n5\n7\n8\n4\n", fixture.Run(dll))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func IndexerSetterThroughTemporary_IsRejected(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (_, output) = fixture.TryCompile(`struct S {
+    prop this[i int32] int32 { get { return 0 } set { let _ = value } }
+    prop this[i int32, j int32] int32 { get { return 0 } set { let _ = value } }
+}
+class C {
+    prop P S { get { return S{} } }
+    func Get() S -> S{}
+    func Invalid() {
+        P[0] = 1
+        Get()[0] += 1
+        P[0, 0]++
+    }
+    shared {
+        prop SharedP S { get { return S{} } }
+        func InvalidStatic() { SharedP[0] = 1 }
+    }
+}
+`, "temporary-indexer", false, fixture.ReferencePackArguments(explicitReferences))
+        Assert.Contains("(9,9,9,10): error GS0499", output)
+        Assert.Contains("(10,18,10,20): error GS0499", output)
+        Assert.Contains("(11,9,11,10): error GS0499", output)
+        Assert.Contains("(15,32,15,39): error GS0499", output)
+    }
+
+    @Fact
+    func LetReceiver_WarnsWithoutChangingStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System
+import System.Threading.Tasks
+struct Counter : IDisposable {
+    var N int32
+    func Bump() { N++ }
+    func Change() { Bump() }
+    func Read() int32 -> N
+    func Dispose() { Bump() }
+}
+inline struct Wrapper(State Counter) {
+    func Change() { State.Change() }
+}
+async func AsyncCase() Task {
+    let c = Counter{}
+    await Task.Yield()
+    c.Change()
+    Console.WriteLine(c.Read())
+}
+func Main() {
+    var wrapper = Wrapper(Counter{})
+    wrapper.Change()
+    let pair (Item Counter, Tag int32) = (Counter{}, 0)
+    pair.Item.Change()
+    Console.WriteLine(pair.Item.Read())
+    let boxed object = Counter{}
+    if boxed is Counter matched {
+        matched.Change()
+        Console.WriteLine(matched.Read())
+    }
+    for current in []Counter{Counter{}} {
+        current.Change()
+        let held = current
+        held.Change()
+        Console.WriteLine(held.Read())
+    }
+    let captured = Counter{}
+    let invoke = () -> {
+        captured.Change()
+        Console.WriteLine(captured.Read())
+    }
+    invoke()
+    AsyncCase().GetAwaiter().GetResult()
+    using let resource = Counter{}
+    resource.Change()
+    Console.WriteLine(resource.Read())
+}
+`, "let-mutation", true, fixture.ReferencePackArguments(true))
+        Assert.True(code == 0, output)
+        Assert.Equal(7, Regex.Matches(output, "warning GS0707: Member 'Change' can change").Count)
+        Assert.Contains("(38,18,38,26): warning GS0707", output)
+        Assert.DoesNotContain("Member 'Read'", output)
+        Assert.DoesNotContain("Member 'Dispose'", output)
+        Assert.Equal("0\n1\n2\n1\n1\n1\n", fixture.Run("let-mutation.dll"))
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func ImportedReadonlyMembersAndGetters_DoNotWarn(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let pack = ReferenceClosure.RefPackAssemblies().ToArray()
+        let reference = Path.Combine(fixture.Directory, "ImportedReceiver.dll")
+        let library = CSharpCompilation.Create("ImportedReceiver", []SyntaxTree{CSharpSyntaxTree.ParseText(`namespace ImportedApi;
+public struct Imported {
+    private int n;
+    public void Bump() => n++;
+    public readonly int Read() => n;
+    public int Property { get => n; set => n = value; }
+    public int this[int i] { get => n; set => n = value; }
+    public override string ToString() => n.ToString();
+    public override int GetHashCode() => n;
+    public override bool Equals(object? other) => false;
+    public int Equals(int value) => value;
+}`)}, pack.Select(
+            (path string) -> MetadataReference.CreateFromFile(path)
+        ), CSharpCompilationOptions(
+            OutputKind.DynamicallyLinkedLibrary,
+            nullableContextOptions: NullableContextOptions.Enable
+        ))
+        let emitted = library.Emit(reference)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
+        let refs = pack.Select(path -> "/r:" + path).Append("/r:" + reference).ToArray()
+        let (code, output) = fixture.TryCompile(`import System
+import ImportedApi
+func Main() {
+    let x = Imported{}
+    x.Bump()
+    Console.WriteLine(x.Read())
+    Console.WriteLine(x.Property)
+    Console.WriteLine(x[0])
+    Console.WriteLine(x.ToString())
+    Console.WriteLine(x.GetHashCode())
+    Console.WriteLine(x.Equals(cast[object](0)))
+    Console.WriteLine(x.Equals(1))
+}
+`, "imported-mutation", true, refs)
+        Assert.True(code == 0, output)
+        Assert.Equal(2, Regex.Matches(output, "warning GS0707:").Count)
+        Assert.Contains("Member 'Bump' may change", output)
+        Assert.Contains("Member 'Equals' may change", output)
+        Assert.Equal("1\n1\n1\n1\n1\nFalse\n1\n", fixture.Run("imported-mutation.dll"))
+        let (_, errors) = fixture.TryCompile(`import ImportedApi
+func Get() Imported -> Imported{}
+func Invalid() {
+    Get().Property += 1
+    Get()[0] = 1
+}
+`, "imported-temporary", false, refs)
+        Assert.Contains("(4,20,4,22): error GS0499", errors)
+        Assert.Contains("(5,5,5,10): error GS0499", errors)
     }
 }

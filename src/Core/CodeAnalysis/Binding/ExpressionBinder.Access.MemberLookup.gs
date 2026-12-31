@@ -3810,6 +3810,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 if selectedMultiArgClrIndexRead is {} clrRead {
+                    if ReportTemporaryStructSetter(boundReceiver, diagnosticLocation, "this[]") {
+                        return BoundErrorExpression.WithFailedOperands(boundReceiver, newValue)
+                    }
                     let allowProt = IsFamilyAccessibleClrMember(clrRead.Indexer.DeclaringType, clrRead.Target)
                     if GetVisibleSetter(clrRead.Indexer, fromDerivedType: allowProt) == nil {
                         if GetVisibleSetter(clrRead.Indexer, fromDerivedType: true) != nil &&
@@ -4205,7 +4208,7 @@ internal partial class ExpressionBinder {
         receiverCapabilitySource BoundExpression? = nil,
         capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
-        return BindIndexedAssignmentToVariableCore(
+        let assignment = BindIndexedAssignmentToVariableCore(
             variable,
             indexSyntax,
             valueSyntax,
@@ -4214,6 +4217,7 @@ internal partial class ExpressionBinder {
             receiverCapabilitySource: receiverCapabilitySource,
             capturedReceiverAddress: capturedReceiverAddress
         )
+        return CheckIndexedSetterReceiver(assignment, receiverCapabilitySource, diagnosticLocation)
     }
 
     private func BindIndexedAssignmentToVariableWithBoundValue(
@@ -4226,7 +4230,7 @@ internal partial class ExpressionBinder {
         boundCountedOffsetOverride BoundExpression? = nil,
         capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
-        return BindIndexedAssignmentToVariableCore(
+        let assignment = BindIndexedAssignmentToVariableCore(
             variable,
             indexSyntax,
             valueSyntax: nil,
@@ -4237,6 +4241,32 @@ internal partial class ExpressionBinder {
             boundCountedOffsetOverride,
             capturedReceiverAddress
         )
+        return CheckIndexedSetterReceiver(assignment, receiverCapabilitySource, diagnosticLocation)
+    }
+
+    private func CheckIndexedSetterReceiver(
+        operation BoundExpression,
+        receiver BoundExpression?,
+        location TextLocation
+    ) BoundExpression {
+        return if receiver != nil &&
+            UsesIndexerSetter(operation) &&
+            ReportTemporaryStructSetter(receiver, location, "this[]") {
+            BoundErrorExpression.WithFailedOperands(receiver, operation)
+        } else {
+            operation
+        }
+    }
+
+    private func UsesIndexerSetter(operation BoundExpression) bool -> switch operation {
+        case write is BoundClrIndexAssignmentExpression: write.Indexer.SetMethod != nil
+        case call is BoundUserInstanceCallExpression: call.Method.Name.StartsWith("set_", StringComparison.Ordinal)
+        case block is BoundBlockExpression: UsesIndexerSetter(block.Expression) ||
+            (
+                block.Statements.LastOrDefault() is BoundExpressionStatement statement &&
+                    UsesIndexerSetter(statement.Expression)
+            )
+        default: false
     }
 
     private func BindIndexedAssignmentToVariableCore(

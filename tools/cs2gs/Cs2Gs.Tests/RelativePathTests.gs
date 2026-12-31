@@ -42,7 +42,7 @@ class RelativePathTests {
     @InlineData(StringComparison.Ordinal, false)
     @InlineData(StringComparison.OrdinalIgnoreCase, true)
     func Equals_FollowsTheComparison(comparison StringComparison, expected bool) {
-        let path = RelativePath("src/App/Program.cs", comparison)
+        var path = RelativePath("src/App/Program.cs", comparison)
         let other = RelativePath("SRC/app/program.CS", comparison)
         Assert.Equal(expected, path.Equals(other))
         Assert.Equal(expected, path.Equals(cast[object](other)))
@@ -52,8 +52,8 @@ class RelativePathTests {
 
     @Fact
     func Equals_OfDifferentComparisons_IsFalse() {
-        let exact = RelativePath("src/App/Program.cs")
-        let relaxed = RelativePath("src/App/Program.cs", StringComparison.OrdinalIgnoreCase)
+        var exact = RelativePath("src/App/Program.cs")
+        var relaxed = RelativePath("src/App/Program.cs", StringComparison.OrdinalIgnoreCase)
         Assert.False(exact.Equals(relaxed))
         Assert.False(relaxed.Equals(exact))
     }
@@ -70,7 +70,7 @@ class RelativePathTests {
     @InlineData(StringComparison.Ordinal, false)
     @InlineData(StringComparison.OrdinalIgnoreCase, true)
     func IsUnder_FollowsTheComparison(comparison StringComparison, expected bool) {
-        let path = RelativePath("src/App/Nested/A.cs", comparison)
+        var path = RelativePath("src/App/Nested/A.cs", comparison)
         Assert.Equal(expected, path.IsUnder(RelativePath("SRC/app", comparison)))
     }
 
@@ -108,7 +108,7 @@ class RelativePathTests {
 
     @Fact
     func Directory_KeepsTheComparison() {
-        let directory = RelativePath("src/A.cs", StringComparison.OrdinalIgnoreCase).Directory
+        var directory = RelativePath("src/A.cs", StringComparison.OrdinalIgnoreCase).Directory
         Assert.True(directory.Equals(RelativePath("SRC", StringComparison.OrdinalIgnoreCase)))
     }
 
@@ -127,7 +127,7 @@ class RelativePathTests {
 
     @Fact
     func WithExtension_KeepsTheComparison() {
-        let path = RelativePath("src/A.cs", StringComparison.OrdinalIgnoreCase).WithExtension(".gs")
+        var path = RelativePath("src/A.cs", StringComparison.OrdinalIgnoreCase).WithExtension(".gs")
         Assert.True(path.Equals(RelativePath("SRC/a.gs", StringComparison.OrdinalIgnoreCase)))
     }
 }

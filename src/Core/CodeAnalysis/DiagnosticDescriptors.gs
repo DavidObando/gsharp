@@ -2765,6 +2765,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Cannot supply a zero value for imported struct '{0}': collection field '{1}' requires a compiler-generated zero constructor. Use 'var x = {0}{{}}' when the struct has no 'init()' of its own, or initialize it explicitly. If the library was built with an older compiler, rebuild it."
     )
+    internal let MutationOfLetReceiver DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0707",
+        DiagnosticSeverity.Warning,
+        "Member '{0}' {1} its receiver. This call may update the 'let' storage today, but will work on a copy in a later version. Use 'var' to keep changes."
+    )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
         DiagnosticSeverity.Error,
