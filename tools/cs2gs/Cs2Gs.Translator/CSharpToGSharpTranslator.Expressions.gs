@@ -15388,7 +15388,15 @@ partial class CSharpToGSharpTranslator {
         this.TryGetWidenedLocalListMaterialization(call, out var isArray) && isArray == arraySink
 
         // The selector and the emitted storage type must use the same widening decision.
-        private func TryGetWidenedLocalListMaterialization(call InvocationExpressionSyntax, out isArray bool) bool {
+        private func TryGetWidenedLocalListMaterialization(call InvocationExpressionSyntax, out isArray bool) bool ->
+        this.TryGetWidenedLocalListMaterialization(call, out isArray, out _)
+
+        private func TryGetWidenedLocalListMaterialization(
+            call InvocationExpressionSyntax,
+            out isArray bool,
+            out explicitResult GTypeReference?
+        ) bool {
+            explicitResult = nil
             if !this.TryGetLocalListMaterialization(call, out var local, out isArray) ||
                 !this.LocalListReadsAcceptNullableElements(local, isArray) ||
                 call.Expression is not MemberAccessExpressionSyntax member {
@@ -15430,6 +15438,14 @@ partial class CSharpToGSharpTranslator {
             for argument in selectorCall.ArgumentList.Arguments {
                 if Unparenthesize(argument.Expression) is AnonymousFunctionExpressionSyntax lambda &&
                     this.TryResolveGenericSelectorParameter(argument, lambda, out _) {
+                    let element = projection.TargetMethod.TypeArguments[1]
+                    if !this.LocalListSelectorResultsCanWiden(lambda, element, out var needsResultType) {
+                        return false
+                    }
+                    if needsResultType {
+                        explicitResult = MakeNullable(this.typeMapper.Map(element, this.context, lambda.GetLocation()))
+                        return explicitResult != nil
+                    }
                     return GetLambdaResultExpressions(lambda).Any(
                         (result Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
                         this.ExpressionMayBeNullAtTopLevel(result, model, allowAmbientNullability: false)
@@ -15437,6 +15453,109 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return false
+        }
+
+        private func LocalListSelectorResultsCanWiden(
+            lambda AnonymousFunctionExpressionSyntax,
+            element ITypeSymbol,
+            out needsResultType bool
+        ) bool {
+            needsResultType = false
+            for result in GetLambdaResultExpressions(lambda) {
+                if !this.LocalListSelectorResultCanWiden(result, element, ref needsResultType) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func LocalListSelectorResultCanWiden(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            element ITypeSymbol,
+            ref needsResultType bool
+        ) bool {
+            let value = Unparenthesize(expression) ?? expression
+            let model = this.context.SemanticModel
+            if value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) {
+                return true
+            }
+            if model.GetConversion(value).IsUserDefined ||
+                !SymbolEqualityComparer.Default.Equals(
+                    this.context.GetRawCSharpExpressionType(value, RawRoslynTypeReason.PrePassAnalysis) ??
+                        this.context.GetRawCSharpConvertedType(value, RawRoslynTypeReason.PrePassAnalysis),
+                    element
+                ) {
+                return false
+            }
+            if value is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax ||
+                value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.DefaultLiteralExpression) ||
+                value is CastExpressionSyntax &&
+                model.GetConstantValue(value) is {HasValue: true, Value: nil} {
+                needsResultType = true
+                return true
+            }
+            if value is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional {
+                return this.LocalListSelectorResultCanWiden(conditional.WhenTrue, element, ref needsResultType) &&
+                    this.LocalListSelectorResultCanWiden(conditional.WhenFalse, element, ref needsResultType)
+            }
+            if value is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
+                coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                return this.LocalListSelectorResultCanWiden(coalesce.Left, element, ref needsResultType) &&
+                    this.LocalListSelectorResultCanWiden(coalesce.Right, element, ref needsResultType)
+            }
+            // These expressions keep their CLR type in the emitted callback.
+            return value is IdentifierNameSyntax or
+                Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax ||
+                model.GetOperation(value) is IInvocationOperation{
+                    TargetMethod: {MethodKind: MethodKind.Ordinary, IsGenericMethod: false}
+                }
+        }
+
+        private func ExplicitWidenedLocalListSelectorResult(lambda AnonymousFunctionExpressionSyntax) GTypeReference? {
+            if WalkUpParentheses(lambda).Parent is not ArgumentSyntax argument ||
+                argument.Parent?.Parent is not InvocationExpressionSyntax selector ||
+                this.context.SemanticModel.GetOperation(selector) is not IInvocationOperation projection ||
+                projection.TargetMethod.Name != "Select" ||
+                projection.TargetMethod.Arity != 2 ||
+                !this.LocalListSelectorResultsCanWiden(
+                    lambda,
+                    projection.TargetMethod.TypeArguments[1],
+                    out var needsResultType
+                ) ||
+                !needsResultType {
+                return nil
+            }
+            let use = WalkUpParentheses(selector)
+            if ListMaterializerOfProducer(use) is {} inlineCall {
+                return if this.TryGetWidenedLocalListMaterialization(inlineCall, out _, out var result) {
+                    result
+                } else {
+                    nil
+                }
+            }
+            if use.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
+                this.context.GetDeclaredSymbol(declarator) is ILocalSymbol source &&
+                this.GetNullabilityScope(source) is {} scope_ {
+                for read in scope_.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                    if read.Identifier.ValueText == source.Name &&
+                        this.BindsTo(read, source) &&
+                        ListMaterializerOfProducer(WalkUpParentheses(read)) is {} materializer &&
+                        this.TryGetWidenedLocalListMaterialization(materializer, out _, out var aliasResult) {
+                        return aliasResult
+                    }
+                }
+            }
+            return nil
+        }
+
+        private func ListMaterializerOfProducer(
+            producer Microsoft.CodeAnalysis.SyntaxNode
+        ) InvocationExpressionSyntax? ->
+        if producer.Parent is MemberAccessExpressionSyntax{Parent: InvocationExpressionSyntax call} member &&
+            member.Expression == producer {
+            call
+        } else {
+            nil
         }
 
         private func ReportFixedLocalListSelector(

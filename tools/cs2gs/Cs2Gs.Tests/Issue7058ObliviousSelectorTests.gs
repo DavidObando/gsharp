@@ -309,9 +309,14 @@ static class Program {
     }
 
     @Theory
-    @InlineData("var a = new[] { q.ToList() }; Console.WriteLine(a[0][0] == null);")
-    @InlineData("Func<List<string>> f = () => q.ToList(); Console.WriteLine(f()[0] == null);")
-    func LocalListResultKeepsNullableElements(use string) {
+    @InlineData("Pick(s)", "var a = new[] { q.ToList() }; Console.WriteLine(a[0][0] == null);")
+    @InlineData("Pick(s)", "Func<List<string>> f = () => q.ToList(); Console.WriteLine(f()[0] == null);")
+    @InlineData("(string)null", "var a = new[] { q.ToList() }; Console.WriteLine(a[0][0] == null);")
+    @InlineData(
+        "{ return Pick(s) ?? default(string); }",
+        "Func<List<string>> f = () => q.ToList(); Console.WriteLine(f()[0] == null);"
+    )
+    func LocalListResultKeepsNullableElements(selector string, use string) {
         let printed = Render(`
 using System;
 using System.Collections.Generic;
@@ -319,11 +324,11 @@ using System.Linq;
 static class Program {
     static string Pick(string x) => x == "missing" ? null : x;
     static void Main() {
-        var q = new[] { "missing" }.Select(s => Pick(s));
+        var q = new[] { "missing" }.Select(s => SELECTOR);
         USE
     }
 }
-`.Replace("USE", use))
+`.Replace("SELECTOR", selector).Replace("USE", use))
         Assert.Contains("List[string?]", printed)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "True")
     }

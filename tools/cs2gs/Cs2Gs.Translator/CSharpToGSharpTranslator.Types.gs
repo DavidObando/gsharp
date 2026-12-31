@@ -266,6 +266,9 @@ partial class CSharpToGSharpTranslator {
                     lambdaSymbol
                 )
             }
+            let explicitSelectorResult = this.ExplicitWidenedLocalListSelectorResult(lambda)
+            let useFunctionLiteral = exactTargetInvoke != nil || explicitSelectorResult != nil
+            exactReturnType = explicitSelectorResult ?? exactReturnType
             let hasUnderscoreParameter = (
                 lambda is SimpleLambdaExpressionSyntax simpleLambda &&
                     simpleLambda.Parameter.Identifier.ValueText == "_"
@@ -378,7 +381,7 @@ partial class CSharpToGSharpTranslator {
                         blockBody: translatedBlock,
                         isAsync: isAsync,
                         returnType: exactReturnType,
-                        isFunctionLiteral: exactTargetInvoke != nil
+                        isFunctionLiteral: useFunctionLiteral
                     )
                 }
                 // A void static-helper `?.` call needs a guarded statement, not
@@ -576,7 +579,7 @@ partial class CSharpToGSharpTranslator {
                     IsMutationLambdaValue(expressionBody)
                 let hasParameterCell = this.HasSharedCaptureCellParameter(lambda)
                 if spillPrologue.Count == 0 && !hasParameterCell && !needsValueReturn {
-                    if exactTargetInvoke != nil {
+                    if useFunctionLiteral {
                         return LambdaExpression(
                             parameters,
                             blockBody: BlockStatement([]GStatement{ReturnStatement(expressionBody)}),
@@ -593,7 +596,7 @@ partial class CSharpToGSharpTranslator {
                     blockBody: this.WithParameterShadows(lambda, BlockStatement(bodyStatements)),
                     isAsync: isAsync,
                     returnType: exactReturnType,
-                    isFunctionLiteral: exactTargetInvoke != nil
+                    isFunctionLiteral: useFunctionLiteral
                 )
             } finally {
                 for projectedParameter in projectedParameters {
