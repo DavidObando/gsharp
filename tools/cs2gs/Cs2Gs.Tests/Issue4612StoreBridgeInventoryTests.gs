@@ -162,6 +162,7 @@ open class Issue4612StoreBridgeInventoryTests {
             expected["BuildPatternNarrowingReplacement"] = 4
             expected["TranslateConditionalAccessWithLocalAssignmentSeam"] = 1
             expected["TranslateExpression"] = 1
+            expected["TranslateIdentifierName"] = 1
             expected["TranslateReceiverWithNullForgiveness"] = 2
             expected["TranslateRecursivePatternTest"] = 3
             expected["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = 1
