@@ -191,9 +191,9 @@ literal would run member initializers that C# skips, the translation starts
 from `default(T)` and applies the member writes. This also skips boxing,
 nullable wrapping, and user-defined conversions of primary parameters.
 
-An instance call snapshots a struct read from its class's by-value
-auto-property before arguments can replace it. Field and local receivers
-that are C# variables retain storage semantics.
+A call or indexer read snapshots a struct, tuple, or nullable value read
+from its owner's by-value auto-property when arguments can replace it.
+Field and local receivers that are C# variables retain storage semantics.
 
 Calls and initializers pin an integer constant to the C# parameter type
 when a narrower G# overload could change selection, including where a different
