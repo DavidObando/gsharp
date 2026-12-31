@@ -17,6 +17,7 @@ internal shared class InteropLayout {
     private enum Search {
         Auto,
         Placeholder,
+        ExcludedFramework,
         UnsupportedNoConversion
     }
 
@@ -25,6 +26,9 @@ internal shared class InteropLayout {
 
     internal func HasPlaceholderLayout(type TypeSymbol) bool ->
     Find(type, Search.Placeholder, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0) != nil
+
+    internal func FindExcludedFrameworkLayout(type TypeSymbol) TypeSymbol? ->
+    Find(type, Search.ExcludedFramework, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0)
 
     internal func FindUnsupportedNoConversionLayout(type TypeSymbol) TypeSymbol? ->
     Find(type, Search.UnsupportedNoConversion, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), 0)
@@ -55,7 +59,9 @@ internal shared class InteropLayout {
             return type
         }
         if search == Search.Auto &&
-            (IsAutoLayout(type) || FormattedPInvokeAggregate.IsExcludedFrameworkStruct(type, disabled: false)) {
+            IsAutoLayout(type) ||
+            search == Search.ExcludedFramework &&
+            FormattedPInvokeAggregate.IsExcludedFrameworkStruct(type, disabled: false) {
             return type
         }
         if search == Search.UnsupportedNoConversion &&
@@ -63,13 +69,22 @@ internal shared class InteropLayout {
             return type
         }
         if TypeSymbol.TryGetPointeeType(type, out var pointee) {
-            return if search == Search.Auto { Find(pointee, search, seen, depth + 1) } else { nil }
+            return if search is Search.Auto or Search.ExcludedFramework {
+                Find(pointee, search, seen, depth + 1)
+            } else {
+                nil
+            }
         }
-        if search == Search.Auto && type is FunctionPointerTypeSymbol pointer && !pointer.IsManaged {
-            return FindSignature(pointer.ReturnType, pointer.ParameterTypes, seen, depth)
+        if search is Search.Auto or
+            Search.ExcludedFramework &&
+            type is FunctionPointerTypeSymbol pointer &&
+            !pointer.IsManaged {
+            return FindSignature(pointer.ReturnType, pointer.ParameterTypes, search, seen, depth)
         }
-        if search == Search.Auto && type is MetadataFunctionPointerTypeSymbol metadataPointer {
-            return FindSignature(metadataPointer.ReturnType, metadataPointer.ParameterTypes, seen, depth)
+        if search is Search.Auto or
+            Search.ExcludedFramework &&
+            type is MetadataFunctionPointerTypeSymbol metadataPointer {
+            return FindSignature(metadataPointer.ReturnType, metadataPointer.ParameterTypes, search, seen, depth)
         }
         if MetadataStructLayout.GetBuiltInSpecialType(type) != SpecialType.None ||
             DeclarationBinderHandleQueries.IsEnumLikeType(type) {
@@ -170,14 +185,15 @@ internal shared class InteropLayout {
     private func FindSignature(
         result TypeSymbol,
         parameters ImmutableArray[TypeSymbol],
+        search Search,
         seen HashSet[TypeSymbol],
         depth int32
     ) TypeSymbol? {
-        if Find(result, Search.Auto, seen, depth + 1) is {} invalid {
+        if Find(result, search, seen, depth + 1) is {} invalid {
             return invalid
         }
         for parameter in parameters {
-            if Find(parameter, Search.Auto, seen, depth + 1) is {} invalid {
+            if Find(parameter, search, seen, depth + 1) is {} invalid {
                 return invalid
             }
         }

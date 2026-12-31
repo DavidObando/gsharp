@@ -216,9 +216,11 @@ import System
 import System.Runtime.InteropServices
 @DllImport("unused") func Date(value DateTimeOffset);
 @DllImport("unused") func Nested(value NestedDate);
+@DllImport("unused") unsafe func DatePointer(value *DateTime);
+@DllImport("unused") unsafe func NestedPointer() *NestedDate;
 `, fixture.AssemblyPath)
             Assert.NotEqual(0, excluded.ExitCode)
-            Assert.Equal(2, Regex.Matches(excluded.Diagnostics, "error GS0349:").Count)
+            Assert.Equal(4, Regex.Matches(excluded.Diagnostics, "error GS0349:").Count)
             let nestedExcluded = Compile(fixture.DirectoryPath, "NestedExcluded", `import Contracts
 import System
 import System.Runtime.CompilerServices
@@ -233,9 +235,10 @@ struct LocalUnsigned { var Value UInt128 }
 @DllImport("unused") func Offset() LocalOuter;
 @DllImport("unused") func Wide(value NestedWide);
 @DllImport("unused") func Unsigned() LocalUnsigned;
+@DllImport("unused") unsafe func DatePointer(value *DateTime);
 `, fixture.AssemblyPath)
             Assert.NotEqual(0, nestedExcluded.ExitCode)
-            Assert.Equal(4, Regex.Matches(nestedExcluded.Diagnostics, "error GS0349:").Count)
+            Assert.Equal(5, Regex.Matches(nestedExcluded.Diagnostics, "error GS0349:").Count)
             Assert.Contains("Int128", nestedExcluded.Diagnostics)
             Assert.Contains("UInt128", nestedExcluded.Diagnostics)
         } finally {

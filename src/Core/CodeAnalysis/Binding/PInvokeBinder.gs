@@ -184,6 +184,9 @@ internal shared class PInvokeBinder {
             if i < parameterSyntaxes.Count && parameterSyntaxes[i].Type is {} typeClause {
                 typeLocation = typeClause.Location
             }
+            if RejectExcludedFrameworkLayout(parameter.Type, typeLocation, diagnostics) {
+                continue
+            }
 
             // ADR-0096 / issue #762: extract and validate the optional
             // `@MarshalAs(UnmanagedType.…)` override before the per-shape
@@ -284,7 +287,8 @@ internal shared class PInvokeBinder {
             // ownership / lifetime contract. The caller should declare the
             // return as `unmanaged[CC] (...) -> R` or `nint` and use
             // `Marshal.GetDelegateForFunctionPointer` manually.
-            if IsSafeHandleType(function.Type) ||
+            if RejectExcludedFrameworkLayout(function.Type, returnLocation, diagnostics) ||
+                IsSafeHandleType(function.Type) ||
                 (!isLibraryImport && IsExplicitlyMarshalledObject(function.Type, function.ReturnMarshalAsMetadata)) {
                 // ADR-0086 §2 / issue #1208: SafeHandle return — the CLR
                 // marshaller constructs the managed wrapper and assumes
@@ -420,6 +424,9 @@ internal shared class PInvokeBinder {
             )
             return
         }
+        if RejectExcludedFrameworkLayout(type, location, diagnostics) {
+            return
+        }
         if type == TypeSymbol.Error ||
             IsSupportedPrimitive(type) ||
             DeclarationBinderHandleQueries.IsEnumLikeType(type) ||
@@ -446,6 +453,18 @@ internal shared class PInvokeBinder {
             return
         }
         diagnostics.ReportPInvokeUnsupportedMarshallingType(location, type.Name, runtimeMarshallingDisabled: true)
+    }
+
+    private func RejectExcludedFrameworkLayout(type TypeSymbol, location TextLocation, diagnostics DiagnosticBag) bool {
+        if InteropLayout.FindExcludedFrameworkLayout(type) is {} excluded {
+            diagnostics.ReportPInvokeNonBlittableType(
+                location,
+                type.Name,
+                "'${excluded.Name}' does not have a supported interop layout"
+            )
+            return true
+        }
+        return false
     }
 
     private func ValidateAggregate(
