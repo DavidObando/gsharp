@@ -249,6 +249,9 @@ internal shared class PInvokeBinder {
             if IsSafeHandleType(parameter.Type) {
                 continue
             }
+            if !isLibraryImport && IsExplicitlyMarshalledObject(parameter.Type, parameter.MarshalAsMetadata) {
+                continue
+            }
             // ADR-0093 §3 / §4: struct values and (layout-annotated) class
             // references are validated separately so the binder can issue
             // the tailored GS0349 "not blittable" message rather than the
@@ -273,7 +276,8 @@ internal shared class PInvokeBinder {
             // ownership / lifetime contract. The caller should declare the
             // return as `unmanaged[CC] (...) -> R` or `nint` and use
             // `Marshal.GetDelegateForFunctionPointer` manually.
-            if IsSafeHandleType(function.Type) {
+            if IsSafeHandleType(function.Type) ||
+                (!isLibraryImport && IsExplicitlyMarshalledObject(function.Type, function.ReturnMarshalAsMetadata)) {
                 // ADR-0086 §2 / issue #1208: SafeHandle return — the CLR
                 // marshaller constructs the managed wrapper and assumes
                 // ownership of the native handle. This guard precedes the
@@ -439,7 +443,7 @@ internal shared class PInvokeBinder {
             // Already reported as a separate diagnostic; don't double-fire.
             return true
         }
-        if IsSupportedPrimitive(type) {
+        if IsSupportedPrimitive(type) || DeclarationBinderHandleQueries.IsEnumLikeType(type) {
             return true
         }
         if type == TypeSymbol.String {
@@ -457,6 +461,7 @@ internal shared class PInvokeBinder {
             // blittable-primitive set so `ref bool` / `ref char` do not
             // sneak through.
             return IsBlittablePrimitive(byRef.PointeeType) ||
+                DeclarationBinderHandleQueries.IsEnumLikeType(byRef.PointeeType) ||
                 (
                     IsStructMarshallingType(byRef.PointeeType) &&
                         byRef.PointeeType.IsValueType &&
@@ -559,7 +564,7 @@ internal shared class PInvokeBinder {
         if pointee == nil || pointee == TypeSymbol.Error {
             return
         }
-        if IsBlittablePrimitive(pointee) {
+        if IsBlittablePrimitive(pointee) || DeclarationBinderHandleQueries.IsEnumLikeType(pointee) {
             return
         }
         // Issue #2554: bool itself is deliberately still non-blittable. An
@@ -594,6 +599,13 @@ internal shared class PInvokeBinder {
         }
         return BlittableDetector.IsValueStruct(type)
     }
+
+    private func IsExplicitlyMarshalledObject(type TypeSymbol, descriptor MarshalAsMetadata?) bool ->
+    type.StripTopLevelReferenceNullability() == TypeSymbol.Object &&
+        descriptor?.UnmanagedType is UnmanagedType.Interface or
+        UnmanagedType.IUnknown or
+        UnmanagedType.IDispatch or
+        UnmanagedType.CustomMarshaler
 
     /// ADR-0086 §2 / issue #1208: returns `true` when
     /// [`type`](paramref) is
