@@ -3766,6 +3766,18 @@ partial class CSharpToGSharpTranslator {
                 storage = Unparenthesize(suppression.Operand) ?? suppression.Operand
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
+            // C# reads the property by value. Within its owner, G# can instead address the backing field.
+            if access.Parent is InvocationExpressionSyntax receiverCall &&
+                receiverCall.Expression == access &&
+                this.context.SemanticModel.GetOperation(receiverCall) is IInvocationOperation call &&
+                this.ReceiverReadsOwnAutoPropertyValue(operation, storage.SpanStart) &&
+                call.Arguments.Any(
+                    (argument IArgumentOperation) ->
+                    argument.ArgumentKind != ArgumentKind.DefaultValue &&
+                        !this.OperandEffectIsAtMostNullDereference(argument.Value)
+                ) {
+                return (storage, suppressed, true, false)
+            }
             if method.MethodKind == MethodKind.PropertyGet &&
                 operation is IFieldReferenceOperation{Instance: {} owner} &&
                 owner is not IInstanceReferenceOperation &&
@@ -3951,6 +3963,23 @@ partial class CSharpToGSharpTranslator {
                 IParameterReferenceOperation or
                 IFieldReferenceOperation or
                 IArrayElementReferenceOperation
+        }
+
+        private func ReceiverReadsOwnAutoPropertyValue(operation IOperation?, position int32) bool {
+            var value = operation
+            while value is IFieldReferenceOperation field &&
+                field.Instance is {} parent &&
+                TranslationContext.GetRawCSharpOpType(parent, RawRoslynTypeReason.SyntaxDispatch)?.IsValueType == true {
+                value = parent
+            }
+            return value is IPropertyReferenceOperation{
+                Property: {IsStatic: false, ReturnsByRef: false, ReturnsByRefReadonly: false} property
+            } &&
+                this.IsEmittedAsAutoProperty(property) &&
+                SymbolEqualityComparer.Default.Equals(
+                    this.context.SemanticModel.GetEnclosingSymbol(position)?.ContainingType?.OriginalDefinition,
+                    property.ContainingType.OriginalDefinition
+                )
         }
 
         private func IsWritableConstrainedReceiver(storage IOperation?, position int32) bool -> switch storage {
