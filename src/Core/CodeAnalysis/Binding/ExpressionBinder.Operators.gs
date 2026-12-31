@@ -297,17 +297,27 @@ internal partial class ExpressionBinder {
             }
             if isUnmanaged {
                 let detector = BlittableDetector()
+                let disabled = method
+                    .Module
+                    .Assembly
+                    .GetCustomAttributesData()
+                    .Any(
+                        (attribute CustomAttributeData) -> attribute.AttributeType.IsSameAs(
+                            typeof(System.Runtime.CompilerServices.DisableRuntimeMarshallingAttribute)
+                        )
+                    )
                 var invalid = if declaringType?.IsGenericType == true {
                     "the method and its containing type must not be generic"
                 } else {
-                    detector.GetUnmanagedCallbackPositionError(returnType, returnKind, true, nil)
+                    detector.GetUnmanagedCallbackPositionError(returnType, returnKind, true, nil, disabled)
                 }
                 for var i = 0; i < parameters.Length && invalid == nil; i++ {
                     invalid = detector.GetUnmanagedCallbackPositionError(
                         parameterTypes[i],
                         parameterKinds[i],
                         false,
-                        parameters[i].Name
+                        parameters[i].Name,
+                        disabled
                     )
                 }
                 if invalid != nil {

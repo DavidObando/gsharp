@@ -602,7 +602,7 @@ internal shared class PInvokeBinder {
     /// Recognizes source aggregates and imported value structs before the shared blittability check.
     /// @param type The signature type.
     /// @returns Whether the type uses aggregate marshalling.
-    private func IsStructMarshallingType(type TypeSymbol) bool {
+    internal func IsStructMarshallingType(type TypeSymbol) bool {
         // CLR aggregate marshalling does not support generic types, even when their fields are blittable.
         if BindingAuxHandleQueries.IsGenericType(type) || !type.ConstructedTypeArguments.IsDefaultOrEmpty {
             return false

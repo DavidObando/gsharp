@@ -50,6 +50,7 @@ open class ProjectState {
     private var referenceSourceMtimeUtc DateTime = DateTime.MinValue
     private var conditionalSymbols HashSet[string] = HashSet[string](StringComparer.Ordinal)
     private var trimAnalyzer bool = false
+    private var windowsInteropTarget bool = false
     private var nextReferenceDiscoveryUtc DateTime = DateTime.MinValue
     private var assemblyName string?
     private var cachedResolver RetirableReferenceResolver?
@@ -251,6 +252,7 @@ open class ProjectState {
                 if !string.Equals(referenceSourcePath, value, StringComparison.Ordinal) {
                     SetConditionalSymbols_NoLock(HashSet[string](StringComparer.Ordinal))
                     SetTrimAnalyzer_NoLock(false)
+                    SetWindowsInteropTarget_NoLock(false)
                 }
                 referenceSourcePath = value
                 referenceSourceMtimeUtc = DateTime.MinValue
@@ -955,6 +957,7 @@ open class ProjectState {
         let created = if resolver != nil { Compilation(resolver, trees) } else { Compilation(trees) }
         created.PreprocessorSymbols = conditionalSymbols.ToImmutableHashSet(StringComparer.Ordinal)
         created.EnableTrimAnalyzer = trimAnalyzer
+        created.WindowsInteropTarget = windowsInteropTarget
         // Before the first GlobalScope read: imported visibility is cached per consumer name (ADR-0212 S6b).
         // Successors copy the name from their predecessor, so this is the only place the server sets it.
         if !string.IsNullOrWhiteSpace(assemblyName) {
@@ -1056,6 +1059,7 @@ open class ProjectState {
                 referenceSourceMtimeUtc = DateTime.MinValue
                 SetConditionalSymbols_NoLock(HashSet[string](StringComparer.Ordinal))
                 SetTrimAnalyzer_NoLock(false)
+                SetWindowsInteropTarget_NoLock(false)
                 return
             }
             currentMtime = File.GetLastWriteTimeUtc(referenceSourcePath!!)
@@ -1077,6 +1081,7 @@ open class ProjectState {
         SetConditionalSymbols_NoLock(freshSymbols)
         if referenceSourcePath is {} rsp {
             SetTrimAnalyzer_NoLock(ProjectDiscovery.ParseTrimAnalyzerFromResponseFile(rsp))
+            SetWindowsInteropTarget_NoLock(ProjectDiscovery.ParseWindowsInteropTargetFromResponseFile(rsp))
         }
         let refsChanged = !ReferenceListsEqual(references, freshRefs)
         let packsChanged = !ReferenceListsEqual(targetingPacks, freshTargetingPacks)
@@ -1106,6 +1111,14 @@ open class ProjectState {
     private func SetTrimAnalyzer_NoLock(enabled bool) {
         if trimAnalyzer != enabled {
             trimAnalyzer = enabled
+            DetachCurrentCompilation_NoLock()
+            Invalidate()
+        }
+    }
+
+    private func SetWindowsInteropTarget_NoLock(enabled bool) {
+        if windowsInteropTarget != enabled {
+            windowsInteropTarget = enabled
             DetachCurrentCompilation_NoLock()
             Invalidate()
         }
