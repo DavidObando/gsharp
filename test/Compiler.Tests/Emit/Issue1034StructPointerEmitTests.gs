@@ -46,7 +46,7 @@ unsafe func run() {
     Console.WriteLine(typeof(Entry).IsAutoLayout)
 }
 
-run()`)
+run()`, usesStackAlloc: true)
         Assert.Equal("True${Environment.NewLine}True${Environment.NewLine}True${Environment.NewLine}", output)
     }
 
@@ -200,7 +200,7 @@ struct Point {
 }
 `
 
-        private func CompileAndRun(source string) string {
+        private func CompileAndRun(source string, usesStackAlloc bool = false) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1034_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "test.gs")
@@ -228,7 +228,16 @@ stderr:
                 // Unsafe pointer code is unverifiable by design; tolerate the
                 // inherent-unsafety error codes while still gating on other
                 // verification regressions.
-                IlVerifier.Verify(outPath, nil, UnsafeIlVerifyIgnored)
+                if usesStackAlloc {
+                    IlVerifier.Verify(
+                        outPath,
+                        nil,
+                        []string{"Unverifiable", "UnmanagedPointer", "StackByRef"},
+                        ignoredErrorScope: "<Program>\\.run$$"
+                    )
+                } else {
+                    IlVerifier.Verify(outPath, nil, UnsafeIlVerifyIgnored)
+                }
                 let psi = ProcessStartInfo("dotnet"){
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,

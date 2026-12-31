@@ -82,11 +82,15 @@ struct Bad {
         Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0346")
     }
 
-    @Fact
-    func AutoLayoutDoesNotCrossInteropThroughPointerFields() {
-        const source = `
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func AutoLayoutDoesNotCrossInteropThroughPointerFields(disabled bool) {
+        let source = `
 package P
+import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
+ASSEMBLY
 
 @StructLayout(LayoutKind.Auto)
 struct Entry { var Flag bool }
@@ -98,7 +102,7 @@ unsafe func Direct(value *Entry);
 func Nested(value Carrier);
 @UnmanagedCallersOnly
 unsafe func Callback(value **Entry) {}
-`
+`.Replace("ASSEMBLY", if disabled { "@assembly: DisableRuntimeMarshalling" } else { "" })
         let scope_ = BindSource(source)
         let errors = scope_.Diagnostics.Where((d Diagnostic) -> d.IsError).ToArray()
         Assert.Equal(2, errors.Count((d Diagnostic) -> d.Id == "GS0349" && d.Message.Contains("Auto layout")))
