@@ -23,5 +23,7 @@ jobs:
         with:
           global-json-file: global.json
           dotnet-version: '10.0.x'
+      - name: Restore ILVerify
+        run: dotnet tool restore
       - name: Run IUnknown, IDispatch, and Interface round trips
         run: dotnet test test/Compiler.Tests/Compiler.Tests.gsproj --configuration Release --filter "FullyQualifiedName~PInvoke_ComObject_UsesRuntimeMarshallingOnWindows"
