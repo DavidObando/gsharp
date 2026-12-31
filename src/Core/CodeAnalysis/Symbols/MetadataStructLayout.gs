@@ -2130,6 +2130,9 @@ internal shared class MetadataStructLayout {
             if layout == nil || (layout.Kind != LayoutKind.Sequential && layout.Kind != LayoutKind.Explicit) {
                 return false
             }
+            if FormattedPInvokeAggregate.IsExcludedFrameworkStruct(definition, disabled: false) {
+                return false
+            }
         }
         if !visiting.Add(ownerSymbol) {
             return false

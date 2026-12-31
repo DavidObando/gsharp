@@ -87,6 +87,9 @@ internal class BlittableDetector {
                 "ref, in, and out parameters are not permitted"
             }
         }
+        if InteropLayout.FindExcludedFrameworkLayout(type) is {} excluded {
+            return "'${excluded.Name}' does not have a supported unmanaged callback layout"
+        }
         if InteropLayout.FindAutoLayout(type) is {} autoLayout {
             return "'${autoLayout.Name}' has Auto layout; use Sequential or Explicit layout for interop"
         }
