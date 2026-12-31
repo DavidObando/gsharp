@@ -38,6 +38,8 @@ argument reads, implicit conversions, and `ref`/`out`/`in` aliases in C# source
 order. Spills stay inside conditional calls and repeated loop conditions.
 Storage for reordered `out` declarations stays in its enclosing statement or
 function body, independently of the guarded argument evaluation.
+For a conditional `out var` call, reads after the `if` need no assertion when
+the call's success and the failure-arm assignments both prove a non-null value.
 Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
