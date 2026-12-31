@@ -13,6 +13,50 @@ import Xunit
 
 class Issue7058ObliviousSelectorTests {
     @Theory
+    @InlineData("static Func<List<string>> F = () => QUERY;", "return F()[0];")
+    @InlineData("static Func<List<string>> F = () => { return QUERY; };", "return F()[0];")
+    @InlineData("static Func<string, List<string>> F = input => QUERY;", "return F(\"a\")[0];")
+    @InlineData("", "Func<List<string>> f; f = () => QUERY; return f()[0];")
+    @InlineData("", "var d = new Dictionary<int, Func<List<string>>> { [0] = () => QUERY }; return d[0]()[0];")
+    @InlineData("", "return new Lazy<List<string>>(() => QUERY).Value[0];")
+    @InlineData("", "Task<List<string>> task = Task.Run(() => QUERY); return task.GetAwaiter().GetResult()[0];")
+    @InlineData("", "return new List<List<string>> { QUERY }[0][0];")
+    @InlineData("", "return new Dictionary<string, List<string>> { [\"a\"] = QUERY }[\"a\"][0];")
+    @InlineData("", "List<List<string>> lists = new[] { \"a\" }.Select(p => QUERY).ToList(); return lists[0][0];")
+    @InlineData("static (List<string>, int) T() => (QUERY, 1);", "return T().Item1[0];")
+    @InlineData(
+        "static async Task<(List<string>, int)> T() { await Task.Yield(); return (QUERY, 1); }",
+        "return T().GetAwaiter().GetResult().Item1[0];"
+    )
+    @InlineData("static (List<string>, int) T = (QUERY, 1);", "return T.Item1[0];")
+    @InlineData("", "(List<string>, int) t = (QUERY, 1); return t.Item1[0];")
+    @InlineData("", "List<string> values; int n; (values, n) = (QUERY, 1); return values[0];")
+    @InlineData("", "return new[] { QUERY }[0][0];")
+    @InlineData("", "return new List<string>[] { QUERY }[0][0];")
+    @InlineData("", "List<string>[] a = { QUERY }; return a[0][0];")
+    @InlineData("", "IEnumerable<string>[] a = { QUERY }; return a[0].First();")
+    @InlineData("", "var a = new List<string>[1]; a[0] = QUERY; return a[0][0];")
+    @InlineData("static IEnumerable<List<string>> Values() { yield return QUERY; }", "return Values().First()[0];")
+    @InlineData("", "Span<string> s = QUERY.ToArray(); return s[0];")
+    @InlineData("", "List<string> F() { return QUERY; } return F()[0];")
+    func SelectorMaterializedIntoFixedElementStorage_UsesTheContextualResultType(member string, body string) {
+        let printed = Render(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+static class Program {
+    static string Map(string s) => s == "x" ? null : s;
+    MEMBER
+    static string Run() { BODY }
+    static void Main() => Console.WriteLine(Run());
+}
+`.Replace("MEMBER", member).Replace("BODY", body).Replace("QUERY", `new[] { "a" }.Select(s => Map(s)).ToList()`))
+        Assert.Contains("Map(s)!!", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "a")
+    }
+
+    @Theory
     @InlineData("=", "1:7")
     @InlineData("??=", "0:7")
     func SelectorMaterializedIntoFixedElementStorage_KeepsTheElementContract(operator_ string, expected string) {

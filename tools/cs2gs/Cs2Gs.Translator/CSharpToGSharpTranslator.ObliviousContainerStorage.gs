@@ -5900,6 +5900,60 @@ partial class CSharpToGSharpTranslator {
                                 allowScalarDereference && currentPositions.Contains("0")
                             )
                         }
+                        if parent is ExpressionStatementSyntax {
+                            return false
+                        }
+                        if parent is AwaitExpressionSyntax awaited &&
+                            awaited.Expression == whole &&
+                            IsGenericTaskLike(currentType) &&
+                            currentPositions.Count == 1 &&
+                            currentPositions.Contains("0") &&
+                            (
+                                this.NullableScalarReadIsObserved(awaited, allowScalarDereference) ||
+                                    awaited.Parent is EqualsValueClauseSyntax{
+                                        Parent: VariableDeclaratorSyntax targetLocal
+                                    } &&
+                                    model.GetDeclaredSymbol(targetLocal) is ILocalSymbol awaitLocal &&
+                                    NullabilityImportAdapter.IsDeclaredOblivious(
+                                        TranslationContext.GetRawCSharpLocalType(
+                                            awaitLocal,
+                                            RawRoslynTypeReason.PrePassAnalysis
+                                        )
+                                    ) &&
+                                    this.EveryLocalReadAcceptsNullable(awaitLocal)
+                            ) {
+                            return false
+                        }
+                        if parent is IsPatternExpressionSyntax observation &&
+                            observation.Expression == whole &&
+                            IsCollectionPatternIndependentOfElements(observation.Pattern, model) {
+                            return false
+                        }
+                        // The converted type carries the contract of a tuple leaf, an
+                        // initializer element, a yielded value or a delegate result.
+                        // A missing projection is not evidence that the slot accepts nil.
+                        let converted = TranslationContext.GetRawCSharpConvertedType(
+                            model,
+                            whole,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                        if converted == nil {
+                            return true
+                        }
+                        let incoming = ObliviousPositionSet()
+                        incoming.Nullable.UnionWith(currentPositions)
+                        let target = this.ProjectReturnPositionsToTarget(
+                            currentType,
+                            converted,
+                            incoming,
+                            model.Compilation
+                        )
+                        return target.Nullable.Count == 0 ||
+                            target.Nullable.Any(
+                                (pos string) -> !NullabilityImportAdapter.IsDeclaredNullable(
+                                    PositionType(converted, pos)
+                                )
+                            )
                     }
                     return false
                 }
@@ -5920,6 +5974,9 @@ partial class CSharpToGSharpTranslator {
                     incomingSet,
                     model.Compilation
                 )
+                if requireInferredReadProof && projected.Nullable.Count == 0 {
+                    return true
+                }
                 for pos in projected.Nullable {
                     let fullPos = JoinPosition(prefix, pos)
                     if fullPos.Length > 0 && this.StorageSinkRejectsPosition(sink, sinkType, fullPos, model, flow) {
@@ -5930,6 +5987,29 @@ partial class CSharpToGSharpTranslator {
             }
             return false
         }
+
+        private func IsCollectionPatternIndependentOfElements(pattern PatternSyntax, model SemanticModel) bool ->
+        IsNullConstantPattern(pattern) ||
+            (
+                pattern is RecursivePatternSyntax{
+                    Type: nil,
+                    Designation: nil,
+                    PositionalPatternClause: nil,
+                    PropertyPatternClause: {} clause
+                } &&
+                    clause.Subpatterns.All(
+                        (subpattern SubpatternSyntax) -> model.GetOperation(subpattern) is IPropertySubpatternOperation{
+                            Member: IPropertyReferenceOperation member,
+                            Pattern: IConstantPatternOperation
+                        } &&
+                            !MentionsTypeParameter(
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    member.Property.OriginalDefinition,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                )
+                            )
+                    )
+            )
 
         private func StorageSinkRejectsPosition(
             sink ISymbol,
