@@ -633,6 +633,7 @@ internal partial class ExpressionBinder {
                 }
             }
         }
+        let callableOwner TypeSymbol = BoundingClassOf(receiver) ?? receiver.Type
         let extensionCandidates = $scope.TryLookupExtensionFunctions(receiver.Type, methodName)
         let hasUserExtensions = !extensionCandidates.IsDefaultOrEmpty
         let hasAnyExtensions = hasUserExtensions ||
@@ -686,10 +687,10 @@ internal partial class ExpressionBinder {
             }
             if !allowMixedInStorage &&
                 ce.TypeArgumentList == nil &&
-                (receiver.Type is StructSymbol || receiver.Type is InterfaceSymbol) {
+                (callableOwner is StructSymbol || callableOwner is InterfaceSymbol) {
                 if TryResolveDeferredLambdaTargetFromCallableMember(
                     receiver,
-                    receiver.Type,
+                    callableOwner,
                     methodName,
                     ce,
                     boundArgsImmutable,
@@ -817,8 +818,8 @@ internal partial class ExpressionBinder {
             }
         }
         if deferredIndices.Count > 0 && instanceCandidates.IsDefaultOrEmpty && !hasAnyExtensions {
-            let receiverStruct = receiver.Type as StructSymbol
-            if (receiverStruct != nil || receiver.Type is InterfaceSymbol) &&
+            let receiverStruct = callableOwner as StructSymbol
+            if (receiverStruct != nil || callableOwner is InterfaceSymbol) &&
                 (
                     (
                         receiverStruct != nil &&
@@ -827,13 +828,26 @@ internal partial class ExpressionBinder {
                                 .Any((current StructSymbol) -> current.TryGetField(methodName, out _))
                     ) ||
                         (
-                            TypeMemberModel.TryGetPropertyWithOwner(receiver.Type, methodName, out var prop, out _) &&
+                            TypeMemberModel.TryGetPropertyWithOwner(callableOwner, methodName, out var prop, out _) &&
                                 prop != nil &&
                                 prop.HasGetter
                         )
                 ) {
                 deferredIndices.Clear()
             }
+        }
+    }
+
+    /// Gets the source class that bounds the type parameter of a receiver. Its callable members and its imported
+    /// base keep the order that they have for a receiver of the class itself.
+    /// @param receiver The bound receiver, or `nil`.
+    /// @returns The class, or `nil` when the receiver has another type or can be `nil`.
+    private func BoundingClassOf(receiver BoundExpression?) StructSymbol? {
+        return if receiver?.Type is TypeParameterSymbol bounded &&
+            HasProvenNonNullTypeParameterReceiver(receiver, bounded) {
+            bounded.UnwrappedClassConstraintStruct
+        } else {
+            nil
         }
     }
 
@@ -5445,14 +5459,7 @@ internal partial class ExpressionBinder {
                     return defaultIfaceCallResult
                 }
             }
-            // The source class that bounds a type parameter: its callable members and its imported base
-            // keep the order that they have for a receiver of the class itself.
-            let boundClass StructSymbol? = if receiver?.Type is TypeParameterSymbol tpBounded &&
-                HasProvenNonNullTypeParameterReceiver(receiver, tpBounded) {
-                tpBounded.UnwrappedClassConstraintStruct
-            } else {
-                nil
-            }
+            let boundClass = BoundingClassOf(receiver)
             // Issues #527, #2925, and #3523: source struct/class and interface
             // callable members are invokable before their CLR types exist.
             if receiver != nil &&

@@ -72,6 +72,10 @@ open class Box2[T Box2[T]] { }`
     @InlineData("Extended", "T?", "Extended()", "Console.WriteLine(value?.GetBaseException())", "extension")
     @InlineData("Holder", "T", "Holder()", "Console.WriteLine(value.GetBaseException())", "own")
     @InlineData("Holder", "T?", "Holder()", "Console.WriteLine(value?.GetBaseException())", "own")
+    @InlineData("Mapper", "T", "Mapper()", "Console.WriteLine(Mapper().Map(x -> x))", "own")
+    @InlineData("Mapper", "T", "Mapper()", "Console.WriteLine(value.Map(x -> x))", "own")
+    @InlineData("Mapper", "T?", "Mapper()", "Console.WriteLine(value?.Map(x -> x))", "own")
+    @InlineData("Mapper?", "T", "Mapper()", "Console.WriteLine(value?.Map(x -> x))", "own")
     func EndToEnd_BaseClassConstraint_HasMembersOfTheImportedBase(
         bound string,
         type string,
@@ -98,6 +102,11 @@ func (e Extended) GetBaseException() string { return "extension" }
 open class Holder : Exception {
     let GetBaseException () -> string = () -> "own"
 }
+func (h Holder) GetBaseException() string { return "extension" }
+open class Mapper : Exception {
+    let Map ((int32) -> int32) -> string = (f (int32) -> int32) -> "own"
+}
+func (m Mapper) Map(f (string) -> string) string { return "extension" }
 `
         let use = "func Use[T ${bound}](value ${type}) {\n${statements}\n}\nfunc Main() { Use[${bound}](${argument}) }"
         Assert.Equal("${expected}${Environment.NewLine}", CompileAndRun(declarations + use))
