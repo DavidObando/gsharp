@@ -4542,6 +4542,7 @@ partial class CSharpToGSharpTranslator {
             )
             let useQuotedLetContract = this.state.CurrentQueryUsesQuotedScope &&
                 this.state.CurrentQueryNode?.Body.Continuation == nil &&
+                CSharpTypeMapper.IsQueryableQueryClause($let, this.context.SemanticModel) &&
                 !this
                     .context
                     .SemanticModel

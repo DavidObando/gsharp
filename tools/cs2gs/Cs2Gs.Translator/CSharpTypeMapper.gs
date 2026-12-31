@@ -6528,6 +6528,18 @@ class CSharpTypeMapper {
             return body.Continuation is {} continuation && QueryUsesQuotedScope(continuation.Body, model)
         }
 
+        internal func IsQueryableQueryClause(
+            clause QueryClauseSyntax,
+            model Microsoft.CodeAnalysis.SemanticModel
+        ) bool -> model
+            .GetQueryClauseInfo(clause)
+            .OperationInfo
+            .Symbol is IMethodSymbol method &&
+            SymbolEqualityComparer.Default.Equals(
+                method.ContainingType,
+                model.Compilation.GetTypeByMetadataName("System.Linq.Queryable")
+            )
+
         internal func QuotedLetReadIsGuarded(
             read Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
             model Microsoft.CodeAnalysis.SemanticModel
@@ -6544,7 +6556,7 @@ class CSharpTypeMapper {
                 body.Continuation != nil ||
                 binding.Span.End > read.SpanStart ||
                 !body.Span.Contains(read.Span) ||
-                !QueryUsesQuotedScope(body, model) {
+                !IsQueryableQueryClause(binding, model) {
                 return false
             }
             if QuotedLetReadIsGuarded(binding.Expression, model) {
@@ -6554,11 +6566,7 @@ class CSharpTypeMapper {
                 if clause is WhereClauseSyntax where &&
                     binding.Span.End <= where.SpanStart &&
                     where.Span.End <= read.SpanStart &&
-                    model.GetQueryClauseInfo(where).OperationInfo.Symbol is IMethodSymbol method &&
-                    SymbolEqualityComparer.Default.Equals(
-                        method.ContainingType,
-                        model.Compilation.GetTypeByMetadataName("System.Linq.Queryable")
-                    ) &&
+                    IsQueryableQueryClause(where, model) &&
                     model.GetOperation(where.Condition) is IBinaryOperation{
                         OperatorKind: BinaryOperatorKind.NotEquals
                     } test {
@@ -6606,7 +6614,7 @@ class CSharpTypeMapper {
                     !model.GetNullableContext(expression.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) &&
                     binding.FirstAncestorOrSelf[QueryExpressionSyntax]() is {} query &&
                     query.Body.Continuation == nil &&
-                    QueryUsesQuotedScope(query.Body, model) {
+                    IsQueryableQueryClause(binding, model) {
                     expression = binding.Expression
                 } else {
                     break
