@@ -1028,7 +1028,8 @@ or a method emitted directly with Runtime Async.
 
 A ref struct value or managed reference cannot retain a borrow of a local
 variable's storage slot in a local declared in an outer block. This rule
-also applies to loop and pattern variables. Calls respect `scoped` contracts:
+also applies to loop and pattern variables and to temporary slots created
+when passing values to `in` parameters. Calls respect `scoped` contracts:
 a `scoped` reference parameter does not contribute its argument's slot to
 the escaping result or to another argument. A same-block or outer-block
 slot can be borrowed. G# permits assigning a `stackalloc` span from an
