@@ -27,6 +27,8 @@ jobs:
       GSHARP_ABI_GSC: ${{ github.workspace }}/out/bin/Release/Compiler/gsc.dll
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
