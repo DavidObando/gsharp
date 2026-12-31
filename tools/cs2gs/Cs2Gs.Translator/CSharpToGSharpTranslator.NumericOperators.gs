@@ -311,6 +311,14 @@ partial class CSharpToGSharpTranslator {
             }
             let narrowEnum = NarrowEnumUnderlying(target)
             let liftedEnum = if operation.IsLifted { EnumUnderlying(target) } else { nil }
+            if liftedEnum?.SpecialType is SpecialType.System_Int64 or SpecialType.System_UInt64 {
+                this.context.ReportUnsupported(
+                    assignment,
+                    "A lifted compound assignment to a 64-bit enum cannot preserve its value in G#'s int32 enum storage.",
+                    "CS2GS-WIDE-ENUM-UPDATE"
+                )
+                return nil
+            }
             let enumType = narrowEnum ?? liftedEnum
             if !IsNarrowInteger(kind) && enumType == nil {
                 return nil

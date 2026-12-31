@@ -2,6 +2,8 @@
 
 package Cs2Gs.Tests
 
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
 import Xunit
 
 class Issue7225NullableEnumTranslationTests {
@@ -10,7 +12,6 @@ class Issue7225NullableEnumTranslationTests {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 public enum Flag { A, B, C }
 public enum Small : byte { A, B, C }
-public enum Wide : long { A, B, C }
 public static class Demo {
     static int calls;
     static int Next() { calls++; return 0; }
@@ -22,14 +23,41 @@ public static class Demo {
         flags[Next()] += Add();
         Small? small = Small.B;
         small += 1;
-        Wide? wide = Wide.C;
-        wide -= 1L;
         Flag? bits = Flag.B;
         bits |= Flag.C;
-        return $"{stored}:{flags[0] == null}:{calls}:{small}:{wide}:{bits}";
+        return $"{stored}:{flags[0] == null}:{calls}:{small}:{bits}";
     }
 }
-`, expectedOutput: "C:True:4:C:B:3", strictIl: true)
+`, expectedOutput: "C:True:4:C:3", strictIl: true)
+    }
+
+    @Theory
+    @InlineData("long", "5000000000L")
+    @InlineData("ulong", "5000000000UL")
+    func LiftedWideEnumUpdatesReportTruncationRatherThanEmittingIt(backing string, operand string) {
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Snippet.cs", `
+public enum Wide : BACKING { A = 1 }
+public static class Demo {
+    public static Wide? Run() {
+        Wide? value = Wide.A;
+        value += OPERAND;
+        return value;
+    }
+}
+`.Replace("BACKING", backing).Replace("OPERAND", operand))})
+        Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let diagnostic = Assert.Single(
+            context.Diagnostics,
+            (item TranslationDiagnostic) -> item.DiagnosticId == "CS2GS-WIDE-ENUM-UPDATE"
+        )
+        Assert.True(diagnostic.IsUnsupported)
+        Assert.Equal(
+            "value += " + operand,
+            diagnostic.Location!!.SourceTree!!.GetText().ToString(diagnostic.Location!!.SourceSpan)
+        )
     }
 
     @Fact
