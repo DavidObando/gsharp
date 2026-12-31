@@ -1248,7 +1248,9 @@ internal partial class ExpressionBinder {
             condition is not BoundErrorExpression &&
             (
                 IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
+                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _) ||
+                    GetUntypedDefaultSyntax(whenTrue) != nil ||
+                    GetUntypedDefaultSyntax(whenFalse) != nil
             ) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
@@ -1267,6 +1269,9 @@ internal partial class ExpressionBinder {
         if targetType == nil {
             whenTrue = UnwrapSynthesizedRefDelegateBranch(whenTrue)
             whenFalse = UnwrapSynthesizedRefDelegateBranch(whenFalse)
+        }
+        if !TryMaterializeConditionalDefaults(&whenTrue, &whenFalse, targetType) {
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         var resultType TypeSymbol? = ComputeConditionalResultType(whenTrue.Type, whenFalse.Type, targetType)
         if resultType == nil && targetType == nil && !deferOnFailure {
@@ -1481,7 +1486,9 @@ internal partial class ExpressionBinder {
             condition is not BoundErrorExpression &&
             (
                 IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
+                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _) ||
+                    GetUntypedDefaultSyntax(whenTrue) != nil ||
+                    GetUntypedDefaultSyntax(whenFalse) != nil
             ) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
@@ -1509,6 +1516,9 @@ internal partial class ExpressionBinder {
         if targetType == nil {
             whenTrue = UnwrapSynthesizedRefDelegateBranch(whenTrue)
             whenFalse = UnwrapSynthesizedRefDelegateBranch(whenFalse)
+        }
+        if !TryMaterializeConditionalDefaults(&whenTrue, &whenFalse, targetType) {
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         var resultType TypeSymbol? = ComputeConditionalResultType(whenTrue.Type, whenFalse.Type, targetType)
         if !binderCtx.ValidateSourceNullableResult(
@@ -1590,6 +1600,30 @@ internal partial class ExpressionBinder {
             }
         }
         return false
+    }
+
+    private func TryMaterializeConditionalDefaults(
+        ref left BoundExpression,
+        ref right BoundExpression,
+        targetType TypeSymbol?
+    ) bool {
+        if GetUntypedDefaultSyntax(left) is {} leftDefault {
+            let type = targetType ?? right.Type
+            if !CanSupplyBareDefaultEqualityType(type) {
+                Diagnostics.ReportBareDefaultNoTargetType(leftDefault.Location)
+                return false
+            }
+            left = MaterializeBareDefault(left, type)
+        }
+        if GetUntypedDefaultSyntax(right) is {} rightDefault {
+            let type = targetType ?? left.Type
+            if !CanSupplyBareDefaultEqualityType(type) {
+                Diagnostics.ReportBareDefaultNoTargetType(rightDefault.Location)
+                return false
+            }
+            right = MaterializeBareDefault(right, type)
+        }
+        return true
     }
 
     private func MaterializeBareDefault(operand BoundExpression, targetType TypeSymbol) BoundExpression {
@@ -4634,6 +4668,20 @@ internal partial class ExpressionBinder {
                 default {
                     return false
                 }
+            }
+        }
+
+        private func GetUntypedDefaultSyntax(value BoundExpression) DefaultExpressionSyntax? {
+            var value = value
+            while value is BoundBlockExpression block {
+                value = block.Expression
+            }
+            return if value is BoundDefaultExpression &&
+                value.Type == TypeSymbol.Error &&
+                value.Syntax is DefaultExpressionSyntax{TypeClause: nil} syntax {
+                syntax
+            } else {
+                nil
             }
         }
 

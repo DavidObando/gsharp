@@ -199,7 +199,9 @@ internal partial class ExpressionBinder {
             guard_ is not BoundErrorExpression &&
             (
                 IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
+                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _) ||
+                    GetUntypedDefaultSyntax(whenTrue) != nil ||
+                    GetUntypedDefaultSyntax(whenFalse) != nil
             ) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
@@ -229,6 +231,9 @@ internal partial class ExpressionBinder {
         if targetType == nil {
             whenTrue = UnwrapSynthesizedRefDelegateBranch(whenTrue)
             whenFalse = UnwrapSynthesizedRefDelegateBranch(whenFalse)
+        }
+        if !TryMaterializeConditionalDefaults(&whenTrue, &whenFalse, targetType) {
+            return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
         }
         var resultType TypeSymbol? = ComputeConditionalResultType(whenTrue.Type, whenFalse.Type, targetType)
         if !binderCtx.ValidateSourceNullableResult(
