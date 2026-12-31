@@ -1012,6 +1012,18 @@ internal class PatternBinder {
             BindingFlags.Public | BindingFlags.Instance
         )
         if field != nil {
+            if field.FieldType.IsByRef {
+                Diagnostics.ReportManagedReference(
+                    syntax.Identifier.Location,
+                    "ref field '${field.Name}' is not supported in a property pattern"
+                )
+                boundField = BoundPropertyPatternField(
+                    syntax,
+                    FieldSymbol(field.Name, TypeSymbol.Error, Accessibility.Public),
+                    BoundDiscardPattern(syntax.Pattern, TypeSymbol.Error)
+                )
+                return true
+            }
             let fieldType = ClrNullability.GetFieldTypeSymbol(field)
             boundField = BoundPropertyPatternField(
                 syntax,
