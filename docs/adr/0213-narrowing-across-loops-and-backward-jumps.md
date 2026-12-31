@@ -309,6 +309,8 @@ nil. The probe reads the compound assignment's stored value after
 conversion. A store that preserves the non-nil fact does not contribute.
 The effect applies after each call in the loop, including calls written
 before the literal and calls in another literal in the loop body.
+Accessors and other operations count as calls when the existing narrowing
+rules say they can run user code.
 A later write can establish a new fact.
 
 The probe does not publish its bound tree, diagnostics, or local flow
@@ -316,7 +318,9 @@ state. The compiler repeats discovery only when it finds another slot
 that can receive nil, because a new kill can change overload resolution.
 The committed bind uses the resulting set for the entry lower bound
 and for call transfers. Other loops and backward-jump spans still use
-the single-bind rule below. The import rule for nullable-oblivious
+the single-bind rule below. A backward `goto` can still read nil after
+a late compound capture store ([#7280](https://github.com/DavidObando/gsharp/issues/7280)).
+The import rule for nullable-oblivious
 operator results does not change.
 
 A loop and a backward-jump region are the two constructs whose entry state

@@ -7690,9 +7690,7 @@ internal partial class StatementBinder {
                 RecordCallSiteAliasing(call)
             }
 
-            let needsPostChecks = runsEscapedClosureHere ||
-                node is BoundCallOperationExpression ||
-                (trackLoopCaptureCalls && IsLoopCaptureCall(node))
+            let needsPostChecks = runsEscapedClosureHere || node is BoundCallOperationExpression
             if IsLeafExpression(node.Kind) {
                 if needsPostChecks {
                     ProcessExpressionPostChecks(node, runsEscapedClosureHere)
@@ -8152,23 +8150,7 @@ internal partial class StatementBinder {
             default: false
         }
 
-        private func IsLoopCaptureCall(node BoundExpression) bool -> node is BoundCallOperationExpression or
-            BoundIndirectCallExpression or
-            BoundFunctionPointerInvocationExpression or
-            BoundBaseClassCallExpression or
-            BoundBaseInterfaceCallExpression or
-            BoundConstructorCallExpression or
-            BoundClrConstructorCallExpression
-
         private func ProcessExpressionPostChecks(node BoundExpression, runsEscapedClosureHere bool) {
-            if trackLoopCaptureCalls && IsLoopCaptureCall(node) {
-                HasLoopCaptureCall = true
-                if loopCallProtectedRoots is {} protectedRoots {
-                    protectedRoots.IntersectWith(enclosingAssignments)
-                } else {
-                    loopCallProtectedRoots = enclosingAssignments.ToHashSet()
-                }
-            }
             if runsEscapedClosureHere {
                 InvalidateCallableStateForUnknownClosure()
             }
@@ -8811,6 +8793,7 @@ internal partial class StatementBinder {
             targetState(Normal CallableAliasState, AllEntry CallableAliasState)? = nil,
             argumentSnapshots []?CallableProvenance? = nil
         ) {
+            RecordLoopCaptureCall()
             let callable = UnwrapCallable(expression)
             if callable is BoundFunctionLiteralExpression direct {
                 PushFunctionLiteralBody(direct, argumentSnapshots)
@@ -9006,6 +8989,7 @@ internal partial class StatementBinder {
         }
 
         private func MarkRunsEscapedClosure(invalidateCallableAliases bool = true) {
+            RecordLoopCaptureCall()
             MayRunEscapedClosure = true
             if invalidateCallableAliases {
                 normalCallableState = normalCallableState.InvalidateClosureAssigned(
@@ -9037,6 +9021,18 @@ internal partial class StatementBinder {
         /// started. A root that every such node assigns afterwards is not in the set (ADR-0208 row R15).
         func MayRunEscapedClosureOn(root VariableSymbol) bool -> MayRunEscapedClosure &&
             (escapedClosureProtectedRoots == nil || !escapedClosureProtectedRoots!!.Contains(root))
+
+        private func RecordLoopCaptureCall() {
+            if !trackLoopCaptureCalls {
+                return
+            }
+            HasLoopCaptureCall = true
+            if loopCallProtectedRoots is {} protectedRoots {
+                protectedRoots.IntersectWith(enclosingAssignments)
+            } else {
+                loopCallProtectedRoots = enclosingAssignments.ToHashSet()
+            }
+        }
 
         private func PushFunctionLiteralBody(
             literal BoundFunctionLiteralExpression,
