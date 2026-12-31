@@ -117,6 +117,60 @@ import Xunit
 /// are the exception: they used to be dropped silently and now report GS0583
 /// (issue #4097).
 open class Issue4073GenericAttributeTypeArgumentTests {
+    @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func NullableValueTypeOperandsMatchReflectedCSharpMetadata(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let oracle = fixture.CompileCSharpExecutable(`
+using System;
+using System.Linq;
+sealed class MarkerAttribute(Type value) : Attribute {}
+[Marker(typeof(int?))] class NullableValue {}
+[Marker(typeof(int))] class PlainValue {}
+[Marker(typeof(string))] class ReferenceValue {}
+[Marker(typeof(int?[]))] class NestedValue {}
+class Program {
+    static void Main() {
+        Console.WriteLine(typeof(int?));
+        foreach (var t in new[] { typeof(NullableValue), typeof(PlainValue), typeof(ReferenceValue), typeof(NestedValue) })
+            Console.WriteLine(t.GetCustomAttributesData().Single(a => a.AttributeType == typeof(MarkerAttribute))
+                .ConstructorArguments[0].Value);
+    }
+}
+`, "TypeOfOracle")
+            let app = fixture.Compile(`
+import System
+import System.Linq
+class MarkerAttribute(value Type) : Attribute {}
+@Marker(typeof(int32?))
+class NullableValue {}
+@Marker(typeof(int32))
+class PlainValue {}
+@Marker(typeof(string?))
+class ReferenceValue {}
+@Marker(typeof([]int32?))
+class NestedValue {}
+Console.WriteLine(typeof(int32?))
+for t in []Type{typeof(NullableValue), typeof(PlainValue), typeof(ReferenceValue), typeof(NestedValue)} {
+    Console.WriteLine(t.GetCustomAttributesData().Single((a) -> a.AttributeType == typeof(MarkerAttribute))
+        .ConstructorArguments[0].Value)
+}
+`, "TypeAttributeOperands", true, fixture.ReferencePackArguments(true))
+            IlVerifier.Verify(app)
+            File.Copy(
+                Path.ChangeExtension(app, ".runtimeconfig.json"),
+                Path.ChangeExtension(oracle, ".runtimeconfig.json")
+            )
+            Assert.Equal(fixture.Run(oracle), fixture.Run(app))
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
     /// Every spelling compiles, IL-verifies, and reifies to the type the source
     /// names. The assertion is on the exact ORDERED list of reified arguments —
     /// positional then named, array elements flattened — so a dropped attribute
