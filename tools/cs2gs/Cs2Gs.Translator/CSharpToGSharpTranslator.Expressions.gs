@@ -15037,6 +15037,7 @@ partial class CSharpToGSharpTranslator {
             let model = this.context.SemanticModel
             if model.GetNullableContext(call.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) ||
                 HasExplicitTypeArgumentList(call) ||
+                this.context.GetSymbolInfo(call).Symbol is not IMethodSymbol{ReducedFrom: not nil} ||
                 model.GetOperation(call) is not IInvocationOperation invocation ||
                 invocation.TargetMethod.Name != "ToList" ||
                 !SymbolEqualityComparer.Default.Equals(

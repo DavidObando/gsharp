@@ -245,6 +245,23 @@ static class Program {
     }
 
     @Fact
+    func StaticListMaterializerKeepsTheOriginalContract() {
+        let printed = Render(`
+using System;
+using System.Linq;
+static class Program {
+    static string Pick(string x) => x == "missing" ? null : x;
+    static void Main() {
+        var a = new[] { Enumerable.ToList(new[] { "known" }.Select(s => Pick(s))) };
+        Console.WriteLine(a[0][0] == null);
+    }
+}
+`)
+        Assert.Contains("Pick(s)!!", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "False")
+    }
+
+    @Fact
     func FixedLocalListResultWarnsAtTheCheckedSelector() {
         const source = `
 #nullable disable
