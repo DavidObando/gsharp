@@ -103,6 +103,7 @@ partial class BoundScope {
     internal func CreateIndependentBodyScope() BoundScope -> BoundScope(this){
         independentBodyRoot = true,
         bindingServices = BindingServices(){
+            EntryPoint = GetBindingServices().EntryPoint,
             BodyBindingOptions = GetBindingServices().BodyBindingOptions,
             AttributeUseSiteOptions = GetBindingServices().AttributeUseSiteOptions,
             AttributeUseSiteInterceptors = GetBindingServices().AttributeUseSiteInterceptors,
@@ -123,6 +124,7 @@ partial class BoundScope {
     internal func CreateBodyPassBoundaryScope() BoundScope -> BoundScope(this){
         perPassStateBoundary = true,
         bindingServices = BindingServices(){
+            EntryPoint = GetBindingServices().EntryPoint,
             SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors
         }
     }
