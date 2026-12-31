@@ -47,7 +47,7 @@ using System;
 
 namespace Demo
 {
-    public enum Flags32 : uint { High = 1u << 31 }
+    public enum Flags32 : uint { Small = 1, High = 1u << 31 }
 
     public static class C
     {
@@ -57,6 +57,7 @@ namespace Demo
             Console.WriteLine(unchecked((int)(uint)value).ToString());
             Console.WriteLine(checked((long)value));
             Console.WriteLine(checked((ulong)value));
+            Console.WriteLine(checked((long)Flags32.Small));
         }
     }
 }
@@ -64,8 +65,9 @@ namespace Demo
         let printed = TranslateAndValidate(Source)
         Assert.Contains("High = -2147483648", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("dropped", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("uint32(Flags32.Small)", printed, StringComparison.Ordinal)
         let stdout = CompileAndRun(printed, "C.Run()")
-        Assert.Equal("-2147483648\n2147483648\n2147483648", stdout.Replace("\r\n", "\n").Trim())
+        Assert.Equal("-2147483648\n2147483648\n2147483648\n1", stdout.Replace("\r\n", "\n").Trim())
     }
 
     @Fact

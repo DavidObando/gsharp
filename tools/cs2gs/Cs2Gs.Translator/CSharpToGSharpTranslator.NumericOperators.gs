@@ -770,6 +770,10 @@ partial class CSharpToGSharpTranslator {
                                 SpecialType.System_Decimal
                         )
                 ) {
+                if this.context.SemanticModel.GetConstantValue(source.Expression).Value is uint32 constantValue &&
+                    constantValue <= uint32(int32.MaxValue) {
+                    return nil
+                }
                 let width = if SymbolEqualityComparer.Default.Equals(from, UnwrapNullable(from)) {
                     unsignedWidth
                 } else {
