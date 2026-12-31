@@ -56,6 +56,9 @@ from the emitted expression. In nullable-disabled code, a `Queryable.Where`
 null comparison can narrow a `let` member in later clauses of the same query
 body. Query continuations keep their existing type handling. Operators that
 take delegates keep the tuple lowering even inside an expression tree.
+An inferred `Queryable.Select` or `GroupBy` selector can retain the nullable
+type of an emitted anonymous member. A later dereference of a nullable
+grouping key checks it at the use, not when constructing the group.
 
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate

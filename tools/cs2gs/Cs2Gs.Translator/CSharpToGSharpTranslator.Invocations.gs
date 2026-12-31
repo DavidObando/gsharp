@@ -5931,6 +5931,8 @@ partial class CSharpToGSharpTranslator {
             query InvocationExpressionSyntax,
             method IMethodSymbol
         ) bool -> method.Name is ("GroupBy" or "Select") &&
+            method.ReducedFrom != nil &&
+            query.ArgumentList.Arguments.Count == 1 &&
             SymbolEqualityComparer.Default.Equals(
                 method.ContainingType,
                 this.context.Compilation.GetTypeByMetadataName("System.Linq.Queryable")
@@ -10228,7 +10230,8 @@ partial class CSharpToGSharpTranslator {
                     RawRoslynTypeReason.OverloadResolution
                 ) ??
                     TranslationContext.GetRawCSharpSymbolType(loopLocal, RawRoslynTypeReason.OverloadResolution)
-                let projectedBindingType ITypeSymbol? = this.GetProjectedBindingType(
+                let projectedBindingType ITypeSymbol? = this.GetProjectedForEachBindingType(
+                    typedForEach,
                     projectedElementType,
                     declaredBindingType,
                     forEachInfo.ElementConversion

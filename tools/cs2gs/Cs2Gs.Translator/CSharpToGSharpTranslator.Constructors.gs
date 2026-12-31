@@ -5602,7 +5602,8 @@ partial class CSharpToGSharpTranslator {
                         forEach.Type,
                         RawRoslynTypeReason.SyntaxDispatch
                     )
-                    let forEachElement ITypeSymbol? = this.GetProjectedBindingType(
+                    let forEachElement ITypeSymbol? = this.GetProjectedForEachBindingType(
+                        forEach,
                         projectedElement,
                         declaredBindingType,
                         forEachInfo.ElementConversion
@@ -6045,6 +6046,21 @@ partial class CSharpToGSharpTranslator {
 
         private func GetEffectiveMethodTypeArgument(method IMethodSymbol, index int32) ITypeSymbol ->
         NullabilityImportAdapter.GetEffectiveMethodTypeArgument(method, index)
+
+        private func GetProjectedForEachBindingType(
+            forEach ForEachStatementSyntax,
+            projectedElement ITypeSymbol?,
+            declaredType ITypeSymbol?,
+            conversion Conversion
+        ) ITypeSymbol? -> if forEach
+            .Type
+            .IsVar &&
+            conversion.IsIdentity &&
+            this.IsProjectedInferredQueryableSelection(forEach.Expression) {
+            projectedElement
+        } else {
+            this.GetProjectedBindingType(projectedElement, declaredType, conversion)
+        }
 
         private func GetProjectedBindingType(
             projectedSource ITypeSymbol?,

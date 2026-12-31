@@ -2605,20 +2605,11 @@ partial class CSharpToGSharpTranslator {
                             let forEachInfo = this.context.SemanticModel.GetForEachStatementInfo(forEach)
                             if (forEach.Type.IsVar || forEachInfo.ElementConversion.IsIdentity) &&
                                 this.GetProjectedForEachElementType(forEach, forEachInfo) is {} forEachElement &&
-                                (
-                                    if forEach.Type.IsVar &&
-                                        this.IsProjectedInferredQueryableSelection(forEach.Expression) {
-                                        forEachElement
-                                    } else {
-                                        this.GetProjectedBindingType(
-                                            forEachElement,
-                                            TranslationContext.GetRawCSharpLocalType(
-                                                local,
-                                                RawRoslynTypeReason.SyntaxDispatch
-                                            ),
-                                            forEachInfo.ElementConversion
-                                        )
-                                    }
+                                this.GetProjectedForEachBindingType(
+                                    forEach,
+                                    forEachElement,
+                                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),
+                                    forEachInfo.ElementConversion
                                 ) is {} projectedForEachType &&
                                 !SymbolEqualityComparer.IncludeNullability.Equals(
                                     TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),
