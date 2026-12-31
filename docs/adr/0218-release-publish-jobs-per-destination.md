@@ -142,8 +142,8 @@ the same run with `actions/download-artifact@v5` and builds nothing.
 | `publish-github-release` | ubuntu | `publish-verify` | `contents: write` | `gh release view \|\| gh release create --draft --generate-notes`, with `--prerelease` when `prerelease` is `true`. `gh release upload --clobber` of every `.nupkg`, `.snupkg` and `.vsix`. The release stays a draft until `publish-finalize`. |
 | `publish-nuget-compiler` | ubuntu | `publish-verify` | none | `release-publish.py nuget-push --group compiler`: the six RID packages, then `check-rid-packages.py --wait-minutes 30`. |
 | `publish-nuget-sdk` | ubuntu | `publish-verify`, `publish-nuget-compiler` | none | `check-rid-packages.py` (no wait) as a precondition, then `nuget-push --group sdk`: `Gsharp.NET.Sdk` and the remaining packages with their `.snupkg`, then `check-rid-packages.py --require-sdk --wait-minutes 15`. |
-| `publish-vscode-marketplace` | ubuntu | `publish-verify`, `publish-nuget-sdk` | none | Reads `extension/package.json` `version` from the VSIX. `release-publish.py marketplace-version gsharplang.vscode-gsharp`. Skips when present. Else `npx --yes @vscode/vsce@3.9.2 publish --packagePath ... --skip-duplicate`. The pre-release marker is already inside the VSIX (section 5). Queries again and fails when the version is still absent. |
-| `publish-visual-studio-marketplace` | windows | `publish-verify`, `publish-nuget-sdk`; `if: needs.publish-verify.outputs.prerelease != 'true'` (skipped for a prerelease tag, section 5) | none | Reads `Identity/@Version` from `extension.vsixmanifest` in the VSIX. `marketplace-version gsharplang.GSharp-VisualStudio`. Skips when present. Else `VsixPublisher.exe publish` as today. Queries again. |
+| `publish-vscode-marketplace` | ubuntu | `publish-verify`, `publish-nuget-sdk` | `contents: read`, `id-token: write` | `marketplace-version gsharplang.vscode-gsharp` skips an already published version. Otherwise runs pinned `@vscode/vsce@4.1.1 publish --packagePath ... --skip-duplicate --oidc` with npm install scripts disabled. The pre-release marker is already inside the VSIX (section 5). Queries again and fails when the version is still absent. |
+| `publish-visual-studio-marketplace` | windows | `publish-verify`, `publish-nuget-sdk`; `if: needs.publish-verify.outputs.prerelease != 'true'` (skipped for a prerelease tag, section 5) | `contents: read`, `id-token: write` | `marketplace-version gsharplang.GSharp-VisualStudio` skips an already published version. Otherwise runs pinned `VsixPublisher.exe publish -oidc`. Queries again. |
 | `publish-finalize` | ubuntu | `publish-verify`, `publish-github-release`, `publish-vscode-marketplace`, `publish-visual-studio-marketplace`; `if: !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.publish-verify.result == 'success'` | `contents: write` | Requires `publish-github-release` and `publish-vscode-marketplace` to be `success`, and `publish-visual-studio-marketplace` to be `success`, or `skipped` while `prerelease` is `true` (a skipped VS Code job, or a skipped Visual Studio job on a release tag, means the SDK chain failed). Queries the flat container for the twelve packages, the VS Code Marketplace, the Visual Studio Marketplace (release only) and the release assets. When every required destination has the version: rewrites the marker-bounded "Publication notes" section of the release body (section 2) and runs `gh release edit --draft=false`. Else fails and names the destinations to re-run. Writes a summary table either way. |
 
 The dependency chain is: six RID packages, then the SDK and tools, then both
@@ -160,14 +160,12 @@ Rules:
   `always()` also runs in a cancelled run, and a cancelled release must not
   publish or finalize. The `needs` context holds direct prerequisites only, so
   every job that reads `needs.publish-verify.outputs.*` lists `publish-verify`.
-- Secrets stay repository secrets (`NUGET_API_KEY`, `VSCE_PAT`,
-  `GITHUB_TOKEN`), as today. No environment is needed for them: the publish
-  jobs run only on `v*` tag refs, which only the maintainer pushes, and
-  repository secrets do not reach fork pull requests. An environment would
-  repeat the tag condition as a deployment policy and add a moving part.
+- The publish jobs run only on `v*` tag refs. GitHub supplies `GITHUB_TOKEN`;
+  NuGet and both Marketplace jobs use trusted publishing without repository
+  tokens. No GitHub environment is configured.
 - `contents: write` is given to the two jobs that touch the release. The
-  other publish jobs set no `permissions` key and keep the repository default,
-  which is `read` (`gh api .../actions/permissions/workflow`). Same-run
+  four jobs that publish to NuGet or Marketplace request `contents: read`
+  and `id-token: write`. Same-run
   `download-artifact` needs no `GITHUB_TOKEN` scope; today's `publish` job
   downloads with `contents: write` only. A job-level `permissions` key
   replaces the defaults, so a job that names one scope must name every scope
@@ -522,8 +520,22 @@ No question remains open.
   exchanges a GitHub OIDC token for a nuget.org API key that is valid for one hour. The push step passes the key to
   `nuget-push` in the same `NUGET_API_KEY` environment variable, so the script is unchanged. The feed waits after the
   push use no key. A re-run requests a new key, and `--skip-duplicate` keeps the push idempotent. The nuget.org policy
-  matches the repository and the workflow file `build.yml`, with no environment. Decision 5 ("Repository secrets stay
-  as they are") and decision 7 now apply to `VSCE_PAT` only. The marketplaces and signing stay in #5535.
+  matches the repository and the workflow file `build.yml`, with no environment.
+- Marketplace trusted publishing (#7198): set the policy on the `gsharplang`
+  publisher to owner `DavidObando`, repository `gsharp`, workflow file `build.yml`,
+  and no environment. Both pinned publishers request audience
+  `marketplace.visualstudio.com` and do not fall back to a PAT. The Windows
+  publisher comes from `Microsoft.VSSDK.BuildTools` 18.11.1034, the first stable
+  package whose `VsixPublisher.exe` declares `-oidc`. The VSIX project's pin is
+  unchanged. `@vscode/vsce` 4.1.1 was released on 2026-11-12, requires Node 22+
+  (CI uses 24), and publishes a prebuilt VSIX with its existing pre-release
+  marker. It retains `--packagePath` and `--skip-duplicate`.
+- The normal CI packaging jobs verify the pinned tools' publish usage without
+  requesting a token. If a tag run cannot publish, check for missing
+  `id-token: write`, a policy mismatch, or a token exchange failure before
+  retrying. The Marketplace query still decides whether the upload succeeded,
+  even when the publisher reports an error. Delete the `VSCE_PAT` secret after
+  the first release proves trusted publishing for both extensions.
 
 ### Step 2: the re-run probe
 
