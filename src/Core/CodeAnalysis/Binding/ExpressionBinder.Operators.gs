@@ -5548,6 +5548,24 @@ internal partial class ExpressionBinder {
                         )
                     }
                 }
+                // A fixed delegate result can contextually convert the literal body, even when
+                // the natural delegate signature has no CLR conversion (e.g. int32 to uint8).
+                if !explicitMethodTypeArguments.IsDefaultOrEmpty &&
+                    !clrParameterType.IsByRef &&
+                    nativeConversions != nil &&
+                    boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        Syntax: LambdaExpressionSyntax fixedLambda
+                    } literal &&
+                    !literal.Function.IsAsync &&
+                    sourceType is FunctionTypeSymbol naturalSignature &&
+                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        naturalSignature.ReturnType,
+                        fixedSignature.ReturnType
+                    ) &&
+                    nativeConversions.IsLambdaApplicableToTarget(fixedLambda, fixedSignature, nativeTarget, literal) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ExplicitLambdaBodyApplicability
+                }
                 if (
                     requireSubstitutedParameter ||
                         erasedNominalParameterSlot ||
