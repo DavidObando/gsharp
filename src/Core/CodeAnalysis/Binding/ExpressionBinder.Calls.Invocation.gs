@@ -5944,6 +5944,65 @@ internal partial class ExpressionBinder {
         let isErasedCompositeArray = Conversion.OneDimensionalArrayElement(receiver.Type) is {} element &&
             TypeSymbol.ContainsSameCompilationUserType(element) &&
             element.StripToBareShape() is not(StructSymbol or InterfaceSymbol or EnumSymbol)
+        if methodName == "IndexOf" &&
+            !hasUnresolvedTypeArguments &&
+            explicitTypeArgs == nil &&
+            Conversion.OneDimensionalArrayElement(receiver.Type) is {} indexElement &&
+            ClassifyArrayToSpanCallArgument(conversions, arguments, -1) ==
+        ClrOverloadResolution.ImplicitConversionKind.ArrayToSpanBeforeSuspension &&
+            members
+                .FirstOrDefault(
+                    (candidate MethodInfo) -> IsExplicitOnly(candidate) &&
+                        candidate.DeclaringType is {} owner &&
+                        owner.IsGenericType &&
+                        owner.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IList`1"
+                )
+                ?.DeclaringType is {} indexInterface {
+            {
+                let mark = Diagnostics.Count
+                let snapshot = CaptureNarrowingBindSnapshot()
+                using let probe = Diagnostics.BeginTransaction()
+                if TryBindApplicableExtensionFallback(
+                    receiver,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    explicitTypeArgs,
+                    typeArgSymbols,
+                    hasUnresolvedTypeArguments,
+                    () -> { },
+                    out var safeExtension,
+                    deferUnsafeSpanReceiver: true
+                ) &&
+                    safeExtension is not BoundErrorExpression &&
+                    !Diagnostics.HasErrorSince(mark) {
+                    probe.Commit()
+                    return safeExtension
+                }
+                RestoreNarrowingBindSnapshot(snapshot)
+            }
+            // Use the released IList slot on the actual array element, not on its erased probe.
+            let view = ImportedTypeSymbol.GetConstructed(
+                indexInterface,
+                indexInterface.GetGenericTypeDefinition(),
+                ImmutableArray.Create(indexElement)
+            )
+            let interfaceReceiver = conversions.BindConversion(ce.Location, receiver, view)
+            return BindAccessorCallCore(
+                interfaceReceiver,
+                nil,
+                methodName,
+                ce,
+                explicitTypeArgs,
+                typeArgSymbols,
+                argumentNames,
+                arguments,
+                receiverSyntax,
+                receiverStart,
+                ordinaryTargetTypedBlockSlots: ordinaryTargetTypedBlockSlots
+            )
+        }
         // An ordinary member or extension owns the name even if its arguments do not fit.
         let preferNonExplicitMembers = !isSynthesizedCollectionAdd &&
             members.Any(IsExplicitOnly) &&

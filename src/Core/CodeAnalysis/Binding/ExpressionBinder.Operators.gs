@@ -5471,7 +5471,7 @@ internal partial class ExpressionBinder {
                 let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
                 if !clrParameterType.IsByRef &&
                     VariadicCarriers.GetImplicitArraySpanOperand(sourceType, nativeTarget) != nil {
-                    return ClassifyArrayToSpanCallArgument(nativeConversions?.CurrentFunction, boundArguments, argIndex)
+                    return ClassifyArrayToSpanCallArgument(nativeConversions, boundArguments, argIndex)
                 }
                 let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                 let sourceIsArray = ConversionMetadataHelpers.IsAnyArrayType(sourceType.StripToBareShape())
@@ -5737,11 +5737,12 @@ internal partial class ExpressionBinder {
         }
 
         private func ClassifyArrayToSpanCallArgument(
-            function FunctionSymbol?,
+            nativeConversions ConversionClassifier?,
             arguments IReadOnlyList[BoundExpression],
             sourceIndex int32
         ) ClrOverloadResolution
             .ImplicitConversionKind {
+            let function = nativeConversions?.CurrentFunction
             if function?.IsExpressionTreeBody == true {
                 return ClrOverloadResolution.ImplicitConversionKind.None
             }
@@ -5753,7 +5754,12 @@ internal partial class ExpressionBinder {
                         canSuspend &&
                             function is {} owner &&
                             !owner.IsAsyncOrSuspending &&
-                            SuspensionInference.DirectArgumentInfersSuspension(owner, argument)
+                            SuspensionInference.DirectArgumentInfersSuspension(
+                                owner,
+                                argument,
+                                nativeConversions?.EntryPoint,
+                                nativeConversions?.IsInScopeBody == true
+                            )
                     ) {
                     return ClrOverloadResolution.ImplicitConversionKind.ArrayToSpanBeforeSuspension
                 }

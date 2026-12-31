@@ -14942,6 +14942,7 @@ partial class Binder {
                 parent.SetConsumerAssemblyName(globalScope.ConsumerAssemblyName)
             }
             parent.GetBindingServices().SourceNullableAnnotationErrors = globalScope.SourceNullableAnnotationErrors
+            parent.GetBindingServices().EntryPoint = globalScope.EntryPoint
             CopyPriorCellImports(globalScope, parent)
             let scope_ = BoundScope(parent)
             for package_ in globalScope.Packages {

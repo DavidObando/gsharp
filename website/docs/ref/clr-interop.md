@@ -107,6 +107,8 @@ An erased generic interface signature does not make an array member applicable. 
 
 If an implicit array-to-span conversion would keep a span live while a later argument suspends, overload resolution excludes that candidate when another applicable candidate avoids the problem. If no such alternative applies, the compiler reports the span lifetime error.
 
+The same rule applies in bodies with inferred suspension and during evaluation of `go` arguments. For an array `IndexOf` call, the compiler can keep the array's `IList[T].IndexOf` overload instead of taking a span across a suspension.
+
 For example, `items.Contains(await GetItem())` on an array uses `Enumerable.Contains`; the default equality comparer calls `Equals(object)` for ordinary types that do not implement `IEquatable[T]`.
 
 ```gsharp
