@@ -25,3 +25,9 @@ func CreateAnnotated(
 ) object? -> Activator.CreateInstance(t)
 
 func CreateKnown() object? -> Activator.CreateInstance(typeof(Widget))
+
+// Issue #7199: gsc folds the constant `BindingFlags` argument, so ILLink requires only
+// PublicConstructors. The build-time analysis does not read the flags yet (#7200).
+func PublicInstanceConstructors(
+    @DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors) t Type
+) []ConstructorInfo -> t.GetConstructors(BindingFlags.Public | BindingFlags.Instance) // build-only: IL2070 #7200

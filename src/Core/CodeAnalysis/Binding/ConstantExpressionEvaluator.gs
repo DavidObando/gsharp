@@ -686,6 +686,69 @@ internal shared class ConstantExpressionEvaluator {
         return true
     }
 
+    /// Replaces a predefined unary or binary operator whose operands are constant with a literal of its value
+    /// (#7199, ECMA-334 §12.23). (cref:Lowering.ConstantConversionFolder) uses it before the other emit-pipeline
+    /// passes, so `BindingFlags.Public | BindingFlags.Instance` emits one `ldc.i4.s 20`, as C# does. ILLink and
+    /// other IL readers then see one constant argument.
+    ///
+    /// The operator, each operand, and the result must have a fixed-width integer, `char`, `bool`, or enum type
+    /// that is not nullable. The value comes from (cref:TryFold) with the result type as the target, the same rule
+    /// as a `const` declaration. Thus the value has the same result type, the same unchecked wrap, and the same
+    /// enum storage type. The literal has the result type and a value of its storage type, the shape that a
+    /// `const` local or an imported enum constant has.
+    /// @param expression The bound unary or binary expression.
+    /// @param folded The folded literal.
+    /// @returns `false` when an operand is not constant or the operator is not a candidate. It is also `false`
+    /// when the evaluation fails, for example a checked overflow or a division by zero. That expression keeps
+    /// its operator, so it fails at run time as before.
+    func TryFoldOperatorToLiteral(expression BoundExpression, @NotNullWhen(true) out folded BoundExpression?) bool {
+        folded = nil
+        if !IsFoldableOperator(expression) || TryFindNativeInteger(expression, out _) {
+            return false
+        }
+        if !TryFold(expression, expression.Type, out var value) || value == nil {
+            return false
+        }
+        folded = BoundLiteralExpression.Adapt(expression.Syntax, value, expression.Type, expression)
+        return true
+    }
+
+    private func IsFoldableOperator(expression BoundExpression) bool {
+        if expression is BoundUnaryExpression unary {
+            return !unary.IsNarrowingUnwrap &&
+                !unary.IsConversionUnwrap &&
+                unary.PlatformCheckMessage == nil &&
+                (
+                    unary.Op.Kind is BoundUnaryOperatorKind.Identity or
+                        BoundUnaryOperatorKind.Negation or
+                        BoundUnaryOperatorKind.LogicalNegation or
+                        BoundUnaryOperatorKind.OnesComplement
+                ) &&
+                IsFoldableOperatorType(unary.Op.OperandType) &&
+                IsFoldableOperatorType(unary.Operand.Type) &&
+                IsFoldableOperatorType(unary.Type)
+        }
+        if expression is BoundBinaryExpression binary {
+            return binary.Op.Kind != BoundBinaryOperatorKind.NullCoalesce &&
+                binary.Op.Kind != BoundBinaryOperatorKind.Undefined &&
+                !binary.Op.IsReferenceEquality &&
+                !binary.Op.IsDelegateCombination &&
+                IsFoldableOperatorType(binary.Op.LeftType) &&
+                IsFoldableOperatorType(binary.Op.RightType) &&
+                IsFoldableOperatorType(binary.Left.Type) &&
+                IsFoldableOperatorType(binary.Right.Type) &&
+                IsFoldableOperatorType(binary.Type)
+        }
+        return false
+    }
+
+    // A `Nullable<T>` type is not equal to its `T`, so a lifted operator is not a candidate.
+    private func IsFoldableOperatorType(type TypeSymbol) bool {
+        let storageType = GetConstantStorageType(type)
+        return storageType == TypeSymbol.Bool ||
+            (IsIntegral(storageType) && storageType != TypeSymbol.NInt && storageType != TypeSymbol.NUInt)
+    }
+
     /// Whether [`expression`](paramref) contains a checked conversion of a constant `float32` or `float64` value
     /// that is NaN or out of range for its integer, `char`, or enum target (#5767, ADR-0219). That conversion does
     /// not fold, and the binder reports GS0635 for it, when the conversion is bound or when the const fixpoint
