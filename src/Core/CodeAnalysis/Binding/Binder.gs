@@ -10399,6 +10399,7 @@ partial class Binder {
                 // `func Main()` keeps its own body and the (empty) statement block.
                 statement = inferredEntryBody
             }
+            ReadonlyReceiverDiagnostics.Analyze(functionBodies, statement, diagnostics)
             let refStructPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
                 ReferenceEqualityComparer.Instance
             )
