@@ -73,6 +73,13 @@ shared class ProjectDiscovery {
     ] -> ParseSwitchValuesFromResponseFile(rspPath, "r", "reference")
 
     /// Reads the last `/trim-analyzer` switch (`+`, `-`, bare, or `:true`/`:false`) from an SDK response file.
+    internal func ParseWindowsInteropTargetFromResponseFile(rspPath string) bool ->
+    string.Equals(
+        ParseSwitchValuesFromResponseFile(rspPath, "targetos").LastOrDefault()?.Trim(),
+        "windows",
+        StringComparison.OrdinalIgnoreCase
+    )
+
     internal func ParseTrimAnalyzerFromResponseFile(rspPath string) bool {
         var enabled = false
         for token in ReadResponseFileTokens(rspPath) {
@@ -469,6 +476,10 @@ shared class ProjectDiscovery {
             let equals = body.IndexOf('=')
             let separator = if colon < 0 { equals } else if equals < 0 { colon } else { Math.Min(colon, equals) }
             if separator < 0 {
+                if string.Equals(body, "targetos", StringComparison.OrdinalIgnoreCase) &&
+                    switchNames.Any((switchName string) -> switchName == "targetos") {
+                    refs.Add(string.Empty)
+                }
                 continue
             }
             let name = body.Substring(0, separator)
@@ -478,7 +489,7 @@ shared class ProjectDiscovery {
                 continue
             }
             let value = body.Substring(separator + 1)
-            if value.Length > 0 {
+            if value.Length > 0 || string.Equals(name, "targetos", StringComparison.OrdinalIgnoreCase) {
                 refs.Add(value)
             }
         }

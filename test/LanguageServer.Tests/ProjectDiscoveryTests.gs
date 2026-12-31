@@ -211,6 +211,21 @@ open class ProjectDiscoveryTests {
     }
 
     @Fact
+    func TargetOSResponseOptionFailsClosedWhenRemovedOrInvalid() {
+        let path = Path.GetTempFileName()
+        try {
+            File.WriteAllText(path, "--targetos:\" Windows \"")
+            Assert.True(ProjectDiscovery.ParseWindowsInteropTargetFromResponseFile(path))
+            File.WriteAllText(path, "/targetos:windows\n/targetos:")
+            Assert.False(ProjectDiscovery.ParseWindowsInteropTargetFromResponseFile(path))
+            File.WriteAllText(path, "/r:Fixture.dll")
+            Assert.False(ProjectDiscovery.ParseWindowsInteropTargetFromResponseFile(path))
+        } finally {
+            File.Delete(path)
+        }
+    }
+
+    @Fact
     func ParseReferencesFromResponseFile_HandlesQuotedAndDashStyleSwitches() {
         let tempPath = Path.GetTempFileName()
         try {

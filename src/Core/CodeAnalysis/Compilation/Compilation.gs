@@ -110,6 +110,7 @@ open class Compilation : IDisposable {
             isLibrary bool,
             optimize bool,
             runtimeAsync bool,
+            windowsInteropTarget bool,
             enableTrimAnalyzer bool,
             enableAotAnalyzer bool,
             enableSingleFileAnalyzer bool,
@@ -129,6 +130,7 @@ open class Compilation : IDisposable {
             IsLibrary = isLibrary
             Optimize = optimize
             RuntimeAsync = runtimeAsync
+            WindowsInteropTarget = windowsInteropTarget
             EnableTrimAnalyzer = enableTrimAnalyzer
             EnableAotAnalyzer = enableAotAnalyzer
             EnableSingleFileAnalyzer = enableSingleFileAnalyzer
@@ -163,6 +165,9 @@ open class Compilation : IDisposable {
             get;
         }
         internal prop RuntimeAsync bool {
+            get;
+        }
+        internal prop WindowsInteropTarget bool {
             get;
         }
         internal prop EnableTrimAnalyzer bool {
@@ -211,6 +216,7 @@ open class Compilation : IDisposable {
                 IsLibrary == target.IsLibrary &&
                 Optimize == target.Optimize &&
                 RuntimeAsync == target.RuntimeAsync &&
+                WindowsInteropTarget == target.WindowsInteropTarget &&
                 EnableTrimAnalyzer == target.EnableTrimAnalyzer &&
                 EnableAotAnalyzer == target.EnableAotAnalyzer &&
                 EnableSingleFileAnalyzer == target.EnableSingleFileAnalyzer &&
@@ -443,6 +449,9 @@ open class Compilation : IDisposable {
     /// Gets or sets whether eligible async methods emit .NET 11 Runtime Async IL (ADR-0232, #6340).
     /// Defaults to `false`.
     private var _runtimeAsync bool = false
+
+    /// Gets or sets whether the artifact has a Windows-only interop contract.
+    prop WindowsInteropTarget bool
 
     prop RuntimeAsync bool {
         get {
@@ -847,6 +856,7 @@ open class Compilation : IDisposable {
                 using let overlayScope = EnterSymbolOverlay()
                 // ADR-0186: body binding reads imported member signatures too.
                 using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+                using let interopTarget = InteropTarget.Enter(WindowsInteropTarget)
                 using let recordingScope = CallCandidateRecorder.Enter(RecordMemberGroups, FailedCalls)
                 using let pathMapScope = CallerInfo.PathMapScope(debugInformation.PathMap)
                 using let prefixScope = PrefixBindingContext.Enter(FindPrefixCut())
@@ -965,6 +975,7 @@ open class Compilation : IDisposable {
         // reader that decides what an oblivious byte means is a static
         // leaf with no Compilation in reach.
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+        using let interopTarget = InteropTarget.Enter(WindowsInteropTarget)
         using let recordingScope = CallCandidateRecorder.Enter(RecordMemberGroups, FailedCalls)
         using let pathMapScope = CallerInfo.PathMapScope(debugInformation.PathMap)
         using let prefixScope = PrefixBindingContext.Enter(FindPrefixCut())
@@ -1693,6 +1704,7 @@ open class Compilation : IDisposable {
             return
         }
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+        using let interopTarget = InteropTarget.Enter(WindowsInteropTarget)
         let plan = IncrementalForkPlanner.TryPlan(this, baseScope, oldTrees, newTrees)
         if plan.Succeeded {
             let hasMappedIndex = plan.ForkGlobalScope?.HasMappedTreeIndex == true
@@ -1759,6 +1771,7 @@ open class Compilation : IDisposable {
             return
         }
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+        using let interopTarget = InteropTarget.Enter(WindowsInteropTarget)
         let plan = IncrementalForkPlanner.TryPlanBodyOnlyFromOrigin(
             originScope,
             References,
@@ -2248,6 +2261,7 @@ open class Compilation : IDisposable {
         IsLibrary,
         Optimize,
         RuntimeAsync,
+        WindowsInteropTarget,
         EnableTrimAnalyzer,
         EnableAotAnalyzer,
         EnableSingleFileAnalyzer,
@@ -2317,6 +2331,7 @@ open class Compilation : IDisposable {
             bound.IsLibrary == IsLibrary &&
             bound.Optimize == Optimize &&
             bound.RuntimeAsync == RuntimeAsync &&
+            bound.WindowsInteropTarget == WindowsInteropTarget &&
             bound.EnableTrimAnalyzer == EnableTrimAnalyzer &&
             bound.EnableAotAnalyzer == EnableAotAnalyzer &&
             bound.EnableSingleFileAnalyzer == EnableSingleFileAnalyzer &&
@@ -2517,6 +2532,7 @@ open class Compilation : IDisposable {
         successor.IsLibrary = IsLibrary
         successor.Optimize = Optimize
         successor.RuntimeAsync = RuntimeAsync
+        successor.WindowsInteropTarget = WindowsInteropTarget
         successor.EnableTrimAnalyzer = EnableTrimAnalyzer
         successor.EnableAotAnalyzer = EnableAotAnalyzer
         successor.EnableSingleFileAnalyzer = EnableSingleFileAnalyzer

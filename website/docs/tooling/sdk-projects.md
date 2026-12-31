@@ -149,6 +149,18 @@ Use `<DefineConstants>` to supply project-wide conditional compilation symbols f
 
 Symbols are case-sensitive, and the compiler defines no symbols implicitly.
 
+## Windows-only interop targets
+
+Set `<GSharpTargetOS>windows</GSharpTargetOS>` to declare a Windows-only
+interop contract. This allows unannotated `char` fields with `CharSet.Auto`
+in otherwise valid unmanaged callbacks. The default (`any`) requires a
+portable field representation. For direct compiler calls, use
+`/targetos:windows` or `/targetos:any`.
+
+The SDK does not infer a target from the build host, TFM, or RID. It reports
+`GSDK0001` if a Windows contract conflicts with the target platform or with
+any entry in `RuntimeIdentifier` or `RuntimeIdentifiers`.
+
 ## .NET 11 Runtime Async emission
 
 When targeting `net11.0`, you can opt into .NET 11 Runtime Async IL emission (`MethodImplAttributes.Async` with `System.Runtime.CompilerServices.AsyncHelpers`) instead of compiler-synthesized `IAsyncStateMachine` structs. Enable it with the canonical `<GSharpRuntimeAsync>` property or with Roslyn-compatible `<Features>`:

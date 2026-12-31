@@ -64,6 +64,7 @@ internal class BlittableDetector {
     /// Returns whether a value can cross an unmanaged callback boundary without marshalling.
     func IsUnmanagedCallbackValue(type TypeSymbol?) bool {
         return type != nil &&
+            InteropLayout.FindAutoLayout(type) == nil &&
             IsBlittableImpl(
                 type,
                 HashSet[TypeSymbol](ReferenceEqualityComparer.Instance),
@@ -76,7 +77,8 @@ internal class BlittableDetector {
         type TypeSymbol,
         refKind RefKind,
         isReturn bool,
-        name string?
+        name string?,
+        runtimeMarshallingDisabled bool = false
     ) string? {
         if refKind != RefKind.None {
             return if isReturn {
@@ -88,7 +90,38 @@ internal class BlittableDetector {
         if InteropLayout.FindExcludedFrameworkLayout(type) is {} excluded {
             return "'${excluded.Name}' does not have a supported unmanaged callback layout"
         }
+        if InteropLayout.FindAutoLayout(type) is {} autoLayout {
+            return "'${autoLayout.Name}' has Auto layout; use Sequential or Explicit layout for interop"
+        }
+        if runtimeMarshallingDisabled && (!isReturn || type != TypeSymbol.Void) {
+            if InteropLayout.FindUnsupportedNoConversionLayout(type) is {} unsupported {
+                return "'${unsupported.Name}' does not have a supported unmanaged callback layout with DisableRuntimeMarshalling"
+            }
+            let special = MetadataStructLayout.GetBuiltInSpecialType(type)
+            if special == SpecialType.Boolean ||
+                special == SpecialType.Char ||
+                special == SpecialType.Decimal ||
+                (
+                    (IsBlittable(type) && IsUnmanaged(type)) ||
+                        (
+                            PInvokeBinder.IsStructMarshallingType(type) &&
+                                FormattedPInvokeAggregate(this, disabled: true).Check(type, isReturn, out _) == nil
+                        )
+                ) {
+                return nil
+            }
+            return "'${type.Name}' does not have a supported unmanaged callback layout with DisableRuntimeMarshalling"
+        }
+        var autoChar string? = nil
+        using let observation = InteropTarget.ObserveAutoChar(
+            (field string) -> {
+                autoChar ??= field
+            }
+        )
         if (!isReturn || type != TypeSymbol.Void) && !IsUnmanagedCallbackValue(type) {
+            if autoChar != nil {
+                return "'${type.Name}.$autoChar' uses CharSet.Auto, which is not portable for char fields. Specify the matching native representation or a Windows-only deployment"
+            }
             return if isReturn {
                 "the return type '${type.Name}' is not an unmanaged callback value"
             } else {
@@ -408,7 +441,8 @@ internal class BlittableDetector {
                     if MetadataStructLayout.ClassifyUnmanagedCallbackField(
                         fieldType,
                         nativeType,
-                        charSet
+                        charSet,
+                        field.Name
                     ) is {} result {
                         if !result {
                             return false
