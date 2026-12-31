@@ -2376,7 +2376,7 @@ internal partial class DeclarationBinder {
             for var i = 0; i < overridden.Length; i++ {
                 var bound TypeSymbol? = overridden[i]
                 while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(bound) is TypeParameterSymbol parameter &&
-                    overridden.Contains(parameter) {
+                    substitution.ContainsKey(parameter) {
                     overriding[i].HasUnknownInheritedBound |= parameter.HasInvalidConstraint ||
                         parameter.HasUnknownInheritedBound
                     bound = parameter.Bound
