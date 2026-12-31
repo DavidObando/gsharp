@@ -165,7 +165,7 @@ public static class P {
             document.SemanticModel.GetSymbolInfo(sinkArgs[0]).Symbol
         )
         state.EmittedParameterTypes[textParam] = NamedTypeReference("string"){IsNullable = true}
-        var widenedText = resolver.GetExpressionType(sinkArgs[0])
+        let widenedText = resolver.GetExpressionType(sinkArgs[0])
         Assert.True(widenedText.WasProjected)
         Assert.True(widenedText.HasProjection(EffectiveTypeProjectionKind.DeclarationNullabilityWidening))
         Assert.True(widenedText.AcceptsNilInEmittedGSharp)
@@ -186,7 +186,7 @@ public static class P {
         Assert.True(widenedManaged.ElementAcceptsNilInEmittedGSharp)
 
         // `managed!` clears top-level nullability while preserving inner ManagedReferenceArrayElement projection.
-        var forgivenManaged = resolver.GetExpressionType(sinkArgs[3])
+        let forgivenManaged = resolver.GetExpressionType(sinkArgs[3])
         Assert.True(forgivenManaged.WasProjected)
         Assert.True(forgivenManaged.HasProjection(EffectiveTypeProjectionKind.ManagedReferenceArrayElement))
         Assert.False(forgivenManaged.AcceptsNilInEmittedGSharp)
@@ -232,7 +232,7 @@ public static class P {
         let managedLocal = Assert.IsAssignableFrom[ILocalSymbol](
             document.SemanticModel.GetSymbolInfo(sinkArgs[0]).Symbol
         )
-        var managedDecl = resolver.GetDeclarationType(managedLocal, DeclarationTypeView.Storage)
+        let managedDecl = resolver.GetDeclarationType(managedLocal, DeclarationTypeView.Storage)
         let managedExpr = resolver.GetExpressionType(sinkArgs[0])
         Assert.True(managedDecl.WasProjected)
         Assert.True(managedDecl.HasProjection(EffectiveTypeProjectionKind.ManagedReferenceArrayElement))
@@ -245,7 +245,7 @@ public static class P {
         // Family 4: LocalArrayRepair.
         let freshLocal = Assert.IsAssignableFrom[ILocalSymbol](document.SemanticModel.GetSymbolInfo(sinkArgs[1]).Symbol)
         state.FreshLocalArrayPromotedToNullableElement[freshLocal] = true
-        var freshDecl = resolver.GetDeclarationType(freshLocal, DeclarationTypeView.Storage)
+        let freshDecl = resolver.GetDeclarationType(freshLocal, DeclarationTypeView.Storage)
         let freshExpr = resolver.GetExpressionType(sinkArgs[1])
         Assert.True(freshDecl.WasProjected)
         Assert.True(freshDecl.HasProjection(EffectiveTypeProjectionKind.LocalArrayRepair))
@@ -259,7 +259,7 @@ public static class P {
         let paramsParam = Assert.IsAssignableFrom[IParameterSymbol](
             document.SemanticModel.GetSymbolInfo(sinkArgs[2]).Symbol
         )
-        var paramsSignature = resolver.GetDeclarationType(paramsParam, DeclarationTypeView.Signature)
+        let paramsSignature = resolver.GetDeclarationType(paramsParam, DeclarationTypeView.Signature)
         let paramsStorage = resolver.GetDeclarationType(paramsParam, DeclarationTypeView.Storage)
         Assert.True(paramsSignature.WasProjected)
         Assert.True(paramsSignature.HasProjection(EffectiveTypeProjectionKind.ParamsArrayStorage))
@@ -293,7 +293,7 @@ public static class P {
         state.SharedCaptureCells[freshLocal] = SharedCaptureCellInfo(freshLocal, "freshCell", RefKind.Ref){
             ElementType = cellElement
         }
-        var capturedDecl = resolver.GetDeclarationType(freshLocal, DeclarationTypeView.Storage)
+        let capturedDecl = resolver.GetDeclarationType(freshLocal, DeclarationTypeView.Storage)
         let capturedRead = resolver.GetExpressionType(sinkArgs[1])
         Assert.True(capturedDecl.HasProjection(EffectiveTypeProjectionKind.SharedCaptureCell))
         Assert.Equal(capturedDecl.ProjectionKinds, capturedRead.ProjectionKinds)
@@ -323,7 +323,7 @@ public static class P {
         let tokenLocal = Assert.IsAssignableFrom[ILocalSymbol](document.SemanticModel.GetSymbolInfo(tokenUse).Symbol)
         state.EmittedLocalGSharpNullability[tokenLocal] = true
 
-        var decl = resolver.GetDeclarationType(tokenLocal, DeclarationTypeView.Storage)
+        let decl = resolver.GetDeclarationType(tokenLocal, DeclarationTypeView.Storage)
         let expr = resolver.GetExpressionType(tokenUse)
         Assert.True(decl.WasProjected)
         Assert.True(decl.HasProjection(EffectiveTypeProjectionKind.AnalyzerApiRemapping))
@@ -676,7 +676,7 @@ public sealed class Holder {
             (fieldSym, sinkArgs[1]),
             (propSym, sinkArgs[2])
         } {
-            var decl = resolver.GetDeclarationType(sym, DeclarationTypeView.Storage)
+            let decl = resolver.GetDeclarationType(sym, DeclarationTypeView.Storage)
             let read = resolver.GetExpressionType(expr)
             Assert.True(decl.WasProjected)
             Assert.True(decl.HasProjection(EffectiveTypeProjectionKind.ManagedReferenceArrayElement))
@@ -689,7 +689,7 @@ public sealed class Holder {
             .DescendantNodes()
             .OfType[InvocationExpressionSyntax]()
             .Single((call InvocationExpressionSyntax) -> call.Expression.ToString() == "Run")
-        var callableParam = Assert.Single(resolver.GetProjectedCallable(selfCall).EffectiveParameterTypes)
+        let callableParam = Assert.Single(resolver.GetProjectedCallable(selfCall).EffectiveParameterTypes)
         Assert.True(callableParam.WasProjected)
         Assert.True(callableParam.HasProjection(EffectiveTypeProjectionKind.ManagedReferenceArrayElement))
         Assert.True(callableParam.ElementAcceptsNilInEmittedGSharp)
@@ -719,7 +719,7 @@ public sealed class Box {
         Assert.Equal(2, sinkArgs.Length)
 
         let propSym = Assert.IsAssignableFrom[IPropertySymbol](document.SemanticModel.GetSymbolInfo(sinkArgs[0]).Symbol)
-        var decl = resolver.GetDeclarationType(propSym, DeclarationTypeView.Storage)
+        let decl = resolver.GetDeclarationType(propSym, DeclarationTypeView.Storage)
         let bareRead = resolver.GetExpressionType(sinkArgs[0])
         let qualifiedRead = resolver.GetExpressionType(sinkArgs[1])
 
@@ -907,7 +907,7 @@ public static class P {
         )
         Assert.True(mixCallable.EffectiveParameterTypes[0].ElementAcceptsNilInEmittedGSharp)
 
-        var allowNullParam = mixCallable.EffectiveParameterTypes[1]
+        let allowNullParam = mixCallable.EffectiveParameterTypes[1]
         Assert.True(allowNullParam.WasProjected)
         Assert.True(allowNullParam.HasProjection(EffectiveTypeProjectionKind.DeclarationNullabilityWidening))
         Assert.True(allowNullParam.AcceptsNilInEmittedGSharp)

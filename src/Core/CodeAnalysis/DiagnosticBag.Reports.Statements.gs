@@ -138,7 +138,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location,
         DiagnosticDescriptors.MutationOfLetReceiver,
         member,
-        if knownWrite { "can change" } else { "may change" }
+        if knownWrite { "changes" } else { "may change" }
     )
 
     /// Issue #2834: reports a user-defined compound-assignment operator whose

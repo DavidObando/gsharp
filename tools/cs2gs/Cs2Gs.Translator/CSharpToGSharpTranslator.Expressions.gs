@@ -28427,7 +28427,7 @@ partial class CSharpToGSharpTranslator {
             if this.context.HasFlowState(node) {
                 return false
             }
-            var nullableContext = this.context.SemanticModel.GetNullableContext(node.SpanStart)
+            let nullableContext = this.context.SemanticModel.GetNullableContext(node.SpanStart)
             return nullableContext.HasFlag(NullableContext.AnnotationsEnabled) &&
                 !nullableContext.HasFlag(NullableContext.WarningsEnabled)
         }

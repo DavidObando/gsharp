@@ -14231,7 +14231,7 @@ internal partial class ExpressionBinder {
             return WithCompatibleReturn(implicitMatch)
         }
 
-        private func TryFindExplicitMethodImplInterfaceTarget(
+        internal func TryFindExplicitMethodImplInterfaceTarget(
             receiverClrType Type,
             declaredInterfaceType Type,
             selected MethodInfo
@@ -14286,7 +14286,7 @@ internal partial class ExpressionBinder {
             return nil
         }
 
-        private func IsImplicitClrInterfaceImplementation(
+        internal func IsImplicitClrInterfaceImplementation(
             interfaceType Type,
             receiverClrType Type,
             selected MethodInfo,

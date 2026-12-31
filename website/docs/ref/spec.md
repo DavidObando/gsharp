@@ -339,7 +339,7 @@ An initializer-less `var` binds the named type's **zero value**: `0`/`false` for
 
 A property or indexer setter cannot write through a temporary struct value (`GS0499`). This applies to simple and compound assignment. A store through a writable `ref` result is a write to the referenced storage, not a setter call.
 
-A call that can change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. Use `var` to retain mutations. The warning excludes imported getters and imported overrides of `ToString`, `Equals`, and `GetHashCode`. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
+A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Imported getters, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
 
 ### Discard
 

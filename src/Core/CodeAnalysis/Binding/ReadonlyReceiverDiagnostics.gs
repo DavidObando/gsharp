@@ -3,6 +3,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Diagnostics
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
@@ -37,6 +38,98 @@ internal shared class ReadonlyReceiverDiagnostics {
         None,
         Possible,
         Writes
+    }
+
+    private func ReceiverCannotChange(receiver BoundExpression) bool {
+        let type = receiver.Type
+        if DeclarationBinderHandleQueries.IsPrimitiveType(type) ||
+            ConversionMetadataHelpers.IsEnumType(type) ||
+            SideEffectSpiller.IsBoxedTypeParameterReceiver(receiver) {
+            return true
+        }
+        return ConversionMetadataHelpers.IsCoreLibrarySymbol(type) &&
+            MetadataTypeSymbolQueries.TryGetFullName(type, out var name) &&
+            name is "System.Decimal" or
+            "System.Half" or
+            "System.Int128" or
+            "System.UInt128" or
+            "System.DateTime" or
+            "System.DateTimeOffset" or
+            "System.DateOnly" or
+            "System.TimeOnly" or
+            "System.TimeSpan" or
+            "System.Guid" or
+            "System.Index" or
+            "System.Range" or
+            "System.Text.Rune"
+    }
+
+    // These are warning exceptions, not evidence that an implementation leaves its receiver unchanged.
+    private func IsExemptInterface(type Type) bool {
+        let definition = if type.IsGenericType { type.GetGenericTypeDefinition() } else { type }
+        return ClrTypeUtilities.AreSameDefinition(definition, typeof(IEquatable[_])) ||
+            ClrTypeUtilities.AreSameDefinition(definition, typeof(IComparable[_])) ||
+            ClrTypeUtilities.AreSameDefinition(definition, typeof(IComparable)) ||
+            ClrTypeUtilities.AreSameDefinition(definition, typeof(IFormattable)) ||
+            ClrTypeUtilities.AreSameDefinition(definition, typeof(ISpanFormattable)) ||
+            ClrTypeUtilities.AreSameDefinition(definition, typeof(IConvertible))
+    }
+
+    private func IsObjectOverride(method MethodInfo) bool ->
+    method.IsVirtual &&
+        ClrSignatureMetadata.GetBaseSlotDefinition(method).DeclaringType is {} owner &&
+        ClrTypeUtilities.AreSameDefinition(owner, typeof(object))
+
+    private func ImplementsExemptClrSlot(method MethodInfo) bool {
+        if !method.IsVirtual || method.DeclaringType is not{} owner {
+            return false
+        }
+        if owner.IsInterface {
+            return IsExemptInterface(owner)
+        }
+        if !owner.IsValueType {
+            return false
+        }
+        for iface in ClrTypeUtilities.SafeGetInterfaces(owner) {
+            if !IsExemptInterface(iface) {
+                continue
+            }
+            if ExpressionBinder.TryFindExplicitMethodImplInterfaceTarget(owner, iface, method) != nil {
+                return true
+            }
+            for slot in ClrTypeUtilities.SafeGetMethods(iface, BindingFlags.Public | BindingFlags.Instance) {
+                if ExpressionBinder.IsImplicitClrInterfaceImplementation(iface, owner, method, slot) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func ImplementsExemptSourceSlot(method FunctionSymbol) bool {
+        if method.ExternalOverriddenMethod is {} baseMethod && IsObjectOverride(baseMethod) {
+            return true
+        }
+        if method.ReceiverType is not{} owner {
+            return false
+        }
+        if owner is not StructSymbol structOwner {
+            return MemberLookupHandleQueries.GetReflectionTypeOrNull(owner, allowSymbolicErasure: true) is {} iface &&
+                iface.IsInterface &&
+                IsExemptInterface(iface)
+        }
+        for iface in structOwner.ImplementedClrInterfaces {
+            for slot in MemberLookup.EnumerateClrInterfaceSlots(iface, includeDefaultMethods: true) {
+                if slot.Method.Name == method.Name &&
+                    slot.Method.DeclaringType is {} contract &&
+                    IsExemptInterface(contract) &&
+                    DeclarationBinder.FindClrInterfaceMethodImplementation(structOwner, slot) is {} implementation &&
+                    (implementation.OriginalDefinition ?? implementation) == (method.OriginalDefinition ?? method) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private class ReceiverEffects(bodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement]) {
@@ -191,12 +284,21 @@ internal shared class ReadonlyReceiverDiagnostics {
             member string,
             getEffect() -> ReceiverEffect
         ) {
-            if syntax == nil ||
-                receiver == nil ||
-                RefCapabilities.ClassifyMemberReceiver(OriginalReceiver(receiver)) != MemberReceiverStorage.Let {
+            if syntax == nil || receiver == nil {
                 return
             }
-            let effect = getEffect()
+            let original = OriginalReceiver(receiver)
+            if RefCapabilities.ClassifyMemberReceiver(original) != MemberReceiverStorage.Let ||
+                ReceiverCannotChange(original) ||
+                (!object.ReferenceEquals(original, receiver) && ReceiverCannotChange(receiver)) {
+                return
+            }
+            var effect = ReceiverEffect.Possible
+            try {
+                effect = getEffect()
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                // Incomplete metadata cannot prove a call is exempt.
+            }
             let location = syntax.Location
             if effect != ReceiverEffect.None && location.Text != nil && locations.Add((location, member)) {
                 diagnostics.ReportMutationOfLetReceiver(location, member, effect == ReceiverEffect.Writes)
@@ -205,19 +307,10 @@ internal shared class ReadonlyReceiverDiagnostics {
 
         private func ImportedEffect(method MethodInfo) ReceiverEffect {
             if RefCapabilities.IsReadOnlyMethod(method) ||
-                (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) {
+                (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) ||
+                IsObjectOverride(method) ||
+                ImplementsExemptClrSlot(method) {
                 return ReceiverEffect.None
-            }
-            if method.IsVirtual && (method.Attributes & MethodAttributes.NewSlot) == MethodAttributes.ReuseSlot {
-                let parameters = method.GetParameters()
-                if ((method.Name is "ToString" or "GetHashCode") && parameters.Length == 0) ||
-                    (
-                        method.Name == "Equals" &&
-                            parameters.Length == 1 &&
-                            ClrTypeUtilities.AreSame(parameters[0].ParameterType, typeof(object))
-                    ) {
-                    return ReceiverEffect.None
-                }
             }
             return ReceiverEffect.Possible
         }
@@ -231,7 +324,16 @@ internal shared class ReadonlyReceiverDiagnostics {
                     IndexAssignmentExpressionSyntax or
                     MemberIndexAssignmentExpressionSyntax or
                     CompoundIndexAssignmentExpressionSyntax:
-                Report(call.Syntax, call.Receiver, call.Method.Name, () -> effects.Get(call.Method))
+                Report(
+                    call.Syntax,
+                    call.Receiver,
+                    call.Method.Name,
+                    () -> if ImplementsExemptSourceSlot(call.Method) {
+                        ReceiverEffect.None
+                    } else {
+                        effects.Get(call.Method)
+                    }
+                )
                 case call is BoundImportedInstanceCallExpression when call.Syntax is CallExpressionSyntax:
                 Report(call.Syntax, call.Receiver, call.Method.Name, () -> ImportedEffect(call.Method))
                 case property is BoundPropertyAccessExpression when !property.Property.IsAutoProperty &&

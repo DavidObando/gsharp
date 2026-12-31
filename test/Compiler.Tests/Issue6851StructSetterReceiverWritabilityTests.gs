@@ -162,12 +162,16 @@ class C {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`import System
 import System.Threading.Tasks
-struct Counter : IDisposable {
+struct Counter : IDisposable, IEquatable[Counter] {
     var N int32
     func Bump() { N++ }
     func Change() { Bump() }
     func Read() int32 -> N
     func Dispose() { Bump() }
+    func Equals(other Counter) bool {
+        Bump()
+        return N == other.N
+    }
 }
 inline struct Wrapper(State Counter) {
     func Change() { State.Change() }
@@ -205,14 +209,17 @@ func Main() {
     using let resource = Counter{}
     resource.Change()
     Console.WriteLine(resource.Read())
+    Console.WriteLine(resource.Equals(Counter{}))
+    Console.WriteLine(resource.Read())
 }
 `, "let-mutation", true, fixture.ReferencePackArguments(true))
         Assert.True(code == 0, output)
-        Assert.Equal(7, Regex.Matches(output, "warning GS0707: Member 'Change' can change").Count)
-        Assert.Contains("(38,18,38,26): warning GS0707", output)
+        Assert.Equal(7, Regex.Matches(output, "warning GS0707: Member 'Change' changes").Count)
+        Assert.Contains("(42,18,42,26): warning GS0707", output)
         Assert.DoesNotContain("Member 'Read'", output)
         Assert.DoesNotContain("Member 'Dispose'", output)
-        Assert.Equal("0\n1\n2\n1\n1\n1\n", fixture.Run("let-mutation.dll"))
+        Assert.DoesNotContain("Member 'Equals'", output)
+        Assert.Equal("0\n1\n2\n1\n1\n1\nFalse\n2\n", fixture.Run("let-mutation.dll"))
     }
 
     @Theory
@@ -223,8 +230,9 @@ func Main() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let pack = ReferenceClosure.RefPackAssemblies().ToArray()
         let reference = Path.Combine(fixture.Directory, "ImportedReceiver.dll")
-        let library = CSharpCompilation.Create("ImportedReceiver", []SyntaxTree{CSharpSyntaxTree.ParseText(`namespace ImportedApi;
-public struct Imported {
+        let library = CSharpCompilation.Create("ImportedReceiver", []SyntaxTree{CSharpSyntaxTree.ParseText(`using System;
+namespace ImportedApi;
+public struct Imported : IEquatable<int>, IEquatable<Imported>, IComparable<Imported> {
     private int n;
     public void Bump() => n++;
     public readonly int Read() => n;
@@ -233,6 +241,9 @@ public struct Imported {
     public override string ToString() => n.ToString();
     public override int GetHashCode() => n;
     public override bool Equals(object? other) => false;
+    bool IEquatable<int>.Equals(int value) => value == n;
+    public bool Equals(Imported other) => other.n == n;
+    public int CompareTo(Imported other) => n.CompareTo(other.n);
     public int Equals(int value) => value;
 }`)}, pack.Select(
             (path string) -> MetadataReference.CreateFromFile(path)
@@ -245,8 +256,13 @@ public struct Imported {
         let refs = pack.Select(path -> "/r:" + path).Append("/r:" + reference).ToArray()
         let (code, output) = fixture.TryCompile(`import System
 import ImportedApi
+func Same[T IEquatable[int]](value T) bool {
+    let receiver = value
+    return receiver.Equals(1)
+}
 func Main() {
     let x = Imported{}
+    let option = StringSplitOptions.RemoveEmptyEntries
     x.Bump()
     Console.WriteLine(x.Read())
     Console.WriteLine(x.Property)
@@ -255,13 +271,17 @@ func Main() {
     Console.WriteLine(x.GetHashCode())
     Console.WriteLine(x.Equals(cast[object](0)))
     Console.WriteLine(x.Equals(1))
+    Console.WriteLine(x.Equals(x))
+    Console.WriteLine(x.CompareTo(x))
+    Console.WriteLine(Same(x))
+    Console.WriteLine(option.HasFlag(StringSplitOptions.RemoveEmptyEntries))
 }
 `, "imported-mutation", true, refs)
         Assert.True(code == 0, output)
         Assert.Equal(2, Regex.Matches(output, "warning GS0707:").Count)
         Assert.Contains("Member 'Bump' may change", output)
         Assert.Contains("Member 'Equals' may change", output)
-        Assert.Equal("1\n1\n1\n1\n1\nFalse\n1\n", fixture.Run("imported-mutation.dll"))
+        Assert.Equal("1\n1\n1\n1\n1\nFalse\n1\nTrue\n0\nTrue\nTrue\n", fixture.Run("imported-mutation.dll"))
         let (_, errors) = fixture.TryCompile(`import ImportedApi
 func Get() Imported -> Imported{}
 func Invalid() {
