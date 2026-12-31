@@ -1078,12 +1078,12 @@ internal partial class ExpressionBinder {
         var falseExit List[
             (Id int32, Frame NarrowingFrame?, Entries NarrowingFrameSnapshot?, Aliases HashSet[VariableSymbol])
         ]? = nil
-        if targetType != nil {
-            whenTrue = bindWhenTrue(targetType)
+        if targetType != nil || deferOnFailure {
+            whenTrue = BindPendingResultArm(syntax.WhenTrue, deferOnFailure, () -> bindWhenTrue(targetType))
             TruncateBranchSiblingExpressions(afterCondition)
             thenExit = CaptureExpressionNarrowingFrames()
             RestoreExpressionNarrowingFrames(afterCondition)
-            whenFalse = bindWhenFalse(targetType)
+            whenFalse = BindPendingResultArm(syntax.WhenFalse, deferOnFailure, () -> bindWhenFalse(targetType))
             TruncateBranchSiblingExpressions(afterCondition)
             falseExit = CaptureExpressionNarrowingFrames()
             JoinConditionalBranchExpressionNarrowingFrames(
@@ -1093,44 +1093,13 @@ internal partial class ExpressionBinder {
                 whenFalse.Type != TypeSymbol.Never
             )
         } else if trueIsBareDefault && falseIsBareDefault {
-            if deferOnFailure {
-                Diagnostics.TruncateTo(diagMark)
-                Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression.ForDeferredBranchy(
-                    syntax,
-                    []BoundExpression{
-                        BoundDefaultExpression(syntax.WhenTrue, TypeSymbol.Error),
-                        BoundDefaultExpression(syntax.WhenFalse, TypeSymbol.Error)
-                    }
-                )
-            }
             Diagnostics.ReportBareDefaultNoTargetType(
                 (cast[DefaultExpressionSyntax](syntax.WhenTrue)).DefaultKeyword.Location
             )
             // The condition keeps its answers in the semantic model (#6187).
             return BoundErrorExpression.WithFailedOperands(condition)
         } else if trueIsBareDefault {
-            var chainedFalse = syntax.WhenFalse
-            while chainedFalse is ParenthesizedExpressionSyntax parenthesizedFalse {
-                chainedFalse = parenthesizedFalse.Expression
-            }
-            let prevDefer = binderCtx.DeferTargetlessConditional
-            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedFalse) {
-                this.binderCtx.DeferTargetlessConditional = true
-            }
-            try {
-                whenFalse = bindWhenFalse(nil)
-            } finally {
-                this.binderCtx.DeferTargetlessConditional = prevDefer
-            }
-            if deferOnFailure && IsDeferredBranchyArgumentPlaceholder(whenFalse, out _) {
-                Diagnostics.TruncateTo(diagMark)
-                Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression.ForDeferredBranchy(
-                    syntax,
-                    []BoundExpression{BoundDefaultExpression(syntax.WhenTrue, TypeSymbol.Error), whenFalse}
-                )
-            }
+            whenFalse = bindWhenFalse(nil)
             if whenFalse is BoundErrorExpression {
                 // The condition and the bound branch keep their answers in the semantic model (#6187).
                 return BoundErrorExpression.WithFailedOperands(condition, whenFalse)
@@ -1155,27 +1124,7 @@ internal partial class ExpressionBinder {
                 whenFalse.Type != TypeSymbol.Never
             )
         } else if falseIsBareDefault {
-            var chainedTrue = syntax.WhenTrue
-            while chainedTrue is ParenthesizedExpressionSyntax parenthesizedTrue {
-                chainedTrue = parenthesizedTrue.Expression
-            }
-            let prevDefer = binderCtx.DeferTargetlessConditional
-            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedTrue) {
-                this.binderCtx.DeferTargetlessConditional = true
-            }
-            try {
-                whenTrue = bindWhenTrue(nil)
-            } finally {
-                this.binderCtx.DeferTargetlessConditional = prevDefer
-            }
-            if deferOnFailure && IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) {
-                Diagnostics.TruncateTo(diagMark)
-                Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression.ForDeferredBranchy(
-                    syntax,
-                    []BoundExpression{whenTrue, BoundDefaultExpression(syntax.WhenFalse, TypeSymbol.Error)}
-                )
-            }
+            whenTrue = bindWhenTrue(nil)
             if whenTrue is BoundErrorExpression {
                 // The condition and the bound branch keep their answers in the semantic model (#6187).
                 return BoundErrorExpression.WithFailedOperands(condition, whenTrue)
@@ -1200,35 +1149,11 @@ internal partial class ExpressionBinder {
                 whenFalse.Type != TypeSymbol.Never
             )
         } else {
-            var chainedTrue = syntax.WhenTrue
-            while chainedTrue is ParenthesizedExpressionSyntax parenthesizedTrue {
-                chainedTrue = parenthesizedTrue.Expression
-            }
-            let prevDeferForChainedTrue = binderCtx.DeferTargetlessConditional
-            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedTrue) {
-                this.binderCtx.DeferTargetlessConditional = true
-            }
-            try {
-                whenTrue = bindWhenTrue(nil)
-            } finally {
-                this.binderCtx.DeferTargetlessConditional = prevDeferForChainedTrue
-            }
+            whenTrue = bindWhenTrue(nil)
             TruncateBranchSiblingExpressions(afterCondition)
             thenExit = CaptureExpressionNarrowingFrames()
             RestoreExpressionNarrowingFrames(afterCondition)
-            var chainedFalse = syntax.WhenFalse
-            while chainedFalse is ParenthesizedExpressionSyntax parenthesizedFalse {
-                chainedFalse = parenthesizedFalse.Expression
-            }
-            let prevDeferForChainedTernary = binderCtx.DeferTargetlessConditional
-            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedFalse) {
-                this.binderCtx.DeferTargetlessConditional = true
-            }
-            try {
-                whenFalse = bindWhenFalse(nil)
-            } finally {
-                this.binderCtx.DeferTargetlessConditional = prevDeferForChainedTernary
-            }
+            whenFalse = bindWhenFalse(nil)
             TruncateBranchSiblingExpressions(afterCondition)
             falseExit = CaptureExpressionNarrowingFrames()
             JoinConditionalBranchExpressionNarrowingFrames(
@@ -1246,15 +1171,10 @@ internal partial class ExpressionBinder {
         )
         if deferOnFailure &&
             condition is not BoundErrorExpression &&
-            (
-                IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _) ||
-                    GetUntypedDefaultSyntax(whenTrue) != nil ||
-                    GetUntypedDefaultSyntax(whenFalse) != nil
-            ) &&
+            (IsPendingResultArm(whenTrue) || IsPendingResultArm(whenFalse)) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
-            return DeferConditionalDefault(syntax, condition, whenTrue, whenFalse, diagMark, suppressionMark)
+            return DeferPendingConditional(syntax, condition, whenTrue, whenFalse, diagMark, suppressionMark)
         }
         if condition is BoundErrorExpression || whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression {
             let _ = ReportUnresolvedTargetlessValues(whenTrue)
@@ -1482,15 +1402,10 @@ internal partial class ExpressionBinder {
         JoinBranchNarrowingSnapshots(whenTrue.Type, trueExitNarrowing, whenFalse.Type, falseExitNarrowing)
         if deferOnFailure &&
             condition is not BoundErrorExpression &&
-            (
-                IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _) ||
-                    GetUntypedDefaultSyntax(whenTrue) != nil ||
-                    GetUntypedDefaultSyntax(whenFalse) != nil
-            ) &&
+            (IsPendingResultArm(whenTrue) || IsPendingResultArm(whenFalse)) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
-            return DeferConditionalDefault(syntax, condition, whenTrue, whenFalse, diagMark, suppressionMark)
+            return DeferPendingConditional(syntax, condition, whenTrue, whenFalse, diagMark, suppressionMark)
         }
         if condition is BoundErrorExpression || whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression {
             let _ = ReportUnresolvedTargetlessValues(whenTrue)
@@ -1598,7 +1513,32 @@ internal partial class ExpressionBinder {
         return false
     }
 
-    private func DeferConditionalDefault(
+    private func BindPendingResultArm(
+        syntax ExpressionSyntax,
+        pending bool,
+        bind() -> BoundExpression
+    ) BoundExpression {
+        if !pending {
+            return bind()
+        }
+        if syntax is DefaultExpressionSyntax{TypeClause: nil} bareDefault {
+            return BoundDefaultExpression(bareDefault, TypeSymbol.Error)
+        }
+        let previous = binderCtx.DeferTargetlessConditional
+        this.binderCtx.DeferTargetlessConditional = true
+        try {
+            return bind()
+        } finally {
+            this.binderCtx.DeferTargetlessConditional = previous
+        }
+    }
+
+    private func IsPendingResultArm(value BoundExpression) bool ->
+    value.Type == TypeSymbol.Null ||
+        GetUntypedDefaultSyntax(value) != nil ||
+        IsDeferredBranchyArgumentPlaceholder(value, out _)
+
+    private func DeferPendingConditional(
         syntax ExpressionSyntax,
         condition BoundExpression,
         left BoundExpression,
@@ -1606,16 +1546,28 @@ internal partial class ExpressionBinder {
         diagnosticMark int32,
         suppressionMark int32
     ) BoundErrorExpression {
-        let deferred = BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{left, right})
-        if Diagnostics.Count == diagnosticMark &&
+        return DeferPendingResult(
+            syntax,
+            BoundConditionalExpression(syntax, condition, left, right, TypeSymbol.Error),
+            []BoundExpression{left, right},
+            diagnosticMark,
+            suppressionMark
+        )
+    }
+
+    private func DeferPendingResult(
+        syntax ExpressionSyntax,
+        shape BoundExpression,
+        arms IReadOnlyList[BoundExpression],
+        diagnosticMark int32,
+        suppressionMark int32
+    ) BoundErrorExpression {
+        let reusable = Diagnostics.Count == diagnosticMark &&
             Diagnostics.SuppressionCount == suppressionMark &&
-            (left.Type != TypeSymbol.Error || GetUntypedDefaultSyntax(left) != nil) &&
-            (right.Type != TypeSymbol.Error || GetUntypedDefaultSyntax(right) != nil) {
-            deferred.DeferredDefaultCondition = condition
-        }
+            arms.All(arm -> arm is not BoundErrorExpression || arm is BoundErrorExpression{PendingBranchResult: {}})
         Diagnostics.TruncateTo(diagnosticMark)
         Diagnostics.RestoreSuppressionsTo(suppressionMark)
-        return deferred
+        return BoundErrorExpression.ForDeferredBranchy(syntax, arms, if reusable { shape } else { nil })
     }
 
     private func TryMaterializeConditionalDefaults(
@@ -2049,7 +2001,12 @@ internal partial class ExpressionBinder {
             bindTail
         )
         if IsDeferredBranchyArgumentPlaceholder(boundExpression, out _) {
-            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundExpression})
+            let shape = if boundExpression is BoundErrorExpression{PendingBranchResult: {}} {
+                BoundBlockExpression(syntax, boundStatements, boundExpression)
+            } else {
+                nil
+            }
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundExpression}, shape)
         }
         if boundExpression is BoundErrorExpression error {
             error.KeepStatements(boundStatements)
@@ -2154,7 +2111,7 @@ internal partial class ExpressionBinder {
                 }
             )
         }
-        return if targetType == nil || !(IsNestedLambdaExpression(bodySyntax) || HasBareDefaultBranch(bodySyntax)) {
+        return if targetType == nil || !(IsNestedLambdaExpression(bodySyntax) || HasPendingResultSyntax(bodySyntax)) {
             BindExpression(bodySyntax, canBeVoid: true)
         } else {
             BindExpression(bodySyntax, targetType)

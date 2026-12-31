@@ -373,14 +373,24 @@ internal partial class ExpressionBinder {
             return BoundSwitchExpression(nil, discriminant, voidArms.MoveToImmutable(), TypeSymbol.Void)
         }
         if deferOnFailure &&
-            armResults.Any(
-                (arm BoundExpression) ->
-                IsDeferredBranchyArgumentPlaceholder(arm, out _) || GetUntypedDefaultSyntax(arm) != nil
-            ) &&
+            armResults.Any(IsPendingResultArm) &&
             armResults.All(
                 (arm BoundExpression) -> arm is not BoundErrorExpression ||
                     IsDeferredBranchyArgumentPlaceholder(arm, out _)
             ) {
+            let pendingArms = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](boundArmBuilders.Count)
+            for arm in boundArmBuilders {
+                pendingArms.Add(BoundSwitchExpressionArm(arm.Syntax, arm.Pattern, arm.Guard, arm.Result))
+            }
+            if hasCatchAll || !includeUnmatched {
+                return DeferPendingResult(
+                    syntax,
+                    BoundSwitchExpression(syntax, discriminant, pendingArms.MoveToImmutable(), TypeSymbol.Error),
+                    armResults,
+                    sourceNullableDiagnosticMark,
+                    suppressionMark
+                )
+            }
             Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
             Diagnostics.RestoreSuppressionsTo(suppressionMark)
             return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)

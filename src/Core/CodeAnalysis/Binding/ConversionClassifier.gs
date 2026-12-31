@@ -5086,22 +5086,8 @@ internal class ConversionClassifier {
         targetType TypeSymbol?
     ) BoundExpression {
         let hasTarget = targetType != nil && targetType != TypeSymbol.Error && targetType != TypeSymbol.Void
-        if hasTarget &&
-            targetType != nil &&
-            !TypeSymbol.ContainsTypeParameter(targetType) &&
-            argument is BoundErrorExpression{DeferredDefaultCondition: {} condition} deferred &&
-            deferred.DeferredBranches.Length == 2 {
-            let left = ExpressionBinder.MaterializeBareDefault(deferred.DeferredBranches[0], targetType)
-            let right = ExpressionBinder.MaterializeBareDefault(deferred.DeferredBranches[1], targetType)
-            if CanReuseDefaultBranch(left, targetType) && CanReuseDefaultBranch(right, targetType) {
-                return BoundConditionalExpression(
-                    nil,
-                    condition,
-                    BindConversion(left.Syntax?.Location ?? syntax.Location, left, targetType),
-                    BindConversion(right.Syntax?.Location ?? syntax.Location, right, targetType),
-                    targetType
-                )
-            }
+        if hasTarget && targetType != nil && argument is BoundErrorExpression{PendingBranchResult: {} pending} {
+            return MaterializePendingBranch(pending, targetType, syntax.Location)
         }
         let rebind() -> BoundExpression = () -> if hasTarget && targetType != nil {
             bindExpressionWithTargetType(syntax, targetType)
@@ -5115,9 +5101,51 @@ internal class ConversionClassifier {
         }
     }
 
-    private func CanReuseDefaultBranch(branch BoundExpression, target TypeSymbol) bool {
-        return ClassifyArgumentConversion(branch, target).IsImplicit ||
-            CanApplyUserDefinedImplicitArgumentConversion(branch, target)
+    private func MaterializePendingBranch(
+        branch BoundExpression,
+        target TypeSymbol,
+        location TextLocation
+    ) BoundExpression {
+        if branch is BoundErrorExpression{PendingBranchResult: {} pending} {
+            return MaterializePendingBranch(pending, target, branch.Syntax?.Location ?? location)
+        }
+        if branch.Type == TypeSymbol.Error && branch is BoundBlockExpression block {
+            return BoundBlockExpression(
+                block.Syntax,
+                block.Statements,
+                MaterializePendingBranch(block.Expression, target, location)
+            )
+        }
+        if branch.Type == TypeSymbol.Error && branch is BoundConditionalExpression conditional {
+            return BoundConditionalExpression(
+                conditional.Syntax,
+                conditional.Condition,
+                MaterializePendingBranch(conditional.WhenTrue, target, location),
+                MaterializePendingBranch(conditional.WhenFalse, target, location),
+                target
+            )
+        }
+        if branch.Type == TypeSymbol.Error && branch is BoundSwitchExpression switchExpression {
+            let arms = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](switchExpression.Arms.Length)
+            for arm in switchExpression.Arms {
+                arms.Add(
+                    BoundSwitchExpressionArm(
+                        arm.Syntax,
+                        arm.Pattern,
+                        arm.Guard,
+                        MaterializePendingBranch(arm.Result, target, arm.Syntax?.Location ?? location)
+                    )
+                )
+            }
+            return BoundSwitchExpression(
+                switchExpression.Syntax,
+                switchExpression.Discriminant,
+                arms.MoveToImmutable(),
+                target
+            )
+        }
+        let value = ExpressionBinder.MaterializeBareDefault(branch, target)
+        return BindConversion(value.Syntax?.Location ?? location, value, target, trackNarrowing: false)
     }
 
     /// Issue #4400 (ADR-0060 amendment): binds an argument written WITHOUT a

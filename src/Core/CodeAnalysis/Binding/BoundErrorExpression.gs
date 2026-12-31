@@ -137,8 +137,8 @@ class BoundErrorExpression : BoundExpression {
         set;
     }
 
-    // Both branches were bound and only a bare default needs the target.
-    internal prop DeferredDefaultCondition BoundExpression?
+    // The control flow is bound; only the result arms still need their target.
+    internal prop PendingBranchResult BoundExpression?
 
     /// Gets whether this error keeps a record the semantic model reads: a candidate group, an
     /// inner failed call, a failed receiver, failed arguments, a failed callee, failed operands,
@@ -276,16 +276,19 @@ class BoundErrorExpression : BoundExpression {
         /// expressions so overload resolution can check candidate target types (#6480).
         internal func ForDeferredBranchy(
             syntax SyntaxNode,
-            branches IReadOnlyList[BoundExpression]
+            branches IReadOnlyList[BoundExpression],
+            pendingBranchResult BoundExpression? = nil
         ) BoundErrorExpression {
             let error = BoundErrorExpression(syntax)
+            error.PendingBranchResult = pendingBranchResult
             if branches.Count > 0 {
                 let builder = ImmutableArray.CreateBuilder[BoundExpression](branches.Count)
                 let isCoalescing = syntax is BinaryExpressionSyntax{
                     OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
                 }
                 for branch in branches {
-                    if !isCoalescing &&
+                    if pendingBranchResult == nil &&
+                        !isCoalescing &&
                         branch is BoundErrorExpression nested &&
                         !nested.DeferredBranches.IsDefaultOrEmpty &&
                         nested.Syntax is not BinaryExpressionSyntax{

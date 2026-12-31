@@ -9,6 +9,70 @@ class Issue7093DefaultBranchEmitTests {
     @Theory
     @InlineData(false)
     @InlineData(true)
+    func PendingMixedReturnDoesNotChangeOverloadRanking(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+func F(f Func[int32?]) string -> "int"
+func F(f Func[object?]) string -> "object"
+func R(f Func[object?]) string -> "object"
+func R(f Func[int32?]) string -> "int"
+var no = false
+Console.WriteLine(F(() -> { return if no { 7 } else { default } }))
+Console.WriteLine(R(() -> { return if no { 7 } else { default } }))
+`, "PendingMixedReturnRanking", true, fixture.ReferencePackArguments(explicitReferences))
+        IlVerifier.Verify(program)
+        Assert.Equal("int\nint\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func PendingElseIfAndWholeTupleAssignmentUseTheDestination(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+var no = false
+let result int32? = if no { 7 } else if no { nil } else { default }
+var pair (int32?, int32) = (nil, 1)
+pair = (if no { 7 } else { default }, 2)
+Console.WriteLine(result == nil)
+Console.WriteLine(pair.Item1 == nil)
+Console.WriteLine(pair.Item2)
+`, "PendingElseIfAndTupleTarget", true, fixture.ReferencePackArguments(explicitReferences))
+        IlVerifier.Verify(program)
+        Assert.Equal("True\nTrue\n2\n", fixture.Run(program))
+    }
+
+    @Fact
+    func NestedPendingSwitchAndIfLetReuseTheBoundArms() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        var switchValue = "7"
+        var ifLetValue = "7"
+        var conditionalValue = "7"
+        for var depth = 0; depth < 8; depth++ {
+            switchValue = "G(switch Check() { case true: ${switchValue} default: default })"
+            ifLetValue = "G(if let p = Get() { ${ifLetValue} } else { default })"
+            conditionalValue = "G(if Check() { ${conditionalValue} } else if no { default } else { default })"
+        }
+        let program = fixture.Compile(`import System
+func Check() bool {
+    effects++
+    return no
+}
+func Get() int32? {
+    effects++
+    return nil
+}
+func G(x int32) int32 -> x
+var effects = 0
+var no = false
+` + "Console.WriteLine(${switchValue})\nConsole.WriteLine(${ifLetValue})\n" + "Console.WriteLine(${conditionalValue})\nConsole.WriteLine(effects)\n", "NestedPendingArms", true)
+        IlVerifier.Verify(program)
+        Assert.Equal("0\n0\n0\n3\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
     func BlockReturnsCanWaitForADelegateTarget(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System

@@ -1164,30 +1164,6 @@ internal class LambdaBinder {
         return result
     }
 
-    /// Issue #6396: the call that supplies the target of [`syntax`](paramref): the
-    /// nearest enclosing call with an argument that is the literal under the value
-    /// wrappers overload resolution looks through
-    /// (cref:OverloadResolver.GetLambdaArgumentSyntax). Only such an argument takes
-    /// its target from a candidate of the call. Anywhere else (an assignment, a
-    /// collection or object initializer, another literal) the target comes from that
-    /// context, so there is no owning call.
-    /// @param syntax The function literal.
-    /// @returns The location of the owning call syntax, or `nil`.
-    private func GetOwningCallLocation(syntax LambdaExpressionSyntax) TextLocation? {
-        var node = syntax.Parent
-        while node != nil && !(node is CallExpressionSyntax) && !(node is StatementSyntax) {
-            node = node.Parent
-        }
-        if node is CallExpressionSyntax call {
-            for argument in call.Arguments {
-                if object.ReferenceEquals(OverloadResolver.GetLambdaArgumentSyntax(argument), syntax) {
-                    return call.Location
-                }
-            }
-        }
-        return nil
-    }
-
     /// Issue #2810 / #6396 / #6405: checks whether [`targetParameterType`](paramref)
     /// converts implicitly to an explicitly typed lambda parameter
     /// [`parameterType`](paramref) (preserving #2810 runtime equivalence and
@@ -5664,6 +5640,22 @@ internal class LambdaBinder {
     }
 
     shared {
+        /// Issue #6396: returns the call that supplies this literal's target, if any.
+        internal func GetOwningCallLocation(syntax LambdaExpressionSyntax) TextLocation? {
+            var node = syntax.Parent
+            while node != nil && !(node is CallExpressionSyntax) && !(node is StatementSyntax) {
+                node = node.Parent
+            }
+            if node is CallExpressionSyntax call {
+                for argument in call.Arguments {
+                    if object.ReferenceEquals(OverloadResolver.GetLambdaArgumentSyntax(argument), syntax) {
+                        return call.Location
+                    }
+                }
+            }
+            return nil
+        }
+
         /// Issue #6805: a test hook that runs each time a function literal body binds; a reused bind does not run it.
         internal var LiteralBodyBound Action[LambdaExpressionSyntax]?
 

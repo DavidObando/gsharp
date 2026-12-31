@@ -6151,7 +6151,7 @@ internal partial class ExpressionBinder {
                 )
         }
 
-        internal func HasBareDefaultBranch(syntax ExpressionSyntax) bool {
+        internal func HasPendingResultSyntax(syntax ExpressionSyntax) bool {
             var value = syntax
             while true {
                 if value is ParenthesizedExpressionSyntax parenthesized {
@@ -6164,49 +6164,8 @@ internal partial class ExpressionBinder {
                     break
                 }
             }
-            return IsTargetTypedBranchyArgumentSyntax(value) &&
-                IsTargetDependentExpressionSyntax(value, onlyDefault: true)
-        }
-
-        internal func HasOnlyTargetlessResultArms(syntax ExpressionSyntax) bool {
-            switch syntax {
-                case parenthesized is ParenthesizedExpressionSyntax {
-                    return HasOnlyTargetlessResultArms(parenthesized.Expression)
-                }
-                case checkedExpression is CheckedExpressionSyntax {
-                    return HasOnlyTargetlessResultArms(checkedExpression.Expression)
-                }
-                case block is BlockExpressionSyntax {
-                    if block.Expression is {} tail {
-                        return HasOnlyTargetlessResultArms(tail)
-                    }
-                    return !block.Statements.IsEmpty &&
-                        block.Statements[block.Statements.Length - 1] is ThrowStatementSyntax
-                }
-                case IfExpressionSyntax{ThenBlock: var left, ElseExpression: {} right} {
-                    return HasOnlyTargetlessResultArms(left) && HasOnlyTargetlessResultArms(right)
-                }
-                case IfLetExpressionSyntax{ThenBlock: var left, ElseExpression: {} right} {
-                    return HasOnlyTargetlessResultArms(left) && HasOnlyTargetlessResultArms(right)
-                }
-                case conditional is ConditionalExpressionSyntax {
-                    return HasOnlyTargetlessResultArms(conditional.WhenTrue) &&
-                        HasOnlyTargetlessResultArms(conditional.WhenFalse)
-                }
-                case switchExpression is SwitchExpressionSyntax {
-                    return switchExpression.Arms.All(
-                        (arm SwitchExpressionArmSyntax) -> HasOnlyTargetlessResultArms(arm.Result)
-                    )
-                }
-                case DefaultExpressionSyntax{TypeClause: nil},
-                LiteralExpressionSyntax{LiteralToken: {Kind: SyntaxKind.NilKeyword}},
-                ThrowExpressionSyntax {
-                    return true
-                }
-                default {
-                    return false
-                }
-            }
+            return (IsTargetTypedBranchyArgumentSyntax(value) || value is TupleLiteralExpressionSyntax) &&
+                IsTargetDependentExpressionSyntax(value, onlyDefault: true, includeNil: true)
         }
 
         /// Issue #3355: returns true when a block argument's trailing value cannot
@@ -6223,7 +6182,11 @@ internal partial class ExpressionBinder {
             return IsTargetDependentExpressionSyntax(block.Expression)
         }
 
-        internal func IsTargetDependentExpressionSyntax(syntax ExpressionSyntax, onlyDefault bool = false) bool {
+        internal func IsTargetDependentExpressionSyntax(
+            syntax ExpressionSyntax,
+            onlyDefault bool = false,
+            includeNil bool = false
+        ) bool {
             var syntax = syntax
             while true {
                 if syntax is ParenthesizedExpressionSyntax parenthesizedTail {
@@ -6236,10 +6199,18 @@ internal partial class ExpressionBinder {
             }
             switch syntax {
                 case BlockExpressionSyntax{Expression: {} nestedTail} {
-                    return IsTargetDependentExpressionSyntax(nestedTail, onlyDefault)
+                    return IsTargetDependentExpressionSyntax(nestedTail, onlyDefault, includeNil)
                 }
                 case defaultExpressionSyntax is DefaultExpressionSyntax when defaultExpressionSyntax.TypeClause == nil {
                     return true
+                }
+                case LiteralExpressionSyntax{LiteralToken: {Kind: SyntaxKind.NilKeyword}} when includeNil {
+                    return true
+                }
+                case tuple is TupleLiteralExpressionSyntax when includeNil {
+                    return tuple.Elements.Any(
+                        element -> IsTargetDependentExpressionSyntax(element, onlyDefault, includeNil)
+                    )
                 }
                 case lambda is LambdaExpressionSyntax {
                     if onlyDefault {
@@ -6253,34 +6224,42 @@ internal partial class ExpressionBinder {
                     return IsTargetDependentExpressionSyntax(lambda.Body)
                 }
                 case conditional is ConditionalExpressionSyntax {
-                    return IsTargetDependentExpressionSyntax(conditional.WhenTrue, onlyDefault) ||
-                        IsTargetDependentExpressionSyntax(conditional.WhenFalse, onlyDefault)
+                    return IsTargetDependentExpressionSyntax(conditional.WhenTrue, onlyDefault, includeNil) ||
+                        IsTargetDependentExpressionSyntax(conditional.WhenFalse, onlyDefault, includeNil)
                 }
                 case ifExpression is IfExpressionSyntax {
-                    return IsTargetDependentExpressionSyntax(ifExpression.ThenBlock, onlyDefault) ||
+                    return IsTargetDependentExpressionSyntax(ifExpression.ThenBlock, onlyDefault, includeNil) ||
                         (
                             ifExpression.ElseExpression != nil &&
-                                IsTargetDependentExpressionSyntax(ifExpression.ElseExpression, onlyDefault)
+                                IsTargetDependentExpressionSyntax(ifExpression.ElseExpression, onlyDefault, includeNil)
                         )
                 }
                 case ifLetExpression is IfLetExpressionSyntax {
-                    return IsTargetDependentExpressionSyntax(ifLetExpression.ThenBlock, onlyDefault) ||
+                    return IsTargetDependentExpressionSyntax(ifLetExpression.ThenBlock, onlyDefault, includeNil) ||
                         (
                             ifLetExpression.ElseExpression != nil &&
-                                IsTargetDependentExpressionSyntax(ifLetExpression.ElseExpression, onlyDefault)
+                                IsTargetDependentExpressionSyntax(
+                                    ifLetExpression.ElseExpression,
+                                    onlyDefault,
+                                    includeNil
+                                )
                         )
                 }
                 case switchExpression is SwitchExpressionSyntax {
                     return switchExpression.Arms.Any(
-                        (arm SwitchExpressionArmSyntax) -> IsTargetDependentExpressionSyntax(arm.Result, onlyDefault)
+                        (arm SwitchExpressionArmSyntax) -> IsTargetDependentExpressionSyntax(
+                            arm.Result,
+                            onlyDefault,
+                            includeNil
+                        )
                     )
                 }
                 case binary is BinaryExpressionSyntax when binary
                     .OperatorToken
                     .Kind == SyntaxKind
                     .QuestionQuestionToken {
-                    return IsTargetDependentExpressionSyntax(binary.Left, onlyDefault) ||
-                        IsTargetDependentExpressionSyntax(binary.Right, onlyDefault)
+                    return IsTargetDependentExpressionSyntax(binary.Left, onlyDefault, includeNil) ||
+                        IsTargetDependentExpressionSyntax(binary.Right, onlyDefault, includeNil)
                 }
                 default {
                     return false
@@ -6577,6 +6556,9 @@ internal partial class ExpressionBinder {
             leaves List[(Branch BoundExpression, StripTopLevelNullable bool)]
         ) {
             switch expression {
+                case BoundErrorExpression{PendingBranchResult: {} pending} {
+                    CollectUnifiedBranchyLeaves(pending, stripTopLevelNullable, leaves)
+                }
                 case conv is BoundConversionExpression when conv.Syntax is not CallExpressionSyntax &&
                     conv.Syntax is not AccessorExpressionSyntax &&
                     conv.Syntax is not AsExpressionSyntax {

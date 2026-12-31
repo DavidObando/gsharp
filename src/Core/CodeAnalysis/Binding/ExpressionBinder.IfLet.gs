@@ -197,17 +197,17 @@ internal partial class ExpressionBinder {
             !anyInvalid &&
             clauses.Length > 0 &&
             guard_ is not BoundErrorExpression &&
-            (
-                IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(whenFalse, out _) ||
-                    GetUntypedDefaultSyntax(whenTrue) != nil ||
-                    GetUntypedDefaultSyntax(whenFalse) != nil
-            ) &&
+            (IsPendingResultArm(whenTrue) || IsPendingResultArm(whenFalse)) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
-            Diagnostics.TruncateTo(diagMark)
-            Diagnostics.RestoreSuppressionsTo(suppressionMark)
-            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
+            return DeferPendingConditional(
+                syntax,
+                IfLetBindingSupport.BuildShortCircuitCondition(clauses, 0, guard_),
+                whenTrue,
+                whenFalse,
+                diagMark,
+                suppressionMark
+            )
         }
         if anyInvalid ||
             clauses.Length == 0 ||

@@ -2343,10 +2343,11 @@ internal partial class StatementBinder {
     }
 
     private func BindNaturalReturnExpression(value ExpressionSyntax) BoundExpression {
-        if function?.IsReturnTypeInferred != true &&
-            function?.DeferredReturns?.InNaturalPass != true ||
-            !ExpressionBinder.HasBareDefaultBranch(value) ||
-            !ExpressionBinder.HasOnlyTargetlessResultArms(value) {
+        let awaitsOverloadTarget = function?.DeferredReturns?.InNaturalPass == true ||
+            function?.IsReturnTypeInferred == true &&
+            value.FirstAncestorOrSelf[LambdaExpressionSyntax]() is {} lambda &&
+            LambdaBinder.GetOwningCallLocation(lambda) != nil
+        if !awaitsOverloadTarget || !ExpressionBinder.HasPendingResultSyntax(value) {
             return bindExpression(value, false)
         }
         let previous = binderCtx.DeferTargetlessConditional

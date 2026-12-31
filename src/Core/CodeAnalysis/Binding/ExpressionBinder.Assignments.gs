@@ -346,7 +346,7 @@ internal partial class ExpressionBinder {
                             binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken
                     ) ||
                     IsNestedLambdaExpression(syntax) ||
-                    HasBareDefaultBranch(syntax)
+                    HasPendingResultSyntax(syntax)
             ) {
             return BindExpression(syntax, nonNullTargetType)
         }
