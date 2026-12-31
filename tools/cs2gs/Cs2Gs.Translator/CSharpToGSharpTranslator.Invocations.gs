@@ -5807,6 +5807,7 @@ partial class CSharpToGSharpTranslator {
                 (
                     (conversion.IsUserDefined || conversion.IsUnboxing) &&
                         targetSymbol is INamedTypeSymbol named &&
+                        (named.OriginalDefinition.SpecialType == SpecialType.None || conversion.IsUserDefined) &&
                         named.InstanceConstructors.Any(
                             (constructor IMethodSymbol) -> constructor.Parameters.Length > 0 &&
                                 constructor
