@@ -29,6 +29,8 @@ The compiler adds an implicit `System` import by default, so `Console.WriteLine(
 
 Imported constructors can be called with a simple type name when the type is imported, or with a qualified name when qualification is needed. Generic type arguments use G# bracket syntax.
 
+An `out` parameter forwarded to an imported `base(...)` initializer becomes definitely assigned after the base call. Other initializer arguments cannot read it before that call.
+
 ```gsharp
 import System.Collections.Generic
 
@@ -63,7 +65,9 @@ ShowSpan()
 
 Declare span locals inside a function, not as top-level variables.
 
-Use existing CLR constructors and conversions.
+Use existing CLR constructors and conversions. In a `base(...)` initializer,
+pass a managed address to a `ref` parameter. A compatible array passed to a
+CLR `params` array parameter is forwarded without expanding it.
 The aliases add no collection allocation syntax or implicit conversions.
 A visible user type or callable named `span` keeps ordinary lookup precedence.
 `$span` uses ordinary lookup.
