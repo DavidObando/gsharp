@@ -15,7 +15,7 @@ class Issue7004NilExpressionOverloadTests {
     @InlineData(true)
     func GenericNilLambdaProbeDoesNotRequireRecoveredTypeArguments(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let api = fixture.CompileCSharp(`#nullable disable
+        const contract = `#nullable disable
 using System;
 using System.Linq.Expressions;
 namespace NilGeneric7091;
@@ -23,7 +23,12 @@ public static class Api {
     public static string H<T>(T value, Expression<Func<T, T>> f) => "func";
     public static string H<T>(T value, Expression<Action<T>> f) => "action";
 }
-`, "NilGeneric7091")
+`
+        let api = if explicitReferences {
+            fixture.CompileCSharpAgainst(contract, "NilGeneric7091", ReferenceClosure.RefPackAssemblies())
+        } else {
+            fixture.CompileCSharp(contract, "NilGeneric7091")
+        }
         let program = fixture.Compile(`import System
 import NilGeneric7091
 func W[T](w T) string -> Api.H(w, x -> nil)
