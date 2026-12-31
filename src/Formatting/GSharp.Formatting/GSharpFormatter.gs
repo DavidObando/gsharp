@@ -665,7 +665,7 @@ shared class GSharpFormatter {
             if SyntaxFacts.IsBreakRequiredBetween(previous.Token, current.Token) && !IsHeaderClauseSeparator(previous) {
                 return 1
             }
-            if current.NewlinesBefore == 0 {
+            if !IsOnNewLine(previous, current) {
                 return 0
             }
             if current.Token.Kind == SyntaxKind.OpenBraceToken && IsStructuralBrace(current.Parent) {
@@ -789,7 +789,12 @@ shared class GSharpFormatter {
                 for var tokenIndex = start; tokenIndex < index; tokenIndex++ {
                     flatWidth += tokens[tokenIndex].Text.Length
                 }
-                let info = MemberChainInfo(chain.Count, flatWidth > GSharpFormatter.MaxLineWidth, callContinues)
+                let info = MemberChainInfo(
+                    chain.Count,
+                    flatWidth > GSharpFormatter.MaxLineWidth,
+                    callContinues,
+                    hasLineComment
+                )
                 for dot in chain {
                     memberChains[tokens[dot].Token.Position] = info
                 }
@@ -804,20 +809,29 @@ shared class GSharpFormatter {
             }
         }
 
-        // AddLinkStart adds the indexes of the comments between two links, from start to dot, and of the token
-        // with which the next link begins: its dot, or a `!!` directly after a line comment. It reports whether
-        // there is a line comment. O(k) time for k tokens.
+        // IsOnNewLine reports whether current begins a line after previous: behind a line comment, whose newline
+        // is not in NewlinesBefore, or on a new line of the source. A `!!` closes the operand before it, so only
+        // a line comment moves it off the line of that operand.
+        private func IsOnNewLine(previous LayoutToken, current LayoutToken) bool -> previous.IsLineComment ||
+            current.NewlinesBefore > 0 &&
+            current.Token.Kind != SyntaxKind.BangBangToken
+
+        // AddLinkStart adds the indexes of the comments between two links, from start to dot, and of each token
+        // that begins a line of the next link: its first token on a new line, otherwise its dot, and a dot on a
+        // new line after a comment. It reports whether there is a line comment. O(k) time for k tokens.
         private func AddLinkStart(parts List[int32], start int32, dot int32) bool {
-            var link = dot
+            var begun = false
             var hasLineComment = false
-            for var i = start; i < dot; i++ {
-                if tokens[i].IsComment {
+            for var i = start; i <= dot; i++ {
+                let token = tokens[i]
+                let onNewLine = i > 0 && IsOnNewLine(tokens[i - 1], token)
+                let begins = onNewLine && (!begun || tokens[i - 1].IsComment) || i == dot && !begun
+                if token.IsComment || begins {
                     parts.Add(i)
-                    link = if tokens[i].IsLineComment { i + 1 } else { dot }
-                    hasLineComment = hasLineComment || tokens[i].IsLineComment
                 }
+                begun = begun || begins
+                hasLineComment = hasLineComment || token.IsLineComment
             }
-            parts.Add(link)
             return hasLineComment
         }
 
@@ -938,7 +952,11 @@ shared class GSharpFormatter {
                 return Doc.Text(" ")
             }
             if right == SyntaxKind.DotToken || right == SyntaxKind.QuestionDotToken {
-                if !memberChains.TryGetValue(current.Token.Position, out var chain) || !Breaks(chain) {
+                // GetBreakCount sets each newline of a chain with a line comment. A soft one here would separate a
+                // dot from the `!!` or comment with which its link begins.
+                if !memberChains.TryGetValue(current.Token.Position, out var chain) ||
+                    !Breaks(chain) ||
+                    chain.HasLineComment {
                     return Doc.Empty
                 }
                 return if lastLinkDots.Contains(current.Token.Position) {
@@ -1062,9 +1080,12 @@ shared class GSharpFormatter {
             return Doc.Text(" ")
         }
 
-        private data struct MemberChainInfo(Links int32, ExceedsLineWidth bool, CallContinues bool) : IEquatable[
-            MemberChainInfo
-        ] { }
+        private data struct MemberChainInfo(
+            Links int32,
+            ExceedsLineWidth bool,
+            CallContinues bool,
+            HasLineComment bool
+        ) : IEquatable[MemberChainInfo] { }
 
         private class LayoutToken {
             init(token SyntaxToken, parent SyntaxNode?, newlinesBefore int32, isLineComment bool, text string) {

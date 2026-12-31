@@ -100,6 +100,50 @@ class Issue6780ChainLayoutTests {
         "func f() {\n    let x = items // a\n        !!.Name\n}\n"
     )
     @InlineData(
+        "func f() {\n    let x = items // a\n    /* b */\n    !!.Name\n}\n",
+        "func f() {\n    let x = items // a\n        /* b */!!.Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items // a\n    !!\n    .Name\n}\n",
+        "func f() {\n    let x = items // a\n        !!.Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items // a\n    !! /* b */ .Name\n}\n",
+        "func f() {\n    let x = items // a\n        !! /* b */.Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items // a\n    !! // b\n    .Name\n}\n",
+        "func f() {\n    let x = items // a\n        !! // b\n        .Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items // a\n    !!\n    /* b */\n    .Name\n}\n",
+        "func f() {\n    let x = items // a\n        !!\n        /* b */\n        .Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items\n    /* b */\n    !!.First() // a\n    .Name\n}\n",
+        "func f() {\n    let x = items\n        /* b */!!.First() // a\n        .Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items\n    !!.First() // a\n    .Name\n}\n",
+        "func f() {\n    let x = items!!\n        .First() // a\n        .Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items\n    !!\n    .First() // a\n    .Name\n}\n",
+        "func f() {\n    let x = items!!\n        .First() // a\n        .Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items\n    /* b */ !!.First() // a\n    .Name\n}\n",
+        "func f() {\n    let x = items\n        /* b */!!.First() // a\n        .Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items // a\n    /* b */ .Name\n}\n",
+        "func f() {\n    let x = items // a\n        /* b */.Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items!!.First() // a\n    .Name\n}\n",
+        "func f() {\n    let x = items!!\n        .First() // a\n        .Name\n}\n"
+    )
+    @InlineData(
         "func f() {\n    let x = items.Where(x) /// a\n    .Select(y).Count()\n}\n",
         "func f() {\n    let x = items\n        .Where(x) /// a\n        .Select(y)\n        .Count()\n}\n"
     )
@@ -126,6 +170,40 @@ class Issue6780ChainLayoutTests {
         "let ok = aVeryLongConditionNameThatTakesManyColumnsOfTheLine &&\n    anotherVeryLongConditionNameThatAlsoTakesManyColumnsOfTheLine &&\n    items\n        .Where(x) // c\n        .Any()\n"
     )
     func Format_NestsAChainWithALineCommentFromItsReceiver(input string, expected string) {
+        FormatterAssertions.Formats(input, expected)
+    }
+
+    // A link that begins with a `!!` or a block comment keeps its dot there, also when its arguments break.
+    @Theory
+    @InlineData(
+        "let ok = a && // why\nitems // c\n/* b */ .Where(func(x int32) bool {\n    return x > 0\n}).Any()\n",
+        "let ok = a && // why\n    items // c\n        /* b */.Where(\n            func(x int32) bool {\n                return x > 0\n            }\n        )\n        .Any()\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items // a\n    !!.Where(func(v int32) bool {\n        return v > 0\n    }).Select(y)\n}\n",
+        "func f() {\n    let x = items // a\n        !!.Where(\n            func(v int32) bool {\n                return v > 0\n            }\n        )\n        .Select(y)\n}\n"
+    )
+    func Format_KeepsADotBehindTheStartOfItsLink(input string, expected string) {
+        FormatterAssertions.Formats(input, expected)
+    }
+
+    // A `!!` stays at the end of the line before it. Only a line comment there can move it to a line of its own.
+    @Theory
+    @InlineData("func f() {\n    let x = items\n        !!\n}\n", "func f() {\n    let x = items!!\n}\n")
+    @InlineData("func f() {\n    let x = items\n        !!.Name\n}\n", "func f() {\n    let x = items!!.Name\n}\n")
+    @InlineData(
+        "func f() {\n    let x = items\n        !!\n        .First()\n        .Name\n}\n",
+        "func f() {\n    let x = items!!.First().Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = items /* b */\n        !!.Name\n}\n",
+        "func f() {\n    let x = items /* b */!!.Name\n}\n"
+    )
+    @InlineData(
+        "func f() {\n    let x = F(\n        items\n        !!\n    )\n}\n",
+        "func f() {\n    let x = F(items!!)\n}\n"
+    )
+    func Format_KeepsANullAssertionBehindItsOperand(input string, expected string) {
         FormatterAssertions.Formats(input, expected)
     }
 
