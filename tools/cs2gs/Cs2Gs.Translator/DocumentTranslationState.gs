@@ -44,6 +44,7 @@ internal class DocumentTranslationState {
         NativePatternVariableAliases = Dictionary[ISymbol, string](SymbolEqualityComparer.Default)
         HoistedNullableGuardLocals = EpochTrackedHashSet[ISymbol](overlayEpoch, SymbolEqualityComparer.Default)
         NullableForEachBindings = EpochTrackedHashSet[ISymbol](overlayEpoch, SymbolEqualityComparer.Default)
+        NullableSelectorReceivers = HashSet[ExpressionSyntax](ReferenceEqualityComparer.Instance)
         ProjectedQueryBindingType = EpochTrackedDictionary[ISymbol, ITypeSymbol](
             managedReferenceOverlayEpoch,
             SymbolEqualityComparer.Default
@@ -241,6 +242,10 @@ internal class DocumentTranslationState {
     // decisions, whether from translated array widening or Roslyn's element
     // annotation.
     prop NullableForEachBindings EpochTrackedHashSet[ISymbol] {
+        get;
+    }
+
+    prop NullableSelectorReceivers HashSet[ExpressionSyntax] {
         get;
     }
 

@@ -59,6 +59,8 @@ import Xunit
 /// `LambdaResultFeedsUnobservedTaskRun` now recognizes the idiom and
 /// leaves the lambda result bare, matching the original C#'s own inferred
 /// `Task<object?>`.
+/// Issue #7058 also preserves null when an awaited result flows to a consumer
+/// that accepts it. Reading `.Result` into an explicitly typed local is a remaining case.
 class Issue4179UnobservedTaskRunResultRegressionTests {
     /// The exact shared-helper shape (issue #4179): a reflection
     /// `MethodInfo.Invoke(...)` call — nullable per its BCL-annotated
@@ -202,10 +204,8 @@ namespace Demo
         Assert.DoesNotContain("GetNullableObject()!!", printed, StringComparison.Ordinal)
     }
 
-    /// Precision guard: when the `Task.Run` result IS later unwrapped via
-    /// `.Result`, the assertion must still fire — #4179's fix is scoped to
-    /// values that are genuinely never observed, not to `Task.Run` as a
-    /// blanket exemption.
+    /// Remaining #7058 case: reading `.Result` into an explicitly typed local
+    /// retains the existing assertion.
     @Fact
     func TaskRun_ResultReadFromLocal_StillAssertsNonNull() {
         let printed = TranslateOblivious(`
@@ -229,11 +229,7 @@ namespace Demo
         Assert.Contains("GetNullableObject()!!", printed, StringComparison.Ordinal)
     }
 
-    /// The `Task.Factory.StartNew` sibling of
-    /// (cref:TaskRun_ResultReadFromLocal_StillAssertsNonNull): proves the
-    /// exemption is properly scoped for this call shape too, not just
-    /// permissive — when the `StartNew` result IS unwrapped via
-    /// `.Result`, the assertion must still fire.
+    /// The same remaining `.Result` case for `Task.Factory.StartNew`.
     @Fact
     func TaskFactoryStartNew_ResultReadFromLocal_StillAssertsNonNull() {
         let printed = TranslateOblivious(`
@@ -257,8 +253,7 @@ namespace Demo
         Assert.Contains("GetNullableObject()!!", printed, StringComparison.Ordinal)
     }
 
-    /// Precision guard: a fluent `.Result` directly off `Task.Run(...)`
-    /// (no intermediate local) must still assert.
+    /// The `.Result` case also retains the assertion when there is no task local.
     @Fact
     func TaskRun_FluentResult_StillAssertsNonNull() {
         let printed = TranslateOblivious(`
@@ -281,10 +276,9 @@ namespace Demo
         Assert.Contains("GetNullableObject()!!", printed, StringComparison.Ordinal)
     }
 
-    /// Precision guard: an awaited `Task.Run(...)` must still assert —
-    /// `await` unwraps the value just as surely as `.Result` does.
+    /// `await` and `Console.WriteLine(object)` accept a null result.
     @Fact
-    func TaskRun_Awaited_StillAssertsNonNull() {
+    func TaskRun_Awaited_PassesNullToConsole() {
         let printed = TranslateOblivious(`
 using System;
 using System.Threading.Tasks;
@@ -302,7 +296,13 @@ namespace Demo
         private static object GetNullableObject() => null;
     }
 }`)
-        Assert.Contains("GetNullableObject()!!", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("GetNullableObject()!!", printed, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Demo.Runner.RunAsync().GetAwaiter().GetResult()",
+            "",
+            rejectRedundantAssertions: true
+        )
     }
 
     /// Regression guard: #3644's own motivating shape — a LINQ selector
