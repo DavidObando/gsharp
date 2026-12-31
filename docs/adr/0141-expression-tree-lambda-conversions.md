@@ -75,7 +75,7 @@ Supported inside an expression-tree lambda:
 - literal/default/`typeof`
 - field and property access (instance/static)
 - imported and user member calls
-- array indexing plus CLR/user-defined indexers
+- array indexing, native map lookups with their normal defaults for missing keys, and CLR/user-defined indexers
 - unary and binary operators with an expression-factory equivalent
 - conditional `?:`
 - null coalescing `??`
