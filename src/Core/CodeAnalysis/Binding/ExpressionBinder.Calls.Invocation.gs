@@ -8352,7 +8352,25 @@ internal partial class ExpressionBinder {
             interfaceConstraint
                 .SelfAndAllBaseInterfaces()
                 .Any((iface InterfaceSymbol) -> !iface.BaseClrInterfaces.IsDefaultOrEmpty)
-        if !mayHaveImportedBase && !HasAnyExtensionCandidateForName(receiver.Type, methodName) {
+        // Keep the inherited public parameterless overload available when the override requires arguments (#7044).
+        let hasImportedParameterlessOverload = arguments.IsEmpty &&
+            ce.TypeArgumentList == nil &&
+            receiver.Type is StructSymbol derived &&
+            instanceOverloads.Any((method FunctionSymbol) -> method.ExternalOverriddenMethod != nil) &&
+            !instanceOverloads.Any(
+                (method FunctionSymbol) -> overloads.IsUserCallableApplicable(method, 0, arguments)
+            ) &&
+            GetInheritedClrBaseType(derived, $scope.References) is {} importedBase &&
+            MemberLookup
+                .SafeGetMethodsIncludingSelfAndInterfaces(importedBase, methodName)
+                .Any(
+                    (method MethodInfo) -> method.IsPublic &&
+                        !method.IsGenericMethod &&
+                        method.GetParameters().Length == 0
+                )
+        if !mayHaveImportedBase &&
+            !hasImportedParameterlessOverload &&
+            !HasAnyExtensionCandidateForName(receiver.Type, methodName) {
             let selected FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
                 instanceOverloads,
                 arguments,
