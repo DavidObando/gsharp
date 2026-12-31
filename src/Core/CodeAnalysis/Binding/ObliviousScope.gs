@@ -203,6 +203,8 @@ internal shared class ObliviousScope {
     internal func IsScopeAnnotation(annotation AnnotationSyntax) bool -> IsOblivious(annotation) ||
         IsNullabilityEnabled(annotation)
 
+    internal func IsMetadataAnnotation(annotation AnnotationSyntax) bool -> HasName(annotation, "ObliviousMetadata")
+
     /// Validates an ADR-0186 §9 scope annotation. Neither takes arguments,
     /// and a declaration carrying both says two contradictory things; each is
     /// GS9307 rather than a silent pick, because a scope annotation that does

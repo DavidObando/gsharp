@@ -365,6 +365,11 @@ internal partial class StatementBinder {
                 // a C# `#nullable disable` / `#nullable enable` region inside a
                 // method body. Read by ObliviousScope from the block's span.
                 ObliviousScope.Validate(annotation, syntax.Annotations, Diagnostics)
+            } else if ObliviousScope.IsMetadataAnnotation(annotation) {
+                Diagnostics.ReportObliviousMetadataAnnotationInvalid(
+                    annotation.AtToken.Location,
+                    "is only valid on properties and indexers"
+                )
             } else {
                 Diagnostics.ReportAnnotationsNotAllowedOnStatement(annotation.AtToken.Location)
             }

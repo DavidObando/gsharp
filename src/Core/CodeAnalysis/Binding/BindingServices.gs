@@ -30,6 +30,8 @@ import System.Reflection
 /// its own instance (see (cref:BoundScope.CreateIndependentBodyScope)) and never
 /// touches the coordinator's. Only one thread binds against a given root scope.
 internal class BindingServices {
+    internal var EntryPoint FunctionSymbol?
+
     internal var SourceNullableAnnotationErrors ImmutableHashSet[TypeParameterSymbol] =
     ImmutableHashSet[TypeParameterSymbol].Empty
 
