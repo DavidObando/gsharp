@@ -3593,15 +3593,19 @@ partial class CSharpToGSharpTranslator {
                     result = value
                 }
             } else if value != nil && copy {
-                let temp = this.NewHandlerTempName()
-                result = BlockExpression(
-                    []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: value)},
-                    IdentifierExpression(temp)
-                )
+                result = this.CopyConstrainedReceiver(value)
             } else {
                 result = value
             }
             return true
+        }
+
+        private func CopyConstrainedReceiver(value GExpression) GExpression {
+            let temp = this.NewHandlerTempName()
+            return BlockExpression(
+                []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: value)},
+                IdentifierExpression(temp)
+            )
         }
 
         private func ClassifyConstrainedReceiver(recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax)(
@@ -3692,6 +3696,10 @@ partial class CSharpToGSharpTranslator {
             }
             if !genericReceiver &&
                 operation is not IFieldReferenceOperation &&
+                !(
+                    operation is IPropertyReferenceOperation autoProperty &&
+                        IsReadOnlyAutoPropertyStorage(autoProperty.Property)
+                ) &&
                 !DependsOnEnclosingConditionalReceiver(storage) {
                 return (nil, false, false, false)
             }
@@ -3772,7 +3780,7 @@ partial class CSharpToGSharpTranslator {
                         TranslationContext.GetRawCSharpOpType(field.Instance, RawRoslynTypeReason.SyntaxDispatch)
                     is {IsReferenceType: true} or
                         IPointerTypeSymbol ||
-                        !IsByValueForeachReceiver(field.Instance) &&
+                        !IsReadOnlyLocalReceiver(field.Instance) &&
                         this.IsWritableConstrainedReceiver(field.Instance, position)
                 )
             case instance is IInstanceReferenceOperation:
@@ -3785,10 +3793,20 @@ partial class CSharpToGSharpTranslator {
             default: storage is IArrayElementReferenceOperation || this.IsPointerStorageSyntax(storage?.Syntax)
         }
 
-        private func IsByValueForeachReceiver(storage IOperation?) bool ->
+        private func IsReadOnlyLocalReceiver(storage IOperation?) bool ->
         storage is ILocalReferenceOperation{Local: {RefKind: RefKind.None} local} &&
-            local.DeclaringSyntaxReferences.Any(
-                (reference SyntaxReference) -> reference.GetSyntax() is ForEachStatementSyntax
+            (
+                local.IsUsing ||
+                    local.DeclaringSyntaxReferences.Any(
+                        (reference SyntaxReference) -> reference.GetSyntax() is ForEachStatementSyntax ||
+                            reference.GetSyntax() is SingleVariableDesignationSyntax designation &&
+                            designation
+                                .Ancestors()
+                                .FirstOrDefault(
+                                    (node Microsoft.CodeAnalysis.SyntaxNode) ->
+                                    node is Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax
+                                ) is ForEachVariableStatementSyntax
+                    )
             )
 
         // A state machine gets its own struct receiver.

@@ -351,6 +351,7 @@ partial class CSharpToGSharpTranslator {
             let enumWidth = EnumUnderlying(target)
             let nativeInt = kind is SpecialType.System_IntPtr or SpecialType.System_UIntPtr
             if NarrowEnumUnderlying(target) == nil &&
+                !(enumWidth != nil && operation.IsLifted) &&
                 (
                     !(narrow && operation.IsChecked) &&
                         !(

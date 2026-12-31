@@ -608,6 +608,12 @@ partial class CSharpToGSharpTranslator {
             // (name-then-type; the nullable annotation is dropped because a
             // field-like event is nil-initialized; ADR-0115 §B).
             for declarator in node.Declaration.Variables {
+                if declarator.Initializer is {} initializer && !IsNullOrSuppressedNull(initializer.Value) {
+                    this.context.ReportUnsupported(
+                        initializer,
+                        "A field-like event initializer cannot be emitted in G# without changing its initialization order."
+                    )
+                }
                 let symbol IEventSymbol? = this.context.GetDeclaredSymbol(declarator) as IEventSymbol
                 let type GTypeReference? = if symbol != nil {
                     this.PromoteObliviousContainerStorage(

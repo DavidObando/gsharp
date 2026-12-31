@@ -191,6 +191,21 @@ partial class CSharpToGSharpTranslator {
                 return LiteralExpression.String(name)
             }
             if this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol invokedMethod {
+                if invokedMethod.ContainingType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                    invokedMethod.ContainingType.TypeArguments[0].TypeKind == TypeKind.Enum &&
+                    invokedMethod.Name == "ToString" &&
+                    invokedMethod.Parameters.Length == 0 &&
+                    invocation.Expression is MemberAccessExpressionSyntax nullableEnum &&
+                    !this.IsWithinExpressionTreeLambda(invocation) &&
+                    !this.IsWithinQuotedQueryClause(invocation) {
+                    let name = this.NewSpillName()
+                    return IfLetExpression(
+                        []IfLetBinding{IfLetBinding(name, this.TranslateExpression(nullableEnum.Expression))},
+                        nil,
+                        InvocationExpression(MemberAccessExpression(IdentifierExpression(name), "ToString")),
+                        LiteralExpression.String("")
+                    )
+                }
                 if invokedMethod.IsConditional {
                     this.ConditionalInvocations.Add(invocation)
                 }

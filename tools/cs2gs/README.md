@@ -71,6 +71,8 @@ storage; a reference-type receiver keeps the object selected before the update.
 Numeric increments and decrements also capture unstable generic receivers once.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
+Lifted enum increments and decrements keep an absent value absent. Calling
+`ToString()` on an absent nullable enum produces the empty string.
 
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep
@@ -786,6 +788,11 @@ their original form.
 Definite reference receivers keep their argument evaluation order and deferred
 null check. Property writes and promoted numeric updates use the same storage
 decision. Readonly async and iterator struct methods mutate their own copy of `this`.
+Implicit deconstruction also reads the struct value before calling a mutating
+`Deconstruct`. Calls through get-only or init-only struct auto-properties and
+fields of `foreach` or `using` bindings do not mutate the original storage.
+Field-like event initializers other than null are reported as unsupported
+rather than dropped.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):
