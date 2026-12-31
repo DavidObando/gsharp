@@ -242,7 +242,7 @@ Console.WriteLine(box.Value)`)
             "package P\nimport System\n\n$homonym\nclass Environment { shared { $member } }\n\n$call"
         )
         Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
-        Assert.Equal("own${Environment.NewLine}", result.Output)
+        Assert.Equal("own\n", ProgramOutput.Text(result.Output))
     }
 
     /// A type of the program with the first name of the call does not take a call that the imported type accepts.
@@ -275,7 +275,7 @@ Console.WriteLine(box.Value)`)
             "package P\nimport System\n\n$declaration\n\nConsole.WriteLine($expression)"
         )
         Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
-        Assert.Equal("$expected${Environment.NewLine}", result.Output)
+        Assert.Equal("$expected\n", ProgramOutput.Text(result.Output))
     }
 
     /// The program's function gets the arguments as they are before the import has bound them: an assignment in a later
@@ -297,7 +297,7 @@ func Measure(text string?) int32 {
 
 Console.WriteLine(Measure("abc"))`)
         Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
-        Assert.Equal("3${Environment.NewLine}", result.Output)
+        Assert.Equal("3\n", ProgramOutput.Text(result.Output))
     }
 
     /// An ambiguous name in an argument stays an error, although the program's function takes the call.
@@ -332,7 +332,7 @@ class System { shared { var IO Factory = Factory() } }
 
 Console.WriteLine(System.IO.StringReader(` + argument + "))")
         Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
-        Assert.Equal("$expected${Environment.NewLine}", result.Output)
+        Assert.Equal("$expected\n", ProgramOutput.Text(result.Output))
     }
 
     /// The second try of a rejected call leaves nothing behind: a mistake after the call is reported as it is after a
@@ -380,7 +380,7 @@ let value = System.` + call + "(true, true, true)" + postfix).Select((diagnostic
             .ToArray()
         let result = EmittedOracle.Evaluate(program, references)
         Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
-        Assert.Equal("own${Environment.NewLine}", result.Output)
+        Assert.Equal("own\n", ProgramOutput.Text(result.Output))
     }
 
     /// A call that goes to the program's function does not use the obsolete type of a reference that has rejected it.
@@ -489,7 +489,7 @@ let value = Environment.SpecialFolder("x").Missing`))
             let library = Compilation(SyntaxTree.Parse(SourceText.From(source))){IsLibrary = true}
             using let stream = File.Create(path)
             let result = library.Emit(stream, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
-            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
             return path
         }
     }
