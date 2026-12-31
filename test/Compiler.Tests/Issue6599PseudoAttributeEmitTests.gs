@@ -19,6 +19,10 @@ import System.Reflection.PortableExecutable
 import Xunit
 
 open class Issue6599PseudoAttributeEmitTests {
+    // ECMA-335 II.23.1.15 and II.23.1.5: test the metadata bits, not formatter APIs.
+    private let serializableTypeFlag TypeAttributes = cast[TypeAttributes](0x00002000)
+    private let notSerializedFieldFlag FieldAttributes = cast[FieldAttributes](0x0080)
+
     @Fact
     func PseudoAttributeFlags_MatchRoslyn_AndDoNotEmitCustomAttributeRows() {
         const gsharp = `package PseudoFlags
@@ -94,9 +98,9 @@ namespace PseudoFlags {
         let gsPayload = gsAssembly.GetType("PseudoFlags.Payload", throwOnError: true)!!
         let csPayload = csAssembly.GetType("PseudoFlags.Payload", throwOnError: true)!!
 
-        let typeFlags = TypeAttributes.Serializable | TypeAttributes.SpecialName | TypeAttributes.Import
+        let typeFlags = serializableTypeFlag | TypeAttributes.SpecialName | TypeAttributes.Import
         Assert.Equal(csPayload.Attributes & typeFlags, gsPayload.Attributes & typeFlags)
-        Assert.True(gsPayload.IsSerializable)
+        Assert.Equal(serializableTypeFlag, gsPayload.Attributes & serializableTypeFlag)
         AssertNoPseudoAttribute(gsMetadata, gsPayload.MetadataToken, "System.SerializableAttribute")
         AssertNoPseudoAttribute(
             gsMetadata,
@@ -106,9 +110,9 @@ namespace PseudoFlags {
 
         let gsField = gsPayload.GetField("Field")!!
         let csField = csPayload.GetField("Field")!!
-        let fieldFlags = FieldAttributes.NotSerialized | FieldAttributes.SpecialName
+        let fieldFlags = notSerializedFieldFlag | FieldAttributes.SpecialName
         Assert.Equal(csField.Attributes & fieldFlags, gsField.Attributes & fieldFlags)
-        Assert.True(gsField.IsNotSerialized)
+        Assert.Equal(notSerializedFieldFlag, gsField.Attributes & notSerializedFieldFlag)
         AssertNoPseudoAttribute(gsMetadata, gsField.MetadataToken, "System.NonSerializedAttribute")
         AssertNoPseudoAttribute(
             gsMetadata,
@@ -304,7 +308,7 @@ public interface IConstants { [NonSerialized, SpecialName] public const int Valu
             .FieldDefinitions
             .Select(csMd.GetFieldDefinition)
             .Single((f FieldDefinition) -> csMd.GetString(f.Name) == "Value")
-        let mask = FieldAttributes.NotSerialized | FieldAttributes.SpecialName
+        let mask = notSerializedFieldFlag | FieldAttributes.SpecialName
         Assert.Equal(csField.Attributes & mask, gsField.Attributes & mask)
         Assert.Empty(gsField.GetCustomAttributes())
     }
