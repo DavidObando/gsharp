@@ -1424,6 +1424,45 @@ Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "ch
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
+    func ProjectedConstructorMismatchDoesNotBecomeACast(mode MetadataModelMode) {
+        using let model = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = fixture.CompileCSharp(`using System.Collections.Generic;
+namespace ConstructorSlots;
+public class R<T> { public R(IEnumerable<List<T>> items) { Count = new List<List<T>>(items).Count; }
+    public int Count { get; }
+}`, "ProjectedConstructor")
+        let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + contract}).ToArray()
+        let (code, diagnostics) = fixture.TryCompile(`import System.Collections.Generic
+import ConstructorSlots
+class Item {}
+func Make(items IEnumerable[List[Item]]) R[List[Item]] -> R[List[Item]](items)
+func FromList(items IList[List[Item]]) R[List[Item]] -> R[List[Item]](items)
+func FromCollection(items ICollection[List[Item]]) R[List[Item]] -> R[List[Item]](items)
+func FromReadOnly(items IReadOnlyList[List[Item]]) R[List[Item]] -> R[List[Item]](items)
+`, "reject-projected-constructor-cast", false, references)
+        Assert.NotEqual(0, code)
+        Assert.Equal(4, diagnostics.Split(": error GS0154:").Length - 1)
+        Assert.Matches(
+            `IEnumerable\[(?:System\.Collections\.Generic\.)?List\[(?:System\.Collections\.Generic\.)?List\[Item\]\]\]`,
+            diagnostics
+        )
+        let dll = fixture.Compile(`import System
+import System.Collections.Generic
+import ConstructorSlots
+class Item {}
+let values = List[List[List[Item]]]{List[List[Item]]()}
+let result = R[List[Item]](values)
+let boxed object = result
+Console.WriteLine(cast[R[List[Item]]](boxed).Count)
+`, "construct-and-cast-explicitly", true, references)
+        IlVerifier.Verify(dll, []string{contract})
+        Assert.Equal("1\n", fixture.Run(dll))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
     func LazyConstructorKeepsFactoryForSymbolicOwnerSlots(mode MetadataModelMode) {
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()

@@ -41,6 +41,8 @@ dict["answer"] = 42
 
 Constructor overload resolution uses the same imported member machinery as method calls, including numeric conversion ranking and optional/default argument support where metadata supplies defaults.
 
+A matching generic constructor parameter shape with incompatible substituted type arguments is an argument error, not a checked cast. Use `cast[T](value)` to request a cast explicitly.
+
 ### Native CLR span aliases
 
 `span[T]` denotes `System.Span[T]`.
