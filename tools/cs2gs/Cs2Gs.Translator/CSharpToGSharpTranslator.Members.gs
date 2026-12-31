@@ -609,10 +609,14 @@ partial class CSharpToGSharpTranslator {
             // field-like event is nil-initialized; ADR-0115 §B).
             for declarator in node.Declaration.Variables {
                 if declarator.Initializer is {} initializer && !IsNullOrSuppressedNull(initializer.Value) {
-                    this.context.ReportUnsupported(
-                        initializer,
-                        "A field-like event initializer cannot be emitted in G# without changing its initialization order."
-                    )
+                    let constant = this.context.SemanticModel.GetConstantValue(initializer.Value)
+                    let conversion = this.context.SemanticModel.GetConversion(initializer.Value)
+                    if !constant.HasValue || constant.Value != nil || !conversion.Exists || conversion.IsUserDefined {
+                        this.context.ReportUnsupported(
+                            initializer,
+                            "A field-like event initializer cannot be emitted in G# without changing its initialization order."
+                        )
+                    }
                 }
                 let symbol IEventSymbol? = this.context.GetDeclaredSymbol(declarator) as IEventSymbol
                 let type GTypeReference? = if symbol != nil {

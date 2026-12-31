@@ -46,6 +46,7 @@ public static class Probe {
 using System;
 public class Probe {
     public static event Action Empty = null;
+    public static event Action TypedEmpty = (Action)null, DefaultEmpty = default(Action), SuppressedEmpty = null!;
     public static event Action Ready = () => Console.WriteLine("ready");
     public static void Raise() => Ready();
 }
@@ -56,7 +57,7 @@ public class Probe {
         var _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
         let diagnostic = Assert.Single(context.Diagnostics)
         Assert.Contains("field-like event initializer", diagnostic.Message)
-        Assert.Equal(4, diagnostic.Location!!.GetLineSpan().StartLinePosition.Line)
+        Assert.Equal(5, diagnostic.Location!!.GetLineSpan().StartLinePosition.Line)
     }
 
     @Fact
