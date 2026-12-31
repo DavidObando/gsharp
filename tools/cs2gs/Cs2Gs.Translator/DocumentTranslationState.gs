@@ -44,6 +44,7 @@ internal class DocumentTranslationState {
         NativePatternVariableAliases = Dictionary[ISymbol, string](SymbolEqualityComparer.Default)
         HoistedNullableGuardLocals = EpochTrackedHashSet[ISymbol](overlayEpoch, SymbolEqualityComparer.Default)
         NullableForEachBindings = EpochTrackedHashSet[ISymbol](overlayEpoch, SymbolEqualityComparer.Default)
+        NullableSelectorReceivers = HashSet[ExpressionSyntax](ReferenceEqualityComparer.Instance)
         ProjectedQueryBindingType = EpochTrackedDictionary[ISymbol, ITypeSymbol](
             managedReferenceOverlayEpoch,
             SymbolEqualityComparer.Default
@@ -96,6 +97,10 @@ internal class DocumentTranslationState {
         )
         EmittedLocalStorageAcceptsNil = EpochTrackedDictionary[ILocalSymbol, bool](
             overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
+        OutLocalStorageInProgress = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
+        OutLocalStorageWrites = Dictionary[ILocalSymbol, (Nullable bool, ValueWrite bool)](
             SymbolEqualityComparer.Default
         )
         LocalHoldsPromotedValueAnswers = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
@@ -241,6 +246,10 @@ internal class DocumentTranslationState {
     // decisions, whether from translated array widening or Roslyn's element
     // annotation.
     prop NullableForEachBindings EpochTrackedHashSet[ISymbol] {
+        get;
+    }
+
+    prop NullableSelectorReceivers HashSet[ExpressionSyntax] {
         get;
     }
 
@@ -564,6 +573,14 @@ internal class DocumentTranslationState {
     // A deconstruction into the local stores its element as is when it does,
     // and bridges it when it does not. Pattern materializations record their emitted type at the same seam (#5605).
     prop EmittedLocalStorageAcceptsNil EpochTrackedDictionary[ILocalSymbol, bool] {
+        get;
+    }
+
+    prop OutLocalStorageInProgress HashSet[ILocalSymbol] {
+        get;
+    }
+
+    prop OutLocalStorageWrites Dictionary[ILocalSymbol, (Nullable bool, ValueWrite bool)] {
         get;
     }
 

@@ -135,3 +135,18 @@ ILLink's dataflow covers locals, branches, generics, intrinsics and compiler-gen
 ### Run the Roslyn ILLink analyzer over a C# projection
 
 ADR-0239 rejects this: there's no Roslyn bridge.
+
+## Amendment (2026-12-31, issue #7200): `BindingFlags` intrinsics on `System.Type`
+
+ILLink does not use the metadata annotation for `this` on the `System.Type` reflection intrinsics that take `BindingFlags`: `GetConstructors`, `GetMethods`, `GetFields`, `GetProperties`, `GetEvents`, `GetNestedTypes`, `GetMembers`, and the single-member forms `GetConstructor`, `GetMethod`, `GetField`, `GetProperty`, `GetEvent`, `GetNestedType` and `GetMember`. It derives the requirement from the flags argument (`GetDynamicallyAccessedMemberTypesFromBindingFlagsFor*` in `HandleCallAction.cs`). The metadata annotation requires the public and the non-public member types, so the build reported IL2070 and IL2075 that ILLink does not report, for example for `t.GetConstructors(BindingFlags.Public)`.
+
+For these calls, the build now uses ILLink's rules in `TrimBindingFlagsIntrinsic`. This is the only hand-written API table of the analysis, and it is limited to ILLink's intrinsic list.
+
+- A constant flags value gives the requirement: `Public` gives the public member types and `NonPublic` gives the non-public member types. Flags without `Public` and `NonPublic` give no requirement. Flags outside ILLink's supported set give both. A method without a flags parameter uses ILLink's default flags.
+- `GetConstructor` requires only `PublicParameterlessConstructor`, as in ILLink, when the `Type[]` argument is empty for certain: an array that the call creates with no elements, `Type.EmptyTypes`, or `Array.Empty[Type]()`. Every other array keeps `PublicConstructors`.
+- One query finds the constant value. It accepts literals, enum members, `const` locals, fields and globals, and `|`, `&`, `^` and `~` of constants. The compiler folds these operators over constants to one `ldc` (#7199), so ILLink reads the same constant value.
+- Before the query, the analysis finds the value source of each argument. A read-only (`let`) local holds the value of its initializer. A named argument that the binder moves into a temporary local, to keep the source evaluation order, is such a local; the scaffold block of the call declares it. So `t.GetMethod(bindingAttr: BindingFlags.NonPublic, name: "M")` has the same requirement as `t.GetMethod("M", BindingFlags.NonPublic)`.
+- A flags parameter has an unknown value for ILLink, so the build requires both halves.
+- For every other value that the analysis cannot prove, for example a mutable (`var`) local or the result of a call, the method is not handled as an intrinsic and the metadata annotation of `this` applies. ILLink can know some of these values (it follows stores to locals and propagates the constant result of a simple method), so the build can report an IL2070 that ILLink does not report (#7218). This over-report is accepted: the build must not miss a warning that the analysis cannot exclude.
+
+The parity corpus file `e2etests/illink-parity/BindingFlags.gs` covers each method.

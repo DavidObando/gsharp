@@ -268,6 +268,29 @@ let _ = t ?? t`
         Assert.Contains(".gs(4,11,4,13): error GS0129:", error)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func NilCoalescesWithOwnTypeTupleWithoutAnInvalidStackJoin(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let output = fixture.Compile(`import System
+class C { }
+class Counter { shared { var Calls int32 = 0 } }
+func Make() (C, int32) {
+    Counter.Calls++
+    return (C(), 7)
+}
+let tuple = Make()
+let result = nil ?? tuple
+Console.WriteLine(result.Item2)
+let next = nil ?? Make()
+Console.WriteLine(next.Item2)
+Console.WriteLine(Counter.Calls)
+`, "NilCoalesceOwnTuple", true, fixture.ReferencePackArguments(explicitReferences))
+        IlVerifier.Verify(output)
+        Assert.Equal("7\n7\n2\n".ReplaceLineEndings(Environment.NewLine), fixture.Run(output))
+    }
+
     @Fact
     func IncompatibleInferredLambdaReturns_ReportOneError() {
         const source = `package P
