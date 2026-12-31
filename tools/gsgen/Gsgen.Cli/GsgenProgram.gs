@@ -129,6 +129,8 @@ shared class GsgenProgram {
                 Array.Empty[MetadataReference]()
             }
             if discovery.Generators.Count > 0 {
+                let projection = if discovery.RequiresWitnesses { "invocation witnesses" } else { "declarations only" }
+                stdout.WriteLine("gsgen: projection: $projection")
                 // Default() includes the host's loaded assembly surface. Keep
                 // implicit-reference generation one-shot as that surface grows.
                 stableReferences = parsed.References.Any(File.Exists)

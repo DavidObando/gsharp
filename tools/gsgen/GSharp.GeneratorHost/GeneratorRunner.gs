@@ -160,6 +160,7 @@ shared class GeneratorRunner {
         CompilationMeasurements.Count("generator.analyzer_paths", analyzerAssemblyPaths.Count)
         let failures = List[GeneratorFailure]()
         let generators = List[ISourceGenerator]()
+        var requiresWitnesses = Environment.GetEnvironmentVariable("GSHARP_FORCE_INVOCATION_WITNESSES") == "1"
         let contexts = List[IDisposable]()
         let loaders = Dictionary[string, GeneratorRunner.AnalyzerAssemblyLoader](
             if OperatingSystem.IsWindows() { StringComparer.OrdinalIgnoreCase } else { StringComparer.Ordinal }
@@ -196,7 +197,16 @@ shared class GeneratorRunner {
                         )
                     )
                 }
-                generators.AddRange(reference.GetGenerators(LanguageNames.CSharp))
+                let discovered = reference.GetGenerators(LanguageNames.CSharp)
+                generators.AddRange(discovered)
+                if !requiresWitnesses {
+                    requiresWitnesses = discovered.Any(
+                        (generator ISourceGenerator) -> !GeneratorWitnessDemand.AllowsDeclarationsOnly(
+                            generator,
+                            fullPath
+                        )
+                    )
+                }
             } catch (ex Exception) {
                 failures.Add(GeneratorFailure("failed to load analyzer '$path'", ex))
             }
@@ -204,7 +214,7 @@ shared class GeneratorRunner {
         CompilationMeasurements.Count("generator.generators", generators.Count)
         CompilationMeasurements.Count("generator.load_failures", failures.Count)
         CompilationMeasurements.Count("generator.load_contexts", contexts.Count)
-        return GeneratorDiscovery(generators, failures, contexts)
+        return GeneratorDiscovery(generators, failures, contexts, requiresWitnesses)
     }
 
     /// Runs a discovery result without loading the analyzer assemblies again.
@@ -331,16 +341,23 @@ class GeneratorDiscovery : IDisposable {
     internal init(
         generators IReadOnlyList[ISourceGenerator],
         failures IReadOnlyList[GeneratorFailure],
-        contexts IReadOnlyList[IDisposable]
+        contexts IReadOnlyList[IDisposable],
+        requiresWitnesses bool
     ) {
         Generators = generators
         Failures = failures
+        RequiresWitnesses = requiresWitnesses
         this.contexts = contexts
         LoadContexts = contexts.Select((context IDisposable) -> WeakReference(context)).ToArray()
     }
 
     /// Gets the actual generators, including generators that may emit no source.
     prop Generators IReadOnlyList[ISourceGenerator] {
+        get;
+    }
+
+    /// Gets whether this request needs projected G# invocations.
+    prop RequiresWitnesses bool {
         get;
     }
 

@@ -20,6 +20,11 @@ A mapped identity contains the source file name, source checksum, and call posit
 The compiler rejects ambiguous identities instead of selecting a call by hash iteration order.
 The host translates generated C# as before, after it replaces projected location data with the mapped identity.
 
+When all loaded generators are audited declaration-driven generators from the .NET or ASP.NET Core reference packs, the host skips invocation projection and still runs the Roslyn driver.
+The host requires a match on assembly name, Microsoft public key token, and generator type, and falls back to full projection if the assembly references a call-observing API not present in the audit.
+Unknown generators, including the invocation-driven request-delegate and configuration binder generators, keep full projection even when mixed with audited generators.
+The detailed MSBuild log reports the chosen projection. For diagnosis, set `GSHARP_FORCE_INVOCATION_WITNESSES=1` and rebuild to force full projection.
+
 Before execution lowering, gsc validates mapped `System.Runtime.CompilerServices.InterceptsLocationAttribute` attributes.
 It substitutes a compatible static interceptor for the original static call and preserves argument evaluation order.
 Interceptor parameters must accept the original parameter contracts, and interceptor results must satisfy the original return contract; no extra platform nil check is inserted.
