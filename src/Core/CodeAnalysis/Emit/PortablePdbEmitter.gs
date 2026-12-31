@@ -259,14 +259,13 @@ internal class PortablePdbEmitter {
             if !hasLocals && !hasConstants {
                 continue
             }
-            // Add LocalVariable rows for this method. The handle returned by
-            // the *first* AddLocalVariable call becomes the scope's variable
-            // list anchor.
-            var firstLocal = default(LocalVariableHandle)
+            // An empty variable list starts at the next row (#7141).
+            let firstLocal = MetadataTokens.LocalVariableHandle(
+                this.pdbMetadata.GetRowCount(TableIndex.LocalVariable) + 1
+            )
             let localList = rec.Locals ?? Array.Empty[LocalInfo]()
-            for var i = 0; i < localList.Count; i++ {
-                let l = localList[i]
-                let handle = this.pdbMetadata.AddLocalVariable(
+            for l in localList {
+                this.pdbMetadata.AddLocalVariable(
                     attributes: if l.IsCompilerGenerated {
                         LocalVariableAttributes.DebuggerHidden
                     } else {
@@ -275,9 +274,6 @@ internal class PortablePdbEmitter {
                     index: l.SlotIndex,
                     name: this.pdbMetadata.GetOrAddString(l.Name)
                 )
-                if i == 0 {
-                    firstLocal = handle
-                }
             }
             // Add LocalConstant rows for this method. Track the first RID so
             // AddLocalScope gets a correct constantList anchor.

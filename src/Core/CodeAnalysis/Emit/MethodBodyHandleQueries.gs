@@ -1286,6 +1286,9 @@ internal shared class MethodBodyHandleQueries {
         if aBare == nil || bBare == nil || IsValueType(aBare) || IsValueType(bBare) {
             return false
         }
+        if Conversion.NeedsSymbolicNominalProof(aBare) || Conversion.NeedsSymbolicNominalProof(bBare) {
+            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(aBare, bBare)
+        }
         if aBare is ConstructedMetadataTypeSymbol aCon && bBare is ConstructedMetadataTypeSymbol bCon {
             if !MetadataTypeSymbolQueries.AreSameDefinition(aCon.Definition, bCon.Definition) ||
                 aCon.TypeArguments.Length != bCon.TypeArguments.Length {
@@ -1362,6 +1365,9 @@ internal shared class MethodBodyHandleQueries {
             UnwrapModifiersAndAnnotations(dstRef) ?? dstRef
         } else {
             dstBare
+        }
+        if Conversion.NeedsSymbolicNominalProof(src) || Conversion.NeedsSymbolicNominalProof(dst) {
+            return Conversion.IsRepresentationPreservingImplicit(src, dst)
         }
         var imageSet ReferenceImageSet? = nil
         if MetadataTypeSymbolQueries.TryGetOwnerImageSet(src, out var srcSet) {

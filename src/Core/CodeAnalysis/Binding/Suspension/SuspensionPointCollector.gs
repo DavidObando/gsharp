@@ -181,7 +181,7 @@ internal class SuspensionPointCollector : BoundTreeWalker {
         /// Collects the facts for [`body`](paramref).
         /// @param body A bound function body.
         /// @returns The facts.
-        func Collect(body BoundBlockStatement) Facts {
+        func Collect(body BoundNode) Facts {
             let collector = SuspensionPointCollector()
             collector.Visit(body)
             return collector.facts

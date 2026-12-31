@@ -36,17 +36,29 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
     /// imported free functions with no single declaring type.
     /// @param methodName The method-group name.
     /// @param candidates All name-matching overloads.
-    init(
+    convenience init(
         syntax SyntaxNode?,
         receiver BoundExpression?,
         declaringType Type?,
         methodName string,
         candidates ImmutableArray[MethodInfo]
+    ) {
+        init(syntax, receiver, declaringType, methodName, candidates, default(ImmutableArray[BoundExpression]))
+    }
+
+    internal init(
+        syntax SyntaxNode?,
+        receiver BoundExpression?,
+        declaringType Type?,
+        methodName string,
+        candidates ImmutableArray[MethodInfo],
+        preferredGroups ImmutableArray[BoundExpression]
     ) : base(syntax) {
         Receiver = receiver
         DeclaringType = declaringType
         MethodName = methodName
         Candidates = candidates
+        PreferredGroups = preferredGroups
     }
 
     /// Initializes a new instance of the (cref:BoundClrMethodGroupExpression)
@@ -97,6 +109,40 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
 
     prop Candidates ImmutableArray[MethodInfo] {
         get;
+    }
+
+    internal prop PreferredGroups ImmutableArray[BoundExpression] {
+        get;
+    }
+
+    internal func WithUnresolvedReceiver(
+        receiver BoundExpression?,
+        declaringTypeSymbol TypeSymbol?,
+        preferredGroups ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression])
+    ) BoundClrMethodGroupExpression {
+        var groups = if preferredGroups.IsDefault { PreferredGroups } else { preferredGroups }
+        if (receiver != Receiver || !preferredGroups.IsDefault) && !groups.IsDefaultOrEmpty {
+            let rewritten = groups.ToBuilder()
+            for var i = 0; i < rewritten.Count; i++ {
+                if rewritten[i] is BoundClrMethodGroupExpression clr && clr.Receiver != receiver {
+                    rewritten[i] = clr.WithUnresolvedReceiver(receiver, clr.DeclaringTypeSymbol)
+                } else if rewritten[i] is BoundMethodGroupExpression source && source.Receiver != receiver {
+                    rewritten[i] = BoundMethodGroupExpression(
+                        source.Syntax,
+                        receiver,
+                        source.Candidates,
+                        source.StaticOwnerType
+                    ){
+                        ForceNonVirtualDispatch = source.ForceNonVirtualDispatch,
+                        HasTargetDelegateType = source.HasTargetDelegateType
+                    }
+                }
+            }
+            groups = rewritten.ToImmutable()
+        }
+        return BoundClrMethodGroupExpression(Syntax, receiver, DeclaringType, MethodName, Candidates, groups){
+            DeclaringTypeSymbol = declaringTypeSymbol
+        }
     }
 
     /// Gets the overload selected for the target delegate, or `null` while unresolved.

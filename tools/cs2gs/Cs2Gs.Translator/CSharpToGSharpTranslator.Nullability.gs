@@ -10760,7 +10760,7 @@ partial class CSharpToGSharpTranslator {
                                     targetSym,
                                     sourceSym
                                 ),
-                                (targetSym ISymbol, call IInvocationOperation) -> consumerCalls.Add((targetSym, call))
+                                (targetSym ISymbol, call IOperation) -> consumerCalls.Add((targetSym, call))
                             )
                             for entry in this.EnumerateDeconstructionTargetSymbols(deconstruct.Target) {
                                 if !entry.IsArrayElement && entry.Symbol is ILocalSymbol{RefKind: RefKind.Ref} {

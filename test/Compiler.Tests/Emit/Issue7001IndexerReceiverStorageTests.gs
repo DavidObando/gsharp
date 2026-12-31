@@ -66,6 +66,80 @@ Box().Run()
     }
 
     @Fact
+    func CompoundIndexerGetterReadsTheSelectedStorageAfterTheIndex() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`package CompoundIndexer
+import System
+struct Cell {
+    var Value int32
+    prop this[i int32] int32 {
+        get {
+            Console.Write("get:")
+            return Value + i
+        }
+        set {
+            Console.Write("set:")
+            Value = value - i
+        }
+    }
+}
+func Index(ref cell Cell) int32 {
+    Console.Write("index:")
+    cell.Value = 46
+    return 1
+}
+func Right() int32 {
+    Console.Write("value:")
+    return 7
+}
+func Main() {
+    let cells = []Cell{Cell{Value: 6}}
+    let updated = (cells[0][Index(ref cells[0])] += Right())
+    Console.Write("$updated:${cells[0].Value};")
+    cells[0].Value = 6
+    let span = Span[Cell](cells)
+    let old = span[0][Index(ref cells[0])]++
+    Console.Write("$old:${cells[0].Value}")
+}
+`, "NativeCompoundIndexer7096", executable: true)
+        IlVerifier.Verify(program)
+        Assert.Equal("index:get:value:set:54:53;index:get:set:47:47", fixture.Run(program))
+    }
+
+    @Fact
+    func ImportedCompoundIndexerPreservesTheReceiverThroughYieldingIndex() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let imported = fixture.CompileCSharp(`namespace CompoundIndexer7096;
+public struct Cell {
+    public int Value;
+    public int this[int i] {
+        get => Value + i;
+        set => Value = value - i;
+    }
+}`, "CompoundIndexer7096")
+        let program = fixture.Compile(`package CompoundIndexer
+import CompoundIndexer7096
+import System
+func Update(cells []Cell) sequence[int32] {
+    cells[0][{
+        yield 1
+        cells[0].Value = 46
+        1
+    }] += 7
+    yield cells[0].Value
+}
+func Main() {
+    let cells = []Cell{Cell{Value: 6}}
+    for value in Update(cells) {
+        Console.Write("$value:${cells[0].Value};")
+    }
+}
+`, "ImportedCompoundIndexer7096", executable: true, "/r:" + imported)
+        IlVerifier.Verify(program, []string{imported})
+        Assert.Equal("1:6;53:53;", fixture.Run(program))
+    }
+
+    @Fact
     func ArrayAndSliceLocationsRebuildAfterSuspendingCallsAndArguments() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let app = fixture.Compile(`import System
