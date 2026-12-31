@@ -87,6 +87,18 @@ partial class CSharpToGSharpTranslator {
             lambda AnonymousFunctionExpressionSyntax,
             exactTargetInvoke IMethodSymbol?
         ) GExpression {
+            if SkipValuePreservingParents(lambda)?.Parent is ArgumentSyntax &&
+                this
+                    .context
+                    .GetRawCSharpConvertedType(lambda, RawRoslynTypeReason.CSharpConversionClassification)
+                    ?.TypeKind == TypeKind.Delegate &&
+                (this.IsWithinExpressionTreeLambda(lambda) || this.IsWithinQuotedQueryClause(lambda)) {
+                this.context.ReportUnsupported(
+                    lambda,
+                    "A nested delegate argument in an expression tree would become a delegate constant instead of a lambda node.",
+                    diagnosticId: "CS2GS-QUOTED-DELEGATE"
+                )
+            }
             let parameters = List[Parameter]()
             let projectedParameters = List[IParameterSymbol]()
             let parameterList ParameterListSyntax? = switch lambda {

@@ -54,6 +54,10 @@ LINQ query syntax uses anonymous scope objects when the selected operator
 quotes its selectors. A `let` reference member can infer its nullable type
 from the emitted expression. Operators that take delegates keep the tuple
 lowering even if the query is inside an expression tree.
+A nested lambda passed to a delegate parameter inside a quoted expression
+produces `CS2GS-QUOTED-DELEGATE` when G# would emit a delegate constant. A nested
+`Expression<TDelegate>` argument retains its quote unless the compiler
+reports a restricted form, such as a capture of an outer tree parameter.
 
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
