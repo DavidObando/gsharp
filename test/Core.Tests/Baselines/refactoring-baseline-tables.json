@@ -424,7 +424,7 @@
   "samples/AsyncGoScopeJoin.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -467,7 +467,7 @@
   "samples/AsyncLet.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash="
     ],
@@ -553,7 +553,7 @@
   "samples/AsyncTask.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -596,7 +596,7 @@
   "samples/AsyncValueReturns.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -682,7 +682,7 @@
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -725,7 +725,7 @@
   "samples/Channels.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
@@ -1614,7 +1614,7 @@
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -2293,7 +2293,7 @@
   "samples/GoScope.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
@@ -3433,7 +3433,7 @@
   "samples/NativeSlices.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Values, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -4157,7 +4157,7 @@
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -4200,7 +4200,7 @@
   "samples/PortScan.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Thread, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
@@ -4586,7 +4586,7 @@
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -4671,7 +4671,7 @@
   "samples/Select.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Thread, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
@@ -5603,7 +5603,7 @@
   "samples/WebsiteConcurrency.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
@@ -5904,7 +5904,7 @@
   "samples/WebsiteNativeSlices.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Values, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
@@ -5989,9 +5989,9 @@
   "samples/WebsiteReleaseContracts.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Values, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Extensions, 0.6.174.0, , flags=0, culture=, hash="
+      "Gsharp.Extensions, 0.6.385.0, , flags=0, culture=, hash="
     ],
     "ClassLayout": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -6119,7 +6119,7 @@
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "ClassLayout": [
