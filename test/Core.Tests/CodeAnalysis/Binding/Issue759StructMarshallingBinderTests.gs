@@ -68,18 +68,42 @@ struct Pair {
     }
 
     @Fact
-    func Auto_LayoutKind_Reports_GS0346() {
+    func UnsupportedLayoutKind_Reports_GS0346() {
         const source = `
 package P
 import System.Runtime.InteropServices
 
-@StructLayout(LayoutKind.Auto)
+@StructLayout(cast[LayoutKind](99))
 struct Bad {
     var X int32
 }
 `
         let scope_ = BindSource(source)
         Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0346")
+    }
+
+    @Fact
+    func AutoLayoutDoesNotCrossInteropThroughPointerFields() {
+        const source = `
+package P
+import System.Runtime.InteropServices
+
+@StructLayout(LayoutKind.Auto)
+struct Entry { var Flag bool }
+unsafe struct Carrier { var Ptr **Entry }
+
+@DllImport("unused")
+unsafe func Direct(value *Entry);
+@LibraryImport("unused")
+func Nested(value Carrier);
+@UnmanagedCallersOnly
+unsafe func Callback(value **Entry) {}
+`
+        let scope_ = BindSource(source)
+        let errors = scope_.Diagnostics.Where((d Diagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Count((d Diagnostic) -> d.Id == "GS0349" && d.Message.Contains("Auto layout")))
+        Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0648" && d.Message.Contains("Auto layout"))
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0398")
     }
 
     @Theory

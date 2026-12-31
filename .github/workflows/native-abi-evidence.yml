@@ -18,6 +18,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      GSHARP_ABI_GSC: ${{ github.workspace }}/out/bin/Release/Compiler/gsc.dll
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
@@ -26,6 +28,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Build the candidate compiler
+        run: dotnet build src/Compiler/Compiler.gsproj --configuration Release -graph
       - name: Run CoreCLR ABI probes (Unix)
         if: runner.os != 'Windows'
         run: python build/native-abi/run.py

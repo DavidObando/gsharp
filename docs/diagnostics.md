@@ -1207,10 +1207,10 @@ so the emitter writes those rows directly and skips the normal
 
 | ID | Severity | Description |
 |----|----------|-------------|
-| GS0346 | Error | `@StructLayout(LayoutKind.{value})` is not supported; v1 accepts only `LayoutKind.Sequential` and `LayoutKind.Explicit`. `LayoutKind.Auto` is rejected because the CLR may reorder fields, breaking ABI. |
+| GS0346 | Error | `@StructLayout(LayoutKind.{value})` is not supported; use `LayoutKind.Auto`, `LayoutKind.Sequential`, or `LayoutKind.Explicit`. |
 | GS0347 | Error | Field `{field}` of explicit-layout struct `{type}` is missing a `@FieldOffset(N)` annotation; every field of an `Explicit`-layout type must carry one. |
 | GS0348 | Error | `@FieldOffset` on field `{field}` of `{type}` is only valid inside an `Explicit`-layout type; declare `@StructLayout(LayoutKind.Explicit)` on the enclosing struct or drop the annotation. |
-| GS0349 | Error | Type `{type}` is not blittable and cannot appear in a P/Invoke signature without per-field `@MarshalAs` (deferred); rewrite the type to use blittable fields only. |
+| GS0349 | Error | Type `{type}` does not have a supported P/Invoke layout. Use a Sequential or Explicit layout for interop, including the pointee of a raw pointer. |
 | GS0350 | Error | `@FieldOffset({value})` value is not a valid non-negative `int32`. |
 | GS0351 | Error | Class `{type}` cannot be used as the return type of a P/Invoke function; return a struct or `nint` instead. |
 

@@ -5241,7 +5241,8 @@ internal partial class ExpressionBinder {
         // structurally containing one) cannot live in it. Reuse the generic
         // constraint classifier so `T unmanaged` is accepted while `T struct`
         // and unconstrained `T` remain rejected.
-        if !Binder.IsUnmanagedTypeForConstraint(elementType) {
+        if !Binder.IsUnmanagedTypeForConstraint(elementType) ||
+            (InteropLayout.IsAutoLayout(elementType) && InteropLayout.HasPlaceholderLayout(elementType)) {
             Diagnostics.ReportStackAllocElementTypeNotBlittable(syntax.ElementTypeIdentifier.Location, elementType.Name)
             return BoundErrorExpression(nil)
         }

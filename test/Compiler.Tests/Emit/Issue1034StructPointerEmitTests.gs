@@ -26,6 +26,31 @@ import Xunit
 /// behavior.
 open class Issue1034StructPointerEmitTests {
     @Fact
+    func AutoLayoutStackAllocUsesManagedStride() {
+        let output = CompileAndRun(`import System
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+
+@StructLayout(LayoutKind.Auto, CharSet: CharSet.Unicode, Pack: 2)
+struct Entry {
+    var Flag bool
+    var Value int64
+}
+
+unsafe func run() {
+    var p *Entry = stackalloc [2]Entry
+    p[0] = Entry{Flag: true, Value: 13}
+    p[1] = Entry{Value: 37}
+    Console.WriteLine(p[0].Flag && p[0].Value == 13 && p[1].Value == 37)
+    Console.WriteLine(nint(p + 1) - nint(p) == Unsafe.SizeOf[Entry]())
+    Console.WriteLine(typeof(Entry).IsAutoLayout)
+}
+
+run()`)
+        Assert.Equal("True${Environment.NewLine}True${Environment.NewLine}True${Environment.NewLine}", output)
+    }
+
+    @Fact
     func StructPointer_DerefReadWrite_CompilesAndRuns() {
         let source = PointStruct + `unsafe func run() {
     var arr = []Point{Point{x: 1, y: 2}, Point{x: 3, y: 4}}

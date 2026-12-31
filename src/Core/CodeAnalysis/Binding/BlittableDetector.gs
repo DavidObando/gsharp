@@ -64,6 +64,7 @@ internal class BlittableDetector {
     /// Returns whether a value can cross an unmanaged callback boundary without marshalling.
     func IsUnmanagedCallbackValue(type TypeSymbol?) bool {
         return type != nil &&
+            InteropLayout.FindAutoLayout(type) == nil &&
             IsBlittableImpl(
                 type,
                 HashSet[TypeSymbol](ReferenceEqualityComparer.Instance),
@@ -84,6 +85,9 @@ internal class BlittableDetector {
             } else {
                 "ref, in, and out parameters are not permitted"
             }
+        }
+        if InteropLayout.FindAutoLayout(type) is {} autoLayout {
+            return "'${autoLayout.Name}' has Auto layout; use Sequential or Explicit layout for interop"
         }
         if (!isReturn || type != TypeSymbol.Void) && !IsUnmanagedCallbackValue(type) {
             return if isReturn {
@@ -456,6 +460,14 @@ internal class BlittableDetector {
         /// at a managed reference, which is not a raw unmanaged pointer target.
         /// @param type The candidate pointee type.
         /// @returns `true` when the type is a blittable value-type struct.
+        internal func IsManagedValueStructPointee(type TypeSymbol) bool ->
+        IsBlittableValueStructPointee(type) ||
+            (
+                InteropLayout.IsAutoLayout(type) &&
+                    BlittableDetector().IsUnmanaged(type) &&
+                    !InteropLayout.HasPlaceholderLayout(type)
+            )
+
         func IsBlittableValueStructPointee(type TypeSymbol?) bool {
             if type == nil {
                 return false

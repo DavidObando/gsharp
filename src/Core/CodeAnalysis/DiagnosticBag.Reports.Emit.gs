@@ -742,10 +742,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// `Explicit`) and ensure every field has a blittable type.
     /// @param location The offending type-clause location.
     /// @param typeName The display name of the offending type.
-    func ReportPInvokeNonBlittableType(location TextLocation, typeName string) -> Report(
+    func ReportPInvokeNonBlittableType(location TextLocation, typeName string) ->
+    ReportPInvokeNonBlittableType(location, typeName, "use a blittable Sequential or Explicit layout")
+
+    internal func ReportPInvokeNonBlittableType(location TextLocation, typeName string, reason string) -> Report(
         location,
         DiagnosticDescriptors.PInvokeNonBlittableType,
-        typeName
+        typeName,
+        reason
     )
 
     /// ADR-0093 / issue #759: GS0350 — the integer argument of

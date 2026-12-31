@@ -175,6 +175,14 @@ internal shared class PInvokeBinder {
             if i < parameterSyntaxes.Count && parameterSyntaxes[i].Type is {} typeClause {
                 typeLocation = typeClause.Location
             }
+            if InteropLayout.FindAutoLayout(parameter.Type) is {} autoLayout {
+                diagnostics.ReportPInvokeNonBlittableType(
+                    typeLocation,
+                    parameter.Type.Name,
+                    "'${autoLayout.Name}' has Auto layout; use Sequential or Explicit layout for interop"
+                )
+                continue
+            }
             // ADR-0096 / issue #762: extract and validate the optional
             // `@MarshalAs(UnmanagedType.…)` override before the per-shape
             // checks below. The marshal-as metadata never relaxes the
@@ -263,7 +271,13 @@ internal shared class PInvokeBinder {
             // ownership / lifetime contract. The caller should declare the
             // return as `unmanaged[CC] (...) -> R` or `nint` and use
             // `Marshal.GetDelegateForFunctionPointer` manually.
-            if IsSafeHandleType(function.Type) {
+            if InteropLayout.FindAutoLayout(function.Type) is {} autoLayout {
+                diagnostics.ReportPInvokeNonBlittableType(
+                    returnLocation,
+                    function.Type.Name,
+                    "'${autoLayout.Name}' has Auto layout; use Sequential or Explicit layout for interop"
+                )
+            } else if IsSafeHandleType(function.Type) {
                 // ADR-0086 §2 / issue #1208: SafeHandle return — the CLR
                 // marshaller constructs the managed wrapper and assumes
                 // ownership of the native handle. This guard precedes the

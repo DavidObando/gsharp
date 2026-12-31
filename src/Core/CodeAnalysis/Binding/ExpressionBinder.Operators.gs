@@ -623,7 +623,7 @@ internal partial class ExpressionBinder {
         // argument so an ordinary struct construction `Point(x)` is unaffected.
         if PointerCastSyntax(syntax.Operand) is {} structCast &&
             lookupType(structCast.Identifier.ValueText) is {} castTarget &&
-            BlittableDetector.IsBlittableValueStructPointee(castTarget) {
+            BlittableDetector.IsManagedValueStructPointee(castTarget) {
             let castArg = BindExpression(structCast.Arguments[0])
             if castArg.Type is PointerTypeSymbol ||
                 castArg.Type == TypeSymbol.NInt ||
@@ -699,7 +699,7 @@ internal partial class ExpressionBinder {
     }
 
     private func IsPointerCastPointee(pointee TypeSymbol) bool ->
-    TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsBlittableValueStructPointee(pointee)
+    TypeSymbol.IsLegalPointeeType(pointee) || BlittableDetector.IsManagedValueStructPointee(pointee)
 
     /// The `T(expr)` operand of an unsafe `*T(expr)` pointer-cast spelling.
     /// A callable that shadows `T(expr)` construction shadows the cast, so `*T(expr)`

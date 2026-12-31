@@ -1327,7 +1327,7 @@ internal shared class DiagnosticDescriptors {
     internal let StructLayoutInvalidLayoutKind DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0346",
         DiagnosticSeverity.Error,
-        "'@StructLayout(LayoutKind.{0})' is not supported; use 'LayoutKind.Sequential' or 'LayoutKind.Explicit'."
+        "'@StructLayout(LayoutKind.{0})' is not supported; use 'LayoutKind.Auto', 'LayoutKind.Sequential', or 'LayoutKind.Explicit'."
     )
     internal let FieldOffsetRequiredOnExplicitLayout DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0347",
@@ -1342,7 +1342,7 @@ internal shared class DiagnosticDescriptors {
     internal let PInvokeNonBlittableType DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0349",
         DiagnosticSeverity.Error,
-        "Type '{0}' is not blittable and cannot appear in a P/Invoke signature in v1; declare it with '@StructLayout(LayoutKind.Sequential)' (or 'Explicit') and ensure every field has a blittable type."
+        "Type '{0}' does not have a supported P/Invoke layout: {1}."
     )
     internal let FieldOffsetInvalidValue DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0350",

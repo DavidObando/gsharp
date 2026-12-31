@@ -1,8 +1,10 @@
 """ADR-0244: record C# Auto layout metadata and CoreCLR behavior."""
 
+import os
 from pathlib import Path
+import subprocess
 
-from support import build, execute, native_library, project
+from support import build, execute, gsharp, native_library, project
 
 
 NATIVE = """
@@ -88,7 +90,7 @@ internal static unsafe class Program {
 
     public static void Main(string[] args) {
         NativeLibrary.SetDllImportResolver(typeof(Program).Assembly, (_, _, _) => NativeLibrary.Load(args[0]));
-        using var pe = new PEReader(File.OpenRead(typeof(Program).Assembly.Location));
+        using var pe = new PEReader(File.OpenRead(args.Length > 1 ? args[1] : typeof(Program).Assembly.Location));
         var metadata = pe.GetMetadataReader();
         CheckLayout(metadata, nameof(PlainAuto), 0, 0);
         CheckLayout(metadata, nameof(PackedAuto), 2, 0, unicode: true);
@@ -147,7 +149,15 @@ BODY_CASES = (
 
 def run(directory: Path) -> None:
     library = native_library(directory, NATIVE)
-    execute(project(directory / "positive", MANAGED, unsafe=True), str(library))
+    oracle = project(directory / "positive", MANAGED, unsafe=True)
+    execute(oracle, str(library))
+    if "GSHARP_ABI_GSC" in os.environ:
+        for mode in ("handles", "mlc"):
+            result, output = gsharp(directory, f"Auto-{mode}", GSHARP, mode=mode)
+            assert result.returncode == 0, result.stdout + result.stderr
+            seen = subprocess.check_output(["dotnet", str(output)], cwd=directory, text=True).strip()
+            assert seen == "True", seen
+            execute(oracle, str(library), str(output))
     disabled = MANAGED.replace(
         "[StructLayout(LayoutKind.Auto)]\nstruct PlainAuto",
         "[assembly: DisableRuntimeMarshalling]\n\n[StructLayout(LayoutKind.Auto)]\nstruct PlainAuto",
@@ -169,3 +179,35 @@ static unsafe class Program {{
         if result.returncode == 0 or f"error {code}" not in diagnostic_output:
             raise RuntimeError(f"{label}: expected C# error {code}:\n{diagnostic_output}")
         print(f"{label}: C# rejected the probe with {code}.")
+
+
+GSHARP = """
+import System
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+
+@StructLayout(LayoutKind.Auto)
+struct PlainAuto { var Value int32 }
+@StructLayout(LayoutKind.Auto, CharSet: CharSet.Unicode, Pack: 2)
+struct PackedAuto {
+    var Value int32
+    var Flag bool
+}
+@StructLayout(LayoutKind.Auto, Size: 24)
+struct SizedAuto { var Value int32 }
+@StructLayout(LayoutKind.Auto)
+class PlainAutoClass { var Value int32 }
+@StructLayout(LayoutKind.Auto, Pack: 2)
+class PackedAutoClass { var Value int32 }
+@StructLayout(LayoutKind.Auto, Size: 24)
+class SizedAutoClass { var Value int32 }
+
+unsafe func Probe() bool {
+    var p *PackedAuto = stackalloc [2]PackedAuto
+    p[0] = PackedAuto{Value: 31, Flag: true}
+    p[1] = PackedAuto{Value: 127}
+    return p[0].Flag && p[0].Value == 31 && p[1].Value == 127 &&
+        nint(p + 1) - nint(p) == Unsafe.SizeOf[PackedAuto]()
+}
+Console.WriteLine(Probe())
+"""

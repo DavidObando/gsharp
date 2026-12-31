@@ -1,12 +1,11 @@
 # ADR-0244: Explicit `StructLayout(LayoutKind.Auto)`
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Phase**: Type layout and interop
 - **Issue**: [#6601](https://github.com/DavidObando/gsharp/issues/6601)
 - **Related**: [ADR-0093](0093-pinvoke-struct-marshalling.md), [ADR-0122](0122-unsafe-context-unmanaged-pointers.md), [ADR-0125](0125-fixed-pinned-statement.md), [ADR-0135](0135-unmanaged-constraint-and-sizeof.md), [ADR-0154](0154-test-oracle-strength.md), [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md), #6597
 
-> Maintainer acceptance is needed before implementation. The maintainer decided on 2026-12-24 to pursue #6601; this ADR proposes how.
 
 ## Context
 
