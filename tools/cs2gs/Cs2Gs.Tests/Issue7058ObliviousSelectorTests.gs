@@ -201,6 +201,40 @@ static class Program {
     }
 
     @Fact
+    func DisabledFile_ChecksInferredReceiversAtDereference() {
+        let printed = Render(`#nullable disable
+using System;
+static class Program {
+    static object Mark() {
+        Console.WriteLine("arg");
+        return new object();
+    }
+    static void Main() {
+        var property = typeof(string).GetProperty("Length");
+        Console.WriteLine(property.Name);
+        var missing = typeof(string).GetProperty("Missing");
+        Console.WriteLine(missing?.Name ?? "nil");
+        try {
+            Console.WriteLine(missing.GetValue(Mark()));
+        } catch (NullReferenceException) {
+            Console.WriteLine("threw");
+        }
+        var guarded = typeof(string).GetProperty("Length");
+        if (guarded is not null) Console.WriteLine(guarded.Name);
+    }
+}
+`, NullableContextOptions.Enable)
+        Assert.Contains("property!!.Name", printed)
+        Assert.DoesNotContain("GetProperty(\"Missing\")!!", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "",
+            "Length\nnil\narg\nthrew\nLength",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Fact
     func InferredSelectors_PassNullResultsThrough() {
         let printed = Render(`
 using System;

@@ -29007,7 +29007,28 @@ partial class CSharpToGSharpTranslator {
                 }
                 case identifier is IdentifierNameSyntax {
                     // Explicit nullable slots use the guard query even when C# has no flow state.
-                    let type = switch this.context.GetSymbolInfo(identifier).Symbol {
+                    let symbol = this.context.GetSymbolInfo(identifier).Symbol
+                    if !this.IsObliviousCompilation() &&
+                        symbol is ILocalSymbol inferred &&
+                        IsImplicitlyTypedLocal(inferred) &&
+                        inferred
+                            .DeclaringSyntaxReferences
+                            .FirstOrDefault()
+                            ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} &&
+                        Unparenthesize(initializer) is InvocationExpressionSyntax invocation {
+                        let nullable = if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(
+                            inferred,
+                            out var acceptsNil
+                        ) {
+                            acceptsNil
+                        } else {
+                            this.ReceiverValueIsObliviouslyReadAnnotatedResult(invocation)
+                        }
+                        if nullable {
+                            return !this.IsGSharpFlowNarrowedLocal(identifier, requireRoslynFlowNotNull: false)
+                        }
+                    }
+                    let type = switch symbol {
                         case local is ILocalSymbol when local.DeclaringSyntaxReferences.Any(
                             (reference SyntaxReference) -> reference.GetSyntax() is VariableDeclaratorSyntax
                         ): TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
