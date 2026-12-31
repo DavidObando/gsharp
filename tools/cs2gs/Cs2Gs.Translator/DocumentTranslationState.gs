@@ -99,6 +99,10 @@ internal class DocumentTranslationState {
             overlayEpoch,
             SymbolEqualityComparer.Default
         )
+        OutLocalStorageInProgress = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
+        OutLocalStorageWrites = Dictionary[ILocalSymbol, (Nullable bool, ValueWrite bool)](
+            SymbolEqualityComparer.Default
+        )
         LocalHoldsPromotedValueAnswers = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         LocalHoldsPromotedValueInProgress = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         EmittedLocalTypeClauses = EpochTrackedHashSet[ILocalSymbol](overlayEpoch, SymbolEqualityComparer.Default)
@@ -569,6 +573,14 @@ internal class DocumentTranslationState {
     // A deconstruction into the local stores its element as is when it does,
     // and bridges it when it does not. Pattern materializations record their emitted type at the same seam (#5605).
     prop EmittedLocalStorageAcceptsNil EpochTrackedDictionary[ILocalSymbol, bool] {
+        get;
+    }
+
+    prop OutLocalStorageInProgress HashSet[ILocalSymbol] {
+        get;
+    }
+
+    prop OutLocalStorageWrites Dictionary[ILocalSymbol, (Nullable bool, ValueWrite bool)] {
         get;
     }
 
