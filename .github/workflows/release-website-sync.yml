@@ -64,6 +64,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag || '' }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_TAG: ${{ github.event.workflow_run.head_branch || '' }}
+          REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
         run: |
           set -euo pipefail
           if [ -n "$INPUT_TAG" ]; then
@@ -85,8 +86,14 @@ jobs:
 
           CURRENT_TAG=$(jq -r '.tag' website/src/data/release.json)
           CHECK_ARGS=(--check-upgrade --tag "$TAG")
+          HIGHLIGHTS_ONLY=false
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REGENERATE_HIGHLIGHTS" = "true" ] && [ "$TAG" = "$CURRENT_TAG" ]; then
+            CHECK_ARGS+=(--refresh-highlights)
+            HIGHLIGHTS_ONLY=true
+          fi
           OPEN_SYNC_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "chore/website-release" --state open --json number --jq '.[0].number // empty')
-          if [ -n "$OPEN_SYNC_PR" ] && git fetch --quiet origin chore/website-release 2>/dev/null; then
+          if [ -n "$OPEN_SYNC_PR" ]; then
+            git fetch --quiet origin chore/website-release
             CHECK_ARGS+=(--against-ref FETCH_HEAD)
           fi
           if ! python3 build/bump-website-release.py "${CHECK_ARGS[@]}"; then
@@ -99,6 +106,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prev_tag=$CURRENT_TAG" >> "$GITHUB_OUTPUT"
           echo "published_at=$PUBLISHED_AT" >> "$GITHUB_OUTPUT"
+          echo "highlights_only=$HIGHLIGHTS_ONLY" >> "$GITHUB_OUTPUT"
           echo "Syncing website from $CURRENT_TAG to $TAG (published $PUBLISHED_AT)."
 
       - name: Setup .NET
@@ -144,7 +152,10 @@ jobs:
           SKIP_RELEASE_EDIT: ${{ inputs.skip_release_edit || false }}
           REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
         run: |
-          args=(--tag "$TAG" --prev-tag "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/highlights.md")
+          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/highlights.md")
+          if [ "$TAG" != "$PREV_TAG" ]; then
+            args+=(--prev-tag "$PREV_TAG")
+          fi
           if [ "$SKIP_RELEASE_EDIT" != "true" ]; then
             args+=(--update-release)
           fi
@@ -153,16 +164,18 @@ jobs:
           fi
           python3 build/generate-release-highlights.py "${args[@]}"
 
-      - name: Bump website release metadata, downloads, snapshot, and concurrency evidence
+      - name: Update website release and highlights
         if: steps.target.outputs.should_sync == 'true'
         env:
           TAG: ${{ steps.target.outputs.tag }}
           PUBLISHED_AT: ${{ steps.target.outputs.published_at }}
+          HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
         run: |
-          python3 build/bump-website-release.py \
-            --tag "$TAG" \
-            --published-at "$PUBLISHED_AT" \
-            --highlights-file "$RUNNER_TEMP/highlights.md"
+          args=(--tag "$TAG" --published-at "$PUBLISHED_AT" --highlights-file "$RUNNER_TEMP/highlights.md")
+          if [ "$HIGHLIGHTS_ONLY" = "true" ]; then
+            args+=(--refresh-highlights)
+          fi
+          python3 build/bump-website-release.py "${args[@]}"
 
       - name: Compile the code blocks of the docs snapshot with the released SDK
         if: steps.target.outputs.should_sync == 'true'
@@ -200,6 +213,7 @@ jobs:
           HAS_CUSTOM_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN != '' }}
           TAG: ${{ steps.target.outputs.tag }}
           PREV_TAG: ${{ steps.target.outputs.prev_tag }}
+          HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
         run: |
           set -euo pipefail
           # Use one rolling branch so back-to-back releases update the open sync PR
@@ -217,14 +231,17 @@ jobs:
           git push --force origin "$BRANCH"
 
           BODY_FILE="$RUNNER_TEMP/pr-body.md"
+          if [ "$HIGHLIGHTS_ONLY" = "true" ]; then
+            SUMMARY="Refresh the editorial highlights for \`${TAG}\` in the website and its current docs snapshot."
+            CONCURRENCY_VERIFICATION=""
+          else
+            SUMMARY="Sync \`${PREV_TAG}\` to \`${TAG}\`: update website metadata, downloads, docs snapshot, concurrency evidence, and editorial highlights."
+            CONCURRENCY_VERIFICATION="- \`website/tests/verify-concurrency-patterns.py --race\` — passed"
+          fi
           cat > "$BODY_FILE" <<EOF
           ## Summary
 
-          Automated post-release website sync from \`${PREV_TAG}\` to \`${TAG}\`:
-
-          - Update \`website/src/data/release.json\`, tracked release references, and historical download hashes.
-          - Refresh downloadable bundles (\`trail-${TAG#v}.zip\`, \`concurrency-patterns-${TAG#v}.zip\`) and \`concurrency-checks.json\`.
-          - Update docs snapshot and prepend editorial release highlights to \`release-notes.md\`.
+          $SUMMARY
 
           ### Editorial highlights
 
@@ -236,7 +253,7 @@ jobs:
           - \`python3 website/tests/verify-examples.py\` — passed
           - \`python3 website/tests/verify-trail.py\` — passed
           - \`python3 website/tests/verify-go.py\` — passed
-          - \`website/tests/verify-concurrency-patterns.py --race\` — passed
+          $CONCURRENCY_VERIFICATION
           - \`cd website && npm run typecheck && npm run test:content && npm run build\` — passed
           EOF
 

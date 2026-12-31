@@ -783,6 +783,11 @@ jobs:
       - name: Test the release version reference check
         run: python3 build/test-check-release-version-refs.py
 
+      - name: Test the website release guard and highlights
+        run: |
+          python3 build/test-resolve-website-release.py
+          python3 build/test-generate-release-highlights.py
+
       - name: Check release version references
         run: python3 build/check-release-version-refs.py
 

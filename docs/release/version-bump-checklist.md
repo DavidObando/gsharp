@@ -137,6 +137,9 @@ workflow manually via **Actions → Sync website for release** (`workflow_dispat
 for any already-published tag.
 Select `regenerate_highlights` only to replace an existing reviewed block; combine
 it with `skip_release_edit` to generate website text without editing the release.
+For the tag already on `main`, this updates only the two website release notes
+files. It does not roll back an older tag or replace a pending sync for the same
+or a newer tag.
 
 [GitHub Models retired on July 30, 2026](https://docs.github.com/en/github-models).
 GitHub does not document a replacement chat-completions endpoint for the workflow's
@@ -159,6 +162,8 @@ Order matters: publish first, then point the website at the published package.
    separate PR) covers the
    secrets and verification in detail. Confirm every package is on nuget.org
    at `M` before step 2.
+   When you PATCH a draft release through the REST API, include `tag_name`.
+   Otherwise GitHub resets the tag to `untagged-…`. Use `gh release edit` instead.
 2. In one post-publish PR:
    1. `website/src/data/release.json`: set `version` to `M` and `tag` to `vM`.
    2. Update every "must equal" row above that does not regenerate itself:

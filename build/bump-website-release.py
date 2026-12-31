@@ -189,6 +189,26 @@ def build_release_section(
     )
 
 
+def release_section_pattern(version: str) -> re.Pattern[str]:
+    return re.compile(rf"^## {re.escape(version)} \([^\n]+\)\n[\s\S]*?(?=^## |\Z)", re.MULTILINE)
+
+
+def refresh_website_highlights(root: Path, release: dict, highlights_md: str) -> None:
+    section = build_release_section(
+        release["version"], release["tag"], release["sourceCommit"], release["publishedAt"], highlights_md,
+    )
+    pattern = release_section_pattern(release["version"])
+    snapshot = root / "website/versioned_docs" / f"version-{release['docsVersion']}"
+    updates = {}
+    for path in (root / "website/docs/release-notes.md", snapshot / "release-notes.md"):
+        text, count = pattern.subn(lambda _: section + "\n", path.read_text(encoding="utf-8"))
+        if count != 1:
+            raise ValueError(f"{path}: expected one release section for {release['tag']}, found {count}")
+        updates[path] = text
+    for path, text in updates.items():
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def upsert_release_notes(
     path: Path,
     *,
@@ -210,11 +230,7 @@ def upsert_release_notes(
     )
 
     # Remove an existing section for new_version if re-running idempotently.
-    existing_re = re.compile(
-        rf"^## {re.escape(new_version)} \([^\n]+\)\n[\s\S]*?(?=^## |\Z)",
-        re.MULTILINE,
-    )
-    text = existing_re.sub("", text)
+    text = release_section_pattern(new_version).sub("", text)
 
     # Insert the new release section right before the first versioned "## X.Y.Z (...)" heading,
     # or append at EOF if none exists.
@@ -522,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--highlights-file", default=None, help="Path to Markdown highlights from generate-release-highlights.py")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent, help="Repository root")
     parser.add_argument("--force", action="store_true", help="Re-apply even if release.json already matches --tag")
+    parser.add_argument("--refresh-highlights", action="store_true", help="Update only release notes for the exact tag in release.json")
     parser.add_argument("--allow-downgrade", action="store_true", help="Permit downgrading to a version older than release.json")
     parser.add_argument("--check-upgrade", action="store_true", help="Exit 0 iff --tag is strictly newer than release.json (and any --against-ref), else exit 1")
     parser.add_argument("--against-ref", action="append", default=[], help="Additional git ref whose website/src/data/release.json must also be older than --tag")
@@ -530,18 +547,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
-    if args.check_upgrade:
+    if args.check_upgrade or args.refresh_highlights:
         new_version, _ = parse_version(args.tag)
-        current = json.loads((root / "website/src/data/release.json").read_text(encoding="utf-8"))["version"]
-        if version_key(new_version) <= version_key(current):
+        release = json.loads((root / "website/src/data/release.json").read_text(encoding="utf-8"))
+        current = release["version"]
+        if args.refresh_highlights:
+            if args.tag != release["tag"] or new_version != current:
+                print(f"skip: highlights refresh requires the current tag {release['tag']}, not {args.tag}")
+                return 1
+        elif version_key(new_version) <= version_key(current):
             print(f"skip: target {new_version} is not newer than current {current}")
             return 1
         for ref in args.against_ref:
             ref_version, _ = read_tag_release_metadata(root, ref)
+            if args.refresh_highlights and not ref_version:
+                print(f"skip: cannot verify the pending release version at {ref}")
+                return 1
             if ref_version and version_key(new_version) <= version_key(ref_version):
                 print(f"skip: target {new_version} is not newer than {ref} ({ref_version})")
                 return 1
-        print(f"upgrade: {current} -> {new_version}")
+        if args.check_upgrade:
+            print(f"refresh: {args.tag}" if args.refresh_highlights else f"upgrade: {current} -> {new_version}")
+            return 0
+        if not args.highlights_file:
+            parser.error("--refresh-highlights requires --highlights-file")
+        highlights = Path(args.highlights_file).read_text(encoding="utf-8")
+        refresh_website_highlights(root, release, highlights)
         return 0
 
     highlights = Path(args.highlights_file).read_text(encoding="utf-8") if args.highlights_file else ""
