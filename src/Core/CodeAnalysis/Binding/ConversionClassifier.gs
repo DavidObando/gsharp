@@ -1155,19 +1155,7 @@ internal class ConversionClassifier {
         // covers every call/constructor argument site routed through
         // BindConversion.
         if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(expression, out var branchySyntax) {
-            let syntaxToBind ExpressionSyntax = branchySyntax
-            let rebind() -> BoundExpression = () -> if type == nil ||
-                type == TypeSymbol.Error ||
-                type == TypeSymbol.Void {
-                bindExpression(syntaxToBind)
-            } else {
-                bindExpressionWithTargetType(syntaxToBind, type)
-            }
-            return if rebindDeferredArgumentWithSnapshot != nil {
-                rebindDeferredArgumentWithSnapshot(syntaxToBind, rebind)
-            } else {
-                rebind()
-            }
+            return RebindDeferredBranchyArgument(expression, branchySyntax, type)
         }
         // Issue #1018: a throw-expression has the bottom (`never`) type and is
         // implicitly convertible to any target. Return it unwrapped — there is
@@ -5071,13 +5059,7 @@ internal class ConversionClassifier {
             return false
         }
         if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
-            let syntaxToRebind = deferredSyntax
-            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, targetType)
-            rebound = if rebindDeferredArgumentWithSnapshot != nil {
-                rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
-            } else {
-                rebind()
-            }
+            rebound = RebindDeferredBranchyArgument(argument, deferredSyntax, targetType)
             return true
         }
         if !ClassifyArgumentConversion(argument, targetType).IsImplicit &&
@@ -5094,6 +5076,57 @@ internal class ConversionClassifier {
             return true
         }
         return false
+    }
+
+    internal func RebindDeferredBranchyArgument(
+        argument BoundExpression,
+        syntax ExpressionSyntax,
+        targetType TypeSymbol?
+    ) BoundExpression {
+        let hasTarget = targetType != nil && targetType != TypeSymbol.Error && targetType != TypeSymbol.Void
+        if hasTarget &&
+            targetType != nil &&
+            !TypeSymbol.ContainsTypeParameter(targetType) &&
+            argument is BoundErrorExpression{DeferredDefaultCondition: {} condition} deferred &&
+            deferred.DeferredBranches.Length == 2 {
+            let left = ExpressionBinder.MaterializeBareDefault(deferred.DeferredBranches[0], targetType)
+            let right = ExpressionBinder.MaterializeBareDefault(deferred.DeferredBranches[1], targetType)
+            if CanReuseDefaultBranch(left, targetType) && CanReuseDefaultBranch(right, targetType) {
+                return BoundConditionalExpression(
+                    nil,
+                    condition,
+                    BindConversion(left.Syntax?.Location ?? syntax.Location, left, targetType),
+                    BindConversion(right.Syntax?.Location ?? syntax.Location, right, targetType),
+                    targetType
+                )
+            }
+        }
+        let rebind() -> BoundExpression = () -> if hasTarget && targetType != nil {
+            bindExpressionWithTargetType(syntax, targetType)
+        } else {
+            bindExpression(syntax)
+        }
+        return if rebindDeferredArgumentWithSnapshot != nil {
+            rebindDeferredArgumentWithSnapshot(syntax, rebind)
+        } else {
+            rebind()
+        }
+    }
+
+    private func CanReuseDefaultBranch(branch BoundExpression, target TypeSymbol) bool {
+        var result = branch
+        while result is BoundBlockExpression block {
+            result = block.Expression
+        }
+        return (
+            result is BoundDefaultExpression ||
+                result is BoundLiteralExpression ||
+                result is BoundCallExpression ||
+                result is BoundUserInstanceCallExpression ||
+                result is BoundImportedInstanceCallExpression ||
+                result is BoundImportedCallExpression
+        ) &&
+            Conversion.ClassifyNonStructural(branch.Type, target).IsImplicit
     }
 
     /// Issue #4400 (ADR-0060 amendment): binds an argument written WITHOUT a

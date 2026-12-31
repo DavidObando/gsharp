@@ -137,6 +137,9 @@ class BoundErrorExpression : BoundExpression {
         set;
     }
 
+    // Both branches were bound and only a bare default needs the target.
+    internal prop DeferredDefaultCondition BoundExpression?
+
     /// Gets whether this error keeps a record the semantic model reads: a candidate group, an
     /// inner failed call, a failed receiver, failed arguments, a failed callee, failed operands,
     /// failed patterns, or failed prefix statements.

@@ -1254,9 +1254,7 @@ internal partial class ExpressionBinder {
             ) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
-            Diagnostics.TruncateTo(diagMark)
-            Diagnostics.RestoreSuppressionsTo(suppressionMark)
-            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
+            return DeferConditionalDefault(syntax, condition, whenTrue, whenFalse, diagMark, suppressionMark)
         }
         if condition is BoundErrorExpression || whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression {
             let _ = ReportUnresolvedTargetlessValues(whenTrue)
@@ -1492,9 +1490,7 @@ internal partial class ExpressionBinder {
             ) &&
             (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
             (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
-            Diagnostics.TruncateTo(diagMark)
-            Diagnostics.RestoreSuppressionsTo(suppressionMark)
-            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
+            return DeferConditionalDefault(syntax, condition, whenTrue, whenFalse, diagMark, suppressionMark)
         }
         if condition is BoundErrorExpression || whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression {
             let _ = ReportUnresolvedTargetlessValues(whenTrue)
@@ -1602,6 +1598,26 @@ internal partial class ExpressionBinder {
         return false
     }
 
+    private func DeferConditionalDefault(
+        syntax ExpressionSyntax,
+        condition BoundExpression,
+        left BoundExpression,
+        right BoundExpression,
+        diagnosticMark int32,
+        suppressionMark int32
+    ) BoundErrorExpression {
+        let deferred = BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{left, right})
+        if Diagnostics.Count == diagnosticMark &&
+            Diagnostics.SuppressionCount == suppressionMark &&
+            (left.Type != TypeSymbol.Error || GetUntypedDefaultSyntax(left) != nil) &&
+            (right.Type != TypeSymbol.Error || GetUntypedDefaultSyntax(right) != nil) {
+            deferred.DeferredDefaultCondition = condition
+        }
+        Diagnostics.TruncateTo(diagnosticMark)
+        Diagnostics.RestoreSuppressionsTo(suppressionMark)
+        return deferred
+    }
+
     private func TryMaterializeConditionalDefaults(
         ref left BoundExpression,
         ref right BoundExpression,
@@ -1624,28 +1640,6 @@ internal partial class ExpressionBinder {
             right = MaterializeBareDefault(right, type)
         }
         return true
-    }
-
-    private func MaterializeBareDefault(operand BoundExpression, targetType TypeSymbol) BoundExpression {
-        switch operand {
-            case BoundDefaultExpression{
-                Type: var defaultType,
-                Syntax: DefaultExpressionSyntax bareDefault
-            } when defaultType ==
-            TypeSymbol.Error && bareDefault.TypeClause == nil {
-                return BoundDefaultExpression(bareDefault, targetType)
-            }
-            case block is BoundBlockExpression when block.Type == TypeSymbol.Error {
-                let tail = MaterializeBareDefault(block.Expression, targetType)
-                if !object.ReferenceEquals(tail, block.Expression) {
-                    return BoundBlockExpression(block.Syntax, block.Statements, tail)
-                }
-                return operand
-            }
-            default {
-                return operand
-            }
-        }
     }
 
     private func CanSupplyBareDefaultEqualityType(type TypeSymbol?) bool -> type != nil &&
@@ -2148,7 +2142,8 @@ internal partial class ExpressionBinder {
     /// (cref:TypeSymbol.Void).
     internal func BindLambdaBodyExpression(bodySyntax ExpressionSyntax, targetType TypeSymbol? = nil) BoundExpression {
         if bodySyntax is BlockExpressionSyntax block {
-            let trailingTarget = if block.Expression != nil && IsNestedLambdaExpression(block.Expression) {
+            let trailingTarget = if block.Expression is {} tail &&
+                (IsNestedLambdaExpression(tail) || IsTargetDependentExpressionSyntax(tail, onlyDefault: true)) {
                 targetType
             } else {
                 default(TypeSymbol?)
@@ -2159,7 +2154,10 @@ internal partial class ExpressionBinder {
                 }
             )
         }
-        return if targetType == nil || !IsNestedLambdaExpression(bodySyntax) {
+        return if targetType == nil ||
+            !(
+                IsNestedLambdaExpression(bodySyntax) || IsTargetDependentExpressionSyntax(bodySyntax, onlyDefault: true)
+            ) {
             BindExpression(bodySyntax, canBeVoid: true)
         } else {
             BindExpression(bodySyntax, targetType)
@@ -4682,6 +4680,28 @@ internal partial class ExpressionBinder {
                 syntax
             } else {
                 nil
+            }
+        }
+
+        internal func MaterializeBareDefault(operand BoundExpression, targetType TypeSymbol) BoundExpression {
+            switch operand {
+                case BoundDefaultExpression{
+                    Type: var defaultType,
+                    Syntax: DefaultExpressionSyntax bareDefault
+                } when defaultType == TypeSymbol.Error &&
+                    bareDefault.TypeClause == nil {
+                    return BoundDefaultExpression(bareDefault, targetType)
+                }
+                case block is BoundBlockExpression when block.Type == TypeSymbol.Error {
+                    let tail = MaterializeBareDefault(block.Expression, targetType)
+                    if !object.ReferenceEquals(tail, block.Expression) {
+                        return BoundBlockExpression(block.Syntax, block.Statements, tail)
+                    }
+                    return operand
+                }
+                default {
+                    return operand
+                }
             }
         }
 

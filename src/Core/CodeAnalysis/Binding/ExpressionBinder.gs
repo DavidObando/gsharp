@@ -6165,19 +6165,28 @@ internal partial class ExpressionBinder {
             return IsTargetDependentExpressionSyntax(block.Expression)
         }
 
-        internal func IsTargetDependentExpressionSyntax(syntax ExpressionSyntax) bool {
+        internal func IsTargetDependentExpressionSyntax(syntax ExpressionSyntax, onlyDefault bool = false) bool {
             var syntax = syntax
-            while syntax is ParenthesizedExpressionSyntax parenthesizedTail {
-                syntax = parenthesizedTail.Expression
+            while true {
+                if syntax is ParenthesizedExpressionSyntax parenthesizedTail {
+                    syntax = parenthesizedTail.Expression
+                } else if onlyDefault && syntax is CheckedExpressionSyntax checkedTail {
+                    syntax = checkedTail.Expression
+                } else {
+                    break
+                }
             }
             switch syntax {
                 case BlockExpressionSyntax{Expression: {} nestedTail} {
-                    return IsTargetDependentExpressionSyntax(nestedTail)
+                    return IsTargetDependentExpressionSyntax(nestedTail, onlyDefault)
                 }
                 case defaultExpressionSyntax is DefaultExpressionSyntax when defaultExpressionSyntax.TypeClause == nil {
                     return true
                 }
                 case lambda is LambdaExpressionSyntax {
+                    if onlyDefault {
+                        return false
+                    }
                     for parameter in lambda.Parameters {
                         if parameter.Type == nil {
                             return true
@@ -6186,34 +6195,34 @@ internal partial class ExpressionBinder {
                     return IsTargetDependentExpressionSyntax(lambda.Body)
                 }
                 case conditional is ConditionalExpressionSyntax {
-                    return IsTargetDependentExpressionSyntax(conditional.WhenTrue) ||
-                        IsTargetDependentExpressionSyntax(conditional.WhenFalse)
+                    return IsTargetDependentExpressionSyntax(conditional.WhenTrue, onlyDefault) ||
+                        IsTargetDependentExpressionSyntax(conditional.WhenFalse, onlyDefault)
                 }
                 case ifExpression is IfExpressionSyntax {
-                    return IsTargetDependentExpressionSyntax(ifExpression.ThenBlock) ||
+                    return IsTargetDependentExpressionSyntax(ifExpression.ThenBlock, onlyDefault) ||
                         (
                             ifExpression.ElseExpression != nil &&
-                                IsTargetDependentExpressionSyntax(ifExpression.ElseExpression)
+                                IsTargetDependentExpressionSyntax(ifExpression.ElseExpression, onlyDefault)
                         )
                 }
                 case ifLetExpression is IfLetExpressionSyntax {
-                    return IsTargetDependentExpressionSyntax(ifLetExpression.ThenBlock) ||
+                    return IsTargetDependentExpressionSyntax(ifLetExpression.ThenBlock, onlyDefault) ||
                         (
                             ifLetExpression.ElseExpression != nil &&
-                                IsTargetDependentExpressionSyntax(ifLetExpression.ElseExpression)
+                                IsTargetDependentExpressionSyntax(ifLetExpression.ElseExpression, onlyDefault)
                         )
                 }
                 case switchExpression is SwitchExpressionSyntax {
                     return switchExpression.Arms.Any(
-                        (arm SwitchExpressionArmSyntax) -> IsTargetDependentExpressionSyntax(arm.Result)
+                        (arm SwitchExpressionArmSyntax) -> IsTargetDependentExpressionSyntax(arm.Result, onlyDefault)
                     )
                 }
                 case binary is BinaryExpressionSyntax when binary
                     .OperatorToken
                     .Kind == SyntaxKind
                     .QuestionQuestionToken {
-                    return IsTargetDependentExpressionSyntax(binary.Left) ||
-                        IsTargetDependentExpressionSyntax(binary.Right)
+                    return IsTargetDependentExpressionSyntax(binary.Left, onlyDefault) ||
+                        IsTargetDependentExpressionSyntax(binary.Right, onlyDefault)
                 }
                 default {
                     return false
