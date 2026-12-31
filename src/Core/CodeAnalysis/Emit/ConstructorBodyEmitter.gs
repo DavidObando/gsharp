@@ -508,15 +508,7 @@ internal class ConstructorBodyEmitter {
         // Synthesize a `this` parameter for the field-initializer receiver.
         let thisParam = ParameterSymbol("this", classSym){IsReceiverParameter = true}
         using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(this.outer, il, pooled: true)
-        // Pre-scan the base arguments so any scratch slots they require are
-        // allocated and registered in the locals signature.
-        if !init.Arguments.IsDefaultOrEmpty {
-            let synth = ImmutableArray.CreateBuilder[BoundStatement](init.Arguments.Length)
-            for arg in init.Arguments {
-                synth.Add(BoundExpressionStatement(nil, arg))
-            }
-            session.Plan(BoundBlockStatement(nil, synth.ToImmutable()))
-        }
+        let (argumentPrelude, baseArguments) = PlanBaseArguments(session, init.Arguments)
         // Issue #640: pre-scan instance field initializer expressions for locals.
         var fieldInitBody BoundBlockStatement? = nil
         if NeedsInstanceFieldInitializerStatements(classSym) {
@@ -534,10 +526,9 @@ internal class ConstructorBodyEmitter {
         let emitter = session.CreateEmitter(paramSlots)
         let richObject = classSym.Declaration?.IsSynthesizedRichAnonymousObject == true
         if !richObject {
+            emitter.EmitBlock(argumentPrelude)
             il.LoadArgument(0)
-            if !init.Arguments.IsDefaultOrEmpty {
-                emitter.EmitBaseConstructorArguments(init.Arguments, init.ArgumentRefKinds)
-            }
+            emitter.EmitBaseConstructorArguments(baseArguments, init.ArgumentRefKinds)
             il.OpCode(ILOpCode.Call)
             il.Token(baseCtorToken)
         }
@@ -558,10 +549,9 @@ internal class ConstructorBodyEmitter {
             il.Token(fieldHandle)
         }
         if richObject {
+            emitter.EmitBlock(argumentPrelude)
             il.LoadArgument(0)
-            if !init.Arguments.IsDefaultOrEmpty {
-                emitter.EmitBaseConstructorArguments(init.Arguments, init.ArgumentRefKinds)
-            }
+            emitter.EmitBaseConstructorArguments(baseArguments, init.ArgumentRefKinds)
             il.OpCode(ILOpCode.Call)
             il.Token(baseCtorToken)
         }
@@ -606,18 +596,14 @@ internal class ConstructorBodyEmitter {
         let body = this.emitCtx.Program.Functions[function]
         let il = InstructionEncoder(BlobBuilder(), ControlFlowBuilder())
         using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(this.outer, il, pooled: true)
-        // Pre-scan the base arguments so any scratch slots they require are
-        // allocated and registered in the locals signature. ADR-0065 §2:
-        // convenience inits skip the base-call emission so their `init`
-        // syntax-side `: base()` (if present, but rejected at bind time) and
-        // the implicit empty-args case are irrelevant here.
-        if !ctor.IsConvenience && init != nil && !init.Arguments.IsDefaultOrEmpty {
-            let synth = ImmutableArray.CreateBuilder[BoundStatement](init.Arguments.Length)
-            for arg in init.Arguments {
-                synth.Add(BoundExpressionStatement(nil, arg))
+        let (argumentPrelude, baseArguments) = PlanBaseArguments(
+            session,
+            if ctor.IsConvenience {
+                ImmutableArray[BoundExpression].Empty
+            } else {
+                init?.Arguments ?? ImmutableArray[BoundExpression].Empty
             }
-            session.Plan(BoundBlockStatement(nil, synth.ToImmutable()))
-        }
+        )
         // Issue #640: pre-scan instance field initializer expressions for locals.
         // ADR-0065 §2: convenience inits skip field-init emission (the
         // chained-to designated init handles them), so don't reserve scratch
@@ -676,9 +662,10 @@ internal class ConstructorBodyEmitter {
         if !ctor.IsConvenience {
             if classSym.IsClass {
                 // base(args) — `this` followed by the (ref-kind aware) base arguments.
+                emitter.EmitBlock(argumentPrelude)
                 il.LoadArgument(0)
-                if init != nil && !init.Arguments.IsDefaultOrEmpty {
-                    emitter.EmitBaseConstructorArguments(init.Arguments, init.ArgumentRefKinds)
+                if init != nil {
+                    emitter.EmitBaseConstructorArguments(baseArguments, init.ArgumentRefKinds)
                 }
                 il.OpCode(ILOpCode.Call)
                 il.Token(baseCtorToken)
@@ -761,13 +748,7 @@ internal class ConstructorBodyEmitter {
         let il = InstructionEncoder(BlobBuilder(), ControlFlowBuilder())
         using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(this.outer, il, pooled: true)
         session.Plan(plan.Prologue, plan.Function)
-        for argument in plan.Arguments {
-            let argumentBody = BoundBlockStatement(
-                nil,
-                ImmutableArray.Create[BoundStatement](BoundExpressionStatement(nil, argument))
-            )
-            session.Plan(argumentBody)
-        }
+        let (argumentPrelude, baseArguments) = PlanBaseArguments(session, plan.Arguments)
         session.Plan(plan.Body, plan.Function)
         let slots = Dictionary[ParameterSymbol, int32]()
         let receiver ParameterSymbol? = plan.Function.ThisParameter
@@ -793,12 +774,14 @@ internal class ConstructorBodyEmitter {
             // User field initializers and primary stores still run after base.
             emitter.EmitBlock(plan.Prologue)
             if !isStatic && !convenience {
-                il.LoadArgument(0)
                 if aggregate?.IsClass == true {
-                    emitter.EmitBaseConstructorArguments(plan.Arguments, argumentRefKinds)
+                    emitter.EmitBlock(argumentPrelude)
+                    il.LoadArgument(0)
+                    emitter.EmitBaseConstructorArguments(baseArguments, argumentRefKinds)
                     il.OpCode(ILOpCode.Call)
                     il.Token(baseConstructor)
                 } else {
+                    il.LoadArgument(0)
                     il.OpCode(ILOpCode.Initobj)
                     il.Token(
                         this
@@ -822,6 +805,22 @@ internal class ConstructorBodyEmitter {
         } finally {
             this.emitCtx.CurrentStaticConstructorOwner = previousOwner
         }
+    }
+
+    // Lift control-flow arguments before loading the uninitialized `this`.
+    private func PlanBaseArguments(
+        session ReflectionMetadataEmitter.MethodBodyEmitSession,
+        arguments ImmutableArray[BoundExpression]
+    )(Prelude BoundBlockStatement, Arguments ImmutableArray[BoundExpression]) {
+        let (prelude, lowered) = Lowerer.LowerConstructorArguments(arguments)
+        let statements = prelude.Statements.ToBuilder()
+        for argument in lowered {
+            statements.Add(BoundExpressionStatement(nil, argument))
+        }
+        if statements.Count != 0 {
+            session.Plan(BoundBlockStatement(nil, statements.ToImmutable()))
+        }
+        return (prelude, lowered)
     }
 
     // ADR-0068 / issue #698: emits the body of the synthesized `Finalize`

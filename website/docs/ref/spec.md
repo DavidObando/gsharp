@@ -402,6 +402,27 @@ Integral types are `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64
 
 `object` is the universal upper bound. Values backed by CLR types and user value types can implicitly convert or box to `object`; explicit conversions can unbox to CLR value types. Nullable types are written by appending `?` to a type clause. `nil` converts implicitly to nullable types but not to non-nullable types. **Nil comparison** (`x == nil` / `x != nil`, either operand order) is defined once, for **every reference-backed builtin type** — `object`, classes, interfaces, function and delegate types, `sequence[T]`/`asyncSequence[T]`, `map[K,V]`, `[]T`, `[N]T`, `[,]T` (and higher ranks), and `chan[T]` / `in chan[T]` / `out chan[T]` — with or without a `?` annotation; comparison is the interop-boundary observation tool. The comparison surface is comparison-*only*: assigning `nil` into a bare (non-`?`) slot of any of these types is an error (`GS0155`, or `GS0154` for an argument), and so is a `nil` into a bare G#-declared class or interface, a bare type parameter (including `[T class]`), `string` and an imported class — one rule for every slot kind: assignment, initializer, `return`, argument, field, element and generic instantiation. Only a `?` slot (`Box?`, `T?`) or an oblivious `T!` slot takes `nil`. The remedy is the explicit `?` on the slot's type, or a real value. A reference upcast lifts through nullable annotations: when `U` is a base class or implemented interface of `T`, both `T → U?` and `T? → U?` are implicit reference conversions — for reference types a nullable annotation shares the underlying reference representation, so the lifted upcast is a metadata-only no-op that maps `nil` to `nil` and reference-upcasts a non-null value. The narrowing `T? → U` (dropping the nullable annotation) is not implicit and still requires `!!`. This holds for the **enumerable aliases** too: `sequence[T]` and `async sequence[T]` are identity aliases for `IEnumerable[T]` and `IAsyncEnumerable[T]`, but the alias relates the *underlying* types only — a `(sequence[T])?`, an `(async sequence[T])?` or an `IEnumerable[T]?` reaching a non-nullable slot of either spelling reports `GS0154`, exactly as a `string?` at a `string` parameter does; adding or preserving the annotation (`sequence[T] → IEnumerable[T]?`, `(sequence[T])? → IEnumerable[T]?`) still converts. The same rule applies to `map[K, V]?` and to every structural shape whose element is still an open type parameter. Arrays and slices are **invariant** in their element type for *implicit* conversions: `[]Derived` does not implicitly convert to `[]Base` even though the CLR permits array reference covariance, because a covariant write through the widened reference fails at run time (`System.ArrayTypeMismatchException`). The widening is available *explicitly*, one dimension only, when the element conversion is itself an implicit reference conversion: `cast[[]Base](derived)` (equally `cast[[]Base]` over an imported `Derived[]`) is a representation-level no-op that yields the **same** array instance, and the bare form is rejected with `GS0156` pointing at that cast. Unrelated or narrowing element types remain unconvertible. Postfix `!!` asserts non-null; applying `!!` to a value that is actually nil fails at runtime with the underlying CLR exception (`System.InvalidOperationException` when unwrapping a value-type `T?`, `System.NullReferenceException` when dereferencing a nil reference) — the compiled semantics are the language contract. `??` is null coalescing. A **tuple type** `(T1, …, Tn)` converts implicitly to `(U1, …, Un)` when both are tuple types of the same arity and **each** element `Ti → Ui` has an implicit conversion (identity, reference/interface upcast, the lifted nullable-reference upcast above, numeric widening, boxing, …) — element-wise, mirroring C# §10.2.13. So `(A, Derived)` converts to `(A, Base)` and `(A, Derived?)` to `(A, Base?)`. The conversion applies in argument, assignment/`let`-target, and return positions. Because the source and target `System.ValueTuple<…>` are distinct CLR instantiations, the conversion is materialised by rebuilding the destination tuple from the per-element converted values rather than by reinterpreting the source. A tuple with any element lacking an implicit conversion (a downcast such as `(A, Base) → (A, Derived)`, or an unrelated pair such as `(A, int32) → (A, string)`) or a differing arity is not convertible and requires the elements to match. **Tuple equality**: `==` and `!=` are defined whenever both operands are tuple types of the same arity (differing arity is error GS0539; a tuple against a non-tuple is GS0129). The comparison is element-wise: each operand is evaluated exactly once, then the element pairs are compared left-to-right through the ordinary equality rules (user-declared element operators, string equality, lifted nullable elements, nested tuples recursively), folded with short-circuiting `&&` (`!=` folds the element `!=` comparisons with `||`) — mirroring C# §12.12.10. An element pair with no defined equality reports GS0129 with the element types. The result is `bool`. **Named tuple elements**: a tuple type may name elements name-first — `(line int32, column int32)` — and a tuple literal may label elements — `(line: 1, column: 2)` (partial naming allowed; a lone labeled or named single element is GS0543 because `(T)` is grouping). Names are metadata over the positional shape: a declared name resolves member access to its position (`pos.line` ≡ `pos.Item1`, and `ItemN`/`.N` stay valid), same-shape tuples differing only in names are identical types related by an identity conversion (an explicit literal label that the target renames warns GS0541; a named-value conversion to a differently-named target is silent), equality ignores names, and generic substitution preserves them. Duplicate names are GS0540; `ItemN` at the wrong position and `Rest` are reserved (GS0542).
 
+#### Intrinsic nullability annotations
+
+| Annotation | Effect |
+|---|---|
+| `@Oblivious` | Makes unadorned reference types in its lexical scope oblivious. |
+| `@NullabilityEnabled` | Restores non-null defaults in its lexical scope. |
+| `@ObliviousMetadata` | Marks the outer CLR nullability of a property value as oblivious without changing its source type. |
+
+`@ObliviousMetadata` takes no arguments or target specifier. It applies to a
+property, an indexer, or a data positional property with a by-value, non-null
+reference type. For a data positional property, write it on the parameter that
+creates the property, as in `data class Entry(@ObliviousMetadata Name string)`.
+The constructor parameter and backing field are unchanged. Each implementation
+or override declares its own annotation. It cannot share a declaration with
+`@Oblivious`. A separate compilation sees the exported value as oblivious;
+the declaring compilation continues to use its original type.
+
+On a property, the unqualified name `@ObliviousMetadata` always selects the
+intrinsic, even if the project declares `ObliviousMetadataAttribute`. Use the
+qualified attribute name to select that class.
+
 ### Arrays and slices
 
 There are two distinct buffer representations. `[]T` (also `array[T]`) and
@@ -908,6 +929,7 @@ A case without a payload, such as `Empty`, becomes a class with no parameters th
 
 ```mermaid
 classDiagram
+    accTitle: Classes that the compiler creates for an enum with payloads
     class Shape {
         <<sealed base>>
     }
@@ -1016,6 +1038,8 @@ unsafe {
 
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
 
+An imported CLR `ref` field names its referent, not the slot that stores the reference. A value read copies the referent; an assignment writes through the reference. `ref readonly` prohibits that write. A field declared `readonly ref` still permits writing through the reference. Borrowing the referent follows the usual ref-safety rules. G# does not provide syntax to declare a `ref` field or replace the reference it stores.
+
 An async or iterator state machine cannot store a by-ref-like parameter, a
 by-ref-like instance receiver, or a by-ref parameter. This restriction applies
 even if the body only uses the parameter before its first suspension. Async
@@ -1027,7 +1051,10 @@ or a method emitted directly with Runtime Async.
 
 A ref struct value or managed reference cannot retain a borrow of a local
 variable's storage slot in a local declared in an outer block. This rule
-also applies to loop and pattern variables. Calls respect `scoped` contracts:
+also applies to loop and pattern variables and to temporary slots created
+when passing values to `in` parameters. An `if` or `switch` value arm's
+temporary belongs to the enclosing statement scope, not the arm.
+Calls respect `scoped` contracts:
 a `scoped` reference parameter does not contribute its argument's slot to
 the escaping result or to another argument. A same-block or outer-block
 slot can be borrowed. G# permits assigning a `stackalloc` span from an
@@ -1195,6 +1222,9 @@ InterfaceBody    = "{" ( InterfaceMethodDecl | PropertyDecl | EventDecl )* "}" .
 InterfaceMethodDecl = "func" identifier "(" Parameters? ")" TypeClause? FunctionBody .  (* FunctionBody ";" = no-body (abstract) marker;  *)
 ```
 
+A field initializer or a base-constructor argument can be a block expression.
+Base-constructor arguments are evaluated in order before the call.
+
 An explicit interface implementation places its interface type immediately
 after the member keyword:
 
@@ -1348,6 +1378,8 @@ receiver's type arguments. An indexer declared without index parameters reports
 A type may declare several indexers, including multi-parameter ones, as long
 as their index-parameter signatures differ. Each is
 emitted as its own `Item` property, exactly as C# emits overloaded indexers.
+The last index parameter may be variadic. Indexer reads and writes accept
+expanded elements or a single carrier value, just as method calls do.
 An element access (`obj[i]`, `obj[row, column]`) selects the indexer by
 ordinary overload resolution over the written arguments; an ambiguous access
 reports `GS0160` and an access no indexer accepts reports `GS0267`. A second

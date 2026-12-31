@@ -444,7 +444,20 @@ partial class CSharpToGSharpTranslator {
                         lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
                     )
                     expressionBody = this.TranslateExpression(bodyExpression)
-                    if !this.LambdaResultSlotIsNullable(bodyExpression) &&
+                    let outStorageAcceptsNil = this.ExplicitOutLocalStorageAcceptsNil(bodyExpression)
+                    if outStorageAcceptsNil == true &&
+                        this.context.IsFlowNonNull(bodyExpression) &&
+                        !this.LambdaResultSlotIsNullable(bodyExpression) &&
+                        !NullabilityImportAdapter.IsDeclaredNullable(targetType) &&
+                        !this.IsGSharpFlowNarrowedLocal(bodyExpression) {
+                        expressionBody = this.ReportStoreBridge(
+                            bodyExpression,
+                            expressionBody,
+                            EnsureNonNullAssertion(expressionBody),
+                            invoke
+                        )
+                    } else if outStorageAcceptsNil != false &&
+                        !this.LambdaResultSlotIsNullable(bodyExpression) &&
                         this.IsUnguardedForwardOfTaintedValueAsRuntimeLambdaResult(bodyExpression) {
                         expressionBody = this.ReportStoreBridge(
                             bodyExpression,
@@ -470,8 +483,10 @@ partial class CSharpToGSharpTranslator {
                         // `IEnumerable<TPreviousProperty>`. G# erases reference `!!` in
                         // expression trees, so the runtime navigation tree stays unchanged.
                         expressionBody = EnsureNonNullAssertion(expressionBody)
-                    } else if !this.LambdaResultFlowsToNullableSink(lambda) &&
+                    } else if outStorageAcceptsNil != false &&
+                        !this.LambdaResultFlowsToNullableSink(lambda) &&
                         !this.LambdaSinkReturnPositions(lambda).Contains("") &&
+                        !this.LambdaResultFeedsNullableObservedInvocation(bodyExpression) &&
                         !this.LambdaResultFeedsUnobservedTaskRun(bodyExpression) &&
                         this.SlotTypeIsDeclared(invoke, bodyExpression) {
                         expressionBody = this.ForgiveNullableReferenceValue(

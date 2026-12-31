@@ -1078,7 +1078,8 @@ shared class GSharpPrinter {
                 return "throw ${RenderExpression(throwExpression.Operand, indent)}"
             }
             case outArgument is OutArgumentExpression {
-                return "${outArgument.Keyword} ${outArgument.Name}"
+                let type = outArgument.DeclaredType
+                return "${outArgument.Keyword} ${outArgument.Name}${if type == nil { "" } else { " " + RenderType(type) }}"
             }
             case typeOf is TypeOfExpression {
                 return "typeof(${RenderType(typeOf.Type)})"

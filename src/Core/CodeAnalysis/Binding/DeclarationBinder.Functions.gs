@@ -23,6 +23,7 @@ internal partial class DeclarationBinder {
         ownerType TypeSymbol? = nil,
         $package PackageSymbol? = nil
     ) ImmutableArray[ParameterSymbol] {
+        ValidateVariadicParameterShape(propSyntax.Parameters)
         let indexerParamBuilder = ImmutableArray.CreateBuilder[ParameterSymbol]()
         let seenIndexParamNames = HashSet[string]()
         for indexParamSyntax in propSyntax.Parameters {
@@ -56,7 +57,12 @@ internal partial class DeclarationBinder {
             }
             let indexerParam = ParameterSymbol(
                 indexParamName,
-                indexParamType,
+                if indexParamSyntax.IsVariadic {
+                    VariadicCarriers.ResolveDeclaredParameterType(indexParamType)
+                } else {
+                    indexParamType
+                },
+                isVariadic: indexParamSyntax.IsVariadic,
                 declaringSyntax: indexParamSyntax.Identifier,
                 isScoped: indexParamSyntax.IsScoped,
                 refKind: indexParamRefKind

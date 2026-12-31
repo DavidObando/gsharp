@@ -29,6 +29,8 @@ The compiler adds an implicit `System` import by default, so `Console.WriteLine(
 
 Imported constructors can be called with a simple type name when the type is imported, or with a qualified name when qualification is needed. Generic type arguments use G# bracket syntax.
 
+An `out` parameter forwarded to an imported `base(...)` initializer becomes definitely assigned after the base call. Other initializer arguments cannot read it before that call.
+
 ```gsharp
 import System.Collections.Generic
 
@@ -40,6 +42,8 @@ dict["answer"] = 42
 ```
 
 Constructor overload resolution uses the same imported member machinery as method calls, including numeric conversion ranking and optional/default argument support where metadata supplies defaults.
+
+A matching generic constructor parameter shape with incompatible substituted type arguments is an argument error, not a checked cast. Use `cast[T](value)` to request a cast explicitly.
 
 ### Native CLR span aliases
 
@@ -61,7 +65,9 @@ ShowSpan()
 
 Declare span locals inside a function, not as top-level variables.
 
-Use existing CLR constructors and conversions.
+Use existing CLR constructors and conversions. In a `base(...)` initializer,
+pass a managed address to a `ref` parameter. A compatible array passed to a
+CLR `params` array parameter is forwarded without expanding it.
 The aliases add no collection allocation syntax or implicit conversions.
 A visible user type or callable named `span` keeps ordinary lookup precedence.
 `$span` uses ordinary lookup.
@@ -103,7 +109,11 @@ G# receiver functions are declared with `func (receiver T) Name(...) ...`. Impor
 
 For an array receiver, an applicable extension method takes precedence over a method exposed only by an explicit interface implementation. A call through an interface-typed receiver can still select that interface method.
 
+An erased generic interface signature does not make an array member applicable. A bare `nil` argument does not supply a span value.
+
 If an implicit array-to-span conversion would keep a span live while a later argument suspends, overload resolution excludes that candidate when another applicable candidate avoids the problem. If no such alternative applies, the compiler reports the span lifetime error.
+
+The same rule applies in bodies with inferred suspension and during evaluation of `go` arguments. For an array `IndexOf` call, the compiler can keep the array's `IList[T].IndexOf` overload instead of taking a span across a suspension.
 
 For example, `items.Contains(await GetItem())` on an array uses `Enumerable.Contains`; the default equality comparer calls `Equals(object)` for ordinary types that do not implement `IEquatable[T]`.
 
@@ -442,6 +452,10 @@ func writeBack(values []int32) int32 {
 ```
 
 A `ReadOnlySpan[T]` element is `ref readonly T`, so writing through it is a hard error — **`GS0226`** (`s[0] = 1` on a `ReadOnlySpan[T]`); reading it is always allowed. Auto-dereference is the same general rule for every ref-returning CLR member (indexers, `ref` property getters, ref-returning methods): **ref returns auto-dereference in rvalue position; taking an address still requires `&`.**
+
+An imported `ref` field on a CLR `ref struct` also auto-dereferences. If C# declares `public readonly ref int Value`, `box.Value = 42` changes the referenced integer, not the field's reference. A `ref readonly` field permits reads and readonly borrows, but not writes through the reference. G# cannot declare a `ref` field or replace the reference in an imported field. Property patterns on imported `ref` fields are not supported.
+
+Evaluate a suspending value before selecting a borrowed assignment target or argument. A borrowed reference cannot stay live across an `await`, a suspending channel receive, or another suspension point.
 
 ### Slice-to-span conversion
 

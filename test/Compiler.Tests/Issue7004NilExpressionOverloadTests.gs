@@ -5,10 +5,34 @@
 package GSharp.Compiler.Tests
 
 import System
+import System.Linq
 import System.Text
 import Xunit
 
 class Issue7004NilExpressionOverloadTests {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func GenericNilLambdaProbeDoesNotRequireRecoveredTypeArguments(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Linq.Expressions;
+namespace NilGeneric7091;
+public static class Api {
+    public static string H<T>(T value, Expression<Func<T, T>> f) => "func";
+    public static string H<T>(T value, Expression<Action<T>> f) => "action";
+}
+`, "NilGeneric7091")
+        let program = fixture.Compile(`import System
+import NilGeneric7091
+func W[T](w T) string -> Api.H(w, x -> nil)
+Console.WriteLine(W("a"))
+`, "GenericNilLambdaProbe", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + api).ToArray())
+        IlVerifier.Verify(program, []string{api})
+        Assert.Equal("action" + Environment.NewLine, fixture.Run(program))
+    }
+
     @Fact
     func NestedDelegateResultsPreferAValueReturningDelegate() {
         using let fixture = NativeSliceLanguageTests.Fixture()

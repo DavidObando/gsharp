@@ -1292,6 +1292,17 @@ internal class ImportedMemberRefFactory {
         return handle
     }
 
+    private func EncodeImportedFieldSignature(blob BlobBuilder, field FieldInfo) {
+        let encoder = BlobEncoder(blob).FieldSignature()
+        let type = ClrNullability.GetSignatureType(field)
+        if type.IsByRef {
+            encoder.Builder.WriteByte(uint8(SignatureTypeCode.ByReference))
+            this.signatures.EncodeClrType(encoder, type.GetElementType()!!)
+        } else {
+            this.signatures.EncodeClrType(encoder, type)
+        }
+    }
+
     /// Phase 4 emit parity: get a MemberRef for a CLR field on a possibly
     /// generic declaring type (e.g. `KeyValuePair<K, V>.Key`).
     internal func GetFieldReference(field FieldInfo) MemberReferenceHandle {
@@ -1315,7 +1326,7 @@ internal class ImportedMemberRefFactory {
             field
         }
         let sigBlob = BlobBuilder()
-        this.signatures.EncodeClrType(BlobEncoder(sigBlob).FieldSignature(), ClrNullability.GetSignatureType(openField))
+        this.EncodeImportedFieldSignature(sigBlob, openField)
         let handle = this
             .emitCtx
             .MetadataRows
@@ -1349,7 +1360,7 @@ internal class ImportedMemberRefFactory {
         this.signatures.EncodeTypeSymbol(BlobEncoder(parentBlob).TypeSpecificationSignature(), symbolicView)
         let parent = this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(parentBlob))
         let sigBlob = BlobBuilder()
-        this.signatures.EncodeClrType(BlobEncoder(sigBlob).FieldSignature(), ClrNullability.GetSignatureType(openField))
+        this.EncodeImportedFieldSignature(sigBlob, openField)
         return this
             .emitCtx
             .MetadataRows
@@ -1376,7 +1387,7 @@ internal class ImportedMemberRefFactory {
             throw InvalidOperationException("Open generic type '${openType.FullName}' has no field '$fieldName'.")
         let parent = this.GetTypeHandleForMember(closedGenericType)
         let sigBlob = BlobBuilder()
-        this.signatures.EncodeClrType(BlobEncoder(sigBlob).FieldSignature(), ClrNullability.GetSignatureType(openField))
+        this.EncodeImportedFieldSignature(sigBlob, openField)
         let handle = this
             .emitCtx
             .MetadataRows
@@ -1498,7 +1509,7 @@ internal class ImportedMemberRefFactory {
         let openField = openType.GetField(fieldName, BindingFlags.Instance | BindingFlags.Public) ??
             throw InvalidOperationException("Open ValueTuple type has no field '$fieldName'.")
         let sigBlob = BlobBuilder()
-        this.signatures.EncodeClrType(BlobEncoder(sigBlob).FieldSignature(), ClrNullability.GetSignatureType(openField))
+        this.EncodeImportedFieldSignature(sigBlob, openField)
         return this
             .emitCtx
             .MetadataRows

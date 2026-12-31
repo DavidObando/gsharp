@@ -327,7 +327,7 @@ internal shared class SmartCastStability {
 
     func IsStableClrMember(member MemberInfo) bool {
         if member is FieldInfo field {
-            return !field.IsStatic && field.IsInitOnly
+            return !field.IsStatic && field.IsInitOnly && !field.FieldType.IsByRef
         }
         if member is not PropertyInfo property ||
             property.GetIndexParameters().Length != 0 ||

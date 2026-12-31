@@ -766,6 +766,32 @@ internal partial class ExpressionBinder {
         initSyntax
     )
 
+    private func BindImportedRefFieldAssignment(
+        member SyntaxToken,
+        receiver BoundExpression,
+        field FieldInfo,
+        valueSyntax ExpressionSyntax
+    ) BoundExpression {
+        let target = BindImportedRefField(member, receiver, field)
+        if target is not BoundDereferenceExpression dereference {
+            return target
+        }
+        if RefCapabilities.IsReadOnlyStorage(target) {
+            Diagnostics.ReportCannotAssign(member.Location, field.Name)
+            return BoundErrorExpression(member)
+        }
+        let value = BindAssignmentRhs(valueSyntax, target.Type)
+        if AsyncBoundTreeQueries.HasAwait(value) {
+            Diagnostics.ReportManagedReference(
+                valueSyntax.Location,
+                "ref field '${field.Name}' cannot survive suspension"
+            )
+            return BoundErrorExpression(member)
+        }
+        let converted = conversions.BindConversion(valueSyntax.Location, value, target.Type)
+        return BoundIndirectAssignmentExpression(nil, dereference.Operand, converted)
+    }
+
     private func BindInitializerMemberAssignment(
         receiverLocal LocalVariableSymbol,
         receiverType TypeSymbol,
@@ -880,6 +906,14 @@ internal partial class ExpressionBinder {
                 )
                 let _ = BindExpression(valueSyntax)
                 return nil
+            }
+            if instanceMember is FieldInfo refField && refField.FieldType.IsByRef {
+                return BindImportedRefFieldAssignment(
+                    memberIdentifier,
+                    BoundVariableExpression(anchor, receiverLocal),
+                    refField,
+                    valueSyntax
+                )
             }
             if !TryGetWritableClrMember(instanceMember, receiverType, out _, out var instTargetSymbol, out _) {
                 Diagnostics.ReportCannotAssign(separator.Location, propertyName)
@@ -1524,6 +1558,14 @@ internal partial class ExpressionBinder {
                     DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, assignmentReceiverType)
                 )
                 return BoundErrorExpression(nil)
+            }
+            if instanceMember is FieldInfo refField && refField.FieldType.IsByRef {
+                return BindImportedRefFieldAssignment(
+                    syntax.FieldIdentifier,
+                    assignmentReceiver,
+                    refField,
+                    syntax.Value
+                )
             }
             if !TryGetWritableClrMember(
                 instanceMember,
@@ -3676,7 +3718,8 @@ internal partial class ExpressionBinder {
     }
 
     private func BindRefGetterCompoundAssignment(
-        syntax EventSubscriptionExpressionSyntax
+        syntax EventSubscriptionExpressionSyntax,
+        storage BoundExpression? = nil
     ) BoundExpression -> BindIndirectCompoundAssignmentExpression(
         IndirectCompoundAssignmentExpressionSyntax(
             syntax.SyntaxTree,
@@ -3685,7 +3728,8 @@ internal partial class ExpressionBinder {
             syntax.Value,
             syntax.ReturnsPreviousValue,
             syntax.IsIncrementDecrement
-        )
+        ),
+        storage
     )
 
     internal func BindTupleElementAssignment(
@@ -3973,6 +4017,12 @@ internal partial class ExpressionBinder {
             ) {
             let _ = BindExpression(syntax.Value)
             return BoundErrorExpression(nil)
+        }
+        if instanceMember is FieldInfo refField && refField.FieldType.IsByRef {
+            return BindRefGetterCompoundAssignment(
+                syntax,
+                BindImportedRefField(memberNameSyntax, boundReceiver, refField)
+            )
         }
         if (
             instanceMember is PropertyInfo compoundProperty &&
@@ -4390,25 +4440,27 @@ internal partial class ExpressionBinder {
     /// variable) is hoisted into a synthesized read-only temp local so it is
     /// evaluated exactly once, then desugared to `*tmp = *tmp op value`.
     private func BindIndirectCompoundAssignmentExpression(
-        syntax IndirectCompoundAssignmentExpressionSyntax
+        syntax IndirectCompoundAssignmentExpressionSyntax,
+        storage BoundExpression? = nil
     ) BoundExpression {
         let tracked = binderCtx.TrackCompoundRhsEntrySnapshot(syntax.Value)
         try {
-            return BindIndirectCompoundAssignmentExpressionCore(syntax)
+            return BindIndirectCompoundAssignmentExpressionCore(syntax, storage)
         } finally {
             binderCtx.UntrackCompoundRhsEntrySnapshot(syntax.Value, tracked)
         }
     }
 
     private func BindIndirectCompoundAssignmentExpressionCore(
-        syntax IndirectCompoundAssignmentExpressionSyntax
+        syntax IndirectCompoundAssignmentExpressionSyntax,
+        storage BoundExpression?
     ) BoundExpression {
         let incrementOperatorText string? = if syntax.IsIncrementDecrement {
             (if syntax.OperatorToken.Kind == SyntaxKind.PlusEqualsToken { "++" } else { "--" })
         } else {
             default(string?)
         }
-        let pointer = BindIndirectAssignmentPointer(syntax.Target, out var pointeeType, incrementOperatorText)
+        let pointer = BindIndirectAssignmentPointer(syntax.Target, out var pointeeType, incrementOperatorText, storage)
         if pointer is BoundErrorExpression {
             return pointer
         }
@@ -4530,7 +4582,8 @@ internal partial class ExpressionBinder {
     private func BindIndirectAssignmentPointer(
         target ExpressionSyntax,
         out pointeeType TypeSymbol,
-        incrementOperatorText string? = nil
+        incrementOperatorText string? = nil,
+        boundStorage BoundExpression? = nil
     ) BoundExpression {
         pointeeType = TypeSymbol.Error
         let unwrappedTarget = AssignmentTargetSyntaxFacts.UnwrapParentheses(target)
@@ -4569,7 +4622,7 @@ internal partial class ExpressionBinder {
             }
             return pointer
         }
-        let storage = BindExpression(target)
+        let storage = boundStorage ?? BindExpression(target)
         if storage is BoundErrorExpression {
             return storage
         }
@@ -5962,6 +6015,9 @@ internal partial class ExpressionBinder {
                     DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, receiverType)
                 )
                 return BoundErrorExpression(nil)
+            }
+            if instanceMember is FieldInfo refField && refField.FieldType.IsByRef {
+                return BindImportedRefFieldAssignment(syntax.FieldIdentifier, receiver, refField, syntax.Value)
             }
             if !TryGetWritableClrMember(
                 instanceMember,

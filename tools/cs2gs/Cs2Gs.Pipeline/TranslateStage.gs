@@ -1487,7 +1487,11 @@ class TranslateStage : IMigrationStage {
                         )
                     }
                 }
-            } catch (IOException) { } catch (XmlException) { }
+            } catch (IOException) {
+                // The project file is unavailable. Use no source location.
+            } catch (XmlException) {
+                // The project file is invalid. Use no source location.
+            }
             return nil
         }
 

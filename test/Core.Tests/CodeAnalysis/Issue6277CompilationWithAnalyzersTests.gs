@@ -1307,10 +1307,21 @@ class UnmarkedAnalyzer : GSharpDiagnosticAnalyzer {
     @Fact
     func AnalyzerAssemblyLoader_SharedDispose_DoesNotPoisonSubsequentLoads() {
         let internalAnalyzers = LocateInternalAnalyzersAssembly()
+        let paths = []string{internalAnalyzers}
+        let before = AnalyzerAssemblyLoader.Shared.LoadAnalyzers(paths, out var beforeDiags)
+        Assert.NotEmpty(before)
         AnalyzerAssemblyLoader.Shared.Dispose()
-        let analyzers = AnalyzerAssemblyLoader.Shared.LoadAnalyzers([]string{internalAnalyzers}, out var hostDiags)
-        Assert.Empty(hostDiags)
-        Assert.NotEmpty(analyzers)
+        let analyzers = AnalyzerAssemblyLoader.Shared.LoadAnalyzers(paths, out var hostDiags)
+        let summary = (d Diagnostic) -> (d.Id, d.Severity, d.Message)
+        Assert.Equal(beforeDiags.Select(summary).ToArray(), hostDiags.Select(summary).ToArray())
+        Assert.All(
+            hostDiags,
+            (d Diagnostic) -> {
+                Assert.Equal(DiagnosticDescriptors.AnalyzerCoreVersionMismatch.Id, d.Id)
+                Assert.Equal(DiagnosticSeverity.Warning, d.Severity)
+            }
+        )
+        Assert.Equal(before.Length, analyzers.Length)
     }
 
     @MethodImpl(MethodImplOptions.NoInlining)

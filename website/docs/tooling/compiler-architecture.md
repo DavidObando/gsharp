@@ -13,6 +13,7 @@ G# has a shared front end and one execution backend: the emit pipeline used by e
 
 ```mermaid
 flowchart LR
+    accTitle: Compiler pipeline from source text to the emit backend
     source[".gs source"] --> lexer[Lexer] --> parser[Parser] --> tree[Syntax tree]
     tree --> binder[Binder] --> bound[BoundProgram] --> lowerer[Lowerer] --> backend[Emit backend]
 ```
@@ -25,6 +26,7 @@ The production compiler path writes managed PE metadata directly with `Reflectio
 
 ```mermaid
 flowchart LR
+    accTitle: Emit backend that writes the assembly and the debug symbols
     program["BoundProgram (lowered)"] --> emitter[ReflectionMetadataEmitter] --> assembly[PE assembly]
     emitter --> pdbEmitter[PortablePdbEmitter] --> pdb[Sidecar or embedded PDB]
 ```

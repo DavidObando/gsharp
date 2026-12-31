@@ -6,10 +6,14 @@ package GSharp.GeneratorHost.Tests
 
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.IO
 import System.Linq
+import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
+import System.Text.Json
+import GSharp.GeneratorHost
 import GSharp.Gsgen.Cli
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
@@ -169,6 +173,180 @@ partial class Foo {
         let manifestLines = File.ReadAllLines(manifest).Where((l string) -> l.Length > 0).ToList()
         let manifestEntry = Assert.Single(manifestLines)
         Assert.Equal(Path.GetFullPath(single), Path.GetFullPath(manifestEntry))
+    }
+
+    @Theory
+    @InlineData("")
+    @InlineData(".nuget/packages/microsoft.netcore.app.ref/10.0.0/analyzers/dotnet/cs")
+    func FrameworkRegexSkipsWitnessesWithoutChangingOutput(layout string) {
+        let references = RefPackReferencePaths()
+        if references.Count == 0 {
+            return
+        }
+        let pack = DirectoryInfo(Path.GetDirectoryName(references[0])!!).Parent!!.Parent!!
+        let installed = Path.Combine(
+            pack.FullName,
+            "analyzers",
+            "dotnet",
+            "cs",
+            "System.Text.RegularExpressions.Generator.dll"
+        )
+        if !File.Exists(installed) {
+            return
+        }
+        var regex = installed
+        if layout.Length != 0 {
+            let directory = Directory.CreateDirectory(Path.Combine(this.workDir, layout))
+            regex = Path.Combine(directory.FullName, Path.GetFileName(installed))
+            File.Copy(installed, regex)
+        }
+        let gs = this.WriteGs("Regexes.gs", `package App
+import System
+import System.Text.RegularExpressions
+partial class Regexes {
+    shared {
+        @GeneratedRegex("a+")
+        public partial func Read() Regex;
+    }
+}
+func Probe() int32 -> Math.Abs(-2)
+`)
+        let run = func(name string, paths []string)(string, string, int64) {
+            let dir = Path.Combine(this.workDir, name)
+            let args = List[string]{"/gs:$gs", "/out:$dir"}
+            args.AddRange(paths.Select((path string) -> "/analyzer:$path"))
+            args.AddRange(references.Select((path string) -> "/r:$path"))
+            let log = StringWriter()
+            using let measurements = CompilationMeasurements.Start("gsgen-test")
+            let code = GsgenProgram.Run(args.ToArray(), log)
+            Assert.True(code == 0, log.ToString())
+            let files = Directory.GetFiles(dir, "*.g.gs")
+            Array.Sort(files, StringComparer.Ordinal)
+            let output = string.Join(
+                "\n",
+                files.Select((file string) -> Path.GetFileName(file) + "\n" + File.ReadAllText(file))
+            )
+            Assert.Contains("partial class Regexes", output)
+            return (log.ToString(), output, measurements.GetCounter("generator.witness.sites"))
+        }
+        const force = "GSHARP_FORCE_INVOCATION_WITNESSES"
+        let previous = Environment.GetEnvironmentVariable(force)
+        try {
+            Environment.SetEnvironmentVariable(force, nil)
+            let (fastLog, fast, fastSites) = run("fast", []string{regex})
+            Assert.Contains("projection: declarations only", fastLog)
+            Assert.Equal(0, fastSites)
+            let (mixedLog, mixed, mixedSites) = run("mixed", []string{regex, GeneratorDllFactory.Value})
+            Assert.Contains("projection: invocation witnesses", mixedLog)
+            Assert.True(mixedSites > 0)
+            Assert.Equal(fast, mixed)
+            Environment.SetEnvironmentVariable(force, "1")
+            let (fullLog, full, fullSites) = run("full", []string{regex})
+            Assert.Contains("projection: invocation witnesses", fullLog)
+            Assert.Equal(mixedSites, fullSites)
+            Assert.Equal(fast, full)
+        } finally {
+            Environment.SetEnvironmentVariable(force, previous)
+        }
+    }
+
+    @Fact
+    func LibraryPackageLayoutDoesNotRequireWitnesses() {
+        let references = RefPackReferencePaths()
+        if references.Count == 0 {
+            return
+        }
+        let pack = DirectoryInfo(Path.GetDirectoryName(references[0])!!).Parent!!.Parent!!
+        const name = "System.Text.Json.SourceGeneration.dll"
+        let installed = Path.Combine(pack.FullName, "analyzers", "dotnet", "cs", name)
+        if !File.Exists(installed) {
+            return
+        }
+        let directory = Directory.CreateDirectory(
+            Path.Combine(this.workDir, ".nuget/packages/system.text.json/10.0.0/analyzers/dotnet/roslyn4.4/cs")
+        )
+        let analyzer = Path.Combine(directory.FullName, name)
+        File.Copy(installed, analyzer)
+        using let discovery = GeneratorRunner.Discover([]string{analyzer})
+        Assert.Single(discovery.Generators)
+        Assert.Empty(discovery.Failures)
+        Assert.False(discovery.RequiresWitnesses)
+    }
+
+    @Fact
+    func MicrosoftLikeGeneratorWithoutMicrosoftKeyNeedsWitnesses() {
+        let directory = Directory
+            .CreateDirectory(
+                Path.Combine(this.workDir, "packs", "Microsoft.NETCore.App.Ref", "10.0.0", "analyzers", "dotnet", "cs")
+            )
+            .FullName
+        let candidate = Path.Combine(directory, "System.Text.Json.SourceGeneration.dll")
+        WriteWitnessFixture(candidate, `
+            using Microsoft.CodeAnalysis;
+            namespace System.Text.Json.SourceGeneration;
+            [Generator]
+            public sealed class JsonSourceGenerator : IIncrementalGenerator {
+                public void Initialize(IncrementalGeneratorInitializationContext context) { }
+            }
+            `)
+        using let discovery = GeneratorRunner.Discover([]string{candidate})
+        Assert.Single(discovery.Generators)
+        Assert.Empty(discovery.Failures)
+        Assert.True(discovery.RequiresWitnesses)
+    }
+
+    @Fact
+    func SyntaxKindOnlyGeneratorReferenceRequiresWitnesses() {
+        const fixture = `
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+namespace System.Text.Json.SourceGeneration;
+[Generator]
+public sealed class JsonSourceGenerator : IIncrementalGenerator {
+    public void Initialize(IncrementalGeneratorInitializationContext context) {
+        SYNTAX_PROVIDER
+    }
+}
+`
+        const syntaxProvider = `
+        var invocations = context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node.IsKind(SyntaxKind.InvocationExpression),
+            static (ctx, _) => ctx.Node);
+        context.RegisterSourceOutput(invocations,
+            static (output, _) => output.AddSource("Observed", "class Observed {}"));
+`
+        let publicKey = ImmutableArray.CreateRange(typeof(JsonSerializer).Assembly.GetName().GetPublicKey()!!)
+        let safeDir = Directory.CreateDirectory(Path.Combine(this.workDir, "declarations"))
+        const name = "System.Text.Json.SourceGeneration.dll"
+        let safe = Path.Combine(safeDir.FullName, name)
+        let candidate = Path.Combine(this.workDir, name)
+        WriteWitnessFixture(safe, fixture.Replace("SYNTAX_PROVIDER", ""), publicKey)
+        WriteWitnessFixture(candidate, fixture.Replace("SYNTAX_PROVIDER", syntaxProvider), publicKey)
+        using let declarations = GeneratorRunner.Discover([]string{safe})
+        Assert.Single(declarations.Generators)
+        Assert.Empty(declarations.Failures)
+        Assert.False(declarations.RequiresWitnesses)
+        using let invocations = GeneratorRunner.Discover([]string{candidate})
+        Assert.Single(invocations.Generators)
+        Assert.Empty(invocations.Failures)
+        Assert.True(invocations.RequiresWitnesses)
+    }
+
+    @Fact
+    func ChangedGeneratorAssemblyReferencesInvalidateTheScan() {
+        let candidate = Path.Combine(this.workDir, "Changed.dll")
+        let demand = typeof(GeneratorRunner).Assembly.GetType("GSharp.GeneratorHost.GeneratorWitnessDemand")!!
+        let scan = demand.GetMethod("HasOnlyAuditedReferences", BindingFlags.Static | BindingFlags.NonPublic)!!
+        WriteWitnessFixture(candidate, "public class Generator { public int Value; }")
+        let modified = File.GetLastWriteTimeUtc(candidate)
+        Assert.Equal(true, scan.Invoke(nil, []object?{candidate, 0, nil}))
+        File.Delete(candidate)
+        WriteWitnessFixture(
+            candidate,
+            "public class Generator { public Microsoft.CodeAnalysis.Operations.IInvocationOperation Value; }"
+        )
+        File.SetLastWriteTimeUtc(candidate, modified.AddMinutes(-1))
+        Assert.Equal(false, scan.Invoke(nil, []object?{candidate, 0, nil}))
     }
 
     @Fact
@@ -648,6 +826,27 @@ namespace GsgenTestGenerators
     }
 
     shared {
+        private func WriteWitnessFixture(
+            path string,
+            source string,
+            publicKey ImmutableArray[uint8] = default(ImmutableArray[uint8])
+        ) {
+            let references = RuntimeReferencePaths().Select(
+                (p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p))
+            )
+            let compilation = CSharpCompilation.Create(
+                Path.GetFileNameWithoutExtension(path),
+                []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithCryptoPublicKey(publicKey)
+                    .WithPublicSign(!publicKey.IsDefaultOrEmpty)
+            )
+            using let stream = File.Create(path)
+            let emit = compilation.Emit(stream)
+            Assert.True(emit.Success, string.Join("\n", emit.Diagnostics))
+        }
+
         private func AssertGeneratedSourceCompiles(
             content string,
             assemblyName string,

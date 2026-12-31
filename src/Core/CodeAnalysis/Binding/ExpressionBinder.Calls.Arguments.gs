@@ -230,7 +230,8 @@ internal partial class ExpressionBinder {
         typeArgSymbols ImmutableArray[TypeSymbol],
         hasUnresolvedTypeArguments bool,
         discardCallableMember() -> void,
-        @NotNullWhen(true) out result BoundExpression?
+        @NotNullWhen(true) out result BoundExpression?,
+        deferUnsafeSpanReceiver bool = false
     ) bool {
         result = nil
         if TryBindExtensionFunctionOverload(
@@ -260,7 +261,8 @@ internal partial class ExpressionBinder {
             out var importedExt,
             explicitTypeArgs,
             typeArgSymbols,
-            argumentNames
+            argumentNames,
+            deferUnsafeSpanReceiver
         ) {
             if !(importedExt is BoundErrorExpression) || Diagnostics.Count > mark {
                 discardCallableMember()
@@ -1605,6 +1607,13 @@ internal partial class ExpressionBinder {
         if memberClrType == nil {
             return false
         }
+        if memberClrType.IsByRef {
+            memberClrType = Invariant.Required(
+                memberClrType.GetElementType(),
+                "a byref callable member has a pointee",
+                expression: "memberClrType.GetElementType()"
+            )
+        }
         let memberTypeSymbol = if fromDerivedType {
             GetInheritedClrMemberType(receiver.Type, member)
         } else {
@@ -1615,8 +1624,8 @@ internal partial class ExpressionBinder {
             }
         }
         let prevSelectedCallablePropertyLoad = lastSelectedCallablePropertyLoad
-        var delegateLoad = ApplyCallableMemberNarrowing(
-            BoundClrPropertyAccessExpression(nil, receiver, member, memberTypeSymbol)
+        var delegateLoad = ConversionClassifier.AutoDereferenceRefReturn(
+            ApplyCallableMemberNarrowing(BoundClrPropertyAccessExpression(nil, receiver, member, memberTypeSymbol))
         )
         let calleeLoad = delegateLoad
         calleeLoad.CalleeIdentifier = ce.Identifier
@@ -2974,7 +2983,8 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?,
         explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-        argumentNames ImmutableArray[string] = default(ImmutableArray[string])
+        argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
+        deferUnsafeSpanReceiver bool = false
     ) bool {
         result = nil
         if arguments.Any((argument BoundExpression) -> argument is BoundErrorExpression{InvalidLambdaReturns: true}) &&
@@ -3495,6 +3505,13 @@ internal partial class ExpressionBinder {
                     ImmutableArray.CreateRange[TypeSymbol?](typeArgSymbols)
                 }
             )
+        }
+        if deferUnsafeSpanReceiver &&
+            VariadicCarriers.GetImplicitArraySpanOperand(
+                receiver.Type,
+                MemberLookup.GetClrMethodParameterTypeSymbol(receiver.Type, best, 0, extensionTypeArgSymbolsForCall)
+            ) != nil {
+            return false
         }
         let returnOverride = ResolveImportedGenericReturnType(best, typeArgSymbols) ??
             MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(best, extensionSymbolicTypeArgs, receiver.Type)

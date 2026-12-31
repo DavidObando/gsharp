@@ -157,10 +157,13 @@ internal shared class ParameterMetadataEmitter {
         returnType TypeSymbol,
         returnRefKind RefKind,
         parameters ImmutableArray[ParameterSymbol],
-        includeMarshalling bool
+        includeMarshalling bool,
+        obliviousPropertyGetter bool? = nil
     ) SignatureRows {
         let first = MetadataTokens.ParameterHandle(emitCtx.Metadata.GetRowCount(TableIndex.Param) + 1)
-        let plan = MethodNullabilityPlan.ForParameters(returnType, parameters)
+        let plan = MethodNullabilityPlan
+            .ForParameters(returnType, parameters)
+            .WithObliviousPropertyValue(obliviousPropertyGetter)
         let returnRow ParameterHandle? = if NeedsReturnParameter(plan, returnType, returnRefKind, nil) {
             AddReturnParameter(emitCtx)
         } else {

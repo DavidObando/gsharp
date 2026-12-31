@@ -2921,7 +2921,11 @@ internal partial class StatementBinder {
 
         internal func ValidateFieldInitializer(field FieldSymbol, initializer BoundExpression) {
             let state = NewState()
-            let initScoped = EvaluateExpression(initializer, state, emitDiagnostics: true)
+            let initScoped = EvaluateExpression(
+                Lowerer.LowerInitializerExpression(initializer),
+                state,
+                emitDiagnostics: true
+            )
             if (initScoped.Depth != 0) &&
                 (TypeSymbol.IsByRefLike(UnwrapByRefType(initializer.Type)) || TypeSymbol.IsByRefLike(field.Type)) {
                 let location = initializer.Syntax?.Location ?? default(TextLocation)
@@ -2963,6 +2967,30 @@ internal partial class StatementBinder {
             return depth
         }
 
+        private func ReadLocalStorageScope(local LocalVariableSymbol, syntax SyntaxNode?) EscapeScope ->
+        EscapeScope{
+            Depth: if syntax != nil && local.DeclaringSyntax == nil && ConversionClassifier.IsImplicitInTemp(local) {
+                ImplicitInTemporaryDepth(syntax.Parent)
+            } else {
+                SlotDepth(local)
+            }
+        }
+
+        private func ImplicitInTemporaryDepth(node SyntaxNode?) int32 {
+            var current = node
+            // A value arm does not own the temporary that supplies its result.
+            while current != nil &&
+                (
+                    !IsSlotScope(current) ||
+                        current.Kind is SyntaxKind.BlockExpression or
+                            SyntaxKind.SwitchExpressionArm or
+                            SyntaxKind.IfLetExpression
+                ) {
+                current = current.Parent
+            }
+            return SyntaxDepth(current)
+        }
+
         private func IsFunctionScopedLocal(local LocalVariableSymbol) bool ->
         !trackLexicalSlots && IsExplicitlyScopedLocal(local)
 
@@ -2994,9 +3022,9 @@ internal partial class StatementBinder {
                 case BoundVariableExpression{Variable: ParameterSymbol} {
                     return false
                 }
-                case BoundVariableExpression{Variable: LocalVariableSymbol local} {
+                case BoundVariableExpression{Variable: LocalVariableSymbol local} variable {
                     if local.RefKind == RefKind.None && local.Type is not ByRefTypeSymbol {
-                        return EscapeScope{Depth: SlotDepth(local)}
+                        return ReadLocalStorageScope(local, variable.Syntax)
                     }
                     if TryReadCapturedAliasFromState(local, state) is {} captured {
                         return captured.HasScopedTarget
@@ -3472,6 +3500,10 @@ internal partial class StatementBinder {
                             }
                         }
                         case local is LocalVariableSymbol {
+                            if trackLexicalSlots && ConversionClassifier.IsImplicitInTemp(local) {
+                                captured.HasScopedTarget = captured.HasScopedTarget |
+                                    ReadLocalStorageScope(local, varExpr.Syntax)
+                            }
                             if IsFunctionScopedLocal(local) {
                                 captured.HasScopedTarget = true
                             }
@@ -6740,6 +6772,16 @@ internal partial class StatementBinder {
                     arg is BoundAddressOfExpression ||
                     arg.Type is ByRefTypeSymbol
                 let argOperand = if isByRef && arg is BoundAddressOfExpression addr { addr.Operand } else { arg }
+                if trackLexicalSlots &&
+                    isByRef &&
+                    argOperand is BoundBlockExpression{
+                        Syntax: nil,
+                        Expression: BoundVariableExpression{Variable: LocalVariableSymbol temp}
+                    } &&
+                    ConversionClassifier.IsImplicitInTemp(temp) {
+                    // An omitted argument has no syntax of its own.
+                    slotDepths[temp] = ImplicitInTemporaryDepth(callExpression.Syntax)
+                }
                 let argPointeeType = UnwrapByRefType(argOperand.Type)
                 let argValScoped = EvaluateExpression(argOperand, state, emitDiagnostics, visited)
                 let capturedTarget = if isByRef {
@@ -8140,6 +8182,17 @@ internal partial class StatementBinder {
                 }
                 case idx is BoundIndexExpression {
                     return false
+                }
+                case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol, Receiver: {} receiver} {
+                    // The field contains a reference; it is not the receiver's own storage.
+                    return HasFunctionLocalReferentScope(
+                        receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
                     return field.Receiver != nil &&
