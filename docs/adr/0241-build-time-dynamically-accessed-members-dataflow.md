@@ -135,3 +135,16 @@ ILLink's dataflow covers locals, branches, generics, intrinsics and compiler-gen
 ### Run the Roslyn ILLink analyzer over a C# projection
 
 ADR-0239 rejects this: there's no Roslyn bridge.
+
+## Amendment (2026-12-31, issue #7200): `BindingFlags` intrinsics on `System.Type`
+
+ILLink does not use the metadata annotation for `this` on the `System.Type` reflection intrinsics that take `BindingFlags`: `GetConstructors`, `GetMethods`, `GetFields`, `GetProperties`, `GetEvents`, `GetNestedTypes`, `GetMembers`, and the single-member forms `GetConstructor`, `GetMethod`, `GetField`, `GetProperty`, `GetEvent`, `GetNestedType` and `GetMember`. It derives the requirement from the flags argument (`GetDynamicallyAccessedMemberTypesFromBindingFlagsFor*` in `HandleCallAction.cs`). The metadata annotation requires the public and the non-public member types, so the build reported IL2070 and IL2075 that ILLink does not report, for example for `t.GetConstructors(BindingFlags.Public)`.
+
+For these calls, the build now uses ILLink's rules in `TrimBindingFlagsIntrinsic`. This is the only hand-written API table of the analysis, and it is limited to ILLink's intrinsic list.
+
+- A constant flags value gives the requirement: `Public` gives the public member types and `NonPublic` gives the non-public member types. Flags without `Public` and `NonPublic` give no requirement. Flags outside ILLink's supported set give both. A method without a flags parameter uses ILLink's default flags.
+- `GetConstructor` with an empty `Type[]` that the call creates requires only `PublicParameterlessConstructor`, as in ILLink.
+- One query finds the constant value. It accepts literals, enum members, `const` locals, fields and globals, and `|`, `&`, `^` and `~` of constants. ILLink does not fold `ldc; ldc; or` (#7199), so it can report a warning that the build does not report. That is permitted.
+- A flags parameter has an unknown value for ILLink, so the build requires both halves. ILLink can know the value of other operands, for example a local or the result of a method that returns a constant, so the build reports nothing for them.
+
+The parity corpus file `e2etests/illink-parity/BindingFlags.gs` covers each method.

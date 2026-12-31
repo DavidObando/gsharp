@@ -94,7 +94,14 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
 
         /// Formats ILLink's list of the member types that the source does not declare.
         internal func FormatMissing(required int32, available int32) string {
-            let missing = required & ~available
+            var missing = required & ~available
+            // ILLink names `PublicConstructors` (two bits) when the source does not declare all of it, also when the
+            // source declares `PublicParameterlessConstructor` (issue #7200).
+            let publicConstructors = cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors)
+            if (required & publicConstructors) == publicConstructors &&
+                (available & publicConstructors) != publicConstructors {
+                missing |= publicConstructors
+            }
             if missing == -1 {
                 return "'DynamicallyAccessedMemberTypes.All'"
             }
@@ -512,7 +519,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
 
         // Looks through what the compiler inserted around an operand: an implicit conversion shares the operand's
         // syntax (an explicit cast has its own), and an ADR-0186 platform check carries a `PlatformCheckMessage`.
-        private func Operand(expression BoundExpression) BoundExpression {
+        internal func Operand(expression BoundExpression) BoundExpression {
             var current = expression
             while true {
                 if current is BoundConversionExpression conversion &&
@@ -541,6 +548,9 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 nil
             }
         }
+
+        /// Returns whether an operand is a parameter. ILLink does not know the value of a parameter.
+        internal func IsParameter(expression BoundExpression) bool -> BareParameter(expression) != nil
 
         private func Resolve(
             call BoundCallOperationExpression,
@@ -635,9 +645,14 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 Report(arguments[i], context, required, "IL2067", "IL2072", prefix)
             }
         }
-        if annotations[0] != NoAnnotation && receiver != nil {
+        // Issue #7200: ILLink derives the `this` requirement of a `BindingFlags` intrinsic from its arguments.
+        var thisRequired = annotations[0]
+        if method != nil && TrimBindingFlagsIntrinsic.TryGetThisRequirement(method, arguments, out var intrinsic) {
+            thisRequired = intrinsic
+        }
+        if thisRequired != NoAnnotation && receiver != nil {
             let prefix = "'this' argument does not satisfy {0} in call to '${targetName}'. "
-            Report(receiver, context, annotations[0], "IL2070", "IL2075", prefix)
+            Report(receiver, context, thisRequired, "IL2070", "IL2075", prefix)
         }
     }
 
