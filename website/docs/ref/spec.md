@@ -1198,6 +1198,9 @@ InterfaceBody    = "{" ( InterfaceMethodDecl | PropertyDecl | EventDecl )* "}" .
 InterfaceMethodDecl = "func" identifier "(" Parameters? ")" TypeClause? FunctionBody .  (* FunctionBody ";" = no-body (abstract) marker;  *)
 ```
 
+A field initializer or a base-constructor argument can be a block expression.
+Base-constructor arguments are evaluated in order before the call.
+
 An explicit interface implementation places its interface type immediately
 after the member keyword:
 

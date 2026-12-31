@@ -2920,7 +2920,11 @@ internal partial class StatementBinder {
 
         internal func ValidateFieldInitializer(field FieldSymbol, initializer BoundExpression) {
             let state = NewState()
-            let initScoped = EvaluateExpression(initializer, state, emitDiagnostics: true)
+            let initScoped = EvaluateExpression(
+                Lowerer.LowerInitializerExpression(initializer),
+                state,
+                emitDiagnostics: true
+            )
             if (initScoped.Depth != 0) &&
                 (TypeSymbol.IsByRefLike(UnwrapByRefType(initializer.Type)) || TypeSymbol.IsByRefLike(field.Type)) {
                 let location = initializer.Syntax?.Location ?? default(TextLocation)
