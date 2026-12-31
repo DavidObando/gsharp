@@ -1408,6 +1408,32 @@ internal partial class ExpressionBinder {
                 receiverType: receiverType,
                 explicitMethodTypeArguments: explicitTypeArgSymbols
             )
+            var symbolicProbeArguments = default(ImmutableArray[TypeSymbol])
+            let recoverProbeTypeArguments = func(method MethodInfo) ImmutableArray[TypeSymbol?] {
+                if !method.IsGenericMethod {
+                    return default(ImmutableArray[TypeSymbol?])
+                }
+                if symbolicProbeArguments.IsDefault {
+                    let probeArgumentSymbols = [argTypes.Length]TypeSymbol
+                    if offset == 1 {
+                        probeArgumentSymbols[0] = receiverType ?? TypeSymbol.Error
+                    }
+                    for var i = 0; i < boundArgs.Length; i++ {
+                        probeArgumentSymbols[i + offset] = if deferred.Contains(i) {
+                            TypeSymbol.Error
+                        } else {
+                            boundArgs[i].Type
+                        }
+                    }
+                    symbolicProbeArguments = ImmutableArray.Create(probeArgumentSymbols)
+                }
+                return MemberLookup.BuildSymbolicMethodTypeArgs(
+                    method,
+                    explicitTypeArgSymbols,
+                    symbolicProbeArguments,
+                    argumentNames: deferredArgumentNames
+                )
+            }
             let hasUntypedInput = deferredIndices.Any(
                 idx ->
                 OverloadResolver.GetLambdaArgumentSyntax(
@@ -1446,6 +1472,7 @@ internal partial class ExpressionBinder {
             var useReleasedProbe = false
             if releasedProbe.Best is {} releasedMethod {
                 let parameters = releasedMethod.GetParameters()
+                let methodTypeArguments = recoverProbeTypeArguments(releasedMethod)
                 useReleasedProbe = deferredIndices.All(
                     idx -> {
                         let slot = MapSourceArgumentToParameter(parameters, ce, idx, offset)
@@ -1456,11 +1483,12 @@ internal partial class ExpressionBinder {
                             return false
                         }
                         let delegateType = StripTopLevelNullability(
-                            if receiverType != nil {
-                                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, releasedMethod, slot)
-                            } else {
-                                ClrNullability.GetParameterTypeSymbol(parameters[slot])
-                            }
+                            MemberLookup.GetClrMethodParameterTypeSymbol(
+                                receiverType ?? TypeSymbol.Error,
+                                releasedMethod,
+                                slot,
+                                methodTypeArguments
+                            )
                         )
                         return MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) &&
                             target != nil &&
@@ -1482,6 +1510,7 @@ internal partial class ExpressionBinder {
                     argTypes,
                     explicitTypeArgs,
                     deferredArgumentNames,
+                    recoverProbeTypeArguments,
                     symbolicArgumentClassifier
                 ) {
                 return
@@ -1881,6 +1910,7 @@ internal partial class ExpressionBinder {
     /// @param argTypes The CLR argument types, `nil` at each literal.
     /// @param explicitTypeArgs The explicit method type arguments.
     /// @param argumentNames The argument names.
+    /// @param recoverProbeTypeArguments Recovers the candidate's symbolic type arguments before reading lambda targets.
     /// @param symbolicArgumentClassifier The symbolic argument classifier for the other arguments.
     /// @returns `true` when every deferred literal has a target.
     private func TryBindDeferredLambdasPerCandidate(
@@ -1894,6 +1924,7 @@ internal partial class ExpressionBinder {
         argTypes []Type?,
         explicitTypeArgs []?Type,
         argumentNames IReadOnlyList[string?]?,
+        recoverProbeTypeArguments(MethodInfo) -> ImmutableArray[TypeSymbol?],
         symbolicArgumentClassifier(
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )?
@@ -1937,6 +1968,7 @@ internal partial class ExpressionBinder {
                 shape = closedMethod
             }
             let parameters = shape.GetParameters()
+            let methodTypeArguments = recoverProbeTypeArguments(shape)
             let targets = Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]()
             var applicable = true
             for idx in deferredIndices {
@@ -1950,11 +1982,12 @@ internal partial class ExpressionBinder {
                     parameters[paramIndex].ParameterType.IsByRef {
                     return false
                 }
-                let parameterType = if receiverType != nil {
-                    MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, shape, paramIndex)
-                } else {
-                    ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
-                }
+                let parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                    receiverType ?? TypeSymbol.Error,
+                    shape,
+                    paramIndex,
+                    methodTypeArguments
+                )
                 let delegateType = StripTopLevelNullability(parameterType)
                 if method.IsGenericMethod &&
                     TypeSymbol.ContainsTypeParameter(delegateType) ||

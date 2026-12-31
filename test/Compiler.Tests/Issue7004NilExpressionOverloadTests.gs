@@ -5,10 +5,37 @@
 package GSharp.Compiler.Tests
 
 import System
+import System.Linq
 import System.Text
 import Xunit
 
 class Issue7004NilExpressionOverloadTests {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func GenericTreeProbesPreserveNullableAndPlatformResultArguments(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Linq.Expressions;
+namespace NilGeneric7081;
+public static class Api {
+    public static string Platform() => "a";
+    public static string H<T>(T value, Expression<Func<T, T>> f) => "func";
+    public static string H<T>(T value, Expression<Action<T>> f) => "action";
+}
+`, "NilGeneric7081")
+        let program = fixture.Compile(`import System
+import NilGeneric7081
+Console.WriteLine(Api.H(Api.Platform(), x -> nil))
+Console.WriteLine(Api.H[string?]("a", x -> nil))
+Console.WriteLine(Api.H[string]("a", x -> nil))
+Console.WriteLine(Api.H(1, x -> nil))
+`, "GenericNilTreeTargets", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + api).ToArray())
+        IlVerifier.Verify(program, []string{api})
+        Assert.Equal("func\nfunc\nfunc\naction\n".ReplaceLineEndings(Environment.NewLine), fixture.Run(program))
+    }
+
     @Fact
     func NestedDelegateResultsPreferAValueReturningDelegate() {
         using let fixture = NativeSliceLanguageTests.Fixture()
