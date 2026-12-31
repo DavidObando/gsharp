@@ -575,10 +575,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// supported marshalling table (ADR-0086 §2 / issue #727).
     /// @param location The offending type-clause location.
     /// @param typeName The display name of the unsupported type.
-    func ReportPInvokeUnsupportedMarshallingType(
+    func ReportPInvokeUnsupportedMarshallingType(location TextLocation, typeName string) ->
+    ReportPInvokeUnsupportedMarshallingType(location, typeName, runtimeMarshallingDisabled: false)
+
+    internal func ReportPInvokeUnsupportedMarshallingType(
         location TextLocation,
         typeName string,
-        runtimeMarshallingDisabled bool = false
+        runtimeMarshallingDisabled bool
     ) -> Report(
         location,
         DiagnosticDescriptors.PInvokeUnsupportedMarshallingType,
@@ -809,8 +812,19 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     func ReportPInvokeNonBlittableByRefPointee(
         location TextLocation,
         parameterName string,
+        pointeeTypeName string
+    ) -> ReportPInvokeNonBlittableByRefPointee(
+        location,
+        parameterName,
+        pointeeTypeName,
+        runtimeMarshallingDisabled: false
+    )
+
+    internal func ReportPInvokeNonBlittableByRefPointee(
+        location TextLocation,
+        parameterName string,
         pointeeTypeName string,
-        runtimeMarshallingDisabled bool = false
+        runtimeMarshallingDisabled bool
     ) -> Report(
         location,
         DiagnosticDescriptors.PInvokeNonBlittableByRefPointee,

@@ -1222,8 +1222,9 @@ With assembly-level `@assembly: DisableRuntimeMarshalling`, P/Invoke cannot
 use any `ref`, `out`, or `in` parameter (GS0352), even with a blittable
 pointee. The compiler also rejects signatures that require managed
 marshalling (GS0323), options such as `SetLastError: true` (GS0326), and
-parameter or return `@MarshalAs` conversions (GS0360). This applies to
-`@DllImport` and `@LibraryImport`, including the latter's inner P/Invoke.
+parameter or return `@MarshalAs` conversions (GS0360). For `@LibraryImport`,
+the existing UTF-8 and UTF-16 wrappers pass native pointers, so their
+string parameters and returns do not require CLR runtime marshalling.
 
 ADR-0094 / issue #760 lifts the v1 blanket rejection of `ref`/`out`/`in`
 parameters on a P/Invoke declaration (the old GS0326 path) and routes

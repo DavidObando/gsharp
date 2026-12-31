@@ -319,10 +319,6 @@ internal shared class PInvokeBinder {
             "SetLastError: true"
         } else if !metadata.PreserveSig {
             "PreserveSig: false"
-        } else if metadata.BestFitMapping == true {
-            "BestFitMapping: true"
-        } else if metadata.ThrowOnUnmappableChar == true {
-            "ThrowOnUnmappableChar: true"
         } else if function.Attributes.Any(KnownAttributes.IsLcidConversion) {
             "@LCIDConversion"
         } else if function.Parameters.Any((parameter ParameterSymbol) -> parameter.IsVariadic) {
@@ -339,8 +335,8 @@ internal shared class PInvokeBinder {
             )
             return
         }
-        // LibraryImport only rewrites strings in the inner signature. Rejecting that
-        // conversion here leaves the same types and ref-kinds on both sides.
+        // Validate the actual inner signature: the managed LibraryImport
+        // wrapper converts strings to native pointers without the CLR marshaller.
         for var i = 0; i < function.Parameters.Length; i++ {
             let parameter = function.Parameters[i]
             let location = if i < syntax.Parameters.Count {
@@ -357,7 +353,11 @@ internal shared class PInvokeBinder {
                 )
             } else {
                 ValidateNoConversionPosition(
-                    parameter.Type,
+                    if metadata.UsesGeneratedStringMarshalling(parameter.Type) {
+                        TypeSymbol.NInt
+                    } else {
+                        parameter.Type
+                    },
                     parameter.MarshalAsMetadata,
                     KnownAttributes.FindMarshalAs(parameter.Attributes),
                     location,
@@ -370,7 +370,7 @@ internal shared class PInvokeBinder {
         }
         if function.Type != TypeSymbol.Void {
             ValidateNoConversionPosition(
-                function.Type,
+                if metadata.UsesGeneratedStringMarshalling(function.Type) { TypeSymbol.NInt } else { function.Type },
                 function.ReturnMarshalAsMetadata,
                 KnownAttributes.FindMarshalAs(function.Attributes),
                 syntax.Type?.Location ?? declarationLocation,
@@ -402,6 +402,7 @@ internal shared class PInvokeBinder {
         }
         if type == TypeSymbol.Error ||
             IsSupportedPrimitive(type) ||
+            DeclarationBinderHandleQueries.IsEnumLikeType(type) ||
             type is FunctionPointerTypeSymbol or
             MetadataFunctionPointerTypeSymbol ||
             (type is PointerTypeSymbol && IsSupportedMarshallingType(type)) {
@@ -410,7 +411,7 @@ internal shared class PInvokeBinder {
         if IsStructMarshallingType(type) {
             if !type.IsValueType && isReturn {
                 diagnostics.ReportPInvokeClassReturnNotSupported(location, type.Name)
-            } else if !type.IsValueType || !detector.IsBlittable(type) {
+            } else if !type.IsValueType || IsUnsupportedNoConversionAggregate(type) || !detector.IsBlittable(type) {
                 diagnostics.ReportPInvokeNonBlittableType(location, type.Name)
             }
             return
@@ -418,20 +419,34 @@ internal shared class PInvokeBinder {
         diagnostics.ReportPInvokeUnsupportedMarshallingType(location, type.Name, runtimeMarshallingDisabled: true)
     }
 
-    private func MatchesNoConversionScalar(type TypeSymbol, nativeType UnmanagedType) bool -> switch nativeType {
-        case UnmanagedType.I1: type == TypeSymbol.Int8 || type == TypeSymbol.Bool
-        case UnmanagedType.U1: type == TypeSymbol.UInt8 || type == TypeSymbol.Bool
-        case UnmanagedType.I2: type == TypeSymbol.Int16 || type == TypeSymbol.Char
-        case UnmanagedType.U2: type == TypeSymbol.UInt16 || type == TypeSymbol.Char
-        case UnmanagedType.I4: type == TypeSymbol.Int32
-        case UnmanagedType.U4: type == TypeSymbol.UInt32
-        case UnmanagedType.I8: type == TypeSymbol.Int64
-        case UnmanagedType.U8: type == TypeSymbol.UInt64
-        case UnmanagedType.SysInt: type == TypeSymbol.NInt
-        case UnmanagedType.SysUInt: type == TypeSymbol.NUInt
-        case UnmanagedType.R4: type == TypeSymbol.Float32
-        case UnmanagedType.R8: type == TypeSymbol.Float64
-        default: false
+    private func IsUnsupportedNoConversionAggregate(type TypeSymbol) bool {
+        for expected in[]Type{typeof(DateTime), typeof(DateTimeOffset), typeof(Int128), typeof(UInt128)} {
+            if DeclarationBinderHandleQueries.MatchesKnownAttributeType(type, expected, requireRuntimeIdentity: true) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func MatchesNoConversionScalar(type TypeSymbol, nativeType UnmanagedType) bool {
+        let scalar = if ConversionMetadataHelpers.TryGetEnumUnderlyingType(type, out var underlying) {
+            underlying
+        } else {
+            type
+        }
+        return switch nativeType {
+            case UnmanagedType.I1 or UnmanagedType.U1:
+            scalar == TypeSymbol.Int8 || scalar == TypeSymbol.UInt8 || scalar == TypeSymbol.Bool
+            case UnmanagedType.I2 or UnmanagedType.U2:
+            scalar == TypeSymbol.Int16 || scalar == TypeSymbol.UInt16 || scalar == TypeSymbol.Char
+            case UnmanagedType.I4 or UnmanagedType.U4 or UnmanagedType.Error:
+            scalar == TypeSymbol.Int32 || scalar == TypeSymbol.UInt32
+            case UnmanagedType.I8 or UnmanagedType.U8: scalar == TypeSymbol.Int64 || scalar == TypeSymbol.UInt64
+            case UnmanagedType.SysInt or UnmanagedType.SysUInt: scalar == TypeSymbol.NInt || scalar == TypeSymbol.NUInt
+            case UnmanagedType.R4: scalar == TypeSymbol.Float32
+            case UnmanagedType.R8: scalar == TypeSymbol.Float64
+            default: false
+        }
     }
 
     /// Returns `true` when [`type`](paramref) is in the v1

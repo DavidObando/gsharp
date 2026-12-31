@@ -92,10 +92,10 @@ The compiler detects `@assembly: System.Runtime.CompilerServices.DisableRuntimeM
 | A type already accepted as blittable | Keep accepting the type by value or return, subject to the existing position rules and the explicit framework `DateTime`/`DateTimeOffset` rejection in §2. Other disabled-signature restrictions below still apply. |
 | Non-generic, non-by-ref-like unmanaged struct with verified Sequential or Explicit layout, recursively including its inline fields | Allow by value or return in `@DllImport`; field `MarshalAs` and charset no longer select the field ABI. Warn at the signature use when a field descriptor is ignored (proposed GS0710), including for an imported struct; retain the metadata for consumers that use runtime marshalling. |
 | Aggregate with a managed field, Auto/unknown layout, or otherwise ineligible under the preceding row | GS0349; keep GS0351 for class returns. |
-| `string`, arrays/slices, delegates, handle wrappers, or another managed non-aggregate parameter/return | GS0323. For `@LibraryImport`, reject at the declaration even if the generated wrapper could otherwise pass a pointer; do not add wrapper exceptions in this proposal. |
+| `string`, arrays/slices, delegates, handle wrappers, or another managed non-aggregate parameter/return | GS0323 when the inner P/Invoke still has a managed type. An existing `@LibraryImport` string parameter or return with explicit UTF-8 or UTF-16 marshalling is valid: the managed wrapper converts it to a pointer without using the CLR marshaller. |
 | Any `ref`, `out` or `in`, even for `int32` | GS0352 with a disabled-marshalling-specific message. |
-| `SetLastError: true`, `PreserveSig: false`, `BestFitMapping: true`, `ThrowOnUnmappableChar: true`, `@LCIDConversion`, or a variadic signature | GS0326 at the option or declaration, with a disabled-marshalling-specific reason. Reject `PreserveSig: false` conservatively because it requests a signature transformation. Also reject `BestFitMapping: true` and `ThrowOnUnmappableChar: true` conservatively rather than silently ignoring the user's request: both ran normally on macOS with an integer signature. |
-| Parameter or return `MarshalAs` requiring a conversion | GS0360 at the descriptor. |
+| `SetLastError: true`, `PreserveSig: false`, `@LCIDConversion`, or a variadic signature | GS0326 at the option or declaration, with a disabled-marshalling-specific reason. Reject `PreserveSig: false` conservatively because it requests a signature transformation. `BestFitMapping` and `ThrowOnUnmappableChar` do not invalidate otherwise supported signatures. |
+| Parameter or return `MarshalAs` requiring a conversion | GS0360 at the descriptor. Same-width integer descriptors, including `Error` for a 32-bit HRESULT and descriptors for the underlying type of an enum, do not require a conversion. Signedness alone does not disqualify an integer descriptor. |
 | `@LibraryImport` with an aggregate accepted only by this ADR | GS0349. Existing supported, non-converting signatures may continue, but both the declaration and the actual generated inner P/Invoke must pass the disabled-branch validation. |
 
 The attribute applies to the assembly that declares the P/Invoke, not the assembly defining the struct. An imported P/Invoke declaration is not re-emitted under the consuming assembly's marshalling policy.
@@ -115,7 +115,7 @@ When accepted, this ADR amends ADR-0093 §2 and §3 (including correcting the de
 
 - Restrict launch support to verified table rows, with no pointer-backed string fields, inline arrays, or unverified return or direction overrides.
 - Fail closed on placeholder layouts only for newly admitted shapes. Breaking change: reject the framework's `DateTime` and `DateTimeOffset` where the current reference-assembly blittable path can accept them.
-- Under disabled marshalling, validate `@LibraryImport` conservatively at both the declaration and inner stub. Do not add new generated conversions.
+- Under disabled marshalling, validate the actual `@LibraryImport` inner signature after the existing explicit string conversion. Do not add new generated conversions.
 
 ## Slice plan
 

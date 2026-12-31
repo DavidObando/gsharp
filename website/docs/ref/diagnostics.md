@@ -1945,8 +1945,9 @@ With assembly-level `@assembly: DisableRuntimeMarshalling`, P/Invoke cannot
 use any `ref`, `out`, or `in` parameter (GS0352), even with a blittable
 pointee. The compiler also rejects signatures that require managed
 marshalling (GS0323), options such as `SetLastError: true` (GS0326), and
-parameter or return `@MarshalAs` conversions (GS0360). This applies to
-`@DllImport` and `@LibraryImport`, including the latter's inner P/Invoke.
+parameter or return `@MarshalAs` conversions (GS0360). For `@LibraryImport`,
+the existing UTF-8 and UTF-16 wrappers pass native pointers, so their
+string parameters and returns do not require CLR runtime marshalling.
 
 G# now accepts `ref T`, `out T`, and `in T`
 parameters on a `@DllImport` or `@LibraryImport` declaration, provided
