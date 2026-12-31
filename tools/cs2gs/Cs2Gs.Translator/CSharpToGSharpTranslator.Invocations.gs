@@ -4042,6 +4042,9 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             let hasCtorArgs = arguments.Count > 0
+            if type is NativeSliceTypeReference && !hasCtorArgs && initializer == nil {
+                return DefaultValueExpression(type)
+            }
             // A C# collection initializer maps to the canonical G# collection
             // initializer `Target{ ... }` (ADR-0117, issue #479). This covers
             // `new List<int>{1, 2, 3}` (bare elements), `new Dictionary<K,V>{ {k, v} }`

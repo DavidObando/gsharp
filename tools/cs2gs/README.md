@@ -108,6 +108,9 @@ For an inferred single-element array of lists or a local `Func<List<T>>`,
 cs2gs can keep nullable elements from an inferred LINQ `Select` without a
 cast or copy when all reads test the list elements for null in the same
 method. An inferred sequence local must feed only that materializer.
+A typed null or default can use an explicit nullable selector result.
+If any result cannot use the nullable type, both the selector and the list
+retain their original types.
 A fixed local result that keeps an assertion on a selector proved nullable reports
 `CS2GS-FIXED-SELECTOR-NULL` at the selector.
 
