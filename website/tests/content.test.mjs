@@ -283,6 +283,16 @@ test('all current and released articles have intentional descriptions', () => {
   }
 });
 
+test('each diagram has an accessible title', () => {
+  for (const directory of ['docs', `versioned_docs/version-${release.docsVersion}`]) {
+    for (const file of documents(path.join(site, directory))) {
+      for (const [, diagram] of readFileSync(file, 'utf8').matchAll(/^```mermaid\n([\s\S]*?)^```/gm)) {
+        assert.match(diagram, /^\s*accTitle: \S/m, `${path.relative(site, file)}: add accTitle to the diagram`);
+      }
+    }
+  }
+});
+
 test('released native features avoid preview-only guidance and drop dev-only anchors in Next', () => {
   const sections = [
     ['guide/types-and-values.md', 'Native protocols', 'native-protocols-next-adr-0205'],

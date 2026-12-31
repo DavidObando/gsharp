@@ -13,6 +13,83 @@ import System.Text
 import Xunit
 
 class Issue6980ExpressionOverloadTests {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func InapplicableHistoricalQuotationDoesNotHideAnApplicableContextualCall(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+class Api { shared {
+    func Pick(a Expression[Func[float64]], in b Expression[Func[int32, int32?]], c Func[int32, int32]) string -> "tree"
+    func Pick(a Func[float64], b Expression[Func[int32, object]], c Func[int32, object]) string ->
+        a().ToString() + ":" + b.Compile()(11).ToString() + ":" + c(19).ToString()
+    func Late(a Expression[Func[int32, object]], b Func[int32]) string -> a.Compile()(11).ToString() + ":" + b().ToString()
+    func Late(a Expression[Func[int32, int64]], b Expression[Func[object]]) string -> "tree"
+} }
+Console.WriteLine(Api.Pick(() -> 5, x -> x, x -> x))
+Console.WriteLine(Api.Late((x) -> x, () -> 5))
+`, "HistoricalContextualTree", true, fixture.ReferencePackArguments(explicitReferences))
+        Assert.Equal("5:11:19\n11:5\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func HistoricalTreeChoiceCannotDependOnANewReturnConversion(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+func Pick[T](e Expression[Func[T]], tail ...Func[int32, int32]) string -> "natural"
+func Pick(e Expression[Func[int64]], tail ...Func[int32, int32]) string -> "widened"
+func Pack(e Expression[Func[int32, int64]], optional string = "d") string -> "fixed"
+func Pack(tail ...Expression[Func[int32, int32]]) string -> "variadic"
+class Api {
+    func Nested(e Expression[Func[object]]) string -> "object"
+    func Nested(e Expression[Func[Func[int64]]], tail ...float64) string -> "nested"
+}
+Console.WriteLine(Pick(e: () -> 5))
+Console.WriteLine(Pack((x int32) -> x + 1))
+Console.WriteLine(Api().Nested(e: () -> () -> 5))
+`, "HistoricalTreeReturnConversion", true, fixture.ReferencePackArguments(explicitReferences))
+        Assert.Equal("natural\nfixed\nnested\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func HistoricalInstanceTreeChoiceChecksTheActualAdaptedReturn(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Linq.Expressions
+class Api[Owner] {
+    func Pick(value object, e Expression[Func[int32]]) int32 -> -1
+    func Pick(value ValueType, e Expression[Func[uint8]], optional int32? = nil, tail ...int64) uint8 -> e.Compile()()
+}
+Console.WriteLine(Api[int32]().Pick(3, () -> 5))
+Console.WriteLine(Api[int32]().Pick(3, () -> 300))
+`, "HistoricalInstanceTreeReturn", true, fixture.ReferencePackArguments(explicitReferences))
+        Assert.Equal("5\n-1\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func GenericMethodRebindsThrowOnlyArgumentBeforeAdaptingItsDelegate(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import System.Linq.Expressions
+class Api[Owner] {
+    func Pick(items IList[int32], f Func[int32], e Expression[Func[float64]], optional int32 = 7) int32 -> -1
+    func Pick[T](items T, f Func[int32], e Expression[Func[int32?]]) int32? -> e.Compile()()
+}
+let items = []int32{ 1, 2 }
+Console.WriteLine(Api[int32]().Pick(items, () -> { throw Exception() }, () -> 5))
+`, "ThrowOnlyInstanceLambda", true, fixture.ReferencePackArguments(explicitReferences))
+        Assert.Equal("5\n", fixture.Run(program))
+    }
+
     @Fact
     func NarrowedInStorageDoesNotHideAValueReturningTreeOverload() {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -352,15 +429,19 @@ Console.WriteLine(api.Verify((x Service) -> x.Work()))
     @InlineData(4, 2)
     @InlineData(6, 2)
     @InlineData(8, 2)
-    func NestedSourceTreeOverloadsBindEachBodyOnce(depth int32, shape int32) {
+    @InlineData(2, 3)
+    @InlineData(8, 3)
+    func NestedSourceLambdaOverloadsBindEachBodyOnce(depth int32, shape int32) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let overloads = switch shape {
             case 0: `func Pick(f Expression[Func[int64]]) int32 -> 2
 func Pick(f Expression[Func[int32]]) int32 -> 1`
             case 1: `func Pick(f Expression[Action]) int32 -> 2
 func Pick(f Expression[Func[int32]]) int32 -> 1`
-            default: `func Pick[T](v T, f Expression[Action[T]]) int32 -> 2
+            case 2: `func Pick[T](v T, f Expression[Action[T]]) int32 -> 2
 func Pick[T, R](v T, f Expression[Func[T, R]]) int32 -> 1`
+            default: `func Pick(f Action) int32 -> 2
+func Pick(f Func[int32]) int32 -> 1`
         }
         var expression = "0"
         for var i = 0; i < depth; i++ {
@@ -392,6 +473,77 @@ func Pick[T, R](v T, f Expression[Func[T, R]]) int32 -> 1`
             LambdaBinder.LiteralBodyBound = nil
         }
         Assert.Equal(depth, binds)
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func NestedFailedSourceTrialsReuseLambdaBodies(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let depth = 12
+        var expression = "missingName"
+        for var i = 0; i < depth; i++ {
+            expression = "Pick(x -> $expression)"
+        }
+        let path = Path.Combine(fixture.Directory, "FailedTrials.gs")
+        var binds = 0
+        LambdaBinder.LiteralBodyBound = (lambda LambdaExpressionSyntax) -> {
+            if lambda.Location.FileName == path {
+                binds++
+            }
+        }
+        try {
+            let (code, output) = fixture.TryCompile(`import System
+func Pick(f Func[int32,int32]) int32 -> 1
+func Pick(f Func[int32,object]) int32 -> 2
+` + "Console.WriteLine($expression)\n", "FailedTrials", true, fixture.ReferencePackArguments(explicitReferences))
+            Assert.NotEqual(0, code)
+            Assert.Contains("(4,19,4,23): error GS0160:", output, StringComparison.Ordinal)
+        } finally {
+            LambdaBinder.LiteralBodyBound = nil
+        }
+        Assert.InRange(binds, depth, depth * 8)
+    }
+
+    @Theory
+    @InlineData(true, false)
+    @InlineData(false, false)
+    @InlineData(true, true)
+    @InlineData(false, true)
+    func NestedMethodTrialsReuseLambdaBodies(sharedMethod bool, explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let depth = 12
+        let overloads = `func Pick(x int32, f Action[int32]) int32 -> 2
+func Pick[T](x int32, f Func[int32, T]) int32 -> 1`
+        let receiver = if sharedMethod { "Api" } else { "api" }
+        var expression = "0"
+        for var i = 0; i < depth; i++ {
+            expression = "$receiver.Pick(0, x -> ($expression) + x)"
+        }
+        let path = Path.Combine(fixture.Directory, "MethodTrials.gs")
+        var binds = 0
+        LambdaBinder.LiteralBodyBound = (lambda LambdaExpressionSyntax) -> {
+            if lambda.Location.FileName == path {
+                binds++
+            }
+        }
+        try {
+            let members = if sharedMethod { "shared {\n" + overloads + "\n}" } else { overloads }
+            let program = fixture.Compile(
+                "import System\nclass Api {\n" +
+                    members +
+                    "\n}\nlet api = Api()\nConsole.WriteLine(" +
+                    expression +
+                    ")\n",
+                "MethodTrials",
+                true,
+                fixture.ReferencePackArguments(explicitReferences)
+            )
+            Assert.Equal(if sharedMethod { "2\n" } else { "1\n" }, fixture.Run(program))
+        } finally {
+            LambdaBinder.LiteralBodyBound = nil
+        }
+        Assert.InRange(binds, depth, depth * 4)
     }
 
     @Fact
@@ -442,7 +594,7 @@ Console.WriteLine(Api.Closed(s -> s.Sink()))
 Console.WriteLine(Api.Describe(3, q -> q))
 `, "Source6980", true)
         Assert.Equal(
-            Encoding.UTF8.GetBytes("func\nfunc\naction\nq => q\n".ReplaceLineEndings(Environment.NewLine)),
+            Encoding.UTF8.GetBytes("action\nfunc\naction\nq => q\n".ReplaceLineEndings(Environment.NewLine)),
             fixture.RunBytes(program)
         )
     }

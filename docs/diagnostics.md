@@ -49,7 +49,7 @@ Implementation boundaries: [`KnownAttributes.TryGetUseSiteAttribute`](../src/Cor
 | IL3050 | Warning | A `RequiresDynamicCodeAttribute` member was used while AOT analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 | IL3002 | Warning | A `RequiresAssemblyFilesAttribute` member was used while single-file analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 
-The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067, IL2070, IL2072 and IL2075 are advisory (ADR-0241): the build reports them only when the source is a bare parameter of the current function or the return value of a call written directly as the argument or receiver (methods declared under `System`, which include the ILLink intrinsics, and generic source methods are not classified), so a clean build does not mean a clean trimmed publish. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
+The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067, IL2070, IL2072 and IL2075 are advisory (ADR-0241): the build reports them only when the source is a bare parameter of the current function or the return value of a call written directly as the argument or receiver (methods declared under `System`, which include the ILLink intrinsics, and generic source methods are not classified), so a clean build does not mean a clean trimmed publish. For the `System.Type` reflection methods that take `BindingFlags` (for example `GetConstructors(BindingFlags)` and `GetMethod(string, BindingFlags)`), the `this` requirement comes from a constant flags argument, as in ILLink: `BindingFlags.Public` requires only the public member types. When the build cannot prove the flags value, it uses the metadata annotation, which can report a warning that ILLink does not report. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
 
 ## Fixed-array ABI imports (ADR-0210 F1)
 
@@ -528,7 +528,7 @@ The GS9300–GS9319 block is reserved for the G# analyzer framework host
 ([ADR-0169](adr/0169-gsharp-analyzer-framework.md)): `gsc` loading and running
 `GSharpDiagnosticAnalyzer` assemblies passed via `/gsanalyzer:`. (The adjacent
 GS92xx block belongs to the gsgen source-generator host.) Compiler-intrinsic
-validation also uses GS9309–GS9312 in this block.
+validation also uses GS9309–GS9313 in this block.
 
 | ID | Severity | Description |
 |----|----------|-------------|
@@ -545,6 +545,7 @@ validation also uses GS9309–GS9312 in this block.
 | GS9310 | Error | An `@If` annotation has an invalid target or predicate, or more than one `@If` applies to the same owner. Predicates accept only `@defined("NAME")`, Boolean literals, `!`, `&&`, `\|\|`, and parentheses. |
 | GS9311 | Error | An `@defined` expression does not have exactly one literal string containing a valid conditional symbol name. |
 | GS9312 | Error | An invalid conditional symbol name was supplied. The compiler descriptor defaults to Error; command-line `/define:` validation reports it as Warning and ignores that entry. A missing overall `/define:` value remains an error. |
+| GS9313 | Error | Invalid `@ObliviousMetadata` annotation. Use it once, without arguments or a target specifier, on a by-value, statically non-null reference property or indexer. Do not combine it with `@Oblivious` on the same declaration. |
 
 ### Internal diagnostics (GS9996–GS9999)
 
@@ -1162,7 +1163,7 @@ ADR-0086 / issue #727 introduces `@DllImport`-annotated function declarations wh
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
 | GS0322 | Error | `@DllImport` requires a non-empty library name as its first positional argument. | `@DllImport func F() int32;` — missing the library name. |
-| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` is not marshallable in v1. |
+| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` needs an explicit supported runtime-marshalling descriptor. |
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
 | GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
 | GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
@@ -1217,6 +1218,14 @@ See ADR-0093 for the full blittability rules, interaction with ADR-0086 /
 ADR-0092, and the class-by-reference policy.
 
 ## P/Invoke `ref` / `out` / `in` parameter diagnostic (GS0352)
+
+With assembly-level `@assembly: DisableRuntimeMarshalling`, P/Invoke cannot
+use any `ref`, `out`, or `in` parameter (GS0352), even with a blittable
+pointee. The compiler also rejects signatures that require managed
+marshalling (GS0323), options such as `SetLastError: true` (GS0326), and
+parameter or return `@MarshalAs` conversions (GS0360). For `@LibraryImport`,
+the existing UTF-8 and UTF-16 wrappers pass native pointers, so their
+string parameters and returns do not require CLR runtime marshalling.
 
 ADR-0094 / issue #760 lifts the v1 blanket rejection of `ref`/`out`/`in`
 parameters on a P/Invoke declaration (the old GS0326 path) and routes

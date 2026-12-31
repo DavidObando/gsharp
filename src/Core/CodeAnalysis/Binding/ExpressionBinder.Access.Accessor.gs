@@ -5331,6 +5331,7 @@ internal partial class ExpressionBinder {
         hasStaticQualifier bool = true
     ) BoundExpression {
         let frame = CallCandidateRecorder.Begin(ce, ownerType)
+        let startedLiteralCache = binderCtx.BeginCallLiteralCache(ce)
         binderCtx.ExpectCallArguments(ce.Arguments)
         // ADR-0225 D6.5: the overload and argument reports of this call depend on its candidate set.
         let callDiagnostics = Diagnostics
@@ -5363,6 +5364,7 @@ internal partial class ExpressionBinder {
             PrefixRetarget.NoteCall(ce, PrefixCallKind.Member, bound, ownerType)
             return bound
         } finally {
+            binderCtx.EndRetriedBindingCaches(startedLiteralCache)
             CallCandidateRecorder.End(frame)
             callDiagnostics.PopCallFrame(callFramePushed)
         }

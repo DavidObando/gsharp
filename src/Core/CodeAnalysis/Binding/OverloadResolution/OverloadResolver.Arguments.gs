@@ -319,6 +319,18 @@ internal partial class OverloadResolver {
         return true
     }
 
+    private func NeedsContextualLambdaReturn(
+        argument BoundExpression,
+        target TypeSymbol?,
+        lambdaSyntax LambdaExpressionSyntax?
+    ) bool -> target != nil &&
+        lambdaSyntax != nil &&
+        argument.Type is FunctionTypeSymbol naturalLambda &&
+        naturalLambda.ReturnType == TypeSymbol.Void &&
+        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out var lambdaTarget) &&
+        lambdaTarget.ReturnType != TypeSymbol.Void &&
+        !TypeSymbol.ContainsTypeParameter(lambdaTarget)
+
     /// Rebinds an arrow lambda against its resolved delegate parameter type
     /// before conversion. This preserves contextual return typing, including
     /// void block lambdas whose target-less return inference produced
@@ -1603,7 +1615,7 @@ internal partial class OverloadResolver {
         internal func PackOrPassThroughVariadicArguments(
             conversions ConversionClassifier,
             diagnostics DiagnosticBag,
-            callSyntax SyntaxNode,
+            callSyntax SyntaxNode?,
             boundArguments ImmutableArray[BoundExpression],
             fixedCount int32,
             carrierType TypeSymbol,

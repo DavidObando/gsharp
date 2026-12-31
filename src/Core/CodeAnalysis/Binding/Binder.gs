@@ -8929,6 +8929,24 @@ partial class Binder {
             // must override every inherited abstract method.
             binder.declarations.VerifyAbstractMethodImplementations()
             binder.declarations.ReportDeferredPartialMemberDiagnostics()
+            // Interop declarations use the resolved assembly attribute, not its spelling.
+            let otherFileAnnotations = FriendAssemblyDeclarations.CollectOtherAnnotations(
+                syntaxTrees,
+                binder.$scope.ConditionalCompilation
+            )
+            let boundFileAttributes = binder.declarations.BindAttributes(
+                otherFileAnnotations,
+                AttributeTargetKind.Assembly,
+                FileDeclarationAllowedTargets,
+                "file-level declaration",
+                AttributeTargets.Assembly
+            )
+            let boundAssemblyAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
+                .ToImmutableArray()
+            let boundModuleAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
+                .ToImmutableArray()
             // Layouts, backing storage, and inferred constant types are final here.
             // Validate interop once, never against a partially populated type shell.
             binder.declarations.ValidateComImportMembers(
@@ -8938,7 +8956,8 @@ partial class Binder {
             binder.declarations.ValidateInteropDeclarations(
                 binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
                 binder.$scope.GetDeclaredStructs(),
-                binder.$scope.GetDeclaredInterfaces()
+                binder.$scope.GetDeclaredInterfaces(),
+                KnownAttributes.HasDisableRuntimeMarshalling(boundAssemblyAttributes)
             )
             // ADR-0066 §2 (deferred decision D7): sort the contributing syntax
             // trees by source path before concatenating top-level statements
@@ -9162,34 +9181,6 @@ partial class Binder {
                 )
             }
             entryPoint = FilterEntryPointForCell(binder.$scope, entryPoint, synthesizedEntryPoint)
-            // Issue #2237/#2815: bind every file-level annotation EXCEPT
-            // InternalsVisibleTo (which keeps its own early, syntactic
-            // fast path below via FriendAssemblyDeclarations.Collect) through
-            // the SAME general attribute binder used for every other
-            // declaration position, so any attribute type the compiler can
-            // resolve (AssemblyVersionAttribute, AssemblyMetadataAttribute, a
-            // same-compilation user attribute, ...) becomes a real
-            // assembly-level CustomAttribute row — full parity with C#'s
-            // `[assembly: ...]`. Must run before the diagnostics snapshot below
-            // so any reported diagnostics (e.g. "attribute type not found") are
-            // captured.
-            let otherFileAnnotations = FriendAssemblyDeclarations.CollectOtherAnnotations(
-                syntaxTrees,
-                binder.$scope.ConditionalCompilation
-            )
-            let boundFileAttributes = binder.declarations.BindAttributes(
-                otherFileAnnotations,
-                AttributeTargetKind.Assembly,
-                FileDeclarationAllowedTargets,
-                "file-level declaration",
-                AttributeTargets.Assembly
-            )
-            let boundAssemblyAttributes = boundFileAttributes
-                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
-                .ToImmutableArray()
-            let boundModuleAttributes = boundFileAttributes
-                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
-                .ToImmutableArray()
             // Issue #4065: top-level statements do not pass through
             // AnalyzeFunctionBody, so reject any unresolved method group retained
             // by inference/conditional binding before the global diagnostic
@@ -10888,7 +10879,12 @@ partial class Binder {
                 }
                 // #6269: bodies with anonymous objects, ref-kind function types, or `adapt[I](...)`
                 // register synthesized types and bodies on the pass scope, so they must bind again.
-                let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax)
+                // The body key does not include the base initializer that can assign out parameters.
+                let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax) &&
+                    !(
+                        convenienceConstructor?.Declaration?.HasBaseInitializer == true &&
+                            member.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind == RefKind.Out)
+                    )
                 // Direct read-only reuse from an immutable base BoundProgram avoids SHA-256 hashing (#6269).
                 // When member-group recording is enabled on the fork, only reuse base bodies that were
                 // also bound with recording enabled so GetMemberGroup retains full overload/failed-call data.
@@ -11092,7 +11088,14 @@ partial class Binder {
                     binder.Diagnostics.ReportAllPathsMustReturn(allPathsReturnLocation)
                     binder.Diagnostics.PopPremiseIf(pushed)
                 }
-                AnalyzeFunctionBody(body, lowered, member, binder.Diagnostics, binder.binderCtx.References)
+                AnalyzeFunctionBody(
+                    body,
+                    lowered,
+                    member,
+                    binder.Diagnostics,
+                    binder.binderCtx.References,
+                    convenienceConstructor?.BaseInitializer
+                )
                 return BodyBindResult(lowered, binder.Diagnostics.ToImmutableArray())
             } finally {
                 services.CurrentCallEffectConsumer = previousConsumer
@@ -11472,7 +11475,8 @@ partial class Binder {
             lowered BoundBlockStatement,
             function FunctionSymbol,
             diagnostics DiagnosticBag,
-            references ReferenceResolver
+            references ReferenceResolver,
+            baseInitializer BaseConstructorInitializer? = nil
         ) {
             // Issue #4453: the protected-receiver rule reads the bound body, where
             // every receiver still has the static type the source gave it.
@@ -11482,7 +11486,28 @@ partial class Binder {
             let body = lowered.PreEmitAnalysisBody ?? lowered
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
             LambdaBinder.ReportUnmaterializedNilLambdas(bound, diagnostics)
-            DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
+            let assignmentBody = if baseInitializer is BaseConstructorInitializer{
+                ClrConstructor: {} ctor
+            } initializer &&
+                ctor.DeclaringType is {} owner &&
+                !initializer.Arguments.IsDefaultOrEmpty &&
+                function.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind == RefKind.Out) {
+                let syntax = initializer.Arguments[0].Syntax
+                let call = BoundClrConstructorCallExpression(
+                    syntax,
+                    owner,
+                    ctor,
+                    initializer.Arguments,
+                    TypeSymbol.Void,
+                    initializer.ArgumentRefKinds
+                )
+                let loweredCall = Lowerer.Lower(BoundExpressionStatement(syntax, call), references)
+                let prelude = loweredCall.PreEmitAnalysisBody ?? loweredCall
+                BoundBlockStatement(body.Syntax, prelude.Statements.AddRange(body.Statements))
+            } else {
+                body
+            }
+            DefiniteAssignmentAnalyzer.Analyze(assignmentBody, function, diagnostics)
             RefStructAsyncLivenessAnalyzer.Analyze(
                 body,
                 function,
@@ -14942,6 +14967,7 @@ partial class Binder {
                 parent.SetConsumerAssemblyName(globalScope.ConsumerAssemblyName)
             }
             parent.GetBindingServices().SourceNullableAnnotationErrors = globalScope.SourceNullableAnnotationErrors
+            parent.GetBindingServices().EntryPoint = globalScope.EntryPoint
             CopyPriorCellImports(globalScope, parent)
             let scope_ = BoundScope(parent)
             for package_ in globalScope.Packages {
@@ -17073,15 +17099,30 @@ partial class Binder {
             type TypeSymbol,
             substitution Dictionary[TypeParameterSymbol, TypeSymbol],
             mapClrType((Type) -> Type)?
+        ) TypeSymbol -> SubstituteTypeCore(type, substitution, mapClrType, releasedRanking: false)
+
+        // The released backing representation is comparison-only.
+        internal func SubstituteTypeForReleasedRanking(
+            type TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol]
+        ) TypeSymbol -> SubstituteTypeCore(type, substitution, nil, releasedRanking: true)
+
+        private func SubstituteTypeCore(
+            type TypeSymbol,
+            substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            releasedRanking bool
         ) TypeSymbol {
             if type is TypeParameterSymbol tp {
                 return if substitution.TryGetValue(tp, out var concrete) { concrete } else { type }
             }
-            if TypeSymbol.TrySubstituteCompositeType(
-                type,
-                (nested TypeSymbol) -> SubstituteType(nested, substitution, mapClrType),
-                out var composite
-            ) {
+            let SubstituteNested = (nested TypeSymbol) -> SubstituteTypeCore(
+                nested,
+                substitution,
+                mapClrType,
+                releasedRanking
+            )
+            if TypeSymbol.TrySubstituteCompositeType(type, SubstituteNested, out var composite) {
                 return composite
             }
             // Issue #1250: a member-signature type that is itself a constructed
@@ -17097,13 +17138,7 @@ partial class Binder {
                 ss.Definition != nil &&
                 !object.ReferenceEquals(ss.Definition, ss) &&
                 !ss.TypeArguments.IsDefaultOrEmpty {
-                return StructSymbol.SubstituteConstructionArguments(
-                    ss,
-                    (arg TypeSymbol) -> {
-                        return SubstituteType(arg, substitution, mapClrType)
-                    },
-                    mapClrType
-                )
+                return StructSymbol.SubstituteConstructionArguments(ss, SubstituteNested, mapClrType)
             }
             // Issue #1521: a member-signature type that is a reference to a type
             // nested inside the generic being constructed (e.g. the return type
@@ -17112,9 +17147,7 @@ partial class Binder {
             // it surfaces as `Box[int32].Tag`. `Tag` declares no own type arguments,
             // so the emitter parents its use-site references/slots at
             // `Box`1+Tag`1<int32>` rather than the open `Box`1+Tag`1<!0>`.
-            let substituteEnclosingType(TypeSymbol) -> TypeSymbol = (nestedType TypeSymbol) -> {
-                return SubstituteType(nestedType, substitution, mapClrType)
-            }
+            let substituteEnclosingType = SubstituteNested
             if type is StructSymbol nestedRef && nestedRef.TypeArguments.IsDefaultOrEmpty {
                 let newEnclosing = StructSymbol.SubstituteEnclosingArguments(nestedRef, substituteEnclosingType)
                 if !newEnclosing.IsDefault {
@@ -17168,7 +17201,7 @@ partial class Binder {
                 let newDelegateArgs = ImmutableArray.CreateBuilder[TypeSymbol](del.TypeArguments.Length)
                 var delegateChanged = false
                 for arg in del.TypeArguments {
-                    let substituted = SubstituteType(arg, substitution, mapClrType)
+                    let substituted = SubstituteNested(arg)
                     delegateChanged |= !object.ReferenceEquals(substituted, arg)
                     newDelegateArgs.Add(substituted)
                 }
@@ -17183,7 +17216,7 @@ partial class Binder {
                 let substitutedMetaArgs = ImmutableArray.CreateBuilder[TypeSymbol](constructedMeta.TypeArguments.Length)
                 var metaChanged = false
                 for arg in constructedMeta.TypeArguments {
-                    let sub = SubstituteType(arg, substitution, mapClrType)
+                    let sub = SubstituteNested(arg)
                     metaChanged |= !object.ReferenceEquals(sub, arg)
                     substitutedMetaArgs.Add(sub)
                 }
@@ -17204,7 +17237,7 @@ partial class Binder {
                 return type
             }
             if type is MetadataArrayTypeSymbol metaArr {
-                let subElem = SubstituteType(metaArr.ElementType, substitution, mapClrType)
+                let subElem = SubstituteNested(metaArr.ElementType)
                 if !object.ReferenceEquals(subElem, metaArr.ElementType) {
                     let set = metaArr.OwnerImageSet
                     if set != nil && set.IsConsumerIndependent(subElem) {
@@ -17229,7 +17262,7 @@ partial class Binder {
                 var changed = false
                 var anyFree = false
                 for arg in it.TypeArguments {
-                    let substituted = SubstituteType(arg, substitution, mapClrType)
+                    let substituted = SubstituteNested(arg)
                     if !object.ReferenceEquals(substituted, arg) {
                         changed = true
                     }
@@ -17248,7 +17281,8 @@ partial class Binder {
                 // projection, MakeGenericType rejected the mix and the nested
                 // closure fell back to an `object`-erased CLR type, so
                 // `List[List[T]]` over `T = int32` became `List[List[object]]`.
-                let projectClr((Type) -> Type)? = mapClrType ?? DefaultClrProjection(it.OpenDefinition)
+                let projectClr((Type) -> Type)? = mapClrType ??
+                    (if releasedRanking { nil } else { DefaultClrProjection(it.OpenDefinition) })
                 if !anyFree && it.OpenDefinition != nil {
                     let clrArgs = [substitutedArgs.Length]Type
                     var allClr = true
@@ -17296,7 +17330,11 @@ partial class Binder {
                         }
                         clrArgs[i] = if projectClr != nil { projectClr(clr) } else { clr }
                     }
-                    if allClr {
+                    if allClr &&
+                        !(
+                            releasedRanking &&
+                                ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, clrArgs)
+                        ) {
                         try {
                             let closed = it.OpenDefinition!!.MakeGenericType(clrArgs)
                             // CLR reconstruction also loses unnamed tuple identity in reference slots (#6039).
@@ -17342,7 +17380,11 @@ partial class Binder {
                         }
                         erasedArgs[i] = if projectClr != nil { projectClr(erased) } else { erased }
                     }
-                    if allErased {
+                    if allErased &&
+                        !(
+                            releasedRanking &&
+                                ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(it.OpenDefinition, erasedArgs)
+                        ) {
                         try {
                             let erasedClosed = it.OpenDefinition!!.MakeGenericType(erasedArgs)
                             return ImportedTypeSymbol.GetConstructed(erasedClosed, it.OpenDefinition, substitutedArgs)

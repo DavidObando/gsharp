@@ -8088,7 +8088,8 @@ internal shared class ClrOverloadResolution {
             declaredParameter.IsGenericParameter == true &&
             declaredParameter.DeclaringMethod != nil {
             let position = declaredParameter.GenericParameterPosition
-            if uint32(position) < uint32(resolvedTypeArgSymbols.Length) &&
+            if !resolvedTypeArgSymbols.IsDefaultOrEmpty &&
+                uint32(position) < uint32(resolvedTypeArgSymbols.Length) &&
                 resolvedTypeArgSymbols[position] is {} recovered &&
                 DeclarationBinder.TypeSignaturesEquivalent(recovered, sourceTypeParameter) {
                 return conversion
@@ -12355,7 +12356,9 @@ internal shared class ClrOverloadResolution {
             return false
         }
         try {
-            for var ancestor = type.BaseType; ancestor != nil; ancestor = ancestor!!.BaseType { }
+            for var ancestor = type.BaseType; ancestor != nil; ancestor = ancestor!!.BaseType {
+                // Reading `BaseType` is the check: it throws when the assembly of a base class is missing.
+            }
             type.GetInterfaces()
             return false
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -15108,8 +15111,19 @@ internal shared class ClrOverloadResolution {
                 TryGetChannelViewElement(openDef, argumentType, out var channelElement) {
                 return UnifyForInference(paramArgs[0], channelElement, bounds, boundKind, effectiveBounds)
             }
-            if matched != nil {
-                let matchedArgs = matched.GetGenericArguments()
+            let matchedArgs = if matched != nil {
+                matched.GetGenericArguments()
+            } else if paramArgs.Length == 1 &&
+                argumentType.IsSZArray &&
+                IsSzArrayGenericInterfaceName(openDef.FullName) &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(openDef.Assembly) &&
+                argumentType.GetElementType() is {} arrayElement {
+                // A synthetic array can expose its element but not its reflected interfaces.
+                []Type{arrayElement}
+            } else {
+                default([]?Type)
+            }
+            if matchedArgs != nil {
                 let genericParameters = openDef.GetGenericArguments()
                 let isTuple = openDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true
                 for var i = 0; i < paramArgs.Length && i < matchedArgs.Length; i++ {

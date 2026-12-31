@@ -38,6 +38,7 @@ env:
   # execute on the .NET 11 runtime. Smoke jobs that verify roll-forward or
   # pure .NET 10 support explicitly clear this variable.
   DOTNET_ROLL_FORWARD: Major
+  MARKETPLACE_VSCE: '@vscode/vsce@4.1.1'
 
 jobs:
   select:
@@ -783,6 +784,12 @@ jobs:
       - name: Test the release version reference check
         run: python3 build/test-check-release-version-refs.py
 
+      - name: Test the website release guard and highlights
+        run: |
+          python3 build/test-resolve-website-release.py
+          python3 build/test-generate-release-highlights.py
+          python3 build/test-website-release-artifact.py
+
       - name: Check release version references
         run: python3 build/check-release-version-refs.py
 
@@ -947,6 +954,11 @@ jobs:
       - name: Compile
         run: npm run compile
 
+      - name: Verify the pinned VS Code publisher supports OIDC
+        run: |
+          help=$(npx --yes --ignore-scripts "$MARKETPLACE_VSCE" publish --help)
+          grep -F -- --oidc <<< "$help"
+
       - name: Stamp version (Nerdbank.GitVersioning)
         # The VS Code Marketplace requires a strict major.minor.patch version, so
         # use nbgv's SimpleVersion (<version.json base>.<git-height>, e.g. 0.4.1129),
@@ -993,7 +1005,7 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Verify packaged Visual Studio publisher dependencies
+      - name: Verify packaged Visual Studio publisher dependencies and OIDC option
         shell: powershell
         run: ./build/test-vsix-publisher.ps1
 
@@ -1664,6 +1676,9 @@ jobs:
     needs: [publish-verify, publish-nuget-sdk]
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.publish-verify.result == 'success' && needs.publish-nuget-sdk.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@v5
@@ -1684,7 +1699,6 @@ jobs:
       # (the vsix job packages with --pre-release for a prerelease tag), so publish passes no flag.
       - name: Publish to the VS Code Marketplace
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
           VERSION: ${{ needs.publish-verify.outputs.vscode_version }}
           PRERELEASE: ${{ needs.publish-verify.outputs.prerelease }}
         run: |
@@ -1693,7 +1707,7 @@ jobs:
           query() { python3 build/release-publish.py marketplace-version gsharplang.vscode-gsharp --version "$VERSION" --kind "$kind" "$@"; }
           if query; then exit 0; else rc=$?; fi
           if [ "$rc" != 1 ]; then exit "$rc"; fi
-          npx --yes @vscode/vsce@3.9.2 publish --packagePath ./vsix/vscode-gsharp.vsix --skip-duplicate \
+          npx --yes --ignore-scripts "$MARKETPLACE_VSCE" publish --packagePath ./vsix/vscode-gsharp.vsix --skip-duplicate --oidc \
             || echo "vsce failed; the marketplace query below decides"
           query --wait-minutes 10
 
@@ -1702,6 +1716,9 @@ jobs:
     # Skipped on any prerelease tag: the Visual Studio Marketplace has no pre-release channel.
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.publish-verify.result == 'success' && needs.publish-nuget-sdk.result == 'success' && needs.publish-verify.outputs.prerelease != 'true' }}
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@v5
@@ -1722,7 +1739,6 @@ jobs:
       - name: Publish to the Visual Studio Marketplace
         shell: pwsh
         env:
-          VS_MARKETPLACE_PAT: ${{ secrets.VSCE_PAT }}
           VERSION: ${{ needs.publish-verify.outputs.visual_studio_version }}
         run: |
           python build/release-publish.py marketplace-version gsharplang.GSharp-VisualStudio --version $env:VERSION
@@ -1735,7 +1751,7 @@ jobs:
           & $publisher publish `
             -payload "$PWD\vsix\GSharp.VisualStudio.vsix" `
             -publishManifest "$PWD\src\vs-gsharp\vs-publish.json" `
-            -personalAccessToken $env:VS_MARKETPLACE_PAT
+            -oidc
           if ($LASTEXITCODE -ne 0) {
             # The upload may have been accepted before the client lost the answer; the query below decides.
             Write-Warning "VsixPublisher failed with exit code $LASTEXITCODE; the marketplace query below decides."

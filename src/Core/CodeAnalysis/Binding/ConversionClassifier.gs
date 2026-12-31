@@ -67,6 +67,8 @@ internal class ConversionClassifier {
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
     internal prop CurrentFunction FunctionSymbol? -> getCurrentFunction()
+    internal prop EntryPoint FunctionSymbol? -> binderCtx.RootScope.GetBindingServices().EntryPoint
+    internal prop IsInScopeBody bool -> binderCtx.ScopeFrames.Count > 0
 
     /// Issue #6625: a unique synthetic local name for a binder-produced temporary.
     /// @param prefix The name prefix.
@@ -165,6 +167,13 @@ internal class ConversionClassifier {
         }
         let diagnosticMark = Diagnostics.Count
         try {
+            if natural is BoundFunctionLiteralExpression{FunctionType: FunctionTypeSymbol naturalType} &&
+                !lambda.IsAsync &&
+                naturalType.ReturnType == target.ReturnType &&
+                naturalType.ParameterTypes.SequenceEqual(target.ParameterTypes) {
+                let convertedNatural = BindConversion(lambda.Location, natural, parameterType, trackNarrowing: false)
+                return convertedNatural is not BoundErrorExpression && !Diagnostics.HasErrorSince(diagnosticMark)
+            }
             let bound = Invariant.Required(
                 bindLambdaWithTarget,
                 "per-candidate literal applicability requires a lambda binder",
@@ -514,8 +523,17 @@ internal class ConversionClassifier {
     /// @param argument The bound argument.
     /// @param target The parameter type.
     /// @returns The conversion, or (cref:Conversion.None) when a function value cannot keep its delegate.
-    internal func ClassifyArgumentConversion(argument BoundExpression, target TypeSymbol) Conversion ->
-    ClassifyConvertedDelegate(argument, target, ClassifyArgumentConversion(argument.Type, target))
+    internal func ClassifyArgumentConversion(
+        argument BoundExpression,
+        target TypeSymbol,
+        allowStandardLiteralReturn bool = true
+    ) Conversion ->
+    ClassifyConvertedDelegate(
+        argument,
+        target,
+        ClassifyArgumentConversion(argument.Type, target),
+        allowStandardLiteralReturn
+    )
 
     private prop Diagnostics DiagnosticBag -> binderCtx.Diagnostics
 
@@ -3084,6 +3102,13 @@ internal class ConversionClassifier {
                         HasIncompatibleStoredDelegateSlots(argument, rejectionTargetType) {
                         Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
                         rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        !argument.Type.IsValueTypeNullable &&
+                        rejectionTargetType.TryGetValueNullableUnderlying(out var liftUnderlying) &&
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, liftUnderlying) {
+                        // The selected slot requires a different value representation.
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, rejectionTargetType) != nil &&
                         TryApplyUserDefinedImplicitArgumentConversion(
                             argument,
@@ -9507,7 +9532,8 @@ internal class ConversionClassifier {
         internal func ClassifyConvertedDelegate(
             expression BoundExpression,
             target TypeSymbol,
-            conversion Conversion
+            conversion Conversion,
+            allowStandardLiteralReturn bool = true
         ) Conversion {
             if HasDelegateParameterRefKindMismatch(target, expression) {
                 return Conversion.None
@@ -9534,7 +9560,7 @@ internal class ConversionClassifier {
             if !conversion.Exists &&
                 (
                     CanAdaptSynthesizedRefDelegateValue(expression, target) ||
-                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: true)
+                        CanConvertFunctionLiteralReturn(expression, target, allowStandard: allowStandardLiteralReturn)
                 ) {
                 return Conversion.Implicit
             }
