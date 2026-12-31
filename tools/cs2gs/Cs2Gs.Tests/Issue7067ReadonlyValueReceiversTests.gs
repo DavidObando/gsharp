@@ -152,6 +152,82 @@ public static class Demo {
 `, expectedOutput: "old:True", strictIl: true, nullableContext: Microsoft.CodeAnalysis.NullableContextOptions.Disable)
     }
 
+    @Theory
+    @InlineData("#nullable disable")
+    @InlineData("#nullable enable warnings")
+    @InlineData("#nullable enable")
+    func GenericRefResultKeepsInitializedEventContract(directive string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+DIRECTIVE
+using System;
+using System.Collections.Generic;
+using System.Threading;
+public sealed class Source {
+    string trace = "";
+    public event Action Changed = delegate { };
+    void H() => trace += "h";
+    static T Swap<T>(ref T slot, T value) { T previous = slot; slot = value; return previous; }
+    static (T, int) Pair<T>(ref T slot) => (slot, 1);
+    static T[] ReadArray<T>(ref T slot) => new[] { slot };
+    static List<T> ReadList<T>(ref T slot) => new List<T> { slot };
+    static T? Missing<T>(ref T slot) where T : class => null;
+    static void Copy<T>(ref T slot, out T value) => value = slot;
+    static void Invoke(Action action) => action();
+    public string Run() {
+        Changed += H;
+        var read = Volatile.Read(ref Changed);
+        read();
+        Action previous = Interlocked.Exchange(ref Changed, H);
+        Invoke(previous);
+        Invoke(Volatile.Read(ref Changed));
+        Swap(ref Changed, H)();
+        Interlocked.CompareExchange(ref Changed, H, previous)();
+        Pair(ref Changed).Item1();
+        ReadArray(ref Changed)[0]();
+        ReadList(ref Changed)[0]();
+        Copy(ref Changed, out var copy);
+        copy();
+        return trace + ":" + (Missing(ref Changed) == null);
+    }
+}
+public static class Demo {
+    public static string Run() => new Source().Run();
+}
+`.Replace("DIRECTIVE", directive), expectedOutput: "hhhhhhhhh:True", strictIl: true)
+    }
+
+    @Fact
+    func WideNullableEnumUpdatesReportUnsupported() {
+        let source = `
+enum E : long { A = 1 }
+enum F : uint { A = 1 }
+class Probe {
+    void Run(E? e, F? f) {
+        e++;
+        f += 3000000000U;
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let sites = context.Diagnostics.Where(
+            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-WIDE-ENUM-UPDATE"
+        )
+        Assert.Equal(
+            []string{"e++", "f += 3000000000U"},
+            sites.Select(
+                (diagnostic TranslationDiagnostic) -> source.Substring(
+                    diagnostic.Location!!.SourceSpan.Start,
+                    diagnostic.Location!!.SourceSpan.Length
+                )
+            )
+        )
+    }
+
     @Fact
     func InitializedEventReadsKeepTheirTypeWithoutAssertingTheValue() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`

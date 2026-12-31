@@ -857,40 +857,152 @@ partial class CSharpToGSharpTranslator {
                 assignment.Kind() is (SyntaxKind.AddAssignmentExpression or SyntaxKind.SubtractAssignmentExpression)
         }
 
-        private func PreserveInitializedEventExchangeResult(
+        private func PreserveInitializedEventRefResult(
             invocation InvocationExpressionSyntax,
             result GExpression?
         ) GExpression? {
-            let name = switch invocation.Expression {
-                case qualified is MemberAccessExpressionSyntax: qualified.Name.Identifier.ValueText
-                case simple is SimpleNameSyntax: simple.Identifier.ValueText
-                default: ""
-            }
             if result == nil ||
-                name is not("Exchange" or "CompareExchange") ||
-                this
-                    .context
-                    .SemanticModel
-                    .GetNullableContext(invocation.SpanStart)
-                    .HasFlag(NullableContext.AnnotationsEnabled) ||
                 this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation call ||
-                call.TargetMethod.Name is not("Exchange" or "CompareExchange") ||
-                call.TargetMethod.Arity != 1 ||
-                !SymbolEqualityComparer.Default.Equals(
-                    call.TargetMethod.ContainingType,
-                    this.context.Compilation.GetTypeByMetadataName("System.Threading.Interlocked")
-                ) ||
-                call.Arguments.FirstOrDefault((arg IArgumentOperation) -> arg.Parameter?.Ordinal == 0)?.Value
-            is not IEventReferenceOperation reference ||
-                this.InitializedEventBackingName(reference.Event) == nil ||
-                NullabilityImportAdapter.IsDeclaredNullable(
-                    TranslationContext.GetRawCSharpEventType(reference.Event, RawRoslynTypeReason.SyntaxDispatch)
-                ) {
+                !call.TargetMethod.IsGenericMethod ||
+                call.TargetMethod.ReturnsVoid ||
+                call.TargetMethod.ReturnsByRef ||
+                call.TargetMethod.ReturnsByRefReadonly ||
+                HasExplicitTypeArgumentList(invocation) {
                 return result
             }
-            let type = this.MapDeclaredEventType(reference.Event, invocation.GetLocation())
-            return if type == nil { result } else { ConversionExpression(type, result, isCheckedReferenceCast: true) }
+            let definition = call.TargetMethod.OriginalDefinition
+            let openResult = TranslationContext.GetRawCSharpReturnType(definition, RawRoslynTypeReason.SyntaxDispatch)
+            let replacements = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+            var directEvent IEventSymbol? = nil
+            var usesDeclaredView = false
+            for argument in call.Arguments {
+                let parameter = argument.Parameter?.OriginalDefinition
+                if parameter == nil ||
+                    parameter.RefKind is not(RefKind.Ref or RefKind.In or RefKind.RefReadOnlyParameter) ||
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+                is not ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method} typeParameter ||
+                    !TypeContainsTypeParameter(openResult, typeParameter) {
+                    continue
+                }
+                if argument.Value is not IEventReferenceOperation reference ||
+                    this.InitializedEventBackingName(reference.Event) == nil {
+                    return result
+                }
+                let declared = TranslationContext.GetRawCSharpEventType(
+                    reference.Event,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                if NullabilityImportAdapter.IsDeclaredNullable(declared) {
+                    return result
+                }
+                replacements[typeParameter.OriginalDefinition] = NullabilityImportAdapter.WithDeclaredNonNull(declared)
+                usesDeclaredView |= NeedsDeclaredEventRefView(definition, openResult, typeParameter)
+                if SymbolEqualityComparer.Default.Equals(openResult, typeParameter) &&
+                    !NullabilityImportAdapter.IsDeclaredNullable(openResult) {
+                    directEvent = reference.Event
+                }
+            }
+            if replacements.Count == 0 {
+                return result
+            }
+            for var index = 0; index < definition.TypeParameters.Length; index++ {
+                replacements.TryAdd(definition.TypeParameters[index], call.TargetMethod.TypeArguments[index])
+            }
+            let type = if directEvent != nil {
+                this.MapDeclaredEventType(directEvent, invocation.GetLocation())
+            } else {
+                this.typeMapper.Map(
+                    this.SubstituteTypeParameters(openResult, replacements),
+                    this.context,
+                    invocation.GetLocation()
+                )
+            }
+            if type == nil || usesDeclaredView && this.FindEventAtomicBridge() != nil {
+                return result
+            }
+            let value = if openResult is ITypeParameterSymbol {
+                result
+            } else {
+                cast[GExpression](ConversionExpression(NamedTypeReference("object"){IsNullable = true}, result))
+            }
+            return ConversionExpression(type, value, isCheckedReferenceCast: true)
         }
+
+        private func NeedsDeclaredEventRefView(
+            method IMethodSymbol,
+            returns ITypeSymbol,
+            parameter ITypeParameterSymbol
+        ) bool ->
+        (!method.DeclaringSyntaxReferences.IsDefaultOrEmpty && parameter.HasReferenceTypeConstraint) ||
+            returns is not ITypeParameterSymbol &&
+            TypeContainsTypeParameter(returns, parameter)
+
+        private func DeclareEventRefView(
+            expression ExpressionSyntax,
+            event_ IEventSymbol,
+            storage GExpression
+        ) GExpression {
+            if WalkUpParentheses(expression).Parent is not ArgumentSyntax argument {
+                return storage
+            }
+            let operation = this.context.SemanticModel.GetOperation(argument) as IArgumentOperation
+            let parameter = operation?.Parameter?.OriginalDefinition
+            if parameter == nil ||
+                parameter.RefKind is not(RefKind.Ref or RefKind.In or RefKind.RefReadOnlyParameter) ||
+                TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+            is not ITypeParameterSymbol typeParameter ||
+                typeParameter.TypeParameterKind != TypeParameterKind.Method ||
+                argument.Parent?.Parent is not InvocationExpressionSyntax invocation ||
+                HasExplicitTypeArgumentList(invocation) ||
+                this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation call ||
+                NullabilityImportAdapter.IsDeclaredNullable(
+                    TranslationContext.GetRawCSharpEventType(event_, RawRoslynTypeReason.SyntaxDispatch)
+                ) ||
+                !(
+                    NeedsDeclaredEventRefView(
+                        call.TargetMethod.OriginalDefinition,
+                        TranslationContext.GetRawCSharpReturnType(
+                            call.TargetMethod.OriginalDefinition,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ),
+                        typeParameter
+                    ) ||
+                        this.NeedsObliviousEventOutView(invocation, call, typeParameter)
+                )
+            ||
+                this.FindEventAtomicBridge() is not{} bridge ||
+                this.MapDeclaredEventType(event_, expression.GetLocation()) is not{} type {
+                return storage
+            }
+            // Both types have the same CLR delegate identity. Keep the original storage and aliasing.
+            return InvocationExpression(
+                MemberAccessExpression(this.StaticQualifierReceiver(bridge, expression.GetLocation()), "As"),
+                []GExpression{AddressOf(storage)},
+                []GTypeReference{MakeNullable(type)!!, type}
+            )
+        }
+
+        private func NeedsObliviousEventOutView(
+            invocation InvocationExpressionSyntax,
+            call IInvocationOperation,
+            typeParameter ITypeParameterSymbol
+        ) bool ->
+        !this
+            .context
+            .SemanticModel
+            .GetNullableContext(invocation.SpanStart)
+            .HasFlag(NullableContext.AnnotationsEnabled) &&
+            call
+                .TargetMethod
+                .OriginalDefinition
+                .Parameters
+                .Any(
+                    (output IParameterSymbol) -> output.RefKind == RefKind.Out &&
+                        TypeContainsTypeParameter(
+                            TranslationContext.GetRawCSharpParameterType(output, RawRoslynTypeReason.SyntaxDispatch),
+                            typeParameter
+                        )
+                )
 
         private func TranslateInitializedEventRead(
             expression ExpressionSyntax,
@@ -906,7 +1018,7 @@ partial class CSharpToGSharpTranslator {
                         "A managed reference to this initialized delegate event requires System.Runtime.CompilerServices.Unsafe."
                     )
                 }
-                return storage
+                return this.DeclareEventRefView(expression, event_, storage)
             }
             var use = WalkUpParentheses(expression)
             while use.Parent is PostfixUnaryExpressionSyntax suppress &&

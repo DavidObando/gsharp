@@ -73,6 +73,8 @@ Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
 Lifted enum increments and decrements keep an absent value absent. Calling
 `ToString()` on an absent nullable enum produces the empty string.
+Lifted updates of `uint`, `long`, or `ulong` enums report
+`CS2GS-WIDE-ENUM-UPDATE` when the result can exceed G#'s enum storage.
 
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep
