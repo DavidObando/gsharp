@@ -348,7 +348,7 @@ internal shared class MetadataPatternShapes {
         }
         let moveNextSig = moveNext.GetSubstitutedSignature(set, context: context)
         if MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(moveNextSig.ReturnType)) !=
-        SpecialType.Boolean {
+            SpecialType.Boolean {
             return false
         }
         if !TryResolveCurrentMember(
@@ -569,7 +569,7 @@ internal shared class MetadataPatternShapes {
         }
         if isCompletedProp.Getter.IsNil ||
             MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(isCompletedType)) !=
-        SpecialType.Boolean {
+                SpecialType.Boolean {
             return false
         }
         let getResult = FindPublicInstanceMethodIncludingInterfaces(set, awaiterType, "GetResult", 0, context)
@@ -800,9 +800,9 @@ internal shared class MetadataPatternShapes {
             let sig = MetadataTypeSubstitution.SubstituteMethodSignature(set, method, typeArgs, context: context)
             if sig.Parameters.Length >= 2 &&
                 MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(sig.Parameters[0].Type)) ==
-            SpecialType.Int32 &&
+                    SpecialType.Int32 &&
                 MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(sig.Parameters[1].Type)) ==
-            SpecialType.Int32 {
+                    SpecialType.Int32 {
                 ctors.Add(MetadataMethodInType(peeled, method))
             }
         }
@@ -1051,7 +1051,7 @@ internal shared class MetadataPatternShapes {
                 }
                 levelAddedSignatures.Add(paramSig)
                 if MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(sig.ReturnType)) !=
-                SpecialType.Void {
+                    SpecialType.Void {
                     continue
                 }
                 if (expectedArity > 0 && paramCount != expectedArity) || (expectedArity <= 0 && paramCount < 2) {

@@ -50,8 +50,7 @@ open class Issue6176SpeculativeStatementTests {
                             .Diagnostics
                             .Where(
                                 (d ClassifiedDiagnostic) -> d.Diagnostic.Location.Span.Start > cut &&
-                                    d.Diagnostic.Location.Span.End <= cut +
-                                    inserted.Length
+                                    d.Diagnostic.Location.Span.End <= cut + inserted.Length
                             )
                             .Select(Describe)
                             .ToList()

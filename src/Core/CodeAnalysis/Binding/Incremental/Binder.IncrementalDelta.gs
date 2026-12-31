@@ -884,8 +884,7 @@ partial class Binder {
                 // adapter, fall back to a full bind so ordinals and emitted metadata stay byte-identical.
                 if anonCache.Symbols.Count > anonBefore ||
                     refDelCache.Symbols.Count > refDelBefore ||
-                    adapterReg.Types.Count +
-                    adapterReg.MethodBodies.Count > adapterBefore {
+                    adapterReg.Types.Count + adapterReg.MethodBodies.Count > adapterBefore {
                     return nil
                 }
 

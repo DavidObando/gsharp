@@ -366,7 +366,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         Assert.Equal("FFFFFFFF", FixedArgHex(encoder, intArray, nil))
         Assert.Equal("00000000", FixedArgHex(encoder, intArray, []int32{}))
         Assert.Equal("020000000100000002000000", FixedArgHex(encoder, intArray, []int32{1, 2}))
-        Assert.Equal("020000000161FF", FixedArgHex(encoder, strArray, []string? {"a", nil}))
+        Assert.Equal("020000000161FF", FixedArgHex(encoder, strArray, []string?{"a", nil}))
         Assert.Equal("020000000509", FixedArgHex(encoder, enumArray, []uint8{uint8(5), uint8(9)}))
 
         // Boxed object tagged args: null, int32, string, TypeSymbol, int[], BoundAttributeArgument(enum),
@@ -456,7 +456,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             EntityHandle.AssemblyDefinition,
             ctor,
             attrSym,
-            []object? {uint8(7)},
+            []object?{uint8(7)},
             ImmutableArray.Create(
                 (
                     IsProperty: false,
@@ -1079,7 +1079,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             EntityHandle.AssemblyDefinition,
             ctor,
             constructedAttr,
-            []object? {[]int32{1, 2}}
+            []object?{[]int32{1, 2}}
         )
         Assert.False(attrHandle.IsNil)
         Assert.Equal(HandleKind.TypeReference, ReadMemberRefParentKind(mb, ctorRef))
@@ -2284,8 +2284,10 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                     (ps ParametersEncoder) -> ps.AddParameter().Type().Type(byteEnum, isValueType: true)
                 )
             let ctor = mb.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(ctorSig),
@@ -2482,8 +2484,10 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                     (ps ParametersEncoder) -> ps.AddParameter().Type().SZArray().GenericTypeParameter(0)
                 )
             let ctor = mb.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(ctorSig),

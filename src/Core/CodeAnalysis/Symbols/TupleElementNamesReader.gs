@@ -399,9 +399,10 @@ shared class TupleElementNamesReader {
                 let applied = Apply(element, names, &position, elementLayout)
                 return if object.ReferenceEquals(applied, element) { type } else { SliceTypeSymbol.Get(applied) }
             }
-            case _ when MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var closedClr) &&
-                closedClr.IsGenericType &&
-                !closedClr.IsGenericTypeDefinition {
+            case _
+                when MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var closedClr) &&
+                    closedClr.IsGenericType &&
+                    !closedClr.IsGenericTypeDefinition {
                 {
                     let clrArguments = TryGetGenericArguments(closedClr)
                     if clrArguments == nil {

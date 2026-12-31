@@ -319,9 +319,8 @@ open partial class TypeSymbol : Symbol {
             case modified is MetadataModifiedTypeSymbol {
                 return modified.Unmodified.GetElementPositions()
             }
-            case constructedMetadata is ConstructedMetadataTypeSymbol when !constructedMetadata
-                .TypeArguments
-                .IsDefaultOrEmpty {
+            case constructedMetadata is ConstructedMetadataTypeSymbol
+                when !constructedMetadata.TypeArguments.IsDefaultOrEmpty {
                 return SpliceMetadataTupleRest(constructedMetadata.Definition, constructedMetadata.TypeArguments)
             }
             case map_ is MapTypeSymbol {
@@ -683,9 +682,8 @@ open partial class TypeSymbol : Symbol {
                         cast[TypeSymbol](function.WithSignature(strippedParams, strippedReturn))
                     }
                 }
-                case ImportedTypeSymbol{
-                    TypeArguments: {IsDefaultOrEmpty: false}
-                } imported when imported.ClrType is {} importedClr {
+                case ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} imported
+                    when imported.ClrType is {} importedClr {
                     let strippedArgs = StripArrayDeep(imported.TypeArguments, out var changed)
                     return if changed {
                         cast[TypeSymbol](
@@ -695,8 +693,9 @@ open partial class TypeSymbol : Symbol {
                         type
                     }
                 }
-                case structure is StructSymbol when !structure.TypeArguments.IsDefaultOrEmpty ||
-                    !structure.EnclosingTypeArguments.IsDefaultOrEmpty {
+                case structure is StructSymbol
+                    when !structure.TypeArguments.IsDefaultOrEmpty ||
+                        !structure.EnclosingTypeArguments.IsDefaultOrEmpty {
                     let strippedOwn = StripArrayDeep(structure.TypeArguments, out var ownChanged)
                     var enclosingChanged = false
                     let strippedEnclosing = if structure.EnclosingTypeArguments.IsDefaultOrEmpty {
@@ -714,8 +713,8 @@ open partial class TypeSymbol : Symbol {
                         StructSymbol.Construct(definition, strippedOwn) ?? type
                     }
                 }
-                case iface is InterfaceSymbol when !iface.TypeArguments.IsDefaultOrEmpty ||
-                    !iface.EnclosingTypeArguments.IsDefaultOrEmpty {
+                case iface is InterfaceSymbol
+                    when !iface.TypeArguments.IsDefaultOrEmpty || !iface.EnclosingTypeArguments.IsDefaultOrEmpty {
                     let strippedOwn = StripArrayDeep(iface.TypeArguments, out var ownChanged)
                     var enclosingChanged = false
                     let strippedEnclosing = if iface.EnclosingTypeArguments.IsDefaultOrEmpty {

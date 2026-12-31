@@ -142,7 +142,7 @@ shared class EmittedProgramHost {
             let arguments = if entryPoint.GetParameters().Length == 0 {
                 default([]?object?)
             } else {
-                []object? {Array.Empty[string]()}
+                []object?{Array.Empty[string]()}
             }
             var returnValue object?
             try {

@@ -465,23 +465,20 @@ internal partial class ExpressionBinder {
             return true
         }
         return switch type {
-            case structSymbol is StructSymbol when structSymbol.TypeArguments.IsDefaultOrEmpty &&
-                structSymbol
-                    .EnclosingTypeArguments
-                    .IsDefaultOrEmpty: !StructSymbol
-                    .CollectEnclosingTypeParameters(structSymbol)
+            case structSymbol is StructSymbol
+                when structSymbol.TypeArguments.IsDefaultOrEmpty &&
+                    structSymbol.EnclosingTypeArguments.IsDefaultOrEmpty: !StructSymbol
+                        .CollectEnclosingTypeParameters(structSymbol)
+                        .IsDefaultOrEmpty
+            case interfaceSymbol is InterfaceSymbol
+                when interfaceSymbol.TypeArguments.IsDefaultOrEmpty &&
+                    interfaceSymbol.EnclosingTypeArguments.IsDefaultOrEmpty: !StructSymbol
+                        .CollectEnclosingTypeParameters(interfaceSymbol)
+                        .IsDefaultOrEmpty
+            case enumSymbol is EnumSymbol
+                when enumSymbol.EnclosingTypeArguments.IsDefaultOrEmpty: !StructSymbol
+                    .CollectEnclosingTypeParameters(enumSymbol)
                     .IsDefaultOrEmpty
-            case interfaceSymbol is InterfaceSymbol when interfaceSymbol.TypeArguments.IsDefaultOrEmpty &&
-                interfaceSymbol
-                    .EnclosingTypeArguments
-                    .IsDefaultOrEmpty: !StructSymbol
-                    .CollectEnclosingTypeParameters(interfaceSymbol)
-                    .IsDefaultOrEmpty
-            case enumSymbol is EnumSymbol when enumSymbol
-                .EnclosingTypeArguments
-                .IsDefaultOrEmpty: !StructSymbol
-                .CollectEnclosingTypeParameters(enumSymbol)
-                .IsDefaultOrEmpty
             default: false
         }
     }
@@ -2606,8 +2603,7 @@ internal partial class ExpressionBinder {
                     (el SyntaxNode) -> el is StructLiteralContentElementSyntax ||
                         (
                             el is FieldInitializerSyntax fi &&
-                                fi.Value is CollectionInitializerExpressionSyntax and
-                                {Target: nil}
+                                fi.Value is CollectionInitializerExpressionSyntax and {Target: nil}
                         )
                 )
                 let primaryInferenceInits = List[
@@ -3459,10 +3455,8 @@ internal partial class ExpressionBinder {
                     continue
                 }
                 if callsDataConstructor &&
-                    BoundStructLiteralExpression.GetPrimaryMember(
-                        structSymbol!!,
-                        member.FieldIdentifier.ValueText
-                    ) == nil {
+                    BoundStructLiteralExpression.GetPrimaryMember(structSymbol!!, member.FieldIdentifier.ValueText) ==
+                        nil {
                     continue
                 }
                 if !scalarPrefix {

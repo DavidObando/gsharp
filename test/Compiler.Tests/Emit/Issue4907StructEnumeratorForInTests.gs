@@ -264,7 +264,7 @@ func SequenceLoop(items sequence[Node]) int32 {
             2,
             GetMethod(program, "CountGeneric")
                 .MakeGenericMethod(typeof(string))
-                .Invoke(nil, []object? {List[string](){"a", "b"}})
+                .Invoke(nil, []object?{List[string](){"a", "b"}})
         )
         Assert.Equal(int64(103), Invoke(program, "SumTuples", Invoke(program, "MakeTuples")))
         Assert.Equal(5, Invoke(program, "ReturnFromLoop", Invoke(program, "MakeNodes")))
@@ -290,7 +290,7 @@ func SequenceLoop(items sequence[Node]) int32 {
         Assert.Equal([]int32{5, 6}, iterated.ToArray())
         let generic = GetMethod(program, "IterGeneric").MakeGenericMethod(typeof(string))
         let letters = Assert.IsAssignableFrom[IEnumerable[string]](
-            generic.Invoke(nil, []object? {List[string](){"a", "b"}})
+            generic.Invoke(nil, []object?{List[string](){"a", "b"}})
         )
         Assert.Equal([]string{"a", "b"}, letters.ToArray())
         let awaited = Assert.IsAssignableFrom[Task[int32]](Invoke(program, "AwaitSum", Invoke(program, "MakeNodes")))
@@ -317,7 +317,7 @@ func SequenceLoop(items sequence[Node]) int32 {
         let program = assembly.GetTypes().Single((t Type) -> t.Name == "<Program>")
         let list = Invoke(program, "MakeNodes")
         let loopMany = GetMethod(program, "LoopMany")
-        let arguments = []object? {list, 20_000}
+        let arguments = []object?{list, 20_000}
         loopMany.Invoke(nil, arguments)
         let before = GC.GetAllocatedBytesForCurrentThread()
         loopMany.Invoke(nil, arguments)
@@ -331,7 +331,7 @@ func SequenceLoop(items sequence[Node]) int32 {
             let method = GetMethod(program, name)
             return method.Invoke(
                 nil,
-                if method.GetParameters().Length == 0 { default([]?object?) } else { []object? {argument} }
+                if method.GetParameters().Length == 0 { default([]?object?) } else { []object?{argument} }
             )
         }
 

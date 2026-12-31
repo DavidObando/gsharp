@@ -235,8 +235,9 @@ internal partial class StatementBinder {
                     )
                 }
             }
-            case var annotated when annotated.HasNullabilityAnnotation &&
-                MetadataTypeSymbolQueries.TryGetLegacyClrType(annotated, out var annotatedClr) {
+            case var annotated
+                when annotated.HasNullabilityAnnotation &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(annotated, out var annotatedClr) {
                 if annotatedClr.IsArray && annotatedClr.GetArrayRank() == 1 {
                     iterationKind = if annotatedClr.IsSZArray {
                         ForRangeKind.Indexed
@@ -326,8 +327,8 @@ internal partial class StatementBinder {
                     )
                 }
             }
-            case openImp is ImportedTypeSymbol when openImp.OpenDefinition != nil &&
-                openImp.HasSubstitutableTypeArgument {
+            case openImp is ImportedTypeSymbol
+                when openImp.OpenDefinition != nil && openImp.HasSubstitutableTypeArgument {
                 if MemberLookup.TryGetClrDictionaryTypes(openImp.OpenDefinition, out var openDKey, out var openDVal) {
                     iterationKind = ForRangeKind.Dictionary
                     keyType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
@@ -422,10 +423,8 @@ internal partial class StatementBinder {
                     )
                 }
             }
-            case userType is StructSymbol when MemberLookup.TryGetUserPatternEnumerableElementType(
-                userType,
-                out var userElemType
-            ) {
+            case userType is StructSymbol
+                when MemberLookup.TryGetUserPatternEnumerableElementType(userType, out var userElemType) {
                 iterationKind = ForRangeKind.PatternEnumerator
                 keyType = TypeSymbol.Int32
                 valueType = Invariant.Required(
@@ -543,7 +542,7 @@ internal partial class StatementBinder {
             nil
         }
         if enumeration != nil {
-            for operation in[]BoundExpression? {
+            for operation in[]BoundExpression?{
                 enumeration.GetEnumerator,
                 enumeration.MoveNext,
                 enumeration.Current,
@@ -797,8 +796,8 @@ internal partial class StatementBinder {
         for statement in prelude {
             if statement is BoundVariableDeclaration declaration &&
                 WithoutPredefinedConversions(declaration.Initializer) is BoundTupleElementAccessExpression or
-                BoundFieldAccessExpression or
-                BoundVariableExpression {
+                    BoundFieldAccessExpression or
+                    BoundVariableExpression {
                 continue
             }
             return true

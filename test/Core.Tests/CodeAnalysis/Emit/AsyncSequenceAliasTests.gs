@@ -124,7 +124,7 @@ async func echo(items sequence[int32]) sequence[int32] {
         try {
             // Pass a synchronous IEnumerable<int> as the argument.
             let arg IEnumerable[int32] = []int32{7, 8, 9}
-            let result object? = InvokeFunction(asm, "echo", []object? {arg})
+            let result object? = InvokeFunction(asm, "echo", []object?{arg})
             let items = ConsumeAsyncEnumerable[int32](result)
             Assert.Equal([]int32{7, 8, 9}, items)
         } finally {

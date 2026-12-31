@@ -197,13 +197,8 @@ class ProgramFixProvider : GSharpCodeFixProvider {
             }
             case "sameLine" {
                 let other = captures[rule.Other ?? rule.Capture]
-                return context
-                    .Tree
-                    .Text
-                    .GetLineIndex(node.Span.Start) == context
-                    .Tree
-                    .Text
-                    .GetLineIndex(other.Span.Start)
+                return context.Tree.Text.GetLineIndex(node.Span.Start) ==
+                    context.Tree.Text.GetLineIndex(other.Span.Start)
             }
             case "symbolKind" {
                 return SymbolKindName(SymbolOf(model, node, ct)) == rule.Value

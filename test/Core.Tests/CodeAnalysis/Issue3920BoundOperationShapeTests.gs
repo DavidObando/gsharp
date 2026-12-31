@@ -385,10 +385,8 @@ func Use() int32 {
                 let operation = cast[BoundCallOperationExpression](context.BoundNode)
                 if operation.CalledFunction.Name != "ReferenceEquals" ||
                     operation.Arguments.Length != 2 ||
-                    operation
-                        .CalledFunction
-                        .ContainingType
-                        ?.ToDisplayString(DisplayFormat.FullyQualified) != "global::System.Object" {
+                    operation.CalledFunction.ContainingType?.ToDisplayString(DisplayFormat.FullyQualified) !=
+                        "global::System.Object" {
                     return
                 }
                 context.ReportDiagnostic(Diagnostic.Create(Rule, operation.Syntax!!.Location))

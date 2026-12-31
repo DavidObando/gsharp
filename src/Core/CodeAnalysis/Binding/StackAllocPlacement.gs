@@ -281,8 +281,7 @@ internal shared class StackAllocPlacement {
     /// Whether [`kind`](paramref) evaluates its right operand only after the
     /// left operand has been consumed by a branch, which leaves the stack
     /// empty again.
-    private func IsShortCircuiting(kind BoundBinaryOperatorKind) bool -> kind ==
-    BoundBinaryOperatorKind.NullCoalesce ||
+    private func IsShortCircuiting(kind BoundBinaryOperatorKind) bool -> kind == BoundBinaryOperatorKind.NullCoalesce ||
         kind == BoundBinaryOperatorKind.LogicalAnd ||
         kind == BoundBinaryOperatorKind.LogicalOr
 

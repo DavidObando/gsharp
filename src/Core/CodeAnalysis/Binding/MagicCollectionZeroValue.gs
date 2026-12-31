@@ -118,11 +118,8 @@ internal shared class MagicCollectionZeroValue {
         type is ArrayTypeSymbol ||
         type is RectangularArrayTypeSymbol ||
         type is SequenceTypeSymbol ||
-        type is ImportedTypeSymbol &&
-        type.Type.IsValueType ||
-        type is StructSymbol &&
-        type.IsClass == false &&
-        type.IsInline == false
+        type is ImportedTypeSymbol && type.Type.IsValueType ||
+        type is StructSymbol && type.IsClass == false && type.IsInline == false
 
     /// Gets a value indicating whether the declared type is the ADR-0159
     /// channel carve-out: a bare `chan T` slot has no usable default
@@ -257,7 +254,7 @@ internal shared class MagicCollectionZeroValue {
                         out var definition,
                         out _
                     ) &&
-                    definition.IsSameAs(typeof(IEnumerable[_]))
+                        definition.IsSameAs(typeof(IEnumerable[_]))
                 if !declaredType.IsGenericParameter && collectionShape {
                     missingDeclarationShape = true
                     return nil
@@ -323,12 +320,10 @@ internal shared class MagicCollectionZeroValue {
         case arr is ArrayTypeSymbol: "arr" + arr.Length.ToString(CultureInfo.InvariantCulture)
         case array is RectangularArrayTypeSymbol: "rect" + array.Rank.ToString(CultureInfo.InvariantCulture)
         case _ is SequenceTypeSymbol: "seq"
-        case StructSymbol{IsClass: false, IsInline: false} structField when TrySynthesizeEmptyInstance(
-            nil,
-            structField
-        ) != nil: "struct"
-        case importedField is ImportedTypeSymbol when importedField.Type.IsValueType &&
-            TrySynthesizeEmptyInstance(nil, importedField) != nil: "struct"
+        case StructSymbol{IsClass: false, IsInline: false} structField
+            when TrySynthesizeEmptyInstance(nil, structField) != nil: "struct"
+        case importedField is ImportedTypeSymbol
+            when importedField.Type.IsValueType && TrySynthesizeEmptyInstance(nil, importedField) != nil: "struct"
         default: default(string?)
     }
 

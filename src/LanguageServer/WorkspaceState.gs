@@ -172,10 +172,8 @@ open class WorkspaceState {
             fileToProject.AddOrUpdate(
                 normalized,
                 project.ProjectFilePath,
-                (_ string, existing string) -> if ProjectSpecificity(
-                    normalized,
-                    project.ProjectFilePath
-                ) > ProjectSpecificity(normalized, existing) {
+                (_ string, existing string) -> if ProjectSpecificity(normalized, project.ProjectFilePath) >
+                    ProjectSpecificity(normalized, existing) {
                     project.ProjectFilePath
                 } else {
                     existing

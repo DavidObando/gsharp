@@ -134,11 +134,7 @@ class C {
             )
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
+                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
             )
             return assembly
         }

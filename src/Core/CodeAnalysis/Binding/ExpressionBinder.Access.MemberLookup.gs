@@ -187,7 +187,7 @@ internal partial class ExpressionBinder {
             InterfaceMayHaveMember(interfaceConstraint, name) {
             return true
         }
-        for constraint in[]TypeSymbol? {typeParameter.ClrInterfaceConstraint, typeParameter.ClassConstraint} {
+        for constraint in[]TypeSymbol?{typeParameter.ClrInterfaceConstraint, typeParameter.ClassConstraint} {
             if constraint != nil {
                 let constraintClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
                     constraint,
@@ -213,10 +213,10 @@ internal partial class ExpressionBinder {
                 lookupType = targetLookupType
             }
             let flags = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.FlattenHierarchy
+                BindingFlags.NonPublic |
+                BindingFlags.Instance |
+                BindingFlags.Static |
+                BindingFlags.FlattenHierarchy
             if lookupType.GetMember(name, flags).Length > 0 {
                 return true
             }
@@ -1757,14 +1757,14 @@ internal partial class ExpressionBinder {
                         compoundSyntax
                     ) ||
                     receiver.Type is TypeParameterSymbol nullableTpRecv &&
-                    !HasProvenNonNullTypeParameterReceiver(receiver, nullableTpRecv) &&
-                    IsApplicableNullableUnderlyingMember(
-                        receiver,
-                        nullableTpRecv,
-                        memberNameSyntax,
-                        kind,
-                        compoundSyntax
-                    )
+                        !HasProvenNonNullTypeParameterReceiver(receiver, nullableTpRecv) &&
+                        IsApplicableNullableUnderlyingMember(
+                            receiver,
+                            nullableTpRecv,
+                            memberNameSyntax,
+                            kind,
+                            compoundSyntax
+                        )
             ) {
                 Diagnostics.ReportUnableToFindMember(
                     memberNameSyntax.Location,
@@ -2539,8 +2539,7 @@ internal partial class ExpressionBinder {
             )
         if rectangular == nil &&
             (
-                target.Type is ImportedTypeSymbol or
-                    StructSymbol ||
+                target.Type is ImportedTypeSymbol or StructSymbol ||
                     target.Type.HasNullabilityAnnotation ||
                     ConversionMetadataHelpers.IsHandleBackedType(target.Type)
             ) &&
@@ -4072,9 +4071,8 @@ internal partial class ExpressionBinder {
                 )
                 return true
             }
-            case BoundDereferenceExpression{Operand: BoundClrIndexExpression clrRefIndex} when clrRefIndex
-                .Arguments
-                .Length >= 1 {
+            case BoundDereferenceExpression{Operand: BoundClrIndexExpression clrRefIndex}
+                when clrRefIndex.Arguments.Length >= 1 {
                 let updatedArgs = clrRefIndex.Arguments.ToBuilder()
                 for var i = 0; i < updatedArgs.Count; i++ {
                     if RequiresSuspensionFreeAddressCapture(updatedArgs[i]) {
@@ -4117,8 +4115,9 @@ internal partial class ExpressionBinder {
                 ){MethodTypeArguments = userIndex.MethodTypeArguments}
                 return true
             }
-            case importedExtIndex is BoundImportedCallExpression when importedExtIndex.Arguments.Length >= 2 &&
-                importedExtIndex.Function.AssociatedExtensionIndexer != nil {
+            case importedExtIndex is BoundImportedCallExpression
+                when importedExtIndex.Arguments.Length >= 2 &&
+                    importedExtIndex.Function.AssociatedExtensionIndexer != nil {
                 let updatedArgs = importedExtIndex.Arguments.ToBuilder()
                 for var i = 1; i < updatedArgs.Count; i++ {
                     if RequiresSuspensionFreeAddressCapture(updatedArgs[i]) {
@@ -8435,10 +8434,8 @@ internal partial class ExpressionBinder {
                 if userConstraint is StructSymbol userStruct {
                     if TryFindInstanceCountProperty(userStruct, name, out var foundProp, out var propOwner) &&
                         AccessibilityChecker.IsAccessible(foundProp.Accessibility, propOwner, this.function) {
-                        let valid = SubstituteIndexerType(
-                            foundProp.Type,
-                            LevelSubstitution(propOwner, outer: nil)
-                        ) == TypeSymbol.Int32 &&
+                        let valid = SubstituteIndexerType(foundProp.Type, LevelSubstitution(propOwner, outer: nil)) ==
+                            TypeSymbol.Int32 &&
                             foundProp.HasGetter &&
                             foundProp.GetterSymbol != nil &&
                             AccessibilityChecker.IsAccessible(foundProp.GetterAccessibility, propOwner, this.function)
@@ -8453,10 +8450,8 @@ internal partial class ExpressionBinder {
                                 AccessibilityChecker.IsAccessible(p.Accessibility, bi, this.function) {
                                 let valid = p.HasGetter &&
                                     p.GetterSymbol != nil &&
-                                    SubstituteIndexerType(
-                                        p.Type,
-                                        LevelSubstitution(bi, outer: nil)
-                                    ) == TypeSymbol.Int32 &&
+                                    SubstituteIndexerType(p.Type, LevelSubstitution(bi, outer: nil)) ==
+                                        TypeSymbol.Int32 &&
                                     AccessibilityChecker.IsAccessible(p.GetterAccessibility, bi, this.function)
                                 AddUserCount(p, bi, bi, valid)
                             }
@@ -11481,9 +11476,7 @@ internal partial class ExpressionBinder {
         // AFTER exact `this[Range]` checks (source + CLR) and BEFORE `Length`/`Count` + `Slice(int32, int32)` shapes.
         if !(target.Type is TypeParameterSymbol) &&
             (
-                target.Type is StructSymbol or
-                    InterfaceSymbol or
-                    ImportedTypeSymbol ||
+                target.Type is StructSymbol or InterfaceSymbol or ImportedTypeSymbol ||
                     target.Type.HasNullabilityAnnotation
             ) {
             let probeDiagMark = Diagnostics.Count
@@ -12105,9 +12098,7 @@ internal partial class ExpressionBinder {
         // AFTER exact `this[Range]` checks (source + CLR) and BEFORE `Length`/`Count` + `Slice(int32, int32)` shapes.
         if !(target.Type is TypeParameterSymbol) &&
             (
-                target.Type is StructSymbol or
-                    InterfaceSymbol or
-                    ImportedTypeSymbol ||
+                target.Type is StructSymbol or InterfaceSymbol or ImportedTypeSymbol ||
                     target.Type.HasNullabilityAnnotation
             ) &&
             TryBindFallbackNativeOrExtensionIndexRead(
@@ -13711,9 +13702,7 @@ internal partial class ExpressionBinder {
                 }: SameClrMemberSlot(left.Member, right.Member, MemberOperation.Read)
                 case {Item1: left is BoundMethodGroupExpression, Item2: right is BoundMethodGroupExpression}: left
                     .Candidates
-                    .Length == right
-                    .Candidates
-                    .Length &&
+                    .Length == right.Candidates.Length &&
                     left.Candidates.All(
                         (candidate FunctionSymbol) -> right.Candidates.Any(
                             (other FunctionSymbol) -> SameMethodSlot(candidate, other)
@@ -13721,9 +13710,7 @@ internal partial class ExpressionBinder {
                     )
                 case {Item1: left is BoundClrMethodGroupExpression, Item2: right is BoundClrMethodGroupExpression}: left
                     .Candidates
-                    .Length == right
-                    .Candidates
-                    .Length &&
+                    .Length == right.Candidates.Length &&
                     left.Candidates.All(
                         (candidate MethodInfo) -> right.Candidates.Any(
                             (other MethodInfo) -> SameClrMethodSlot(candidate, other)
@@ -13934,15 +13921,14 @@ internal partial class ExpressionBinder {
 
         private func SameClrMemberSlot(left MemberInfo, right MemberInfo, operation MemberOperation) bool {
             return switch left {
-                case leftMethod is MethodInfo when right is MethodInfo rightMethod: SameClrMethodSlot(
-                    leftMethod,
-                    rightMethod
-                )
-                case leftProperty is PropertyInfo when right is PropertyInfo rightProperty: SameClrPropertySlot(
-                    leftProperty,
-                    rightProperty,
-                    operation
-                )
+                case leftMethod is MethodInfo
+                    when right is MethodInfo rightMethod: SameClrMethodSlot(leftMethod, rightMethod)
+                case leftProperty is PropertyInfo
+                    when right is PropertyInfo rightProperty: SameClrPropertySlot(
+                        leftProperty,
+                        rightProperty,
+                        operation
+                    )
                 default: left.MetadataToken == right.MetadataToken && object.ReferenceEquals(left.Module, right.Module)
             }
         }
@@ -14412,11 +14398,8 @@ internal partial class ExpressionBinder {
                                 candidate.IsVirtual &&
                                 candidate.IsFinal &&
                                 candidate.Name.EndsWith(suffix, StringComparison.Ordinal) &&
-                                candidate
-                                    .GetGenericArguments()
-                                    .Length == interfaceMethod
-                                    .GetGenericArguments()
-                                    .Length &&
+                                candidate.GetGenericArguments().Length ==
+                                    interfaceMethod.GetGenericArguments().Length &&
                                 SameClrSignatureType(candidate.ReturnType, interfaceMethod.ReturnType) &&
                                 candidate.GetParameters() is {} parameters &&
                                 parameters.Length == interfaceParameters.Length &&
@@ -14916,21 +14899,19 @@ internal partial class ExpressionBinder {
                 case arr is ArrayTypeSymbol: arr.ElementType
                 case slice is SliceTypeSymbol: slice.ElementType
                 case metaArr is MetadataArrayTypeSymbol when metaArr.IsVector: metaArr.ElementType
-                case imp is ImportedTypeSymbol when MemberLookupHandleQueries.TryGetLegacyClrType(
-                    imp,
-                    out var impClr
-                ) &&
-                    impClr.IsSZArray: if imp.TypeArguments.Length == 1 {
-                        imp.TypeArguments[0]
-                    } else {
-                        ByRefStorageMatching.PreserveReferenceTupleIdentity(
-                            impClr.GetElementType(),
-                            TypeSymbol.FromClrTypeWithoutNullability(
+                case imp is ImportedTypeSymbol
+                    when MemberLookupHandleQueries.TryGetLegacyClrType(imp, out var impClr) &&
+                        impClr.IsSZArray: if imp.TypeArguments.Length == 1 {
+                            imp.TypeArguments[0]
+                        } else {
+                            ByRefStorageMatching.PreserveReferenceTupleIdentity(
                                 impClr.GetElementType(),
-                                NullabilityFreeReason.TypeStructure
+                                TypeSymbol.FromClrTypeWithoutNullability(
+                                    impClr.GetElementType(),
+                                    NullabilityFreeReason.TypeStructure
+                                )
                             )
-                        )
-                    }
+                        }
                 default: if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var annotSzArray) &&
                     annotSzArray.IsSZArray &&
                     type.TryGetAnnotatedTypeArgumentForClrType(annotSzArray.GetElementType()!!, out var annotatedElem) {
@@ -15012,7 +14993,7 @@ internal partial class ExpressionBinder {
                 }
                 for var i = 0; i < aParams.Length; i++ {
                     if RefCapabilities.GetParameterRefKind(aParams[i]) !=
-                    RefCapabilities.GetParameterRefKind(bParams[i]) {
+                        RefCapabilities.GetParameterRefKind(bParams[i]) {
                         return false
                     }
                     var aSym = MemberLookup.GetIndexerParameterTypeSymbol(aReceiverSym, pa, i)
@@ -15225,22 +15206,20 @@ internal partial class ExpressionBinder {
                 case arr is ArrayTypeSymbol: arr.ElementType
                 case slice is SliceTypeSymbol: slice.ElementType
                 case metaArr is MetadataArrayTypeSymbol: metaArr.ElementType
-                case imp is ImportedTypeSymbol when MemberLookupHandleQueries.TryGetLegacyClrType(
-                    imp,
-                    out var impClr
-                ) &&
-                    impClr.IsArray &&
-                    impClr.GetArrayRank() == 1: if imp.TypeArguments.Length == 1 {
-                        imp.TypeArguments[0]
-                    } else {
-                        ByRefStorageMatching.PreserveReferenceTupleIdentity(
-                            impClr.GetElementType(),
-                            TypeSymbol.FromClrTypeWithoutNullability(
+                case imp is ImportedTypeSymbol
+                    when MemberLookupHandleQueries.TryGetLegacyClrType(imp, out var impClr) &&
+                        impClr.IsArray &&
+                        impClr.GetArrayRank() == 1: if imp.TypeArguments.Length == 1 {
+                            imp.TypeArguments[0]
+                        } else {
+                            ByRefStorageMatching.PreserveReferenceTupleIdentity(
                                 impClr.GetElementType(),
-                                NullabilityFreeReason.TypeStructure
+                                TypeSymbol.FromClrTypeWithoutNullability(
+                                    impClr.GetElementType(),
+                                    NullabilityFreeReason.TypeStructure
+                                )
                             )
-                        )
-                    }
+                        }
                 default: if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var annotArray) &&
                     annotArray.IsArray &&
                     annotArray.GetArrayRank() == 1 &&

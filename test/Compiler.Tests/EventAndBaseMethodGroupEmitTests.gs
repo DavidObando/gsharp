@@ -297,8 +297,7 @@ func Main() {
                             (instruction IlInstruction) -> method
                                 .Module
                                 .ResolveMethod(instruction.MetadataToken!!)!!
-                                .Name is "add_Changed" or
-                                "remove_Changed"
+                                .Name is "add_Changed" or "remove_Changed"
                         )
                 )
                 Assert.Equal(OpCodes.Call, call.OpCode)
@@ -368,10 +367,8 @@ class Child : Parent[string] {
                         instruction.OpCode == OpCodes.Callvirt
                 )
                 .Where(
-                    (instruction IlInstruction) -> method
-                        .Module
-                        .ResolveMethod(instruction.MetadataToken!!)!!
-                        .Name == name
+                    (instruction IlInstruction) -> method.Module.ResolveMethod(instruction.MetadataToken!!)!!.Name ==
+                        name
                 )
                 .ToArray()
             let call = Assert.Single(calls)

@@ -99,8 +99,7 @@ func GetS() S -> S{}
         let source = Prelude
             .Replace("V.Y = 1", "let _ = 0")
             .Replace("V.Y += 1", "let _ = 1")
-            .Replace("V.Y++", "let _ = 2") +
-            `func Main() {
+            .Replace("V.Y++", "let _ = 2") + `func Main() {
     let b = B()
     b.W.Y = 3
     b.W.Y++

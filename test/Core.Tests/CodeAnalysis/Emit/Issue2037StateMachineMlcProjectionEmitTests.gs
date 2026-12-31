@@ -135,7 +135,7 @@ open class Issue2037StateMachineMlcProjectionEmitTests {
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object? {Array.Empty[string]()}
+                            []object?{Array.Empty[string]()}
                         }
                     )
                 } catch (ex TargetInvocationException) when ex.InnerException is AggregateException agg {

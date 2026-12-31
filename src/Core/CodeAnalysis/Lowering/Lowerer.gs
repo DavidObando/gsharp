@@ -1479,8 +1479,9 @@ class Lowerer : BoundTreeRewriter {
                     openDef = imp.OpenDefinition
                     typeArguments = imp.TypeArguments
                 }
-                case openMap is MapTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(openMap) &&
-                    MemberLookup.TryGetSymbolicOpenMapReceiverView(openMap, references, out var mapView) {
+                case openMap is MapTypeSymbol
+                    when !MetadataTypeSymbolQueries.HasLegacyClrType(openMap) &&
+                        MemberLookup.TryGetSymbolicOpenMapReceiverView(openMap, references, out var mapView) {
                     openDef = mapView.OpenDefinition
                     typeArguments = mapView.TypeArguments
                 }

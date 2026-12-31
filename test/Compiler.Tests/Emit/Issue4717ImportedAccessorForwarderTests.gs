@@ -76,7 +76,12 @@ class Issue4717ImportedAccessorForwarderTests {
             (method MethodInfo) -> {
                 Assert.Equal(leaf, method.DeclaringType)
                 Assert.Equal(
-                    MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                    MethodAttributes.Private |
+                        MethodAttributes.HideBySig |
+                        MethodAttributes.SpecialName |
+                        MethodAttributes.Virtual |
+                        MethodAttributes.Final |
+                        MethodAttributes.NewSlot,
                     method.Attributes
                 )
             }
@@ -103,9 +108,9 @@ class Issue4717ImportedAccessorForwarderTests {
         if shape == "computed" {
             Assert.Equal(3, property.GetValue(instance))
         } else if shape == "indexer" {
-            Assert.Equal(44, property.GetValue(instance, []object? {3}))
-            property.SetValue(instance, 19, []object? {3})
-            Assert.Equal(20, property.GetValue(instance, []object? {4}))
+            Assert.Equal(44, property.GetValue(instance, []object?{3}))
+            property.SetValue(instance, 19, []object?{3})
+            Assert.Equal(20, property.GetValue(instance, []object?{4}))
         } else {
             let value = if shape == "generic" ||
                 shape == "generic-init" ||
@@ -126,7 +131,7 @@ class Issue4717ImportedAccessorForwarderTests {
                     }
                 )
             }
-            let indices []?object? = if shape == "generic-indexer" { []object? {"key"} } else { default([]?object?) }
+            let indices []?object? = if shape == "generic-indexer" { []object?{"key"} } else { default([]?object?) }
             property.SetValue(instance, value, indices)
             Assert.Equal(value, property.GetValue(instance, indices))
             if shape == "nullable-generic" {
@@ -216,7 +221,7 @@ class Leaf : ` + "$ownerName" + `, IValue { }`), "ExternalDerived", executable: 
         }
         let property = Assert.Single(iface.GetProperties())
         let instance object? = Activator.CreateInstance(leaf)
-        let indices []?object? = if shape == "overloaded-indexer" { []object? {3} } else { default([]?object?) }
+        let indices []?object? = if shape == "overloaded-indexer" { []object?{3} } else { default([]?object?) }
         Assert.Equal(expected, property.GetValue(instance, indices))
         if shape == "nullable" {
             property.SetValue(instance, "selected")
@@ -369,8 +374,7 @@ import ExternalBase
                 .Select(reader.GetTypeDefinition)
                 .Single(
                     (type TypeDefinition) -> reader.GetString(type.Name) == typeName ||
-                        reader.GetString(type.Name) == typeName +
-                        "`1"
+                        reader.GetString(type.Name) == typeName + "`1"
                 )
             let implementations = leaf.GetMethodImplementations().Select(reader.GetMethodImplementation).ToArray()
             if requireImplementations {

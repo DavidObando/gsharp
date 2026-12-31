@@ -60,7 +60,8 @@ open class Issue5144MetadataTypeSymbolTests {
         Assert.True(Symbol(module, "N5144T.Handler").Kinds.IsDelegate)
         let holder = Symbol(module, "N5144T.Holder`1")
         Assert.Equal(
-            GenericParameterAttributes.ReferenceTypeConstraint | GenericParameterAttributes.DefaultConstructorConstraint,
+            GenericParameterAttributes.ReferenceTypeConstraint |
+                GenericParameterAttributes.DefaultConstructorConstraint,
             holder.GenericParameters[0].Attributes
         )
         let inner = Symbol(module, "N5144T.Holder`1+Inner`1")

@@ -93,9 +93,8 @@ shared class PositionalPatternClauseFixture {
         let otherLine = PpLine(PpPoint(1, 1), PpPoint(3, 4))
         for line in[]PpLine{originLine, otherLine} {
             let lineDescription = switch line {
-                case ppLine is PpLine when ppLine.Start is PpPoint &&
-                    ppLine.Start.X == 0 &&
-                    ppLine.Start.Y == 0: "starts-at-origin"
+                case ppLine is PpLine
+                    when ppLine.Start is PpPoint && ppLine.Start.X == 0 && ppLine.Start.Y == 0: "starts-at-origin"
                 default: "other-start"
             }
             Console.WriteLine(

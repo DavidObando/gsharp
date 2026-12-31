@@ -264,8 +264,7 @@ internal class MetadataUserTokenResolver {
                     !(
                         MetadataSymbolEmitter.StripModifiersAndAnnotations(
                             nullableUnderlying
-                        ) is MetadataFunctionPointerTypeSymbol or
-                            FunctionPointerTypeSymbol
+                        ) is MetadataFunctionPointerTypeSymbol or FunctionPointerTypeSymbol
                     ) &&
                     !MetadataAssignability.IsNonNullableValueType(set, nullableUnderlying) {
                     current = nullableUnderlying

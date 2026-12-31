@@ -155,9 +155,8 @@ open class Issue5185ChildSourceOrderTests {
             let annotations = properties
                 .ToList()
                 .FindIndex(
-                    (p System.Reflection.PropertyInfo) -> p.PropertyType == typeof(
-                        System.Collections.Immutable.ImmutableArray[AnnotationSyntax]
-                    )
+                    (p System.Reflection.PropertyInfo) -> p.PropertyType ==
+                        typeof(System.Collections.Immutable.ImmutableArray[AnnotationSyntax])
                 )
             if annotations < 0 {
                 continue

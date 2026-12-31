@@ -129,9 +129,8 @@ namespace Consumer
         )
         try {
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
-            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName()
-                .Name {
+            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name ==
+                libraryAsm.GetName().Name {
                 libraryAsm
             } else {
                 default(Assembly?)
@@ -250,7 +249,11 @@ public class Driver {
                 let type = asm.GetTypes().Single((t Type) -> t.Name == typeName)
                 let method MethodInfo? = type.GetMethod(
                     methodName,
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                    BindingFlags.Public |
+                        BindingFlags.NonPublic |
+                        BindingFlags.Static |
+                        BindingFlags.Instance |
+                        BindingFlags.DeclaredOnly
                 )
                 Assert.NotNull(method)
                 // Snapshot the facts before unloading; MethodInfo itself is not

@@ -2527,8 +2527,7 @@ class ReferenceResolver : IDisposable {
 
     private func TryParseMetadataGenericArity(metadataName string, baseName string, out arity int32) bool {
         arity = 0
-        if metadataName.Length <= baseName.Length +
-            1 ||
+        if metadataName.Length <= baseName.Length + 1 ||
             !metadataName.StartsWith(baseName, StringComparison.Ordinal) ||
             metadataName[baseName.Length] != '`' ||
             metadataName.LastIndexOf('`') != baseName.Length {

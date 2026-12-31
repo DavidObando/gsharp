@@ -356,13 +356,19 @@ stderr:
             let moduleBuilder = asmBuilder.DefineDynamicModule("ProbeLib")
             let typeBuilder = moduleBuilder.DefineType(
                 "Probe.Settings",
-                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.AutoLayout | TypeAttributes.BeforeFieldInit,
+                TypeAttributes.Public |
+                    TypeAttributes.Class |
+                    TypeAttributes.AutoLayout |
+                    TypeAttributes.BeforeFieldInit,
                 parent: typeof(object)
             )
             EmitAutoProperty(typeBuilder, "Flag", typeof(bool?))
             EmitAutoProperty(typeBuilder, "Count", typeof(int32?))
             let ctor = typeBuilder.DefineConstructor(
-                MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName |
+                    MethodAttributes.HideBySig,
                 CallingConventions.Standard,
                 Type.EmptyTypes
             )

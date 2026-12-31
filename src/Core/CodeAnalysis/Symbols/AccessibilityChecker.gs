@@ -433,7 +433,7 @@ internal shared class AccessibilityChecker {
     }
 
     private func GetEnclosingClass(currentFunction FunctionSymbol?) StructSymbol? {
-        let candidates = []TypeSymbol? {
+        let candidates = []TypeSymbol?{
             currentFunction?.ReceiverType,
             currentFunction?.StaticOwnerType,
             currentFunction?.LexicalEnclosingType
@@ -479,7 +479,7 @@ internal shared class AccessibilityChecker {
     }
 
     private func GetEnclosingInterface(function FunctionSymbol?) InterfaceSymbol? {
-        let candidates = []TypeSymbol? {
+        let candidates = []TypeSymbol?{
             function?.ReceiverType,
             function?.StaticOwnerType,
             function?.LexicalEnclosingType

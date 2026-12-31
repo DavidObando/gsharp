@@ -164,8 +164,7 @@ internal shared class MethodGroupDiagnostics {
 
     func RequiresTarget(expression BoundExpression) bool -> expression is BoundMethodGroupExpression &&
         expression.FunctionType == nil ||
-        expression is BoundClrMethodGroupExpression &&
-        expression.ResolvedMethod == nil
+        expression is BoundClrMethodGroupExpression && expression.ResolvedMethod == nil
 
     func HasDelegateTarget(expression BoundExpression) bool {
         if expression is BoundClrMethodGroupExpression clrGroup {

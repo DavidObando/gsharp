@@ -232,11 +232,12 @@ global using System.Collections.Generic;
                             "(field, declaringType.TypeHandle)",
                             StringComparison.Ordinal
                         )
-                    case "factory-overload" when file == "ManagedRef.cs": text.Replace(
-                        "public abstract ref T Borrow();",
-                        "public abstract ref T Borrow();\npublic static ManagedRef<T> FromArray(T[] owner) => FromArray(owner, 0);",
-                        StringComparison.Ordinal
-                    )
+                    case "factory-overload"
+                        when file == "ManagedRef.cs": text.Replace(
+                            "public abstract ref T Borrow();",
+                            "public abstract ref T Borrow();\npublic static ManagedRef<T> FromArray(T[] owner) => FromArray(owner, 0);",
+                            StringComparison.Ordinal
+                        )
                     case "equality": text
                         .Replace("operator ==", "MissingEquality", StringComparison.Ordinal)
                         .Replace("operator !=", "MissingInequality", StringComparison.Ordinal)
@@ -252,11 +253,12 @@ global using System.Collections.Generic;
                             StringComparison.Ordinal
                         )
                         .Replace("IEnumerable<T>\n{", "IEnumerable<T> where T : class\n{", StringComparison.Ordinal)
-                    case "constructor" when file == "ManagedRef.cs": text.Replace(
-                        "public abstract ref T Borrow();",
-                        "private ManagedRef() { }\npublic abstract ref T Borrow();",
-                        StringComparison.Ordinal
-                    )
+                    case "constructor"
+                        when file == "ManagedRef.cs": text.Replace(
+                            "public abstract ref T Borrow();",
+                            "private ManagedRef() { }\npublic abstract ref T Borrow();",
+                            StringComparison.Ordinal
+                        )
                     default: text
                 }
                 if mutation == "equality" {

@@ -82,7 +82,7 @@ Console.WriteLine(result)`
                         if entryPoint!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object? {Array.Empty[string]()}
+                            []object?{Array.Empty[string]()}
                         }
                     )
                 } finally {

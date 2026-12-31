@@ -110,9 +110,8 @@ open class Issue4612StoreBridgeInventoryTests {
                     .DescendantNodes()
                     .OfType[InvocationExpressionSyntax]()
                     .Where(
-                        (call InvocationExpressionSyntax) -> RightmostName(
-                            call.Expression
-                        ) == "ForgiveNullableReferenceValueCore"
+                        (call InvocationExpressionSyntax) -> RightmostName(call.Expression) ==
+                            "ForgiveNullableReferenceValueCore"
                     ) {
                     coreCalls++
                     Assert.True(
@@ -263,12 +262,10 @@ open class Issue4612StoreBridgeInventoryTests {
         }
 
         private func IsAssertionConstruction(node SyntaxNode) bool -> switch node {
-            case creation is ObjectCreationExpressionSyntax: RightmostName(
-                creation.Type
-            ) == "NonNullAssertionExpression"
-            case invocation is InvocationExpressionSyntax: RightmostName(
-                invocation.Expression
-            ) == "EnsureNonNullAssertion"
+            case creation is ObjectCreationExpressionSyntax: RightmostName(creation.Type) ==
+                "NonNullAssertionExpression"
+            case invocation is InvocationExpressionSyntax: RightmostName(invocation.Expression) ==
+                "EnsureNonNullAssertion"
             default: false
         }
 
@@ -324,8 +321,7 @@ open class Issue4612StoreBridgeInventoryTests {
 
         private func IsGSharpAssertionConstruction(call GSharpCallExpressionSyntax) bool -> call
             .Identifier
-            .Text is "NonNullAssertionExpression" or
-            "EnsureNonNullAssertion"
+            .Text is "NonNullAssertionExpression" or "EnsureNonNullAssertion"
 
         private func IsGSharpReportStoreBridgeArgument(site GSharpCallExpressionSyntax) bool {
             let expression GSharpSyntaxNode = if site.Parent is GSharpAccessorExpressionSyntax accessor &&

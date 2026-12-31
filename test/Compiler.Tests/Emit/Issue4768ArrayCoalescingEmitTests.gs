@@ -66,10 +66,8 @@ True`, foreign: false)
         Assert.Contains(
             native.GetDiagnostics(),
             (diagnostic Diagnostic) -> diagnostic.Id == "CS0019" &&
-                source.Substring(
-                    diagnostic.Location.SourceSpan.Start,
-                    diagnostic.Location.SourceSpan.Length
-                ) == "left ?? right"
+                source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length) ==
+                    "left ?? right"
         )
         let leftType = switch left {
             case "int[]": "[]?int32"

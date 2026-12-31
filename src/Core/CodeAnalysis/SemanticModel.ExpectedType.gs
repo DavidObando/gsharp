@@ -941,8 +941,7 @@ partial class SemanticModel {
             return nil
         }
         var type TypeSymbol? = nil
-        if expr is LambdaExpressionSyntax or
-            FunctionLiteralExpressionSyntax{ReturnTypeClause: nil} ||
+        if expr is LambdaExpressionSyntax or FunctionLiteralExpressionSyntax{ReturnTypeClause: nil} ||
             ExpressionBinder.IsTargetTypedBranchyArgumentSyntax(expr) {
             type = GetSpeculativeTypeInfo(expr.Span.Start, expr, cancellationToken).Type
         } else {
@@ -957,8 +956,7 @@ partial class SemanticModel {
                     continue
                 }
                 if bound is BoundConversionExpression conversion &&
-                    conversion.Expression is BoundMethodGroupExpression or
-                    BoundClrMethodGroupExpression {
+                    conversion.Expression is BoundMethodGroupExpression or BoundClrMethodGroupExpression {
                     bound = conversion.Expression
                     continue
                 }

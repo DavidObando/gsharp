@@ -479,9 +479,8 @@ public static class Runner
             )
             try {
                 let libraryAssembly = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
-                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAssembly
-                    .GetName()
-                    .Name {
+                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name ==
+                    libraryAssembly.GetName().Name {
                     libraryAssembly
                 } else {
                     default(Assembly?)
@@ -607,7 +606,10 @@ stderr:
                         func(type Type) IEnumerable[(Type Type, Method MethodInfo)] {
                             return type
                                 .GetMethods(
-                                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+                                    BindingFlags.Public |
+                                        BindingFlags.NonPublic |
+                                        BindingFlags.Static |
+                                        BindingFlags.Instance
                                 )
                                 .Where(
                                     (method MethodInfo) -> method.Name.Contains("<lambda", StringComparison.Ordinal) ||

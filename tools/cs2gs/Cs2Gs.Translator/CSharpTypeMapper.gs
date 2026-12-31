@@ -243,8 +243,8 @@ class CSharpTypeMapper {
             this.TrackShortenedNamespace(attributeType)
         }
         let aliasTarget string? = switch alias?.Target {
-            case ns is INamespaceSymbol when !ns.IsGlobalNamespace: this.nameAllocator?.GetNamespaceName(ns) ??
-                ns.ToDisplayString()
+            case ns is INamespaceSymbol
+                when !ns.IsGlobalNamespace: this.nameAllocator?.GetNamespaceName(ns) ?? ns.ToDisplayString()
             case type is INamedTypeSymbol: this.QualifiedAliasTarget(type)
             default: default(string?)
         }
@@ -988,8 +988,8 @@ class CSharpTypeMapper {
                 }
                 let symbol ISymbol? = semanticModel.GetSymbolInfo(directive.NamespaceOrType).Symbol
                 var targetName = switch symbol {
-                    case ns is INamespaceSymbol when !ns.IsGlobalNamespace: names.GetNamespaceName(ns) ??
-                        ns.ToDisplayString()
+                    case ns is INamespaceSymbol
+                        when !ns.IsGlobalNamespace: names.GetNamespaceName(ns) ?? ns.ToDisplayString()
                     case namedType is INamedTypeSymbol: this.QualifiedAliasTarget(namedType)
                     default: StripGlobalPrefix(directive.NamespaceOrType.ToString())
                 }
@@ -2073,8 +2073,7 @@ class CSharpTypeMapper {
                     .TupleElements
                     .Select(
                         (e IFieldSymbol, i int32) -> if e.IsImplicitlyDeclared ||
-                            e.Name == "Item" +
-                            (i + 1).ToString() {
+                            e.Name == "Item" + (i + 1).ToString() {
                             default(string?)
                         } else if GSharp
                             .Core
@@ -2140,10 +2139,8 @@ class CSharpTypeMapper {
             }
             if named.ContainingType != nil &&
                 named.Name == "Builder" &&
-                named
-                    .ContainingType
-                    .OriginalDefinition
-                    .ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" {
+                named.ContainingType.OriginalDefinition.ToDisplayString() ==
+                    "System.Collections.Immutable.ImmutableArray<T>" {
                 return NamedTypeReference("Builder", containingType: this.Map(named.ContainingType, context, location))
             }
             if HasGenericContainingType(named) {
@@ -4104,9 +4101,8 @@ class CSharpTypeMapper {
             case parenthesized is ParenthesizedLambdaExpressionSyntax: cast[
                 IEnumerable[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
             ](parenthesized.ParameterList.Parameters)
-            case anonymousMethod is AnonymousMethodExpressionSyntax when anonymousMethod.ParameterList != nil: anonymousMethod
-                .ParameterList!!
-                .Parameters
+            case anonymousMethod is AnonymousMethodExpressionSyntax
+                when anonymousMethod.ParameterList != nil: anonymousMethod.ParameterList!!.Parameters
             default: cast[IEnumerable[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]](
                 Array.Empty[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]()
             )

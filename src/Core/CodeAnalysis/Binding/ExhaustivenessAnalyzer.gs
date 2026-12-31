@@ -137,10 +137,8 @@ shared class ExhaustivenessAnalyzer {
     func IsExhaustiveDiscriminant(type TypeSymbol) bool {
         if type is EnumSymbol ||
             ConversionMetadataHelpers.IsEnumType(type) ||
-            type is InterfaceSymbol &&
-            type.IsSealed == true ||
-            type is StructSymbol &&
-            type.IsSealedHierarchy == true {
+            type is InterfaceSymbol && type.IsSealed == true ||
+            type is StructSymbol && type.IsSealedHierarchy == true {
             return true
         }
         let unwrapped = UnwrapClosedDiscriminant(type)

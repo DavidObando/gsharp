@@ -53,8 +53,7 @@ Console.WriteLine(typeof(Mapper[int32]).IsGenericTypeDefinition)`
             "System.String",
             "Demo.Plain",
             "False"
-        ) +
-            Environment.NewLine
+        ) + Environment.NewLine
         Assert.Equal(expected, CompileVerifyAndRun(Source))
     }
 

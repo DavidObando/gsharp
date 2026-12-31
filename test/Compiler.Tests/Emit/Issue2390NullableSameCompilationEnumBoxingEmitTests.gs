@@ -122,11 +122,11 @@ class Boxer2390 {
             let boxer = Activator.CreateInstance(boxerType) ??
                 throw InvalidOperationException("Could not create Boxer2390.")
             let green = Enum.ToObject(colorType, 1)
-            let boxed object? = box.Invoke(boxer, []object? {green})
+            let boxed object? = box.Invoke(boxer, []object?{green})
             Assert.NotNull(boxed)
             Assert.Equal(colorType, boxed!!.GetType())
             Assert.Equal("Green", boxed!!.ToString())
-            Assert.Null(box.Invoke(boxer, []object? {nil}))
+            Assert.Null(box.Invoke(boxer, []object?{nil}))
         } finally {
             loadContext.Unload()
             TryDeleteDirectory(Path.GetDirectoryName(dllPath))

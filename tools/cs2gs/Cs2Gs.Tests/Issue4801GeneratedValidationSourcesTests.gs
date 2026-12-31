@@ -349,9 +349,8 @@ namespace Native.Other {
             )
             let target = Assert.Single(
                 assembly.GetCustomAttributesData(),
-                (a CustomAttributeData) -> a
-                    .AttributeType
-                    .FullName == "System.Runtime.Versioning.TargetFrameworkAttribute"
+                (a CustomAttributeData) -> a.AttributeType.FullName ==
+                    "System.Runtime.Versioning.TargetFrameworkAttribute"
             )
             Assert.Equal(framework, target.ConstructorArguments[0].Value)
             Assert.Same(typeof(TargetFrameworkAttribute).Assembly, target.AttributeType.Assembly)

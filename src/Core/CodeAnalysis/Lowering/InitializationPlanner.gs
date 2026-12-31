@@ -87,8 +87,8 @@ internal shared class InitializationPlanner {
             Found |= (this.includeLambdaLowering && ExpressionTreeLowerer.IsTreeConversion(node)) ||
                 node is BoundManagedReferenceExpression ||
                 node is BoundStructLiteralExpression &&
-                node.StructType.HasDeclaredPrimaryConstructor == true &&
-                node.StructType.NeedsSynthesizedValueStructDefaultCtor == true
+                    node.StructType.HasDeclaredPrimaryConstructor == true &&
+                    node.StructType.NeedsSynthesizedValueStructDefaultCtor == true
             if node is BoundFunctionLiteralExpression literal {
                 if this.includeLambdaLowering &&
                     literal.CapturedVariables.Any(

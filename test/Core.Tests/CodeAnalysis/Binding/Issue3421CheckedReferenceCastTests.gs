@@ -321,8 +321,7 @@ try {
                 "True",
                 "InvalidCastException",
                 "InvalidCastException"
-            ) +
-                Environment.NewLine,
+            ) + Environment.NewLine,
             result.Output
         )
         Assert.Equal(string.Empty, result.ErrorOutput)

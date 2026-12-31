@@ -272,9 +272,7 @@ inner.Ping()`
 
     shared {
         private func Contains(outer ExceptionRegion, inner ExceptionRegion) bool -> outer.TryOffset < inner.TryOffset &&
-            outer.TryOffset +
-            outer.TryLength >= inner.TryOffset +
-            inner.TryLength
+            outer.TryOffset + outer.TryLength >= inner.TryOffset + inner.TryLength
 
         private func CompileAndRun(source string)(ExitCode int32, StandardOutput string, StandardError string) {
             let assemblyPath = Compile(source)

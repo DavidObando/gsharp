@@ -1618,10 +1618,10 @@ internal partial class ExpressionBinder {
             // genuinely unconvertible argument still falls through to the
             // not-found/overload diagnostics rather than a new one.
             if ClassifyConversionOfWaitingArgument(boundArguments, conversionTarget) !=
-            ClrOverloadResolution.ImplicitConversionKind.None ||
+                ClrOverloadResolution.ImplicitConversionKind.None ||
                 argument.Type is {} sourceType &&
-                sourceType != TypeSymbol.Error &&
-                Conversion.Classify(sourceType, conversionTarget).Exists {
+                    sourceType != TypeSymbol.Error &&
+                    Conversion.Classify(sourceType, conversionTarget).Exists {
                 result = conversions.BindConversion(
                     syntax.Arguments[0].Location,
                     argument,
@@ -1752,9 +1752,7 @@ internal partial class ExpressionBinder {
                         anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(ordinary),
                         boundArguments: ordinary
                     )
-                    .Outcome == ClrOverloadResolution
-                    .ResolutionOutcome
-                    .Resolved
+                    .Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
             )
             .ToArray()
     }
@@ -2385,7 +2383,7 @@ internal partial class ExpressionBinder {
                 IsDeferredBranchyClrArgumentPlaceholder(boundArguments[0]) &&
                 RoundsWaitingInteger(best, ctors, if argumentNames.IsDefault { nil } else { argumentNames[0] }) &&
                 ClassifyConversionOfWaitingArgument(boundArguments, constructedType()) !=
-            ClrOverloadResolution.ImplicitConversionKind.None
+                    ClrOverloadResolution.ImplicitConversionKind.None
             switch if converts { ClrOverloadResolution.ResolutionOutcome.NoneApplicable } else { resolution.Outcome } {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
                     bestCtor = Invariant.Required(
@@ -2486,8 +2484,7 @@ internal partial class ExpressionBinder {
                 (index int32) -> (
                     OverloadResolver.UnwrapNamedArgumentValue(
                         syntax.Arguments[index]
-                    ) is RefArgumentExpressionSyntax and
-                        {DeclaredType: not nil}
+                    ) is RefArgumentExpressionSyntax and {DeclaredType: not nil}
                 ) &&
                     boundArguments[index] is BoundAddressOfExpression{Operand: {Type: var operandType}} &&
                     operandType == TypeSymbol.Error
@@ -3393,9 +3390,8 @@ internal partial class ExpressionBinder {
     private func AcceptsNaturalLiteral(slotType Type, naturalClrType Type) bool -> if slotType.IsGenericParameter {
         ClrOverloadResolution.SatisfiesTypeParameterConstraints(slotType, naturalClrType)
     } else {
-        ClrOverloadResolution.ClassifyImplicit(slotType, naturalClrType) != ClrOverloadResolution
-            .ImplicitConversionKind
-            .None
+        ClrOverloadResolution.ClassifyImplicit(slotType, naturalClrType) !=
+            ClrOverloadResolution.ImplicitConversionKind.None
     }
 
     private func HasErrorDiagnosticSince(mark int32) bool -> Diagnostics.HasErrorSince(mark)
@@ -4093,8 +4089,9 @@ internal partial class ExpressionBinder {
                     elementType = sequence_.ElementType
                     return true
                 }
-                case imported is ImportedTypeSymbol when imported.OpenDefinition != nil &&
-                    MemberLookup.TryGetClrEnumerableElementType(imported.OpenDefinition, out var openElement) {
+                case imported is ImportedTypeSymbol
+                    when imported.OpenDefinition != nil &&
+                        MemberLookup.TryGetClrEnumerableElementType(imported.OpenDefinition, out var openElement) {
                     elementType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
                         openElement,
                         imported,
@@ -4102,11 +4099,9 @@ internal partial class ExpressionBinder {
                     )
                     return true
                 }
-                case imported is ImportedTypeSymbol when MemberLookupHandleQueries.TryGetLegacyClrType(
-                    imported,
-                    out var importedClr
-                ) &&
-                    MemberLookup.TryGetClrEnumerableElementType(importedClr, out var importedElement) {
+                case imported is ImportedTypeSymbol
+                    when MemberLookupHandleQueries.TryGetLegacyClrType(imported, out var importedClr) &&
+                        MemberLookup.TryGetClrEnumerableElementType(importedClr, out var importedElement) {
                     elementType = TypeSymbol.FromClrTypeWithoutNullability(
                         importedElement,
                         NullabilityFreeReason.TypeStructure
@@ -4618,7 +4613,7 @@ internal partial class ExpressionBinder {
                     } else {
                         let previousNominalTarget = nominalTarget
                         if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(previousNominalTarget, out _) !=
-                        MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nominalCandidate, out _) ||
+                            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(nominalCandidate, out _) ||
                             !SameDelegateIdentity(previousNominalTarget, nominalCandidate) {
                             // Issue #3149: reached but not mutation-pinned. TryBindClrConstructorCall
                             // is the sole constructor caller; BindAccessorCall also consumes this output.

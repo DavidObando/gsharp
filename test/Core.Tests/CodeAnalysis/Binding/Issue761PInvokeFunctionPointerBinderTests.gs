@@ -51,10 +51,7 @@ func native_qsort(base nint, nmemb nint, size nint, cmp Comparer) void;
 `
         let scope_ = BindSource(source)
         Assert.DoesNotContain(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0353")
-        Assert.DoesNotContain(
-            scope_.Diagnostics,
-            (d Diagnostic) -> d.Id == "GS0276"
-        ) // attribute target check passes for delegates
+        Assert.DoesNotContain(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0276") // attribute target check passes for delegates
         let fn = scope_.Functions.Single((f FunctionSymbol) -> f.Name == "native_qsort")
         Assert.True(fn.IsPInvoke)
     }

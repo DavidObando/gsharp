@@ -515,7 +515,7 @@ Console.WriteLine(Api.M(1, 2))`, "readonlyrankconsumer6599", true, "/r:" + produ
             Assert.Contains(
                 parameter.GetCustomAttributesData(),
                 (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.RequiresLocationAttribute"
+                    "System.Runtime.CompilerServices.RequiresLocationAttribute"
             )
             Assert.Contains(
                 parameter.GetRequiredCustomModifiers(),

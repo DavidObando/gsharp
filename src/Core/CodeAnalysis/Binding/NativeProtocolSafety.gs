@@ -385,8 +385,7 @@ internal shared class NativeProtocolSafety {
     ) bool ->
     ContainsSavedProtocol(returnType) ||
         parameters.Any((parameter ParameterSymbol) -> ContainsSavedProtocol(parameter.Type)) ||
-        receiverType is {} receiver &&
-        ContainsSavedProtocol(receiver)
+        receiverType is {} receiver && ContainsSavedProtocol(receiver)
 
     private func ContainsDependency(
         type TypeSymbol,
@@ -711,8 +710,7 @@ internal shared class NativeProtocolSafety {
             (parameter ParameterSymbol) ->
             parameter.RefKind != RefKind.None && ContainsProtocol(parameter.Type)
         ) ||
-            function.ReturnRefKind != RefKind.None &&
-            ContainsProtocol(function.Type) {
+            function.ReturnRefKind != RefKind.None && ContainsProtocol(function.Type) {
             diagnostics.ReportNativeProtocol(
                 location,
                 "by-reference native protocol signatures require an admitted boundary contract"
@@ -809,8 +807,7 @@ internal shared class NativeProtocolSafety {
                 shape is ChannelTypeSymbol ||
                 shape is SequenceTypeSymbol ||
                 shape is AsyncSequenceTypeSymbol ||
-                !tuple &&
-                !TypeArguments(shape).IsDefaultOrEmpty
+                !tuple && !TypeArguments(shape).IsDefaultOrEmpty
         ) {
             diagnostics.ReportNativeProtocol(
                 location,
@@ -883,17 +880,17 @@ internal shared class NativeProtocolSafety {
                     diagnostics
                 )
             }
-            case literal is BoundFunctionLiteralExpression when literal.CapturedVariables.Any(
-                (variable VariableSymbol) -> ContainsSavedProtocol(variable.Type)
-            ) {
+            case literal is BoundFunctionLiteralExpression
+                when literal.CapturedVariables.Any((variable VariableSymbol) -> ContainsSavedProtocol(variable.Type)) {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native-bearing function capture requires a separately admitted delegate contract"
                 )
             }
-            case interpolation is BoundInterpolatedStringExpression when interpolation.Parts.Any(
-                (part BoundInterpolatedStringPart) -> part.Value != nil && ContainsSavedProtocol(part.Value.Type)
-            ) {
+            case interpolation is BoundInterpolatedStringExpression
+                when interpolation.Parts.Any(
+                    (part BoundInterpolatedStringPart) -> part.Value != nil && ContainsSavedProtocol(part.Value.Type)
+                ) {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol formatting requires an explicit admitted slot; object/generic formatting escapes are blocked"
@@ -964,15 +961,15 @@ internal shared class NativeProtocolSafety {
                     )
                 }
             }
-            case group is BoundMethodGroupExpression when group.Receiver != nil &&
-                NativeProtocolOperations.GetProtocol(group.Receiver.Type) != nil {
+            case group is BoundMethodGroupExpression
+                when group.Receiver != nil && NativeProtocolOperations.GetProtocol(group.Receiver.Type) != nil {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol method-group export requires a separately admitted delegate contract"
                 )
             }
-            case group is BoundClrMethodGroupExpression when group.Receiver != nil &&
-                NativeProtocolOperations.GetProtocol(group.Receiver.Type) != nil {
+            case group is BoundClrMethodGroupExpression
+                when group.Receiver != nil && NativeProtocolOperations.GetProtocol(group.Receiver.Type) != nil {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol method-group export requires a separately admitted delegate contract"
@@ -988,9 +985,9 @@ internal shared class NativeProtocolSafety {
                     ContainsSavedProtocol(call.Type) ||
                         call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
                         !call.TypeArgumentSymbols.IsDefaultOrEmpty &&
-                        call.TypeArgumentSymbols.Any(
-                            (argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)
-                        ),
+                            call.TypeArgumentSymbols.Any(
+                                (argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)
+                            ),
                     location,
                     diagnostics
                 )
@@ -1004,25 +1001,23 @@ internal shared class NativeProtocolSafety {
                     diagnostics
                 )
             }
-            case access is BoundClrPropertyAccessExpression when access.Member is PropertyInfo property &&
-                property.GetMethod is {} getter {
+            case access is BoundClrPropertyAccessExpression
+                when access.Member is PropertyInfo property && property.GetMethod is {} getter {
                 ValidateForeignCall(
                     getter,
                     ContainsSavedProtocol(access.Type) ||
-                        access.Receiver != nil &&
-                        ContainsSavedProtocol(access.Receiver.Type),
+                        access.Receiver != nil && ContainsSavedProtocol(access.Receiver.Type),
                     location,
                     diagnostics
                 )
             }
-            case assignment is BoundClrPropertyAssignmentExpression when assignment.Member is PropertyInfo property &&
-                property.SetMethod is {} setter {
+            case assignment is BoundClrPropertyAssignmentExpression
+                when assignment.Member is PropertyInfo property && property.SetMethod is {} setter {
                 ValidateForeignCall(
                     setter,
                     ContainsSavedProtocol(assignment.Type) ||
                         ContainsSavedProtocol(assignment.Value.Type) ||
-                        assignment.Receiver != nil &&
-                        ContainsSavedProtocol(assignment.Receiver.Type),
+                        assignment.Receiver != nil && ContainsSavedProtocol(assignment.Receiver.Type),
                     location,
                     diagnostics
                 )
@@ -1031,8 +1026,7 @@ internal shared class NativeProtocolSafety {
                 ValidateForeignStorage(
                     field,
                     ContainsSavedProtocol(access.Type) ||
-                        access.Receiver != nil &&
-                        ContainsSavedProtocol(access.Receiver.Type),
+                        access.Receiver != nil && ContainsSavedProtocol(access.Receiver.Type),
                     location,
                     diagnostics
                 )
@@ -1042,8 +1036,7 @@ internal shared class NativeProtocolSafety {
                     field,
                     ContainsSavedProtocol(assignment.Type) ||
                         ContainsSavedProtocol(assignment.Value.Type) ||
-                        assignment.Receiver != nil &&
-                        ContainsSavedProtocol(assignment.Receiver.Type),
+                        assignment.Receiver != nil && ContainsSavedProtocol(assignment.Receiver.Type),
                     location,
                     diagnostics
                 )
@@ -1063,40 +1056,41 @@ internal shared class NativeProtocolSafety {
                     setter,
                     ContainsSavedProtocol(assignment.Type) ||
                         ContainsSavedProtocol(assignment.Value.Type) ||
-                        assignment.Target != nil &&
-                        ContainsSavedProtocol(assignment.Target.Type) ||
-                        assignment.TargetExpression != nil &&
-                        ContainsSavedProtocol(assignment.TargetExpression.Type) ||
+                        assignment.Target != nil && ContainsSavedProtocol(assignment.Target.Type) ||
+                        assignment.TargetExpression != nil && ContainsSavedProtocol(assignment.TargetExpression.Type) ||
                         assignment.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)),
                     location,
                     diagnostics
                 )
             }
-            case call is BoundCallExpression when IsEqualityMember(call.Function.Name) &&
-                call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) {
+            case call is BoundCallExpression
+                when IsEqualityMember(call.Function.Name) &&
+                    call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) {
                 diagnostics.ReportNativeProtocol(location, "native-bearing aggregate equality/hash is not admitted")
             }
-            case call is BoundUserInstanceCallExpression when IsEqualityMember(call.Method.Name) &&
-                ContainsSavedProtocol(call.Receiver.Type) {
+            case call is BoundUserInstanceCallExpression
+                when IsEqualityMember(call.Method.Name) && ContainsSavedProtocol(call.Receiver.Type) {
                 diagnostics.ReportNativeProtocol(location, "native-bearing aggregate equality/hash is not admitted")
             }
-            case call is BoundCallExpression when call.Function.IsGeneric &&
-                (
-                    call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
-                        !call.MethodTypeArguments.IsDefaultOrEmpty &&
-                        call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
-                ) {
+            case call is BoundCallExpression
+                when call.Function.IsGeneric &&
+                    (
+                        call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
+                            !call.MethodTypeArguments.IsDefaultOrEmpty &&
+                                call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
+                    ) {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol generic invocation contracts are not admitted"
                 )
             }
-            case call is BoundUserInstanceCallExpression when call.Method.IsGeneric &&
-                (
-                    call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
-                        !call.MethodTypeArguments.IsDefaultOrEmpty &&
-                        call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
-                ) {
+            case call is BoundUserInstanceCallExpression
+                when call.Method.IsGeneric &&
+                    (
+                        call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
+                            !call.MethodTypeArguments.IsDefaultOrEmpty &&
+                                call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
+                    ) {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol generic invocation contracts are not admitted"
@@ -1137,7 +1131,7 @@ internal shared class NativeProtocolSafety {
     private func HasValidatedForeignContract(member MemberInfo) bool ->
     NativeProtocolMetadata.HasSupportedFeatureMarker(member) &&
         NativeProtocolMetadata.Read(member.Module.Assembly).Manifest.ValueKind !=
-    System.Text.Json.JsonValueKind.Undefined
+            System.Text.Json.JsonValueKind.Undefined
 
     private func IsEqualityMember(name string) bool ->
     name is "Equals" or "GetHashCode" or "op_Equality" or "op_Inequality"

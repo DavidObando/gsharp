@@ -278,8 +278,7 @@ internal shared class InProcessBindBench {
                 continue
             }
             if arg == "--iterations" {
-                if i +
-                    1 >= args.Length ||
+                if i + 1 >= args.Length ||
                     !int32.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) ||
                     count < 1 {
                     error = "Invalid --iterations value; expected an integer >= 1."

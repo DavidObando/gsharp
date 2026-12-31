@@ -1674,8 +1674,7 @@ internal partial class StatementBinder {
             if AssignmentTargetSyntaxFacts.TryLiftTrailingIndexer(unwrapped, out var indexed) && indexed != nil {
                 let boundTarget = bindExpression(indexed.Target, false)
                 ApplySubExpressionNarrowingEffects(indexed.Target, boundTarget)
-                let convertToInt = boundTarget.Type is ArrayTypeSymbol or
-                    SliceTypeSymbol ||
+                let convertToInt = boundTarget.Type is ArrayTypeSymbol or SliceTypeSymbol ||
                     NativeSliceTypes.TryGetElement(boundTarget.Type, out _, out _)
                 for indexSyntax in indexed.Indices {
                     var boundIndex = bindExpression(indexSyntax, false)
@@ -2868,17 +2867,16 @@ internal partial class StatementBinder {
                         default(AccessPath?)
                     }
                 }
-                case fa is BoundFieldAccessExpression when fa.Receiver != nil &&
-                    fa.InterfaceType == nil &&
-                    SmartCastStability.IsStableField(fa.Field) {
+                case fa is BoundFieldAccessExpression
+                    when fa.Receiver != nil && fa.InterfaceType == nil && SmartCastStability.IsStableField(fa.Field) {
                     return TryResolveStablePathWithCaptures(fa.Receiver, captures)?.Append(fa.Field)
                 }
-                case pa is BoundPropertyAccessExpression when pa.Receiver != nil &&
-                    SmartCastStability.IsStableProperty(pa.Property) {
+                case pa is BoundPropertyAccessExpression
+                    when pa.Receiver != nil && SmartCastStability.IsStableProperty(pa.Property) {
                     return TryResolveStablePathWithCaptures(pa.Receiver, captures)?.Append(pa.Property)
                 }
-                case ca is BoundClrPropertyAccessExpression when ca.Receiver != nil &&
-                    SmartCastStability.IsStableClrMember(ca.Member) {
+                case ca is BoundClrPropertyAccessExpression
+                    when ca.Receiver != nil && SmartCastStability.IsStableClrMember(ca.Member) {
                     return TryResolveStablePathWithCaptures(ca.Receiver, captures)?.Append(ca.Member)
                 }
                 case nested is BoundNullConditionalAccessExpression {
@@ -3974,22 +3972,18 @@ internal partial class StatementBinder {
                     case unary is UnaryExpressionSyntax when unary.OperatorToken.Kind == SyntaxKind.BangToken {
                         continue
                     }
-                    case binary is BinaryExpressionSyntax when binary
-                        .OperatorToken
-                        .Kind is SyntaxKind.AmpersandAmpersandToken or
-                        SyntaxKind.PipePipeToken {
+                    case binary is BinaryExpressionSyntax
+                        when binary.OperatorToken.Kind is SyntaxKind.AmpersandAmpersandToken or
+                            SyntaxKind.PipePipeToken {
                         continue
                     }
-                    case binary is BinaryExpressionSyntax when(
-                        binary.OperatorToken.Kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.BangEqualsToken
-                    ) &&
-                        (IsNilLiteralSyntax(binary.Left) || IsNilLiteralSyntax(binary.Right)) {
+                    case binary is BinaryExpressionSyntax
+                        when(binary.OperatorToken.Kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.BangEqualsToken) &&
+                            (IsNilLiteralSyntax(binary.Left) || IsNilLiteralSyntax(binary.Right)) {
                         continue
                     }
-                    case name is NameExpressionSyntax when IsBuiltInNullableParameter(
-                        function.Parameters,
-                        name.IdentifierToken.ValueText
-                    ) {
+                    case name is NameExpressionSyntax
+                        when IsBuiltInNullableParameter(function.Parameters, name.IdentifierToken.ValueText) {
                         continue
                     }
                     default {
@@ -4325,15 +4319,15 @@ internal partial class StatementBinder {
                         }
                     }
                 }
-                case constantPattern is BoundConstantPattern when discriminantType.TryGetStatedNullableUnderlying(
-                    out var constantUnderlying
-                ) &&
-                    !IsNilLiteral(constantPattern.Value) {
+                case constantPattern is BoundConstantPattern
+                    when discriminantType.TryGetStatedNullableUnderlying(out var constantUnderlying) &&
+                        !IsNilLiteral(constantPattern.Value) {
                     narrowedType = constantUnderlying
                 }
-                case constantPattern is BoundConstantPattern when discriminantType is TypeParameterSymbol constTp &&
-                    !Binder.SatisfiesNotNullConstraint(constTp) &&
-                    !IsNilLiteral(constantPattern.Value) {
+                case constantPattern is BoundConstantPattern
+                    when discriminantType is TypeParameterSymbol constTp &&
+                        !Binder.SatisfiesNotNullConstraint(constTp) &&
+                        !IsNilLiteral(constantPattern.Value) {
                     narrowedType = constTp
                 }
                 case BoundDiscardPattern { }
@@ -4379,16 +4373,16 @@ internal partial class StatementBinder {
                 case BoundNotPattern { }
                 // ADR-0208 R18 (#5534): a property pattern does not match nil. It restores only a fact that the
                 // condition's own effects removed; `operandType` is then a nullable reference or platform type.
-                case BoundPropertyPattern when operandType != nil &&
-                    operandType.TryGetStatedNullableUnderlying(out var restoredNullable) {
+                case BoundPropertyPattern
+                    when operandType != nil && operandType.TryGetStatedNullableUnderlying(out var restoredNullable) {
                     narrowedType = restoredNullable
                 }
-                case BoundPropertyPattern when operandType != nil &&
-                    operandType.TryGetPlatformUnderlying(out var restoredPlatform) {
+                case BoundPropertyPattern
+                    when operandType != nil && operandType.TryGetPlatformUnderlying(out var restoredPlatform) {
                     narrowedType = restoredPlatform
                 }
-                case BoundPropertyPattern when discriminantType is TypeParameterSymbol propTp &&
-                    !Binder.SatisfiesNotNullConstraint(propTp) {
+                case BoundPropertyPattern
+                    when discriminantType is TypeParameterSymbol propTp && !Binder.SatisfiesNotNullConstraint(propTp) {
                     narrowedType = propTp
                 }
                 case BoundRelationalPattern, BoundPropertyPattern, BoundListPattern { }

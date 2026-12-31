@@ -578,7 +578,7 @@ Console.WriteLine(value is Outer.TextInput)`
         Assert.Equal(0, result.ExitCode)
         let expected = string.Join(
             Environment.NewLine,
-            []string? {
+            []string?{
                 "True",
                 "True",
                 "False",
@@ -750,7 +750,7 @@ Console.WriteLine(5 is == string)`
         Assert.Equal(
             string.Join(
                 Environment.NewLine,
-                []string? {
+                []string?{
                     "True",
                     "False",
                     "True",

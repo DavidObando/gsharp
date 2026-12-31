@@ -105,8 +105,8 @@ class Issue6365TargetingPackForwardingTests : IDisposable {
         Assert.Equal("Microsoft.NETCore.App", manifest.Root?.Attribute("FrameworkName")?.Value)
         let runtimeReference = Assert.Single(
             response,
-            (argument string) -> argument.StartsWith("/r:", StringComparison.Ordinal) && Path.GetFileName(argument) ==
-            "System.Runtime.dll"
+            (argument string) -> argument.StartsWith("/r:", StringComparison.Ordinal) &&
+                Path.GetFileName(argument) == "System.Runtime.dll"
         )
         Assert.StartsWith(
             Path.GetFullPath(pack),

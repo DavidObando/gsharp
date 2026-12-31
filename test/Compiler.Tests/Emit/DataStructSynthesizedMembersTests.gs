@@ -56,8 +56,8 @@ data struct Point {
         let c = MakePoint(point, 3, 5)
         let equalsTyped MethodInfo? = point.GetMethod("Equals", []Type{point})
         Assert.NotNull(equalsTyped)
-        Assert.True(bool(equalsTyped!!.Invoke(a, []object? {b})!!))
-        Assert.False(bool(equalsTyped!!.Invoke(a, []object? {c})!!))
+        Assert.True(bool(equalsTyped!!.Invoke(a, []object?{b})!!))
+        Assert.False(bool(equalsTyped!!.Invoke(a, []object?{c})!!))
     }
 
     @Fact
@@ -75,9 +75,9 @@ data struct Point {
         let b = MakePoint(point, 1, 2)
         let equalsObject MethodInfo? = point.GetMethod("Equals", []Type{typeof(object)})
         Assert.NotNull(equalsObject)
-        Assert.True(bool(equalsObject!!.Invoke(a, []object? {b})!!))
-        Assert.False(bool(equalsObject!!.Invoke(a, []object? {nil})!!))
-        Assert.False(bool(equalsObject!!.Invoke(a, []object? {"not a Point"})!!))
+        Assert.True(bool(equalsObject!!.Invoke(a, []object?{b})!!))
+        Assert.False(bool(equalsObject!!.Invoke(a, []object?{nil})!!))
+        Assert.False(bool(equalsObject!!.Invoke(a, []object?{"not a Point"})!!))
     }
 
     @Fact
@@ -159,10 +159,10 @@ data struct Point {
         let opNe MethodInfo? = point.GetMethod("op_Inequality", []Type{point, point})
         Assert.NotNull(opEq)
         Assert.NotNull(opNe)
-        Assert.True(bool(opEq!!.Invoke(nil, []object? {a, b})!!))
-        Assert.False(bool(opEq!!.Invoke(nil, []object? {a, c})!!))
-        Assert.False(bool(opNe!!.Invoke(nil, []object? {a, b})!!))
-        Assert.True(bool(opNe!!.Invoke(nil, []object? {a, c})!!))
+        Assert.True(bool(opEq!!.Invoke(nil, []object?{a, b})!!))
+        Assert.False(bool(opEq!!.Invoke(nil, []object?{a, c})!!))
+        Assert.False(bool(opNe!!.Invoke(nil, []object?{a, b})!!))
+        Assert.True(bool(opNe!!.Invoke(nil, []object?{a, c})!!))
     }
 
     @Fact
@@ -179,7 +179,7 @@ data struct Point {
         let p = MakePoint(point, 11, 22)
         let deconstruct MethodInfo? = point.GetMethod("Deconstruct", BindingFlags.Public | BindingFlags.Instance)
         Assert.NotNull(deconstruct)
-        let args = []object? {0, 0}
+        let args = []object?{0, 0}
         deconstruct!!.Invoke(p, args)
         Assert.Equal(11, args[0])
         Assert.Equal(22, args[1])
@@ -201,7 +201,7 @@ data struct Pair {
         pair.GetField("Count")!!.SetValue(instance, 42)
         let deconstruct MethodInfo? = pair.GetMethod("Deconstruct", BindingFlags.Public | BindingFlags.Instance)
         Assert.NotNull(deconstruct)
-        let args = []object? {nil, 0}
+        let args = []object?{nil, 0}
         deconstruct!!.Invoke(instance, args)
         Assert.Equal("abc", args[0])
         Assert.Equal(42, args[1])
@@ -245,7 +245,7 @@ data struct Big {
         // Equals(Name) on the modified instance should now return false.
         let equalsTyped MethodInfo? = big.GetMethod("Equals", []Type{big})
         Assert.NotNull(equalsTyped)
-        Assert.False(bool(equalsTyped!!.Invoke(instance1, []object? {instance2})!!))
+        Assert.False(bool(equalsTyped!!.Invoke(instance1, []object?{instance2})!!))
     }
 
     @Fact
@@ -273,9 +273,9 @@ data struct Pair {
         pair.GetField("Count")!!.SetValue(d, 1)
         let equalsTyped MethodInfo? = pair.GetMethod("Equals", []Type{pair})
         Assert.NotNull(equalsTyped)
-        Assert.True(bool(equalsTyped!!.Invoke(a, []object? {b})!!))
-        Assert.False(bool(equalsTyped!!.Invoke(a, []object? {c})!!))
-        Assert.False(bool(equalsTyped!!.Invoke(a, []object? {d})!!))
+        Assert.True(bool(equalsTyped!!.Invoke(a, []object?{b})!!))
+        Assert.False(bool(equalsTyped!!.Invoke(a, []object?{c})!!))
+        Assert.False(bool(equalsTyped!!.Invoke(a, []object?{d})!!))
     }
 
     @Fact
@@ -321,8 +321,8 @@ data struct Box[T any] {
         box.GetField("Value")!!.SetValue(c, 43)
         let equalsTyped MethodInfo? = box.GetMethod("Equals", []Type{box})
         Assert.NotNull(equalsTyped)
-        Assert.True(bool(equalsTyped!!.Invoke(a, []object? {b})!!))
-        Assert.False(bool(equalsTyped!!.Invoke(a, []object? {c})!!))
+        Assert.True(bool(equalsTyped!!.Invoke(a, []object?{b})!!))
+        Assert.False(bool(equalsTyped!!.Invoke(a, []object?{c})!!))
         let getHashCode MethodInfo? = box.GetMethod("GetHashCode", Type.EmptyTypes)
         Assert.NotNull(getHashCode)
         let ha = int32(getHashCode!!.Invoke(a, nil)!!)

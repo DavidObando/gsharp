@@ -169,7 +169,7 @@ namespace Issue4769
                         .GetMethod("Run")!!
                         .Invoke(
                             queryInstance,
-                            []object? {(candidateSyntax, candidateSymbol), includeContainingTypeParameters}
+                            []object?{(candidateSyntax, candidateSymbol), includeContainingTypeParameters}
                         )
                 )
             },

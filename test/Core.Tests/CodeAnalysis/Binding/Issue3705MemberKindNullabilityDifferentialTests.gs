@@ -171,9 +171,8 @@ func Main() {
             if !acceptsNil {
                 Assert.Contains(
                     compiled.Diagnostics,
-                    (
-                        diagnostic Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo
-                    ) -> diagnostic.Id == "GS0155"
+                    (diagnostic Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo) -> diagnostic.Id ==
+                        "GS0155"
                 )
             }
         } finally {
@@ -1054,7 +1053,7 @@ func Main() {
                     let arguments []?object? = if entry!!.GetParameters().Length == 0 {
                         default([]?object?)
                     } else {
-                        []object? {Array.Empty[string]()}
+                        []object?{Array.Empty[string]()}
                     }
                     entry!!.Invoke(nil, arguments)
                 } finally {

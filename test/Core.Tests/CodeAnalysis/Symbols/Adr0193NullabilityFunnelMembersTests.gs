@@ -19,7 +19,11 @@ import Xunit
 class Adr0193NullabilityFunnelMembersTests {
     @Fact
     func EveryFunnelMemberIsListed() {
-        const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
+        const All = BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Instance |
+            BindingFlags.Static |
+            BindingFlags.DeclaredOnly
         let actual = typeof(TypeSymbol)
             .Assembly
             .GetTypes()

@@ -181,8 +181,7 @@ DECLARATION
 `.Replace("DECLARATION", declaration.Replace("LAMBDA", lambda))
         let expectedLine = source
             .Substring(0, source.IndexOf("return Consume", StringComparison.Ordinal))
-            .Count((character char) -> character == '\n') +
-            1
+            .Count((character char) -> character == '\n') + 1
         let (code, output) = fixture.TryCompile(source, "Utf8InitializerRoots", executable: true)
         Assert.NotEqual(0, code)
         let diagnostic = Assert.Single(
@@ -2390,7 +2389,10 @@ public class Uses {
         for var index = 0; index < fields.Length; index++ {
             let field = reader.GetFieldDefinition(fields[index])
             Assert.Equal(
-                FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly | FieldAttributes.HasFieldRVA,
+                FieldAttributes.Private |
+                    FieldAttributes.Static |
+                    FieldAttributes.InitOnly |
+                    FieldAttributes.HasFieldRVA,
                 field.Attributes
             )
             Assert.Equal("__Utf8_" + index.ToString(), reader.GetString(field.Name))

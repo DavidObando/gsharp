@@ -765,9 +765,9 @@ internal partial class StatementBinder {
             !(
                 filterWrites == nil &&
                     boundStatement is BoundIfStatement or
-                    BoundPatternSwitchStatement or
-                    BoundTryStatement or
-                    BoundBlockStatement{Syntax: BlockStatementSyntax or IfStatementSyntax} &&
+                        BoundPatternSwitchStatement or
+                        BoundTryStatement or
+                        BoundBlockStatement{Syntax: BlockStatementSyntax or IfStatementSyntax} &&
                     !ContainsUserGotoOrLabel(boundStatement)
             ) {
             for variable in binderCtx.NonNullByRefVariables.ToArray() {
@@ -1595,9 +1595,10 @@ internal partial class StatementBinder {
         case block is BoundBlockStatement: CanStatementListCompleteNormally(block.Statements)
         case expression is BoundExpressionStatement: !ExpressionAlwaysExits(expression.Expression)
         case BoundTryStatement{FinallyBlock: {} finallyBlock} when !CanCompleteNormally(finallyBlock): false
-        case infiniteLoop is BoundForInfiniteStatement when IsSyntacticallyInfiniteLoop(
-            infiniteLoop
-        ): internallyReachableLoopExits.Contains(infiniteLoop.BreakLabel)
+        case infiniteLoop is BoundForInfiniteStatement
+            when IsSyntacticallyInfiniteLoop(infiniteLoop): internallyReachableLoopExits.Contains(
+                infiniteLoop.BreakLabel
+            )
         default: !EndsInUnconditionalExit(statement)
     }
 
@@ -2053,23 +2054,20 @@ internal partial class StatementBinder {
             case binary is BoundBinaryExpression when binary.Op.Kind == BoundBinaryOperatorKind.NullCoalesce:
             binary.Right.Type == TypeSymbol.Never || IsDefinitelyNonNullValue(binary.Right)
             case literal is BoundLiteralExpression: literal.Value != nil
-            case BoundVariableExpression{NarrowedType: not nil} variable when(
-                variable.Variable.Type.IsStatedNullable || variable.Variable.Type is TypeParameterSymbol
-            ) &&
-                variable.NarrowedType?.IsStatedNullable != true: true
-            case BoundFieldAccessExpression{NarrowedType: not nil} field when field
-                .NarrowedType
-                ?.IsStatedNullable != true: true
-            case BoundPropertyAccessExpression{NarrowedType: not nil} prop when prop
-                .NarrowedType
-                ?.IsStatedNullable != true: true
-            case BoundClrPropertyAccessExpression{NarrowedType: not nil} clrProp when clrProp
-                .NarrowedType
-                ?.IsStatedNullable != true: true
-            case _ when SmartCastStability.TryGetStableMemberPath(expression, out var path, out _) &&
-                path != nil &&
-                binderCtx.NarrowedVariables.Query(path) is {} pathNarrowed &&
-                !pathNarrowed.IsStatedNullable: true
+            case BoundVariableExpression{NarrowedType: not nil} variable
+                when(variable.Variable.Type.IsStatedNullable || variable.Variable.Type is TypeParameterSymbol) &&
+                    variable.NarrowedType?.IsStatedNullable != true: true
+            case BoundFieldAccessExpression{NarrowedType: not nil} field
+                when field.NarrowedType?.IsStatedNullable != true: true
+            case BoundPropertyAccessExpression{NarrowedType: not nil} prop
+                when prop.NarrowedType?.IsStatedNullable != true: true
+            case BoundClrPropertyAccessExpression{NarrowedType: not nil} clrProp
+                when clrProp.NarrowedType?.IsStatedNullable != true: true
+            case _
+                when SmartCastStability.TryGetStableMemberPath(expression, out var path, out _) &&
+                    path != nil &&
+                    binderCtx.NarrowedVariables.Query(path) is {} pathNarrowed &&
+                    !pathNarrowed.IsStatedNullable: true
             case variable is BoundVariableExpression: IsDefinitelyNonNullVariable(variable.Variable)
             case call is BoundCallExpression: FunctionReturnsDefinitelyNonNull(call.Function)
             default: false
@@ -7531,10 +7529,10 @@ internal partial class StatementBinder {
             }
             if IsCallableType(node.Type) ||
                 node is BoundCallOperationExpression or
-                BoundFunctionLiteralExpression or
-                BoundFunctionPointerInvocationExpression or
-                BoundAddressOfExpression or
-                BoundConditionalAddressExpression {
+                    BoundFunctionLiteralExpression or
+                    BoundFunctionPointerInvocationExpression or
+                    BoundAddressOfExpression or
+                    BoundConditionalAddressExpression {
                 hasAliasSensitiveOperations = true
             }
             if AlreadyProcessedExpressions != nil &&
@@ -8160,8 +8158,7 @@ internal partial class StatementBinder {
                         argument = conversion.Expression
                     }
                     if argument is BoundConditionalAddressExpression &&
-                        RefCapabilities.GetParameterRefKind(parameters[i]) is RefKind.Ref or
-                        RefKind.Out {
+                        RefCapabilities.GetParameterRefKind(parameters[i]) is RefKind.Ref or RefKind.Out {
                         RecordWritableReference(argument, invalidateCallableState: true)
                     }
                 }
@@ -11827,8 +11824,7 @@ internal partial class StatementBinder {
             for candidate in probe.Methods {
                 let candidateParameters = candidate.GetParameters()
                 var parametersMatch = candidate.ReturnType.FullName == typeof(Void).FullName &&
-                    candidateParameters.Length == identifiers.Count +
-                    receiverOffset
+                    candidateParameters.Length == identifiers.Count + receiverOffset
                 for var i = receiverOffset; parametersMatch && i < candidateParameters.Length; i++ {
                     parametersMatch &= RefCapabilities.GetParameterRefKind(candidateParameters[i]) == RefKind.Out
                 }
@@ -12426,8 +12422,9 @@ internal partial class StatementBinder {
             let coalesce BoundBinaryExpression? = if value.Syntax is NullCoalescingAssignmentExpressionSyntax {
                 switch value {
                     case bin is BoundBinaryExpression when bin.Op.Kind == BoundBinaryOperatorKind.NullCoalesce: bin
-                    case block is BoundBlockExpression when block.Expression is BoundBinaryExpression bin &&
-                        bin.Op.Kind == BoundBinaryOperatorKind.NullCoalesce: bin
+                    case block is BoundBlockExpression
+                        when block.Expression is BoundBinaryExpression bin &&
+                            bin.Op.Kind == BoundBinaryOperatorKind.NullCoalesce: bin
                     default: default(BoundBinaryExpression?)
                 }
             } else {
@@ -12449,9 +12446,8 @@ internal partial class StatementBinder {
                 return false
             }
             let inner BoundExpression? = switch value {
-                case nestedLocal is BoundAssignmentExpression: if nestedLocal
-                    .AssignedValueType
-                    .ReferenceNullability != ReferenceNullabilityKind.Platform &&
+                case nestedLocal is BoundAssignmentExpression: if nestedLocal.AssignedValueType.ReferenceNullability !=
+                    ReferenceNullabilityKind.Platform &&
                     AssignmentTypePreservesNarrowing(nestedLocal.AssignedValueType, narrowedType) {
                     return true
                 } else {
@@ -12507,8 +12503,9 @@ internal partial class StatementBinder {
             }
             let coalesce BoundBinaryExpression? = switch current {
                 case bin is BoundBinaryExpression when bin.Op.Kind == BoundBinaryOperatorKind.NullCoalesce: bin
-                case block is BoundBlockExpression when block.Expression is BoundBinaryExpression bin &&
-                    bin.Op.Kind == BoundBinaryOperatorKind.NullCoalesce: bin
+                case block is BoundBlockExpression
+                    when block.Expression is BoundBinaryExpression bin &&
+                        bin.Op.Kind == BoundBinaryOperatorKind.NullCoalesce: bin
                 default: default(BoundBinaryExpression?)
             }
             if coalesce == nil {
@@ -12775,9 +12772,7 @@ internal partial class StatementBinder {
                 // A declaration is in scope for the later children of a block or of a `for` clause only. A statement
                 // that holds a declaration as its body (`do var x ... while (x = ...)`) does not scope it over its
                 // condition.
-                if ancestor is BlockStatementSyntax or
-                    BlockExpressionSyntax or
-                    ForClauseStatementSyntax &&
+                if ancestor is BlockStatementSyntax or BlockExpressionSyntax or ForClauseStatementSyntax &&
                     index.DeclarationsOf(ancestor).TryGetValue(name, out var declared) {
                     for candidate in declared {
                         if candidate.Span.End <= siteStart {
@@ -12837,16 +12832,15 @@ internal partial class StatementBinder {
                 (node is FunctionDeclarationSyntax fn && fn.IsUnsafe) ||
                 (node is StructDeclarationSyntax structDecl && structDecl.IsUnsafe)
             switch node {
-                case UnaryExpressionSyntax{
-                    OperatorToken: {Kind: SyntaxKind.AmpersandToken}
-                } addressOf when !IsTransientByRefCallArgument(
-                    addressOf,
-                    binderCtx,
-                    parent,
-                    grandParent,
-                    nodeInUnsafe,
-                    unsafeKnownFromRoot
-                ) {
+                case UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.AmpersandToken}} addressOf
+                    when !IsTransientByRefCallArgument(
+                        addressOf,
+                        binderCtx,
+                        parent,
+                        grandParent,
+                        nodeInUnsafe,
+                        unsafeKnownFromRoot
+                    ) {
                     CollectAllNames(addressOf.Operand, names)
                 }
                 case VariableDeclarationSyntax{HasRefKindModifier: true, Initializer: {} initializer} {
@@ -13639,8 +13633,8 @@ internal partial class StatementBinder {
             } else if name == "Count" {
                 listed = !isSetter &&
                     typeName is "System.Collections.Generic.List`1" or
-                    "System.Collections.Generic.Dictionary`2" or
-                    "System.Collections.Generic.HashSet`1"
+                        "System.Collections.Generic.Dictionary`2" or
+                        "System.Collections.Generic.HashSet`1"
             } else if name == "Key" || name == "Value" {
                 listed = !isSetter && typeName == "System.Collections.Generic.KeyValuePair`2"
             } else if name == "HasValue" {
@@ -13863,13 +13857,13 @@ internal partial class StatementBinder {
             }
             if HasDirectCalleeEffects(node) ||
                 node is BoundAssignmentExpression or
-                BoundCallOperationExpression or
-                BoundEventSubscriptionExpression or
-                BoundClrEventSubscriptionExpression or
-                BoundStructLiteralExpression or
-                BoundInterpolatedStringExpression or
-                BoundIsExpression or
-                BoundNullConditionalAccessExpression {
+                    BoundCallOperationExpression or
+                    BoundEventSubscriptionExpression or
+                    BoundClrEventSubscriptionExpression or
+                    BoundStructLiteralExpression or
+                    BoundInterpolatedStringExpression or
+                    BoundIsExpression or
+                    BoundNullConditionalAccessExpression {
                 return true
             }
 
@@ -14151,8 +14145,7 @@ internal partial class StatementBinder {
             return expression is BoundVariableExpression variable &&
                 (
                     (
-                        variable.Variable is ParameterSymbol and
-                            {IsReadOnly: true} &&
+                        variable.Variable is ParameterSymbol and {IsReadOnly: true} &&
                             (localParameters == nil || !localParameters.Contains(variable.Variable))
                     ) ||
                         externalAliases.Contains(variable.Variable)

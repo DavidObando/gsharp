@@ -232,11 +232,7 @@ public var result = F("text") + F(7)`
             )
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
+                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
             )
             return assembly
         }

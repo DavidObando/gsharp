@@ -1213,9 +1213,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -1390,9 +1389,8 @@ namespace Library
                 CSharpToGSharpTranslator().TranslateDocument(document, context)
                 reported.AddRange(
                     context.Diagnostics.Where(
-                        (
-                            d TranslationDiagnostic
-                        ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                        (d TranslationDiagnostic) -> d.DiagnosticId ==
+                            CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                     )
                 )
             }
@@ -1672,9 +1670,8 @@ namespace Library
                 CSharpToGSharpTranslator().TranslateDocument(document, context)
                 reported.AddRange(
                     context.Diagnostics.Where(
-                        (
-                            d TranslationDiagnostic
-                        ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                        (d TranslationDiagnostic) -> d.DiagnosticId ==
+                            CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                     )
                 )
             }
@@ -1921,9 +1918,8 @@ namespace Library
             let diagnostics = context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             return (
@@ -2946,9 +2942,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4093,9 +4088,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4229,9 +4223,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4389,9 +4382,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4597,9 +4589,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4734,9 +4725,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4846,9 +4836,8 @@ namespace Library
             let diags = context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             return (Diagnostics: diags, AliasEdgeVisits: edgeVisits)
@@ -4969,9 +4958,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -5108,9 +5096,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -5268,9 +5255,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -5403,9 +5389,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -10429,9 +10414,8 @@ class P
                     )
                 )
                 .Where(
-                    (a TriageArtifact) -> a
-                        .Diagnostic
-                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (a TriageArtifact) -> a.Diagnostic?.Id ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             let contractArtifact = Assert.Single(triageArtifacts)
@@ -10574,9 +10558,8 @@ class P { static void Main() { _ = new Value(); } }
                     )
                 )
                 .Where(
-                    (a TriageArtifact) -> a
-                        .Diagnostic
-                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (a TriageArtifact) -> a.Diagnostic?.Id ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             let assignNilDiag = Assert.Single(assignNilArtifacts)
@@ -10621,9 +10604,8 @@ class P { static void Main() { _ = new Value(); } }
                     )
                 )
                 .Where(
-                    (a TriageArtifact) -> a
-                        .Diagnostic
-                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (a TriageArtifact) -> a.Diagnostic?.Id ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             let repeatedHelperDiag = Assert.Single(repeatedHelperArtifacts)
@@ -10668,9 +10650,8 @@ class P { static void Main() { _ = new Value(); } }
                     )
                 )
                 .Where(
-                    (a TriageArtifact) -> a
-                        .Diagnostic
-                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (a TriageArtifact) -> a.Diagnostic?.Id ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             let coalesceUdcDiag = Assert.Single(coalesceUdcArtifacts)
@@ -10853,9 +10834,8 @@ class P
                 }
                 let diags = artifacts
                     .Where(
-                        (a TriageArtifact) -> a
-                            .Diagnostic
-                            ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                        (a TriageArtifact) -> a.Diagnostic?.Id ==
+                            CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                     )
                     .ToList()
                 Assert.True(
@@ -11717,8 +11697,7 @@ class P
                             "True",
                             "True"
                         }
-                    ) +
-                        Environment.NewLine
+                    ) + Environment.NewLine
                 ),
                 LiteralConstructionRuntimeParity.RunDotnet(
                     []string{
@@ -12448,8 +12427,7 @@ class P
                             "73",
                             "74"
                         }
-                    ) +
-                        Environment.NewLine
+                    ) + Environment.NewLine
                 ),
                 round6NativeStdout
             )
@@ -12839,8 +12817,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "1"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -12871,8 +12848,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "null", "6"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -12903,8 +12879,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "3"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Theory
@@ -12944,8 +12919,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "null", "2:2"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Theory
@@ -12982,8 +12956,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "1"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -13009,8 +12982,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "2"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -13044,8 +13016,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "7", "3"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -13084,8 +13055,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "7", "2"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -13121,8 +13091,7 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "null", "2"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -13192,8 +13161,7 @@ public static class P
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "3", "3", "null", "True", "5"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -13242,8 +13210,7 @@ public static class P
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "2"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -13290,8 +13257,7 @@ public static class P
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "2", "1"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     shared {
@@ -13344,9 +13310,8 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (
-                        d TranslationDiagnostic
-                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (d TranslationDiagnostic) -> d.DiagnosticId ==
+                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -13491,8 +13456,7 @@ public static class P
                             } else {
                                 []string{"True", "3", "null", "3"}
                             }
-                        ) +
-                            Environment.NewLine
+                        ) + Environment.NewLine
                     ),
                     expected
                 )
@@ -13652,8 +13616,7 @@ public static class P
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "True", "True", "9", "5"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact
@@ -13758,8 +13721,7 @@ public static class P
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "True", "4"}
-        ) +
-            Environment.NewLine)
+        ) + Environment.NewLine)
     }
 
     @Fact

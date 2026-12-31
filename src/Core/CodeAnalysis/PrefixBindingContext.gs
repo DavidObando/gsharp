@@ -2287,7 +2287,7 @@ internal shared class PrefixBindingContext {
         }
         if statement is SwitchStatementSyntax swStmt {
             if ResolveExpressionShape(swStmt.Expression, statement, context, depth, visited).Kind !=
-            LaterTypeKind.Keyword {
+                LaterTypeKind.Keyword {
                 return false
             }
         }
@@ -2603,7 +2603,7 @@ internal shared class PrefixBindingContext {
                 }
                 if child is ExpressionSyntax holeExpr {
                     if ResolveExpressionShape(holeExpr, statement, context, depth, visited).Kind ==
-                    LaterTypeKind.Dependent {
+                        LaterTypeKind.Dependent {
                         return LaterTypeShape.Dependent
                     }
                 } else {
@@ -2649,13 +2649,8 @@ internal shared class PrefixBindingContext {
             }
             if arrayCreation.Elements is {} elems {
                 for elem in elems {
-                    if ResolveExpressionShape(
-                        elem,
-                        statement,
-                        context,
-                        depth,
-                        visited
-                    ).Kind == LaterTypeKind.Dependent {
+                    if ResolveExpressionShape(elem, statement, context, depth, visited).Kind ==
+                        LaterTypeKind.Dependent {
                         return LaterTypeShape.Dependent
                     }
                 }
@@ -2688,7 +2683,7 @@ internal shared class PrefixBindingContext {
                 // Source-shaped cast operands or targets carry unverified base/conversion hierarchies
                 // that a later hiding base type can alter (#6247).
                 if ResolveExpressionShape(call.Arguments[0], statement, context, depth, visited).Kind !=
-                LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
                 let castTargetShape = ResolveTypeClause(
@@ -2891,7 +2886,7 @@ internal shared class PrefixBindingContext {
             if targetShape.Kind != LaterTypeKind.Keyword ||
                 IsCompoundOperatorUnsafe(compIdx.OperatorToken.Kind, false, context.Index) ||
                 ResolveExpressionShape(compIdx.Value, statement, context, depth, visited).Kind ==
-            LaterTypeKind.Dependent {
+                    LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
             return LaterTypeShape.Keyword
@@ -2901,7 +2896,7 @@ internal shared class PrefixBindingContext {
             if targetShape.Kind != LaterTypeKind.Keyword ||
                 IsCompoundOperatorUnsafe(indComp.OperatorToken.Kind, false, context.Index) ||
                 ResolveExpressionShape(indComp.Value, statement, context, depth, visited).Kind ==
-            LaterTypeKind.Dependent {
+                    LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
             return LaterTypeShape.Keyword
@@ -2934,7 +2929,7 @@ internal shared class PrefixBindingContext {
         }
         if expr is ConditionalExpressionSyntax cond {
             if ResolveExpressionShape(cond.Condition, statement, context, depth, visited).Kind ==
-            LaterTypeKind.Dependent {
+                LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
             let trueShape = ResolveExpressionShape(cond.WhenTrue, statement, context, depth, visited)
@@ -2953,7 +2948,7 @@ internal shared class PrefixBindingContext {
             // Source-shaped discriminants carry unverified base hierarchies and conversion/operator
             // contracts for pattern matching (#6247).
             if ResolveExpressionShape(swExpr.Expression, statement, context, depth, visited).Kind !=
-            LaterTypeKind.Keyword {
+                LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
             for arm in swExpr.Arms {
@@ -2973,11 +2968,11 @@ internal shared class PrefixBindingContext {
                 }
                 if arm.Guard is {} armGuard &&
                     ResolveExpressionShape(armGuard, statement, context, depth, visited).Kind ==
-                LaterTypeKind.Dependent {
+                        LaterTypeKind.Dependent {
                     return LaterTypeShape.Dependent
                 }
                 if ResolveExpressionShape(arm.Result, statement, context, depth, visited).Kind !=
-                LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
             }
@@ -2985,7 +2980,7 @@ internal shared class PrefixBindingContext {
         }
         if expr is IsExpressionSyntax isExpr {
             if ResolveExpressionShape(isExpr.Expression, statement, context, depth, visited).Kind !=
-            LaterTypeKind.Keyword {
+                LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
             if !PatternIsIndependent(
@@ -3005,7 +3000,7 @@ internal shared class PrefixBindingContext {
             // Source-shaped `as` operands or targets carry unverified base hierarchies that a later
             // hiding base type can make valid (#6247).
             if ResolveExpressionShape(asExpr.Expression, statement, context, depth, visited).Kind !=
-            LaterTypeKind.Keyword {
+                LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
             let targetShape = ResolveTypeClause(
@@ -3208,13 +3203,8 @@ internal shared class PrefixBindingContext {
                     typeShape.Kind != LaterTypeKind.Dependent
                 }
             }
-            if ResolveExpressionShape(
-                toc.Expression,
-                statement,
-                context,
-                depth,
-                visited
-            ).Kind == LaterTypeKind.Keyword {
+            if ResolveExpressionShape(toc.Expression, statement, context, depth, visited).Kind ==
+                LaterTypeKind.Keyword {
                 return true
             }
             if PatternExpressionMayResolveAsValue(toc.Expression, statement, context) {
@@ -4850,7 +4840,7 @@ internal shared class PrefixBindingContext {
                 )
             }
             return if ResolveExpressionShape(forRange.Collection, forRange, context, depth, visited).Kind ==
-            LaterTypeKind.Keyword {
+                LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
                 LaterTypeShape.Dependent
@@ -5336,7 +5326,7 @@ internal shared class PrefixBindingContext {
             }
             if clause.ReturnTypeClause is {} retType &&
                 ResolveTypeClause(retType, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind !=
-            LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
             return LaterTypeShape.Keyword
@@ -5347,7 +5337,7 @@ internal shared class PrefixBindingContext {
             }
             for elem in elements {
                 if ResolveTypeClause(elem, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind !=
-                LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
             }
@@ -5367,7 +5357,7 @@ internal shared class PrefixBindingContext {
                 depth - 1
             ).Kind == LaterTypeKind.Keyword &&
                 ResolveTypeClause(valType, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind ==
-            LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
                 LaterTypeShape.Dependent
@@ -5376,7 +5366,7 @@ internal shared class PrefixBindingContext {
         if clause.IsSequence {
             return if clause.SequenceElementType is {} seqElem &&
                 ResolveTypeClause(seqElem, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind ==
-            LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
                 LaterTypeShape.Dependent
@@ -5392,8 +5382,7 @@ internal shared class PrefixBindingContext {
                     packageName,
                     index,
                     depth - 1
-                ).Kind ==
-            LaterTypeKind.Keyword {
+                ).Kind == LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
                 LaterTypeShape.Dependent
@@ -5402,7 +5391,7 @@ internal shared class PrefixBindingContext {
         if clause.IsPointer {
             return if clause.PointerPointeeType is {} pointee &&
                 ResolveTypeClause(pointee, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind ==
-            LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
                 LaterTypeShape.Dependent
@@ -5411,7 +5400,7 @@ internal shared class PrefixBindingContext {
         if clause.HasNestedArrayElement {
             return if clause.ArrayElementType is {} arrElem &&
                 ResolveTypeClause(arrElem, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind ==
-            LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
                 LaterTypeShape.Dependent
@@ -5492,7 +5481,7 @@ internal shared class PrefixBindingContext {
         if clause.TypeArguments is {} typeArgs {
             for arg in typeArgs {
                 if ResolveTypeClause(arg, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind !=
-                LaterTypeKind.Keyword {
+                    LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
             }
@@ -5600,15 +5589,8 @@ internal shared class PrefixBindingContext {
         }
         if annotation.TypeArguments is {} typeArgs {
             for arg in typeArgs {
-                if ResolveTypeClause(
-                    arg,
-                    typeParams,
-                    typeArgMap,
-                    enclosingScope,
-                    packageName,
-                    index,
-                    depth - 1
-                ).Kind != LaterTypeKind.Keyword {
+                if ResolveTypeClause(arg, typeParams, typeArgMap, enclosingScope, packageName, index, depth - 1).Kind !=
+                    LaterTypeKind.Keyword {
                     return false
                 }
             }

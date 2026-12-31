@@ -339,12 +339,8 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             Assert.Equal(
                 2,
                 replay!!.Files.Count(
-                    (file EmittedGsFile) -> file.CsFilePath == Path.Combine(
-                        fixture.Source,
-                        "test",
-                        "Shared",
-                        "Linked.cs"
-                    )
+                    (file EmittedGsFile) -> file.CsFilePath ==
+                        Path.Combine(fixture.Source, "test", "Shared", "Linked.cs")
                 )
             )
         }

@@ -292,9 +292,8 @@ open class SdkLayoutTests {
                     group
                         .Elements(MsbuildNs + "None")
                         .Any(
-                            (item XElement) -> string(
-                                item.Attribute(XName?("Include")!!)
-                            ) == "$$(GsharpHotReloadManifestPath)"
+                            (item XElement) -> string(item.Attribute(XName?("Include")!!)) ==
+                                "$$(GsharpHotReloadManifestPath)"
                         ) &&
                     group
                         .Elements(MsbuildNs + "ProjectCapability")

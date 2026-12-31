@@ -1601,7 +1601,7 @@ internal class CustomAttributeEncoder {
             }
             let unwrappedParamElem = MetadataModifiers.Strip(paramElem!!.UnwrapAnyNullability())
             let paramElemIsObject = MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedParamElem) ==
-            SpecialType.Object
+                SpecialType.Object
             var arrayConversion = AttributeArgumentConversionKind.Exact
             if argIsTyped {
                 if !TryGetMetadataArrayElementType(unwrappedArg!!, out var argElem) {
@@ -2218,7 +2218,8 @@ internal class CustomAttributeEncoder {
                 _ is FunctionTypeSymbol or
                 _ is ChannelTypeSymbol or
                 _ is SequenceTypeSymbol or
-                _ is AsyncSequenceTypeSymbol when this.TryGetStructuralTypeParts(type, out var structuralParts) {
+                _ is AsyncSequenceTypeSymbol
+                when this.TryGetStructuralTypeParts(type, out var structuralParts) {
                 return structuralParts
             }
             case slice is SliceTypeSymbol {
@@ -2254,9 +2255,8 @@ internal class CustomAttributeEncoder {
                     constructedMeta.Definition.Module.Identity.ToString()
                 )
             }
-            case ImportedTypeSymbol{OpenDefinition: {} openDefinition} imported when !imported
-                .TypeArguments
-                .IsDefaultOrEmpty {
+            case ImportedTypeSymbol{OpenDefinition: {} openDefinition} imported
+                when !imported.TypeArguments.IsDefaultOrEmpty {
                 return (
                     (openDefinition.FullName ?? openDefinition.Name) + this.BuildArgumentList(imported.TypeArguments),
                     openDefinition.Assembly.FullName ??
@@ -2264,21 +2264,24 @@ internal class CustomAttributeEncoder {
                         this.CompilationAssemblyName()
                 )
             }
-            case structType is StructSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(structType) &&
-                (!structType.EnclosingTypeArguments.IsDefaultOrEmpty || !structType.TypeArguments.IsDefaultOrEmpty) {
+            case structType is StructSymbol
+                when EmitMetadataHelpers.IsSameCompilationUserAggregate(structType) &&
+                    (
+                        !structType.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                            !structType.TypeArguments.IsDefaultOrEmpty
+                    ) {
                 return (
                     GetMetadataTypeName(structType.Definition!!) +
                         this.BuildArgumentList(Flatten(structType.EnclosingTypeArguments, structType.TypeArguments)),
                     this.CompilationAssemblyName()
                 )
             }
-            case interfaceType is InterfaceSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(
-                interfaceType
-            ) &&
-                (
-                    !interfaceType.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                        !interfaceType.TypeArguments.IsDefaultOrEmpty
-                ) {
+            case interfaceType is InterfaceSymbol
+                when EmitMetadataHelpers.IsSameCompilationUserAggregate(interfaceType) &&
+                    (
+                        !interfaceType.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                            !interfaceType.TypeArguments.IsDefaultOrEmpty
+                    ) {
                 return (
                     GetMetadataTypeName(interfaceType.Definition ?? interfaceType) +
                         this.BuildArgumentList(
@@ -2287,18 +2290,18 @@ internal class CustomAttributeEncoder {
                     this.CompilationAssemblyName()
                 )
             }
-            case delegateType is DelegateTypeSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(
-                delegateType
-            ) &&
-                !delegateType.TypeArguments.IsDefaultOrEmpty {
+            case delegateType is DelegateTypeSymbol
+                when EmitMetadataHelpers.IsSameCompilationUserAggregate(delegateType) &&
+                    !delegateType.TypeArguments.IsDefaultOrEmpty {
                 return (
                     GetMetadataTypeName(delegateType.Definition ?? delegateType) +
                         this.BuildArgumentList(delegateType.TypeArguments),
                     this.CompilationAssemblyName()
                 )
             }
-            case enumType is EnumSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(enumType) &&
-                !enumType.EnclosingTypeArguments.IsDefaultOrEmpty {
+            case enumType is EnumSymbol
+                when EmitMetadataHelpers.IsSameCompilationUserAggregate(enumType) &&
+                    !enumType.EnclosingTypeArguments.IsDefaultOrEmpty {
                 return (
                     GetMetadataTypeName(enumType.Definition ?? enumType) +
                         this.BuildArgumentList(enumType.EnclosingTypeArguments),
@@ -2308,17 +2311,15 @@ internal class CustomAttributeEncoder {
             case structSymbol is StructSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(structSymbol) {
                 return (GetMetadataTypeName(type), this.CompilationAssemblyName())
             }
-            case interfaceSymbol is InterfaceSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(
-                interfaceSymbol
-            ) {
+            case interfaceSymbol is InterfaceSymbol
+                when EmitMetadataHelpers.IsSameCompilationUserAggregate(interfaceSymbol) {
                 return (GetMetadataTypeName(type), this.CompilationAssemblyName())
             }
             case enumSymbol is EnumSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(enumSymbol) {
                 return (GetMetadataTypeName(type), this.CompilationAssemblyName())
             }
-            case delegateTypeSymbol is DelegateTypeSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(
-                delegateTypeSymbol
-            ) {
+            case delegateTypeSymbol is DelegateTypeSymbol
+                when EmitMetadataHelpers.IsSameCompilationUserAggregate(delegateTypeSymbol) {
                 return (GetMetadataTypeName(type), this.CompilationAssemblyName())
             }
         }
@@ -2437,13 +2438,9 @@ internal class CustomAttributeEncoder {
                     out parts
                 )
             }
-            case _ is SequenceTypeSymbol or
-                _ is AsyncSequenceTypeSymbol when SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
-                    type,
-                    out var openSequence,
-                    out var element
-                ) &&
-                openSequence is {FullName: {} sequenceName} {
+            case _ is SequenceTypeSymbol or _ is AsyncSequenceTypeSymbol
+                when SequenceTypeSymbol.TryGetEnumerableInterfaceShape(type, out var openSequence, out var element) &&
+                    openSequence is {FullName: {} sequenceName} {
                 return this.TryCloseOpenDefinition(
                     sequenceName,
                     [](Name string, Assembly string){this.GetSerializedTypeParts(element)},
@@ -3905,8 +3902,12 @@ internal class CustomAttributeEncoder {
             paramType Type,
             suppliedType TypeSymbol? = nil,
             declaredParamType TypeSymbol? = nil
-        ) bool -> ClassifyAttributeArgumentConversion(supplied, paramType, suppliedType, declaredParamType) !=
-        AttributeArgumentConversionKind.NotApplicable
+        ) bool -> ClassifyAttributeArgumentConversion(
+            supplied,
+            paramType,
+            suppliedType,
+            declaredParamType
+        ) != AttributeArgumentConversionKind.NotApplicable
 
         /// Classifies an attribute argument conversion so overload resolution prefers exact types over `[]object` and `object` (#4749).
         private func ClassifyAttributeArgumentConversion(
@@ -3932,8 +3933,7 @@ internal class CustomAttributeEncoder {
                         nullableUnderlying,
                         suppliedUnderlying,
                         declaredParamType
-                    ) !=
-                    AttributeArgumentConversionKind.NotApplicable {
+                    ) != AttributeArgumentConversionKind.NotApplicable {
                         AttributeArgumentConversionKind.Exact
                     } else {
                         AttributeArgumentConversionKind.NotApplicable
@@ -4356,11 +4356,12 @@ internal class CustomAttributeEncoder {
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
             case mdArray is MetadataArrayTypeSymbol when mdArray.IsVector: mdArray.ElementType
-            case imp is ImportedTypeSymbol when imp.Type is {IsSZArray: true} szClr &&
-                szClr.GetElementType() is {} elemClr: TypeSymbol.FromClrTypeWithoutNullability(
-                    elemClr,
-                    NullabilityFreeReason.TypeStructure
-                )
+            case imp is ImportedTypeSymbol
+                when imp.Type is {IsSZArray: true} szClr &&
+                    szClr.GetElementType() is {} elemClr: TypeSymbol.FromClrTypeWithoutNullability(
+                        elemClr,
+                        NullabilityFreeReason.TypeStructure
+                    )
             default: default(TypeSymbol?)
         }
 
@@ -4519,9 +4520,7 @@ internal class CustomAttributeEncoder {
                             property.SetMethod?.IsPublic == true &&
                             property.GetIndexParameters().Length == 0
                     ) ||
-                        candidate is FieldInfo &&
-                        candidate.IsInitOnly == false &&
-                        candidate.IsLiteral == false
+                        candidate is FieldInfo && candidate.IsInitOnly == false && candidate.IsLiteral == false
                 )
                 .ToArray()
             let memberNames = members

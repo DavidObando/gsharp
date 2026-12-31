@@ -154,7 +154,11 @@ take().Result`)
             let names = List[string]()
             for type in assembly.GetTypes() {
                 for method in type.GetMethods(
-                    BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+                    BindingFlags.Instance |
+                        BindingFlags.Static |
+                        BindingFlags.Public |
+                        BindingFlags.NonPublic |
+                        BindingFlags.DeclaredOnly
                 ) {
                     let body MethodBody? = method.GetMethodBody()
                     if body == nil {

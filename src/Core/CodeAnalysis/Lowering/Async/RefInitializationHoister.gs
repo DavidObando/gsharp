@@ -1110,9 +1110,10 @@ shared class RefInitializationHoister {
                     }
                     return rebuilt
                 }
-                case varExpr is BoundVariableExpression when varExpr.Variable is LocalVariableSymbol srcLocal &&
-                    srcLocal.Type is ByRefTypeSymbol &&
-                    !refLocals.ContainsKey(srcLocal) {
+                case varExpr is BoundVariableExpression
+                    when varExpr.Variable is LocalVariableSymbol srcLocal &&
+                        srcLocal.Type is ByRefTypeSymbol &&
+                        !refLocals.ContainsKey(srcLocal) {
                     let isReassigned = assignmentCounts.TryGetValue(srcLocal, out var assignCount) && assignCount > 0
                     if !isReassigned {
                         return BoundAddressOfExpression(
@@ -1184,8 +1185,7 @@ shared class RefInitializationHoister {
             template BoundExpression
         ) bool -> template is BoundTupleElementAccessExpression or
             BoundIndexExpression or
-            BoundFieldAccessExpression and
-            {Receiver: not nil} or
+            BoundFieldAccessExpression and {Receiver: not nil} or
             BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: not nil} or
             BoundDereferenceExpression{Operand: BoundConditionalAddressExpression} or
             BoundDereferenceExpression{Operand: BoundClrIndexExpression}
@@ -1230,11 +1230,10 @@ shared class RefInitializationHoister {
                 case BoundDereferenceExpression{Operand: BoundAddressOfExpression address} {
                     return HoistOperand(address.Operand, prelude, captureComponents: true)
                 }
-                case BoundDereferenceExpression{
-                    Operand: BoundVariableExpression{Variable: LocalVariableSymbol aliased}
-                } when refLocals.TryGetValue(aliased, out var aliasedInfo) &&
-                    aliasedInfo.IsSingleAddressInit &&
-                    aliasedInfo.Templates.Count == 1 {
+                case BoundDereferenceExpression{Operand: BoundVariableExpression{Variable: LocalVariableSymbol aliased}}
+                    when refLocals.TryGetValue(aliased, out var aliasedInfo) &&
+                        aliasedInfo.IsSingleAddressInit &&
+                        aliasedInfo.Templates.Count == 1 {
                     return HoistOperand(
                         (cast[BoundAddressOfExpression](aliasedInfo.Templates[0])).Operand,
                         prelude,
@@ -1267,9 +1266,8 @@ shared class RefInitializationHoister {
                         captureComponents: true
                     )
                 }
-                case dereference is BoundDereferenceExpression when SideEffectSpiller.IsNativeSliceElementOperand(
-                    dereference.Operand
-                ) {
+                case dereference is BoundDereferenceExpression
+                    when SideEffectSpiller.IsNativeSliceElementOperand(dereference.Operand) {
                     return BoundDereferenceExpression(
                         dereference.Syntax,
                         HoistOperand(dereference.Operand, prelude, captureComponents: true)
@@ -1330,8 +1328,7 @@ shared class RefInitializationHoister {
                             if (
                                 captured is BoundTupleElementAccessExpression or
                                     BoundIndexExpression or
-                                    BoundFieldAccessExpression and
-                                    {Receiver: not nil} or
+                                    BoundFieldAccessExpression and {Receiver: not nil} or
                                     BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: not nil} or
                                     BoundDereferenceExpression{Operand: BoundConditionalAddressExpression} or
                                     BoundDereferenceExpression{Operand: BoundClrIndexExpression}
@@ -1486,7 +1483,8 @@ shared class RefInitializationHoister {
                     case _ is BoundDereferenceExpression: true
                     case _ is BoundIndexExpression: true
                     case index is BoundClrIndexExpression: SideEffectSpiller.IsNativeSliceElementOperand(index)
-                    case boundFieldAccessExpression is BoundFieldAccessExpression when boundFieldAccessExpression.Receiver == nil: true
+                    case boundFieldAccessExpression is BoundFieldAccessExpression
+                        when boundFieldAccessExpression.Receiver == nil: true
                     case BoundFieldAccessExpression{Receiver: {} receiver}: Binder.IsReferenceTypeForConstraint(
                         receiver.Type
                     ) ||

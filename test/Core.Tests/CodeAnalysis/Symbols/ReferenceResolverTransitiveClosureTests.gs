@@ -158,8 +158,7 @@ public shared class Probe {
     func Issue6425_HostRuntimeFrameworkProvenance_ExcludesThirdPartySystemPrefixedPackage() {
         let runtimeDir = Path.TrimEndingDirectorySeparator(
             Path.GetFullPath(Path.GetDirectoryName(typeof(object).Assembly.Location)!!)
-        ) +
-            Path.DirectorySeparatorChar
+        ) + Path.DirectorySeparatorChar
         let thirdPartyPath = Path.Combine(
             scratchDir,
             "packages",

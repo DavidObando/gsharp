@@ -192,13 +192,19 @@ stderr:
             let moduleBuilder = asmBuilder.DefineDynamicModule("ProbeLib")
             let typeBuilder = moduleBuilder.DefineType(
                 "Probe.WithInit",
-                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.AutoLayout | TypeAttributes.BeforeFieldInit,
+                TypeAttributes.Public |
+                    TypeAttributes.Class |
+                    TypeAttributes.AutoLayout |
+                    TypeAttributes.BeforeFieldInit,
                 parent: typeof(object)
             )
             EmitProperty(typeBuilder, "Asin", typeof(string), initOnly: true)
             EmitProperty(typeBuilder, "Title", typeof(string), initOnly: false)
             let ctor = typeBuilder.DefineConstructor(
-                MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName |
+                    MethodAttributes.HideBySig,
                 CallingConventions.Standard,
                 Type.EmptyTypes
             )

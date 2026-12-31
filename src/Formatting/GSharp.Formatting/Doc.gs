@@ -33,7 +33,7 @@ internal abstract class Doc {
         init(text string) : base(text) { }
     }
 
-    private class LineDoc : Doc {
+    private open class LineDoc : Doc {
         init(flatText string) {
             FlatText = flatText
         }
@@ -41,6 +41,11 @@ internal abstract class Doc {
         prop FlatText string {
             get;
         }
+    }
+
+    // A line at which the check of a group before it does not end, so that group breaks first.
+    private class LateLineDoc : LineDoc {
+        init(flatText string) : base(flatText) { }
     }
 
     private class HardLineDoc : Doc { }
@@ -142,7 +147,7 @@ internal abstract class Doc {
         }
     }
 
-    private class GroupDoc : Doc {
+    private open class GroupDoc : Doc {
         init(document Doc, measuredThrough Doc?) {
             Document = document
             MeasuredThrough = measuredThrough
@@ -156,6 +161,11 @@ internal abstract class Doc {
         prop MeasuredThrough Doc? {
             get;
         }
+    }
+
+    // A group that stays flat when the group around it is flat.
+    private class InnerGroupDoc : GroupDoc {
+        init(document Doc) : base(document, nil) { }
     }
 
     shared {
@@ -221,6 +231,10 @@ internal abstract class Doc {
 
         func Group(document Doc) Doc -> GroupDoc(document, nil)
 
+        // InnerGroup is a part of a group that breaks on its own, but only when the group around it breaks. A Group
+        // is measured again there, and can break behind a text with newlines that ended the check of the outer one.
+        func InnerGroup(document Doc) Doc -> InnerGroupDoc(document)
+
         // LastLinkBreak nests document, the break before the last dot of a chain, for GroupLinks.
         func LastLinkBreak(indentation int32, document Doc) Doc -> LastLinkBreakDoc(indentation, document)
 
@@ -235,6 +249,9 @@ internal abstract class Doc {
         // OwnLine is a line with the layout of Line or SoftLine that NestIfBroken can follow: Line
         // and SoftLine are shared by every place that uses them.
         func OwnLine(flatText string) Doc -> LineDoc(flatText)
+
+        // LateLine is an OwnLine that is used only when breaking the groups before it on its line is not enough.
+        func LateLine(flatText string) Doc -> LateLineDoc(flatText)
 
         // NestIfBroken nests document when group, a group or an OwnLine rendered before it, breaks;
         // flat otherwise.
@@ -352,7 +369,8 @@ internal abstract class Doc {
                     }
                     case group is GroupDoc {
                         let flat = RenderItem(item.Indentation, RenderMode.Flat, group.Document)
-                        if Fits(width - column, width, flat, group.MeasuredThrough, pending) {
+                        if item.Mode == RenderMode.Flat && group is InnerGroupDoc ||
+                            Fits(width - column, width, flat, group.MeasuredThrough, pending) {
                             pending.Push(flat)
                         } else {
                             brokenGroups.Add(group)
@@ -417,7 +435,7 @@ internal abstract class Doc {
                         remaining -= text.Value.Length - text.Value.LastIndexOf('\n') - 1
                     }
                     case line is LineDoc {
-                        if item.Mode == RenderMode.Flat {
+                        if item.Mode == RenderMode.Flat || line is LateLineDoc {
                             remaining -= line.FlatText.Length
                             canBreak = true
                         } else {

@@ -390,9 +390,9 @@ unsafe func Main() {
             Attribute.GetCustomAttribute(method.ReturnParameter, typeof(TupleElementNamesAttribute))
         )
         let expected = if hasReturnTuple {
-            []string? {"Pointers", "Tail", "RetA", "RetB", "ArgA", "ArgB", "First", "Second"}
+            []string?{"Pointers", "Tail", "RetA", "RetB", "ArgA", "ArgB", "First", "Second"}
         } else {
-            []string? {"Pointers", "Tail", "Second", "First", "First", "Second"}
+            []string?{"Pointers", "Tail", "Second", "First", "First", "Second"}
         }
         Assert.Equal(expected, names.TransformNames)
         let consumer = Compile(fixture.DirectoryPath, "Consumer", `import Forwarder

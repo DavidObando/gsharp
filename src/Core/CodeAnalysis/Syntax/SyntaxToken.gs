@@ -68,8 +68,7 @@ open partial class SyntaxToken : SyntaxNode {
     /// Gets whether this decimal `L` token can only occur directly under unary minus.
     internal prop RequiresInt64Negation bool -> Kind == SyntaxKind.NumberToken &&
         Value is uint64 magnitude &&
-        magnitude == uint64(int64.MaxValue) +
-        1UL &&
+        magnitude == uint64(int64.MaxValue) + 1UL &&
         Text.Length > 1 &&
         Text[Text.Length - 2] != 'U' &&
         Text[Text.Length - 2] != 'u' &&

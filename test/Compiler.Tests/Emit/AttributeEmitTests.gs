@@ -250,9 +250,8 @@ data struct Pair {
         let data = pair
             .GetCustomAttributesData()
             .Single(
-                (d CustomAttributeData) -> d
-                    .AttributeType
-                    .FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
+                (d CustomAttributeData) -> d.AttributeType.FullName ==
+                    "System.Runtime.CompilerServices.TupleElementNamesAttribute"
             )
         let arg = Assert.Single(data.ConstructorArguments)
         let values = (cast[ReadOnlyCollection[CustomAttributeTypedArgument]](arg.Value))
@@ -473,9 +472,8 @@ class Box {
         let data = setup!!
             .GetCustomAttributesData()
             .Single(
-                (d CustomAttributeData) -> d
-                    .AttributeType
-                    .FullName == "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute"
+                (d CustomAttributeData) -> d.AttributeType.FullName ==
+                    "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute"
             )
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal(typeof([]string), arg.ArgumentType)

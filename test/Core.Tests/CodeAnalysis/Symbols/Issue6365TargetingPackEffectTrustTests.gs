@@ -107,7 +107,7 @@ open class Issue6365TargetingPackEffectTrustTests {
     @Fact
     func WithTargetingPackReferences_NullEmptyOrWhitespacePacks_UseHostDiscovery() {
         using let pack = Issue6365TargetingPackFixture()
-        for packs in[]IEnumerable[string]? {nil, Array.Empty[string](), []string{"", "   "}} {
+        for packs in[]IEnumerable[string]?{nil, Array.Empty[string](), []string{"", "   "}} {
             let diagnostics = Compile(ReferenceResolver.WithTargetingPackReferences(pack.HostReferencePaths, packs))
             Assert.DoesNotContain(diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
         }
@@ -132,7 +132,7 @@ open class Issue6365TargetingPackEffectTrustTests {
         // PR #6436 review: when referencePaths is null or empty, non-empty targetingPacks must still govern
         // trust over default references instead of silently falling back to host discovery.
         using let pack = Issue6365TargetingPackFixture()
-        for references in[]IEnumerable[string]? {nil, Array.Empty[string]()} {
+        for references in[]IEnumerable[string]?{nil, Array.Empty[string]()} {
             let diagnostics = Compile(
                 ReferenceResolver.WithTargetingPackReferences(references, []string{pack.PackRoot})
             )

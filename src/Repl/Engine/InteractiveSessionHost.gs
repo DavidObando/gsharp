@@ -67,7 +67,7 @@ class InteractiveSessionHost : IDisposable {
         let arguments = if entryPoint.GetParameters().Length == 0 {
             default([]?object?)
         } else {
-            []object? {Array.Empty[string]()}
+            []object?{Array.Empty[string]()}
         }
         try {
             let returnValue = entryPoint.Invoke(nil, arguments)

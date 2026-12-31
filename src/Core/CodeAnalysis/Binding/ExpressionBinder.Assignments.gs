@@ -4301,10 +4301,9 @@ internal partial class ExpressionBinder {
         // always names a base class's field, which a derived member (even a
         // constructor) may not write.
         let readOnlyField string? = switch read {
-            case BoundFieldAccessExpression{
-                Field: {IsReadOnly: true} sourceField
-            } sourceRead when sourceRead.StructType is not{} fieldOwner ||
-                !IsReadOnlyFieldAssignmentAllowed(sourceField, fieldOwner, receiverIsThis: true): sourceField.Name
+            case BoundFieldAccessExpression{Field: {IsReadOnly: true} sourceField} sourceRead
+                when sourceRead.StructType is not{} fieldOwner ||
+                    !IsReadOnlyFieldAssignmentAllowed(sourceField, fieldOwner, receiverIsThis: true): sourceField.Name
             case BoundClrPropertyAccessExpression{
                 Member: FieldInfo{IsInitOnly: true} or FieldInfo{IsLiteral: true}
             } clrRead: clrRead
@@ -4583,8 +4582,7 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(target)
         }
         if RefCapabilities.IsReadOnlyStorage(storage) {
-            if unwrappedTarget is UnaryExpressionSyntax &&
-                unwrappedTarget.OperatorToken.Kind == SyntaxKind.StarToken ||
+            if unwrappedTarget is UnaryExpressionSyntax && unwrappedTarget.OperatorToken.Kind == SyntaxKind.StarToken ||
                 AssignmentTargetSyntaxFacts.IsCallResult(target) {
                 Diagnostics.ReportManagedReference(target.Location, "readonly storage cannot be written through")
             } else {
@@ -4886,8 +4884,7 @@ internal partial class ExpressionBinder {
             )
         }
         if (
-            variable is ImplicitFieldVariableSymbol or
-                ImplicitStaticFieldVariableSymbol &&
+            variable is ImplicitFieldVariableSymbol or ImplicitStaticFieldVariableSymbol &&
                 (
                     variable.Type.StripTopLevelPlatform() is TypeParameterSymbol ||
                         ReflectionMetadataEmitter.IsValueTypeSymbol(variable.Type)
@@ -4895,7 +4892,7 @@ internal partial class ExpressionBinder {
                 !(variable is ImplicitFieldVariableSymbol{Field: {IsFixedBuffer: true}})
         ) ||
             variable is ImplicitPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} or
-            ImplicitStaticPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} {
+                ImplicitStaticPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} {
             // Bind value receivers through their field storage, not a copy of the field.
             return BindIndexedWriteThroughChain(
                 chainBase: nil,
@@ -6661,9 +6658,8 @@ internal partial class ExpressionBinder {
         var writeBack BoundExpression? = nil
         if needsWriteBack {
             writeBack = switch propertyTarget {
-                case source is BoundPropertyAccessExpression when source
-                    .Property
-                    .HasSetter: cast[BoundExpression](
+                case source is BoundPropertyAccessExpression
+                    when source.Property.HasSetter: cast[BoundExpression](
                         BoundPropertyAssignmentExpression(
                             syntax,
                             source.Receiver,
@@ -6674,20 +6670,19 @@ internal partial class ExpressionBinder {
                             source.InterfaceType
                         )
                     )
-                case BoundClrPropertyAccessExpression{
-                    Member: PropertyInfo property
-                } imported when property.SetMethod != nil: cast[BoundExpression](
-                    BoundClrPropertyAssignmentExpression(
-                        syntax,
-                        imported.Receiver,
-                        property,
-                        stableTarget,
-                        imported.Type,
-                        imported.StaticContainerType,
-                        imported.ConstrainedReceiverTypeParameter,
-                        imported.ConstrainedInterfaceType
+                case BoundClrPropertyAccessExpression{Member: PropertyInfo property} imported
+                    when property.SetMethod != nil: cast[BoundExpression](
+                        BoundClrPropertyAssignmentExpression(
+                            syntax,
+                            imported.Receiver,
+                            property,
+                            stableTarget,
+                            imported.Type,
+                            imported.StaticContainerType,
+                            imported.ConstrainedReceiverTypeParameter,
+                            imported.ConstrainedInterfaceType
+                        )
                     )
-                )
                 default: nil
             }
             if writeBack == nil {

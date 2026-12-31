@@ -87,8 +87,7 @@ System.Console.WriteLine(result.Items.Count)`
             "2",
             "4"
         }
-    ) +
-        Environment.NewLine
+    ) + Environment.NewLine
 
     const DistinctMemberAndKey string = `import System.Collections.Generic
 let Capacity = "b"

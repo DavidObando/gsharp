@@ -392,9 +392,8 @@ internal class BlittableDetector {
                     if (field.Attributes & FieldAttributes.HasFieldMarshal) != 0 {
                         nativeType = -2
                         for attribute in field.GetCustomAttributesData() {
-                            if attribute
-                                .AttributeType
-                                .FullName == "System.Runtime.InteropServices.MarshalAsAttribute" &&
+                            if attribute.AttributeType.FullName ==
+                                "System.Runtime.InteropServices.MarshalAsAttribute" &&
                                 attribute.ConstructorArguments.Count > 0 {
                                 nativeType = Convert.ToInt32(attribute.ConstructorArguments[0].Value)
                                 break

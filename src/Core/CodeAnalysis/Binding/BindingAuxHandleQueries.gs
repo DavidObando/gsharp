@@ -1872,8 +1872,7 @@ internal shared class BindingAuxHandleQueries {
             return ClrTypeUtilities.AreSame(targetReflectionType, typeof(object)) ||
                 ClrTypeUtilities.AreSame(targetReflectionType, typeof(Delegate)) ||
                 ClrTypeUtilities.AreSame(targetReflectionType, typeof(MulticastDelegate)) ||
-                targetReflectionType.FullName is "System.ICloneable" or
-                "System.Runtime.Serialization.ISerializable"
+                targetReflectionType.FullName is "System.ICloneable" or "System.Runtime.Serialization.ISerializable"
         }
         if bareSource is TypeParameterSymbol tp {
             if !ConversionMetadataHelpers.IsReferenceTypeForVariance(tp) {

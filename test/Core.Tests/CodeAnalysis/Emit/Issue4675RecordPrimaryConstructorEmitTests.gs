@@ -88,7 +88,7 @@ Derived{}`)
         )
         let deconstruct MethodInfo? = result.Value!!.GetType().BaseType!!.GetMethod("Deconstruct")
         Assert.NotNull(deconstruct)
-        let arguments []object? = []object? {nil}
+        let arguments []object? = []object?{nil}
         deconstruct!!.Invoke(result.Value, arguments)
         Assert.Equal(42, arguments[0])
     }
@@ -107,7 +107,7 @@ Item(41)`.Replace("REF", refKind, StringComparison.Ordinal))
         Assert.NotNull(result.Value)
         let deconstruct MethodInfo? = result.Value!!.GetType().GetMethod("Deconstruct")
         Assert.NotNull(deconstruct)
-        let arguments []object? = []object? {nil}
+        let arguments []object? = []object?{nil}
         deconstruct!!.Invoke(result.Value, arguments)
         Assert.Equal(41, arguments[0])
     }
@@ -273,7 +273,7 @@ Item{Count: 42}`)
         il.Emit(OpCodes.Unbox, itemType)
         il.Emit(OpCodes.Call, constructor)
         il.Emit(OpCodes.Ret)
-        invokeConstructor.Invoke(nil, []object? {item})
+        invokeConstructor.Invoke(nil, []object?{item})
         Assert.Equal(0, itemType.GetField("Count")!!.GetValue(item))
     }
 
@@ -470,7 +470,7 @@ Item[int32](41)`.Replace("KIND", kind, StringComparison.Ordinal))
         Assert.NotNull(result.Value)
         let deconstruct MethodInfo? = result.Value!!.GetType().GetMethod("Deconstruct")
         Assert.NotNull(deconstruct)
-        let arguments []object? = []object? {nil}
+        let arguments []object? = []object?{nil}
         deconstruct!!.Invoke(result.Value, arguments)
         Assert.Equal(41, arguments[0])
     }
@@ -493,7 +493,7 @@ Item(41)`.Replace("GETTER", property, StringComparison.Ordinal))
         let parameter = Assert.Single(deconstruct!!.GetParameters())
         Assert.True(parameter.IsOut)
         Assert.Equal(typeof(int32).MakeByRefType(), parameter.ParameterType)
-        let arguments []object? = []object? {nil}
+        let arguments []object? = []object?{nil}
         deconstruct!!.Invoke(result.Value, arguments)
         Assert.Equal(expected, arguments[0])
     }

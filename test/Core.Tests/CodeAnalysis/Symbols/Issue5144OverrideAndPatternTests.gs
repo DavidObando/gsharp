@@ -1196,9 +1196,9 @@ open class Issue5144OverrideAndPatternTests {
         let singleParam = MethodNamed(logger, "SingleArg").Signature.Parameters[1]
         let multiParam = MethodNamed(logger, "MultiArg").Signature.Parameters[2]
         let singleArgs = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, singleParam.Handle)
-        Assert.Equal([]string? {"flag"}, singleArgs.ToArray())
+        Assert.Equal([]string?{"flag"}, singleArgs.ToArray())
         let multiArgs = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, multiParam.Handle)
-        Assert.Equal([]string? {"", "a", "b"}, multiArgs.ToArray())
+        Assert.Equal([]string?{"", "a", "b"}, multiArgs.ToArray())
 
         // Disposable & AsyncDisposable (interface vs ref-struct pattern).
         let stringReader = TypeOf(coreLib, "System.IO.StringReader")
@@ -2950,7 +2950,7 @@ open class Issue5144OverrideAndPatternTests {
 
         // Array overload preserves null elements (`[nil, "a"]`).
         let arrNames = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, arrayWithNullParam.Handle)
-        Assert.Equal([]string? {nil, "a"}, arrNames.ToArray())
+        Assert.Equal([]string?{nil, "a"}, arrNames.ToArray())
 
         Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
     }
@@ -3648,8 +3648,11 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             let iPing = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
-                MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("Ping"),
                 voidNoArgSig,
@@ -3669,7 +3672,10 @@ open class Issue5144OverrideAndPatternTests {
             )
             metadata.AddInterfaceImplementation(renamedImpl, iRenamed)
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("Ping"),
                 voidNoArgSig,
@@ -3678,8 +3684,11 @@ open class Issue5144OverrideAndPatternTests {
             )
             nextMethodRow++
             let customBody = metadata.AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot |
-                MethodAttributes.HideBySig,
+                MethodAttributes.Private |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Final |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("CustomBody"),
                 voidNoArgSig,
@@ -3699,8 +3708,10 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot |
-                MethodAttributes.HideBySig,
+                MethodAttributes.Private |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("Secret"),
                 voidNoArgSig,
@@ -3737,8 +3748,11 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             let delRootA = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
-                MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("A"),
                 voidNoArgSig,
@@ -3756,8 +3770,11 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             let delMidB = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
-                MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("B"),
                 voidNoArgSig,
@@ -3801,7 +3818,10 @@ open class Issue5144OverrideAndPatternTests {
                 0
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 var0ParamSig,
@@ -3810,7 +3830,10 @@ open class Issue5144OverrideAndPatternTests {
             )
             nextMethodRow++
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 intParamSig,
@@ -4060,7 +4083,10 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("TakePtr"),
                 takePtrBaseSig,
@@ -4069,7 +4095,10 @@ open class Issue5144OverrideAndPatternTests {
             )
             nextMethodRow++
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("RetPtr"),
                 retPtrBaseSig,
@@ -4078,7 +4107,10 @@ open class Issue5144OverrideAndPatternTests {
             )
             nextMethodRow++
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("CovMod"),
                 covModBaseSig,
@@ -4471,7 +4503,10 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             let iRootM = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 voidNoArgSig,
@@ -4491,7 +4526,10 @@ open class Issue5144OverrideAndPatternTests {
             )
             metadata.AddInterfaceImplementation(iMid, iRoot)
             let iMidM = metadata.AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Private |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("MidM"),
                 voidNoArgSig,
@@ -4512,7 +4550,10 @@ open class Issue5144OverrideAndPatternTests {
             )
             metadata.AddInterfaceImplementation(iLeaf, iMid)
             let iLeafM = metadata.AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Private |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("LeafM"),
                 voidNoArgSig,
@@ -4533,8 +4574,11 @@ open class Issue5144OverrideAndPatternTests {
             )
             metadata.AddInterfaceImplementation(iReAbsLeaf, iMid)
             let iReAbsM = metadata.AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
-                MethodAttributes.HideBySig,
+                MethodAttributes.Private |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("ReAbsM"),
                 voidNoArgSig,
@@ -4555,7 +4599,10 @@ open class Issue5144OverrideAndPatternTests {
             )
             metadata.AddInterfaceImplementation(iLeft, iRoot)
             let iLeftM = metadata.AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Private |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("LeftM"),
                 voidNoArgSig,
@@ -4575,7 +4622,10 @@ open class Issue5144OverrideAndPatternTests {
             )
             metadata.AddInterfaceImplementation(iRight, iRoot)
             let iRightM = metadata.AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Private |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("RightM"),
                 voidNoArgSig,
@@ -4691,8 +4741,12 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(1)
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract |
-                MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Static |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("Make"),
                 staticVoidSig,
@@ -4863,8 +4917,11 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(1)
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
-                MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("Work"),
                 workSig,
@@ -4972,7 +5029,10 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(1)
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("GetItems"),
                 baseSig,
@@ -5254,8 +5314,10 @@ open class Issue5144OverrideAndPatternTests {
                 0
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+                MethodAttributes.Public |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.SpecialName |
+                    MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString(".ctor"),
                 emptyCtorSig,
@@ -5393,7 +5455,10 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 instDefaultSig,
@@ -5429,8 +5494,12 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract |
-                MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodAttributes.Public |
+                    MethodAttributes.Static |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("S"),
                 staticDefaultSig,

@@ -76,7 +76,7 @@ class MultiLineStringWidthTests {
     @Fact
     func Format_KeepsTheCallsAfterAWideStringThatFollowsAnotherString() {
         let wide = "`" + String('x', 130) + "\nEND`"
-        let statement = "let t = verify(\"n\", `a\nb` == " + wide + ").First().Second()"
+        let statement = "let t = verify(\"n\", `a\nb` is " + wide + ").First().Second()"
         FormatterAssertions.Formats(Function(statement), Function(statement))
     }
 

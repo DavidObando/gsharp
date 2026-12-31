@@ -1338,7 +1338,7 @@ internal class MetadataExtensionMethodIndex {
                     return false
                 }
                 if MetadataTypeKeys.Of(priorProp.Signature.ReturnType) ==
-                MetadataTypeKeys.Of(baseProp.Signature.ReturnType) {
+                    MetadataTypeKeys.Of(baseProp.Signature.ReturnType) {
                     isSuppressed = true
                     return true
                 }
@@ -1639,11 +1639,9 @@ internal class MetadataExtensionHolderIndex {
                         continue
                     }
                     if (
-                        attributes & (
-                            TypeAttributes.ClassSemanticsMask | TypeAttributes.Abstract | TypeAttributes.Sealed
-                        )
-                    ) !=
-                    (TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed) {
+                        attributes &
+                            (TypeAttributes.ClassSemanticsMask | TypeAttributes.Abstract | TypeAttributes.Sealed)
+                    ) != (TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed) {
                         continue
                     }
                     if definition.Namespace.IsNil {

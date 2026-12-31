@@ -165,8 +165,8 @@ internal class WorkerProcessClient : IDisposable {
         }
     }
 
-    private func IdleExpired() bool -> lastActivity != 0 && Stopwatch.GetTimestamp() - lastActivity >=
-    int64(WorkerProtocol.IdleMilliseconds) * Stopwatch.Frequency / 1000
+    private func IdleExpired() bool -> lastActivity != 0 &&
+        Stopwatch.GetTimestamp() - lastActivity >= int64(WorkerProtocol.IdleMilliseconds) * Stopwatch.Frequency / 1000
 
     private func RetireIdleWorker() {
         lock gate {

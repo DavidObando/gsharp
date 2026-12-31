@@ -135,25 +135,26 @@ internal struct EffectiveType {
     }
 
     /// Reports whether any of the specified projection flags are set.
-    func HasProjection(kind EffectiveTypeProjectionKind) bool -> (this.ProjectionKinds & kind) !=
-    EffectiveTypeProjectionKind.None
+    func HasProjection(kind EffectiveTypeProjectionKind) bool -> (
+        this.ProjectionKinds & kind
+    ) != EffectiveTypeProjectionKind.None
 
     shared {
         private const RoslynDomainOnlyMask EffectiveTypeProjectionKind =
         EffectiveTypeProjectionKind.ManagedReferenceArrayElement |
-        EffectiveTypeProjectionKind.DeclarationNullabilityWidening |
-        EffectiveTypeProjectionKind.LocalArrayRepair |
-        EffectiveTypeProjectionKind.ProjectedCallableSignature
+            EffectiveTypeProjectionKind.DeclarationNullabilityWidening |
+            EffectiveTypeProjectionKind.LocalArrayRepair |
+            EffectiveTypeProjectionKind.ProjectedCallableSignature
 
         private const GSharpOnlyMask EffectiveTypeProjectionKind =
         EffectiveTypeProjectionKind.AnalyzerApiRemapping |
-        EffectiveTypeProjectionKind.ParamsArrayStorage |
-        EffectiveTypeProjectionKind.SharedCaptureCell
+            EffectiveTypeProjectionKind.ParamsArrayStorage |
+            EffectiveTypeProjectionKind.SharedCaptureCell
 
         private const StructuralRoslynMask EffectiveTypeProjectionKind =
         EffectiveTypeProjectionKind.ManagedReferenceArrayElement |
-        EffectiveTypeProjectionKind.LocalArrayRepair |
-        EffectiveTypeProjectionKind.ProjectedCallableSignature
+            EffectiveTypeProjectionKind.LocalArrayRepair |
+            EffectiveTypeProjectionKind.ProjectedCallableSignature
 
         /// Gets an empty (cref:EffectiveType) representing an untyped or unresolved query.
         internal let Empty EffectiveType = EffectiveType(
@@ -201,8 +202,8 @@ internal struct EffectiveType {
             if !hasGSharpDelta {
                 normalized = normalized & ~GSharpOnlyMask
             }
-            if (normalized & EffectiveTypeProjectionKind.ObliviousContainerStorage) != EffectiveTypeProjectionKind
-                .None {
+            if (normalized & EffectiveTypeProjectionKind.ObliviousContainerStorage) !=
+                EffectiveTypeProjectionKind.None {
                 let obliviousSurvives = if hasRoslynObliviousCandidate || hasGSharpObliviousCandidate {
                     (hasRoslynObliviousCandidate && hasRoslynDelta) || (hasGSharpObliviousCandidate && hasGSharpDelta)
                 } else {
@@ -244,13 +245,13 @@ internal struct EffectiveType {
             }
             if !SymbolEqualityComparer.IncludeNullability.Equals(left, right) ||
                 NullabilityImportAdapter.IsDeclaredNullable(left) !=
-            NullabilityImportAdapter.IsDeclaredNullable(right) {
+                    NullabilityImportAdapter.IsDeclaredNullable(right) {
                 return false
             }
             if left is IArrayTypeSymbol leftArray && right is IArrayTypeSymbol rightArray {
                 return leftArray.Rank == rightArray.Rank &&
                     NullabilityImportAdapter.IsElementDeclaredNullable(leftArray) ==
-                NullabilityImportAdapter.IsElementDeclaredNullable(rightArray) &&
+                        NullabilityImportAdapter.IsElementDeclaredNullable(rightArray) &&
                     HasSameProjectedNullability(leftArray.ElementType, rightArray.ElementType)
             }
             if left is INamedTypeSymbol leftNamed && right is INamedTypeSymbol rightNamed {
@@ -421,10 +422,10 @@ internal struct EffectiveType {
             StringComparison.Ordinal
         ) ||
             scopeRelative &&
-            (
-                left.EndsWith("." + right, StringComparison.Ordinal) ||
-                    right.EndsWith("." + left, StringComparison.Ordinal)
-            )
+                (
+                    left.EndsWith("." + right, StringComparison.Ordinal) ||
+                        right.EndsWith("." + left, StringComparison.Ordinal)
+                )
     }
 }
 

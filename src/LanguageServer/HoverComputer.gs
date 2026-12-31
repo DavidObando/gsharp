@@ -775,11 +775,8 @@ shared class DefinitionComputer {
             case p is PropertySymbol when p.Declaration != nil: p.Declaration!!.Identifier
             case ev is EventSymbol when ev.Declaration != nil: ev.Declaration!!.Identifier
             case ta is TypeAliasSymbol when ta.Declaration != nil: ta.Declaration!!.Identifier
-            case field is FieldSymbol when !BoundSemantics.IsImportedMember(field): FindFieldToken(
-                compilation,
-                field,
-                ct
-            )
+            case field is FieldSymbol
+                when !BoundSemantics.IsImportedMember(field): FindFieldToken(compilation, field, ct)
             case variable is VariableSymbol: FindVariableToken(compilation, variable, ct)
             default: default(SyntaxToken?)
         }
@@ -1135,9 +1132,10 @@ shared class SignatureHelpComputer {
                 .Skip(skip)
                 .Select((p ParameterSymbol) -> ParameterInformation{Label: "${p.Name} ${FormatType(p.Type)}"})
                 .ToList()
-            case _ when ImportedSymbolQueries.IsImportedMethod(candidate): ImportedParameters(candidate)
-                .Skip(skip)
-                .ToList()
+            case _
+                when ImportedSymbolQueries.IsImportedMethod(candidate): ImportedParameters(candidate)
+                    .Skip(skip)
+                    .ToList()
             default: List[ParameterInformation]()
         }
         return SignatureInformation{Label: FormatSignatureLabel(candidate, isReceiverExtension), Parameters: parameters}
@@ -1404,10 +1402,7 @@ shared class CompletionComputer {
     private func IsInInitializerNamePosition(
         member MemberCollectionElementSyntax,
         offset int32
-    ) bool -> offset >= member
-        .DotToken
-        .Span
-        .End &&
+    ) bool -> offset >= member.DotToken.Span.End &&
         offset <= member.Initializer.ColonToken.Span.Start
 
     /// Determines whether [`offset`](paramref) sits inside the braces of
@@ -1448,13 +1443,14 @@ shared class CompletionComputer {
                 (b BlockStatementSyntax) -> b.OpenBraceToken != nil &&
                     !b.OpenBraceToken.IsMissing &&
                     offset >= b.OpenBraceToken.Span.End &&
-                    offset <= (
-                        if b.CloseBraceToken != nil && !b.CloseBraceToken.IsMissing {
-                            b.CloseBraceToken.Span.Start
-                        } else {
-                            b.Span.End
-                        }
-                    )
+                    offset <=
+                        (
+                            if b.CloseBraceToken != nil && !b.CloseBraceToken.IsMissing {
+                                b.CloseBraceToken.Span.Start
+                            } else {
+                                b.Span.End
+                            }
+                        )
             )
             .OrderBy((b BlockStatementSyntax) -> b.Span.Length)
             .FirstOrDefault()
@@ -1562,11 +1558,9 @@ shared class CompletionComputer {
             return true
         }
         return switch member {
-            case property is PropertySymbol: receiver is StructSymbol &&
-                !BoundSemantics.IsImportedMember(property) ||
+            case property is PropertySymbol: receiver is StructSymbol && !BoundSemantics.IsImportedMember(property) ||
                 property.HasSetter
-            case field is FieldSymbol: receiver is StructSymbol &&
-                !BoundSemantics.IsImportedMember(field) ||
+            case field is FieldSymbol: receiver is StructSymbol && !BoundSemantics.IsImportedMember(field) ||
                 (!field.IsReadOnly && !field.IsConst)
             default: false
         }

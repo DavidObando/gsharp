@@ -19,7 +19,11 @@ import Xunit
 class Adr0193NullabilityRepresentationMembersTests {
     @Fact
     func EveryRepresentationMemberIsListedWithReason() {
-        const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
+        const All = BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Instance |
+            BindingFlags.Static |
+            BindingFlags.DeclaredOnly
         let members = typeof(TypeSymbol)
             .Assembly
             .GetTypes()

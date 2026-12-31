@@ -200,9 +200,8 @@ System.Console.Write(Storage[string].Events)
             let reader = pe.GetMetadataReader()
             let storage = Assert.Single(
                 reader.TypeDefinitions.Where(
-                    (handle TypeDefinitionHandle) -> reader.GetString(
-                        reader.GetTypeDefinition(handle).Name
-                    ) == "Storage`1"
+                    (handle TypeDefinitionHandle) -> reader.GetString(reader.GetTypeDefinition(handle).Name) ==
+                        "Storage`1"
                 )
             )
             let parameters = HashSet[int32]()

@@ -189,8 +189,10 @@ internal shared class WorkerProtocol {
         return Convert.ToBase64String(hash.ComputeHash(stream))
     }
 
-    private func IsSettledStamp(stamp FileIdentityStamp, nowUtcTicks int64) bool -> stamp.LastWriteTimeUtcTicks <=
-    nowUtcTicks &&
+    private func IsSettledStamp(
+        stamp FileIdentityStamp,
+        nowUtcTicks int64
+    ) bool -> stamp.LastWriteTimeUtcTicks <= nowUtcTicks &&
         (nowUtcTicks - stamp.LastWriteTimeUtcTicks) >= SafeCacheAgeTicks &&
         stamp.ChangeTimeUtcTicks <= nowUtcTicks &&
         (nowUtcTicks - stamp.ChangeTimeUtcTicks) >= SafeCacheAgeTicks
@@ -371,16 +373,14 @@ internal shared class WorkerProtocol {
                 return false
             }
             let volumeSerial = uint64(BitConverter.ToUInt32(byHandleBuf, 28))
-            let rawSize = (uint64(BitConverter.ToUInt32(byHandleBuf, 32)) << 32) | uint64(
-                BitConverter.ToUInt32(byHandleBuf, 36)
-            )
+            let rawSize = (uint64(BitConverter.ToUInt32(byHandleBuf, 32)) << 32) |
+                uint64(BitConverter.ToUInt32(byHandleBuf, 36))
             if rawSize > uint64(int64.MaxValue) {
                 return false
             }
             let size = int64(rawSize)
-            let fileId = (uint64(BitConverter.ToUInt32(byHandleBuf, 44)) << 32) | uint64(
-                BitConverter.ToUInt32(byHandleBuf, 48)
-            )
+            let fileId = (uint64(BitConverter.ToUInt32(byHandleBuf, 44)) << 32) |
+                uint64(BitConverter.ToUInt32(byHandleBuf, 48))
             var mtimeTicks int64 = 0L
             var ctimeTicks int64 = 0L
             try {

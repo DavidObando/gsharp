@@ -322,7 +322,7 @@ class ControlFlowGraph {
                             }
                         }
                         case BoundNodeKind.VariableDeclaration, BoundNodeKind.ExpressionStatement
-                        when ControlFlowGraph.HasNeverValue(statement) {
+                            when ControlFlowGraph.HasNeverValue(statement) {
                             // Issue #4965 (ADR-0202): a never-typed value — a
                             // throw expression, or a block/if/switch every path
                             // of which exits — never completes, like a throw.
@@ -425,9 +425,7 @@ class ControlFlowGraph {
                                 queue.Enqueue(nestedBlock)
                             }
                         }
-                        if stmt is BoundReturnStatement or
-                            BoundThrowStatement or
-                            BoundRethrowStatement ||
+                        if stmt is BoundReturnStatement or BoundThrowStatement or BoundRethrowStatement ||
                             ControlFlowGraph.StatementDefinitelyReturns(stmt) ||
                             ControlFlowGraph.HasNeverValue(stmt) {
                             break
@@ -979,16 +977,12 @@ class ControlFlowGraph {
                     case tryStatement is BoundTryStatement {
                         AddTry!!(tryStatement, routeTransfer)
                     }
-                    case labelStatement is BoundLabelStatement when object.ReferenceEquals(
-                        labelStatement.Label,
-                        methodExitLabel
-                    ) { }
-                    case returnStatement is BoundReturnStatement when object.ReferenceEquals(
-                        returnStatement,
-                        methodExitReturn
-                    ) { }
-                    case gotoStatement is BoundGotoStatement when methodExitLabel != nil &&
-                        object.ReferenceEquals(gotoStatement.Label, methodExitLabel) {
+                    case labelStatement is BoundLabelStatement
+                        when object.ReferenceEquals(labelStatement.Label, methodExitLabel) { }
+                    case returnStatement is BoundReturnStatement
+                        when object.ReferenceEquals(returnStatement, methodExitReturn) { }
+                    case gotoStatement is BoundGotoStatement
+                        when methodExitLabel != nil && object.ReferenceEquals(gotoStatement.Label, methodExitLabel) {
                         if methodExitReturn != nil {
                             Add!!(BoundReturnStatement(nil, methodExitReturn.Expression), routeTransfer)
                         }

@@ -874,9 +874,8 @@ internal partial class ExpressionBinder {
                                 .GetInterfaces()
                                 .Any(
                                     (i Type) -> i.IsGenericType &&
-                                        i
-                                            .GetGenericTypeDefinition()
-                                            .FullName == "System.Collections.Generic.IEnumerable`1"
+                                        i.GetGenericTypeDefinition().FullName ==
+                                            "System.Collections.Generic.IEnumerable`1"
                                 )
                     ) {
                     enumerables.Add((implemented, clr, clr.GetInterfaces().Length))
@@ -1416,17 +1415,16 @@ internal partial class ExpressionBinder {
                     lambda.Parameters.Any(parameter -> parameter.Type == nil)
             )
             let releasedProbe = if !hasUntypedInput ||
-                receiverType != nil &&
-                Conversion.NeedsSymbolicNominalProof(receiverType) ||
+                receiverType != nil && Conversion.NeedsSymbolicNominalProof(receiverType) ||
                 ce.Arguments.Count == deferredIndices.Count &&
-                !methods.Any(
-                    method -> method
-                        .GetParameters()
-                        .Any(
-                            parameter -> ClrOverloadResolution.IsOptionalParameter(parameter) ||
-                                ClrOverloadResolution.IsParamsArrayParameter(parameter)
-                        )
-                ) {
+                    !methods.Any(
+                        method -> method
+                            .GetParameters()
+                            .Any(
+                                parameter -> ClrOverloadResolution.IsOptionalParameter(parameter) ||
+                                    ClrOverloadResolution.IsParamsArrayParameter(parameter)
+                            )
+                    ) {
                 ClrOverloadResolution.Result[MethodInfo].NoneApplicable()
             } else {
                 ClrOverloadResolution.Resolve(
@@ -1956,8 +1954,7 @@ internal partial class ExpressionBinder {
                     ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
                 }
                 let delegateType = StripTopLevelNullability(parameterType)
-                if method.IsGenericMethod &&
-                    TypeSymbol.ContainsTypeParameter(delegateType) ||
+                if method.IsGenericMethod && TypeSymbol.ContainsTypeParameter(delegateType) ||
                     !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) ||
                     target == nil {
                     return false
@@ -2004,7 +2001,7 @@ internal partial class ExpressionBinder {
             let applicable = List[int32]()
             for var c = 0; c < survivors.Count; c++ {
                 if Rank(List[MethodInfo]{survivorShapes[c]}, baseArgs, nil).Outcome ==
-                ClrOverloadResolution.ResolutionOutcome.Resolved {
+                    ClrOverloadResolution.ResolutionOutcome.Resolved {
                     applicable.Add(c)
                 }
             }
@@ -4138,7 +4135,7 @@ internal partial class ExpressionBinder {
     private func HasClrGenericParameterConstraints(tp Type) bool {
         try {
             if (tp.GenericParameterAttributes & GenericParameterAttributes.SpecialConstraintMask) !=
-            GenericParameterAttributes.None {
+                GenericParameterAttributes.None {
                 return true
             }
             if tp.GetGenericParameterConstraints().Length > 0 {
@@ -5726,17 +5723,17 @@ internal partial class ExpressionBinder {
                         typeArgSymbols
                     ) ||
                     receiver?.Type is TypeParameterSymbol nullableTpRecv &&
-                    !HasProvenNonNullTypeParameterReceiver(receiver, nullableTpRecv) &&
-                    IsApplicableNullableUnderlyingCall(
-                        receiver,
-                        nullableTpRecv,
-                        methodName,
-                        arguments,
-                        ce,
-                        argumentNames,
-                        explicitTypeArgs,
-                        typeArgSymbols
-                    )
+                        !HasProvenNonNullTypeParameterReceiver(receiver, nullableTpRecv) &&
+                        IsApplicableNullableUnderlyingCall(
+                            receiver,
+                            nullableTpRecv,
+                            methodName,
+                            arguments,
+                            ce,
+                            argumentNames,
+                            explicitTypeArgs,
+                            typeArgSymbols
+                        )
             ) &&
                 effectiveReceiverSyntax != nil {
                 Diagnostics.ReportNilableReceiverCall(

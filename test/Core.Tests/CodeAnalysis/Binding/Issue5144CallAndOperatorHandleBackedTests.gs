@@ -1373,11 +1373,11 @@ open class Issue5144CallAndOperatorHandleBackedTests {
 
             Assert.True(CallBindingHandleQueries.TryGetAwaitableResultType(directAwaitable, out var directResult))
             let directTuple = Assert.IsType[TupleTypeSymbol](directResult)
-            Assert.Equal([]string? {"Count", "Name"}, directTuple.ElementNames)
+            Assert.Equal([]string?{"Count", "Name"}, directTuple.ElementNames)
 
             Assert.True(CallBindingHandleQueries.TryGetAwaitableResultType(indirectAwaitable, out var indirectResult))
             let indirectTuple = Assert.IsType[TupleTypeSymbol](indirectResult)
-            Assert.Equal([]string? {"Rows", "Label"}, indirectTuple.ElementNames)
+            Assert.Equal([]string?{"Rows", "Label"}, indirectTuple.ElementNames)
         }
 
         let paritySource = "package TupleAwaitConsumer5144\n" +

@@ -1537,7 +1537,7 @@ internal shared class DefiniteAssignmentAnalyzer {
 
     private func TryGetFallthroughEntryLabel(arm BoundPatternSwitchArm) BoundLabel? -> switch arm.Body {
         case BoundBlockStatement{Statements: [BoundLabelStatement{Label: {Name: {} labelName} label}, ..]}
-        when labelName.StartsWith("switchArm", StringComparison.Ordinal): label
+            when labelName.StartsWith("switchArm", StringComparison.Ordinal): label
         default: default(BoundLabel?)
     }
 
@@ -1914,9 +1914,8 @@ internal shared class DefiniteAssignmentAnalyzer {
                     }
                 }
             }
-            case bin is BoundBinaryExpression when(
-                bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or BoundBinaryOperatorKind.LogicalOr
-            ) {
+            case bin is BoundBinaryExpression
+                when(bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or BoundBinaryOperatorKind.LogicalOr) {
                 {
                     let (whenTrueAssigned, whenTrueAliases, whenFalseAssigned, whenFalseAliases) =
                     ClassifyConditionAssignments(bin, assigned, pointerAliases, diagnostics, tracked, flowContext)
@@ -2213,8 +2212,8 @@ internal shared class DefiniteAssignmentAnalyzer {
                 let matchedAssigned = HashSet[VariableSymbol](assigned)
                 let matchedAliases = Dictionary[VariableSymbol, VariableSymbol](pointerAliases)
                 ProcessExpression(constant.Value, matchedAssigned, diagnostics, matchedAliases, tracked, flowContext)
-                if BoundConstantPattern.ClassifyTest(constant.Type, constant.Value) == ConstantPatternTestKind
-                    .BoxedFloatEquals {
+                if BoundConstantPattern.ClassifyTest(constant.Type, constant.Value) ==
+                    ConstantPatternTestKind.BoxedFloatEquals {
                     let whenFailedAssigned = HashSet[VariableSymbol]()
                     let whenFailedAliases = Dictionary[VariableSymbol, VariableSymbol]()
                     MergeConditionalFlow(
@@ -2720,21 +2719,17 @@ internal shared class DefiniteAssignmentAnalyzer {
                 variable = variableExpression.Variable
                 return true
             }
-            case conditional is BoundConditionalExpression when TryGetSingleAddressedVariable(
-                conditional.WhenTrue,
-                out var whenTrue
-            ) &&
-                TryGetSingleAddressedVariable(conditional.WhenFalse, out var whenFalse) &&
-                object.ReferenceEquals(whenTrue, whenFalse) {
+            case conditional is BoundConditionalExpression
+                when TryGetSingleAddressedVariable(conditional.WhenTrue, out var whenTrue) &&
+                    TryGetSingleAddressedVariable(conditional.WhenFalse, out var whenFalse) &&
+                    object.ReferenceEquals(whenTrue, whenFalse) {
                 variable = whenTrue
                 return true
             }
-            case conditionalAddress is BoundConditionalAddressExpression when TryGetSingleAddressedVariable(
-                conditionalAddress.WhenTrueOperand,
-                out var whenTrueOperand
-            ) &&
-                TryGetSingleAddressedVariable(conditionalAddress.WhenFalseOperand, out var whenFalseOperand) &&
-                object.ReferenceEquals(whenTrueOperand, whenFalseOperand) {
+            case conditionalAddress is BoundConditionalAddressExpression
+                when TryGetSingleAddressedVariable(conditionalAddress.WhenTrueOperand, out var whenTrueOperand) &&
+                    TryGetSingleAddressedVariable(conditionalAddress.WhenFalseOperand, out var whenFalseOperand) &&
+                    object.ReferenceEquals(whenTrueOperand, whenFalseOperand) {
                 variable = whenTrueOperand
                 return true
             }
@@ -2857,16 +2852,15 @@ internal shared class DefiniteAssignmentAnalyzer {
                     )
                 }
             }
-            case BoundFieldAccessExpression{
-                Receiver: {} fieldReceiver,
-                Field: {IsStatic: false}
-            } when IsValueTypeFieldReceiverChain(fieldReceiver) {
+            case BoundFieldAccessExpression{Receiver: {} fieldReceiver, Field: {IsStatic: false}}
+                when IsValueTypeFieldReceiverChain(fieldReceiver) {
                 ProcessAddressEvaluation(fieldReceiver, assigned, diagnostics, pointerAliases, tracked, flowContext)
             }
             case BoundClrPropertyAccessExpression{
                 Receiver: {} clrFieldReceiver,
                 Member: System.Reflection.FieldInfo{IsStatic: false}
-            } when IsValueTypeFieldReceiverChain(clrFieldReceiver) {
+            }
+                when IsValueTypeFieldReceiverChain(clrFieldReceiver) {
                 ProcessAddressEvaluation(clrFieldReceiver, assigned, diagnostics, pointerAliases, tracked, flowContext)
             }
             case read is BoundVariableExpression {

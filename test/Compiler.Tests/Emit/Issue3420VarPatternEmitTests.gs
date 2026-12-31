@@ -102,7 +102,7 @@ Console.WriteLine(CapturedSwitch(Box{Value: "closure"})())`
         Assert.Equal(
             string.Join(
                 Environment.NewLine,
-                []string? {
+                []string?{
                     "text",
                     "nil",
                     "42",

@@ -153,7 +153,7 @@ partial class Binder {
                 let byRef = function.ReturnRefKind != RefKind.None
                 for name in names {
                     if probe.statements.TakesReferenceToNameForSpeculation(oldBody, name, byRef) !=
-                    probe.statements.TakesReferenceToNameForSpeculation(newBody, name, byRef) {
+                        probe.statements.TakesReferenceToNameForSpeculation(newBody, name, byRef) {
                         return SpeculativeBodyBind("the edit changes a reference to the member '${name}'")
                     }
                 }

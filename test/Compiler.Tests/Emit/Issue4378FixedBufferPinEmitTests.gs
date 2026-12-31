@@ -156,8 +156,7 @@ unsafe async func bad(h Holder, b BoneInfo) int32 {
         Assert.Contains("error GS0638:", output)
         let line = source
             .Substring(0, source.LastIndexOf("Name", StringComparison.Ordinal))
-            .Count((c char) -> c == '\n') +
-            1
+            .Count((c char) -> c == '\n') + 1
         Assert.Contains("awaiting-index-buffer.gs($line,", output)
         Assert.DoesNotContain("error GS9998:", output)
     }
@@ -180,8 +179,7 @@ unsafe async func bad(h Holder, b BoneInfo) int32 {
         Assert.Contains("error GS0638:", output)
         let line = source
             .Substring(0, source.LastIndexOf("Name", StringComparison.Ordinal))
-            .Count((c char) -> c == '\n') +
-            1
+            .Count((c char) -> c == '\n') + 1
         Assert.Contains("inline-await-buffer.gs($line,", output)
         Assert.DoesNotContain("error GS9998:", output)
     }
@@ -207,8 +205,7 @@ unsafe async func bad(h Holder, b BoneInfo) int32 {
         Assert.Contains("error GS0638:", output)
         let line = source
             .Substring(0, source.IndexOf("b.Name", StringComparison.Ordinal))
-            .Count((c char) -> c == '\n') +
-            1
+            .Count((c char) -> c == '\n') + 1
         Assert.Contains("heap-promoted-buffer.gs($line,", output)
         Assert.DoesNotContain("error GS9998:", output)
     }

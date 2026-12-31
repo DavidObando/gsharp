@@ -100,7 +100,11 @@ r.Take(ch) + first[int32](ch) + viaLambda(2)`)
         let resolved = List[string]()
         for type in result.Assembly!!.GetTypes() {
             for method in type.GetMethods(
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                BindingFlags.Public |
+                    BindingFlags.NonPublic |
+                    BindingFlags.Static |
+                    BindingFlags.Instance |
+                    BindingFlags.DeclaredOnly
             ) {
                 let attribute AsyncStateMachineAttribute? = method.GetCustomAttribute[AsyncStateMachineAttribute]()
                 if attribute != nil {

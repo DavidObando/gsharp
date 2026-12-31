@@ -67,9 +67,8 @@ func Value(box Box[string], value string) string {
                 Assert.Equal(0, Program.Main(args))
                 Assert.True(measurements.GetCounter("metadata.definition-scans") > 0)
                 Assert.True(
-                    measurements.GetCounter("metadata.definition-requests") > measurements.GetCounter(
-                        "metadata.definition-scans"
-                    ),
+                    measurements.GetCounter("metadata.definition-requests") >
+                        measurements.GetCounter("metadata.definition-scans"),
                     "repeated imported call sites must reuse their open declaration"
                 )
             }

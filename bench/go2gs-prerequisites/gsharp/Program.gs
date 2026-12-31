@@ -293,7 +293,7 @@ func benchManagedConstruction(count int32) {
 
 func benchManagedRetained(count int32) {
     let values = slice[int32]{1}
-    var retained = [count]managed[int32]? {}
+    var retained = [count]managed[int32]?{}
     let before = GC.GetAllocatedBytesForCurrentThread()
     let sw = Stopwatch.StartNew()
     for i in 0 ... count {
@@ -310,7 +310,7 @@ func benchManagedRetained(count int32) {
 
 func benchManagedFirstIdentity(count int32) {
     let values = slice[int32]{1}
-    var locations = [count]managed[int32]? {}
+    var locations = [count]managed[int32]?{}
     for i in 0 ... count {
         locations[i] = managed(values[0])
     }

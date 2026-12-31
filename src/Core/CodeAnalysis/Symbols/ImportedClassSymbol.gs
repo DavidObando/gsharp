@@ -462,8 +462,7 @@ class ImportedClassSymbol : Symbol {
             if arguments[i] is BoundAddressOfExpression{Operand: {Type: var byRefPointee}} &&
                 (
                     (byRefPointee is EnumSymbol or StructSymbol and {IsClass: false}) ||
-                        byRefPointee is TypeParameterSymbol &&
-                        byRefPointee.HasValueTypeConstraint == true
+                        byRefPointee is TypeParameterSymbol && byRefPointee.HasValueTypeConstraint == true
                 ) &&
                 !MetadataTypeSymbolQueries.HasLegacyClrType(byRefPointee) {
                 argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
@@ -885,7 +884,11 @@ class ImportedClassSymbol : Symbol {
         callArgCount int32 = -1,
         explicitTypeArgCount int32 = 0
     ) NamedMemberLevel {
-        const Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        const Flags = BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Static |
+            BindingFlags.Instance |
+            BindingFlags.DeclaredOnly
         for var current Type? = ClassType; current != nil; current = GetBaseTypeSafe(current!!) {
             let methodBuilder = ImmutableArray.CreateBuilder[MethodInfo]()
             for method in ClrTypeUtilities.SafeGetMethods(current, Flags) {
@@ -995,10 +998,8 @@ class ImportedClassSymbol : Symbol {
                     nested.IsNestedPublic ||
                         (
                             (nested.IsNestedAssembly || nested.IsNestedFamORAssem) &&
-                                References?.CanAccessInternalMembers(
-                                    nested.Assembly,
-                                    EffectiveConsumerAssemblyName
-                                ) == true
+                                References?.CanAccessInternalMembers(nested.Assembly, EffectiveConsumerAssemblyName) ==
+                                    true
                         )
                 )
         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -1137,8 +1138,7 @@ class ImportedClassSymbol : Symbol {
             let unwrapped = pointee.StripTopLevelReferenceNullability()
             return !MetadataTypeSymbolQueries.HasLegacyClrType(unwrapped) &&
                 (
-                    unwrapped is StructSymbol &&
-                        unwrapped.IsClass == true ||
+                    unwrapped is StructSymbol && unwrapped.IsClass == true ||
                         unwrapped is InterfaceSymbol ||
                         unwrapped is DelegateTypeSymbol
                 )

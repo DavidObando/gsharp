@@ -216,11 +216,7 @@ public var result = d`
             let resultField FieldInfo? = program.GetField("result", BindingFlags.Public | BindingFlags.Static)
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
-                }
+                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
             )
             return int32(resultField!!.GetValue(nil)!!)
         }

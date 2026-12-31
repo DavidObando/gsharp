@@ -184,11 +184,7 @@ func Main() {
 }
 `
         let (compilation, tree) = Compile(source)
-        let memberAccess SyntaxToken? = IdentifierAt(
-            tree,
-            "Name",
-            occurrence: 2
-        ) // declaration is 1, top-level var is also "Name"... use occurrence 3 to be safe
+        let memberAccess SyntaxToken? = IdentifierAt(tree, "Name", occurrence: 2) // declaration is 1, top-level var is also "Name"... use occurrence 3 to be safe
         // The third `Name` token is the `p.Name` access (after the property decl and the global var decl).
         let pName SyntaxToken? = IdentifierAt(tree, "Name", occurrence: 3)
         let resolved Symbol? = SemanticLookup.ResolveSymbol(compilation, pName)

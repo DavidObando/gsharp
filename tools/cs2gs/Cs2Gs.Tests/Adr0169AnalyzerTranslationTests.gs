@@ -219,9 +219,8 @@ public sealed class SyntaxAnalyzer : DiagnosticAnalyzer
         Assert.Contains("op.Syntax!!", printed, StringComparison.Ordinal)
         let site = Assert.Single(
             diagnostics,
-            (
-                diagnostic TranslationDiagnostic
-            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
+                CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
         )
         Assert.Equal(source.IndexOf("op.Syntax", StringComparison.Ordinal), site.Location!!.SourceSpan.Start)
         Assert.StartsWith(

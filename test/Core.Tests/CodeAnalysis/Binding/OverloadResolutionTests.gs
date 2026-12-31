@@ -1023,9 +1023,10 @@ open class OverloadResolutionTests {
             candidates,
             []Type{typeof(object)},
             supplementaryInterfaceCheck: (source Type, target Type) -> {
-                if target == NativeMetadataFixtures.GetType(
-                    "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike+IA"
-                ) {
+                if target ==
+                    NativeMetadataFixtures.GetType(
+                        "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike+IA"
+                    ) {
                     // Nested resolution, run from *inside* the outer hook,
                     // using a DIFFERENT hook that targets IB. Under the old
                     // "install -> Resolve -> finally null" static-field
@@ -1037,12 +1038,10 @@ open class OverloadResolutionTests {
                     let nested = ClrOverloadResolution.Resolve(
                         candidates,
                         []Type{typeof(object)},
-                        supplementaryInterfaceCheck: (
-                            nestedSource Type,
-                            nestedTarget Type
-                        ) -> nestedTarget == NativeMetadataFixtures.GetType(
-                            "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike+IB"
-                        )
+                        supplementaryInterfaceCheck: (nestedSource Type, nestedTarget Type) -> nestedTarget ==
+                            NativeMetadataFixtures.GetType(
+                                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+EqualLike+IB"
+                            )
                     )
                     Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, nested.Outcome)
                     Assert.Equal("Take_IB", nested.Best!!.Name)

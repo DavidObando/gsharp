@@ -103,11 +103,8 @@ namespace Lib` +
         let result = Evaluate("import LibA\nimport LibB\n" + body, []string{a.AssemblyPath, b.AssemblyPath}, runtime)
         Assert.Empty(
             result.Diagnostics.Where(
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity == GSharp
-                    .Core
-                    .CodeAnalysis
-                    .DiagnosticSeverity
-                    .Error
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity ==
+                    GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error
             )
         )
         Assert.Equal(if body.Contains("FB.MakeList") { "B" } else { "A" }, result.Value)

@@ -258,10 +258,9 @@ class RewriterClonePreservationAnalyzer : GSharpDiagnosticAnalyzer {
                     case creation is CallExpressionSyntax when creation.Identifier.Text == nodeTypeName {
                         return true
                     }
-                    case CallExpressionSyntax{
-                        Parent: AccessorExpressionSyntax{IsNullConditional: false} access
-                    } when access.LeftPart is NameExpressionSyntax owner &&
-                        owner.GetLastToken().Text == nodeTypeName {
+                    case CallExpressionSyntax{Parent: AccessorExpressionSyntax{IsNullConditional: false} access}
+                        when access.LeftPart is NameExpressionSyntax owner &&
+                            owner.GetLastToken().Text == nodeTypeName {
                         return true
                     }
                 }
@@ -287,18 +286,19 @@ class RewriterClonePreservationAnalyzer : GSharpDiagnosticAnalyzer {
             let reads = HashSet[string](StringComparer.Ordinal)
             for node in declaration.DescendantNodes() {
                 switch node {
-                    case access is AccessorExpressionSyntax{
-                        IsNullConditional: false
-                    } when access.LeftPart is NameExpressionSyntax target &&
-                        target.GetLastToken().Text == parameterName {
+                    case access is AccessorExpressionSyntax{IsNullConditional: false}
+                        when access.LeftPart is NameExpressionSyntax target &&
+                            target.GetLastToken().Text == parameterName {
                         reads.Add(access.RightPart.GetFirstToken().Text)
                     }
-                    case pattern is IsExpressionSyntax when pattern.Expression is NameExpressionSyntax target &&
-                        target.GetLastToken().Text == parameterName {
+                    case pattern is IsExpressionSyntax
+                        when pattern.Expression is NameExpressionSyntax target &&
+                            target.GetLastToken().Text == parameterName {
                         AddPatternMembers(pattern.Pattern, reads)
                     }
-                    case switchStatement is SwitchStatementSyntax when switchStatement.Expression is NameExpressionSyntax target &&
-                        target.GetLastToken().Text == parameterName {
+                    case switchStatement is SwitchStatementSyntax
+                        when switchStatement.Expression is NameExpressionSyntax target &&
+                            target.GetLastToken().Text == parameterName {
                         for label in switchStatement.Cases.Where(
                             (switchCase SwitchCaseSyntax) -> !switchCase.IsDefault &&
                                 (switchCase.Guard != nil || switchCase.Value is not ConstantPatternSyntax)

@@ -16,10 +16,10 @@ import System.Reflection
 /// @remarks Runs only under `GSHARP_METADATA_MODEL=compare`; zero overhead in default `mlc` mode.
 internal shared class MetadataTypeOperationsComparison {
     private let AllDeclared BindingFlags = BindingFlags.DeclaredOnly |
-    BindingFlags.Instance |
-    BindingFlags.Static |
-    BindingFlags.Public |
-    BindingFlags.NonPublic
+        BindingFlags.Instance |
+        BindingFlags.Static |
+        BindingFlags.Public |
+        BindingFlags.NonPublic
 
     /// Compares Q5, Q13, Q14, and Q15 answers between the handle model and the `MetadataLoadContext` oracle.
     internal func Compare(

@@ -349,9 +349,10 @@ Console.WriteLine("done")
                 if il[i] != uint8(0x28) {
                     continue
                 }
-                let token = int32(il[i + 1]) | (int32(il[i + 2]) << 8) | (int32(il[i + 3]) << 16) | (
-                    int32(il[i + 4]) << 24
-                )
+                let token = int32(il[i + 1]) |
+                    (int32(il[i + 2]) << 8) |
+                    (int32(il[i + 3]) << 16) |
+                    (int32(il[i + 4]) << 24)
                 if token == 0 {
                     continue
                 }

@@ -983,7 +983,7 @@ public shared class P {
             .ClrOverloadResolution
             .Resolve(
                 echoMethods,
-                []Type? {typeof(string)},
+                []Type?{typeof(string)},
                 projectTypeArgument: (t Type) -> {
                     let ex = InvalidOperationException("Missing")
                     ex.Data["GSharp.UnprojectableTypeName"] = "MissingDep.SyntaxToken"

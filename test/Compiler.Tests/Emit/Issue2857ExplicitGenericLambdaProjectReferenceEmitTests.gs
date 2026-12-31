@@ -464,9 +464,8 @@ stderr:
             )
             try {
                 let library = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
-                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == library
-                    .GetName()
-                    .Name {
+                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name ==
+                    library.GetName().Name {
                     library
                 } else {
                     default(Assembly?)

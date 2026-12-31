@@ -657,9 +657,8 @@ internal class FunctionEmitter {
     ) BlobBuilder {
         let sigBlob = BlobBuilder()
         let emitsExplicitReceiver = function.IsExtension && !function.IsInstanceMethod
-        let signatureParameterCount = function
-            .EmittedParameters
-            .Length - (if function.ExplicitReceiverParameter != nil && !emitsExplicitReceiver { 1 } else { 0 })
+        let signatureParameterCount = function.EmittedParameters.Length -
+            (if function.ExplicitReceiverParameter != nil && !emitsExplicitReceiver { 1 } else { 0 })
         let importedSlot = MethodInfoHelpers.TryFindImportedMethodSlot(function)
         let importedParameters = if importedSlot != nil {
             importedSlot.GetParameters()
@@ -898,20 +897,23 @@ internal class FunctionEmitter {
         // sees AggressiveInlining / NoInlining / Synchronized / etc.
         // without a parallel CustomAttribute row. The attribute itself is
         // elided from EmitUserAttributes via KnownAttributes.IsPseudoCustomAttribute.
-        let emittedMethodAttributes = methodAttributes | MethodAttributes(
-            KnownAttributes.GetPseudoAttributeFlags(
-                function.Attributes,
-                AttributeTargetKind.Method,
-                PseudoAttributeMetadataKind.Method
+        let emittedMethodAttributes = methodAttributes |
+            MethodAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    function.Attributes,
+                    AttributeTargetKind.Method,
+                    PseudoAttributeMetadataKind.Method
+                )
             )
-        )
-        var implAttributes = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
-            KnownAttributes.GetPseudoAttributeFlags(
-                function.Attributes,
-                AttributeTargetKind.Method,
-                PseudoAttributeMetadataKind.MethodImpl
+        var implAttributes = MethodImplAttributes.IL |
+            MethodImplAttributes.Managed |
+            MethodImplAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    function.Attributes,
+                    AttributeTargetKind.Method,
+                    PseudoAttributeMetadataKind.MethodImpl
+                )
             )
-        )
         if isRuntimeAsync && !function.IsAbstract {
             implAttributes |= MethodImplAttributes(RuntimeAsyncCapabilities.MethodImplAsyncFlag)
         }
@@ -1078,20 +1080,26 @@ internal class FunctionEmitter {
             function.Accessibility,
             AccessibilityMap.IsTopLevelProgramMember(function)
         )
-        var methodAttrs = visibility | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.PinvokeImpl | MethodAttributes(
-            KnownAttributes.GetPseudoAttributeFlags(
-                function.Attributes,
-                AttributeTargetKind.Method,
-                PseudoAttributeMetadataKind.Method
+        var methodAttrs = visibility |
+            MethodAttributes.HideBySig |
+            MethodAttributes.Static |
+            MethodAttributes.PinvokeImpl |
+            MethodAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    function.Attributes,
+                    AttributeTargetKind.Method,
+                    PseudoAttributeMetadataKind.Method
+                )
             )
-        )
-        var implAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
-            KnownAttributes.GetPseudoAttributeFlags(
-                function.Attributes,
-                AttributeTargetKind.Method,
-                PseudoAttributeMetadataKind.MethodImpl
+        var implAttrs = MethodImplAttributes.IL |
+            MethodImplAttributes.Managed |
+            MethodImplAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    function.Attributes,
+                    AttributeTargetKind.Method,
+                    PseudoAttributeMetadataKind.MethodImpl
+                )
             )
-        )
         if pInvoke.PreserveSig {
             implAttrs |= MethodImplAttributes.PreserveSig
         }
@@ -1248,20 +1256,25 @@ internal class FunctionEmitter {
             function.Accessibility,
             AccessibilityMap.IsTopLevelProgramMember(function)
         )
-        var outerMethodAttrs = outerVisibility | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes(
-            KnownAttributes.GetPseudoAttributeFlags(
-                function.Attributes,
-                AttributeTargetKind.Method,
-                PseudoAttributeMetadataKind.Method
+        var outerMethodAttrs = outerVisibility |
+            MethodAttributes.HideBySig |
+            MethodAttributes.Static |
+            MethodAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    function.Attributes,
+                    AttributeTargetKind.Method,
+                    PseudoAttributeMetadataKind.Method
+                )
             )
-        )
-        var outerImplAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
-            KnownAttributes.GetPseudoAttributeFlags(
-                function.Attributes,
-                AttributeTargetKind.Method,
-                PseudoAttributeMetadataKind.MethodImpl
+        var outerImplAttrs = MethodImplAttributes.IL |
+            MethodImplAttributes.Managed |
+            MethodImplAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    function.Attributes,
+                    AttributeTargetKind.Method,
+                    PseudoAttributeMetadataKind.MethodImpl
+                )
             )
-        )
         // Allocate outer Parameter rows BEFORE the inner ones so they
         // line up with the outer MethodDef row.
         let outerFirstParam = this.outer.customAttrEncoder.NextParameterHandle()
@@ -1377,7 +1390,10 @@ internal class FunctionEmitter {
         // The inner method is private static, PinvokeImpl, PreserveSig.
         // No body. PinvokeImpl with no managed IL: bodyOffset = -1, IL +
         // Managed + PreserveSig (matching the @DllImport emit shape).
-        let innerMethodAttrs = MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.PinvokeImpl
+        let innerMethodAttrs = MethodAttributes.Private |
+            MethodAttributes.HideBySig |
+            MethodAttributes.Static |
+            MethodAttributes.PinvokeImpl
         let innerImplAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes.PreserveSig
         let innerFirstParam = this.outer.customAttrEncoder.NextParameterHandle()
         let innerReturnRow = EmitPInvokeReturnParameter(function, false)

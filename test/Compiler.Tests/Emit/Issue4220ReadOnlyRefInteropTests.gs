@@ -81,9 +81,8 @@ func Run() {
             )
             Assert.Contains(
                 method.ReturnParameter.GetCustomAttributesData(),
-                (a CustomAttributeData) -> a
-                    .AttributeType
-                    .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                (a CustomAttributeData) -> a.AttributeType.FullName ==
+                    "System.Runtime.CompilerServices.IsReadOnlyAttribute"
             )
         }
         Assert.Equal(
@@ -452,9 +451,8 @@ public class Box[T] {
                 Assert.True(property.PropertyType.IsByRef)
                 Assert.Contains(
                     property.GetCustomAttributesData(),
-                    (a CustomAttributeData) -> a
-                        .AttributeType
-                        .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                    (a CustomAttributeData) -> a.AttributeType.FullName ==
+                        "System.Runtime.CompilerServices.IsReadOnlyAttribute"
                 )
                 Assert.Contains(
                     property.GetMethod!!.ReturnParameter.GetRequiredCustomModifiers(),
@@ -462,9 +460,8 @@ public class Box[T] {
                 )
                 Assert.Contains(
                     property.GetMethod!!.ReturnParameter.GetCustomAttributesData(),
-                    (a CustomAttributeData) -> a
-                        .AttributeType
-                        .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                    (a CustomAttributeData) -> a.AttributeType.FullName ==
+                        "System.Runtime.CompilerServices.IsReadOnlyAttribute"
                 )
             }
         }

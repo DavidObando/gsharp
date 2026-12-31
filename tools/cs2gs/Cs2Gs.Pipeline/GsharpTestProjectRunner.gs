@@ -368,10 +368,8 @@ open class GsharpTestProjectRunner {
                                 versionComparison > 0 ||
                                     (
                                         versionComparison == 0 &&
-                                            string.CompareOrdinal(
-                                                Path.GetFileName(file),
-                                                Path.GetFileName(best.Path)
-                                            ) > 0
+                                            string.CompareOrdinal(Path.GetFileName(file), Path.GetFileName(best.Path)) >
+                                                0
                                     )
                             )
                     ) {

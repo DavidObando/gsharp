@@ -98,9 +98,8 @@ internal class Issue4563RefSafetyRulesContracts : IDisposable {
             .ManifestModule
             .GetCustomAttributesData()
             .Any(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .FullName == "System.Runtime.CompilerServices.RefSafetyRulesAttribute" &&
+                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                    "System.Runtime.CompilerServices.RefSafetyRulesAttribute" &&
                     attribute.ConstructorArguments.Count == 1 &&
                     attribute.ConstructorArguments[0].Value is 11
             )
@@ -134,7 +133,7 @@ internal class Issue4563RefSafetyRulesContracts : IDisposable {
                 modifiers: nil
             ) ??
                 throw InvalidOperationException("Runtime RefSafetyRulesAttribute constructor was not found.")
-            module.SetCustomAttribute(CustomAttributeBuilder(markerConstructor, []object? {11}))
+            module.SetCustomAttribute(CustomAttributeBuilder(markerConstructor, []object?{11}))
             DefineOutContract(module, "Issue4563.Equivalent.IPlainContract", isInterface: true, $scoped: false)
             DefineOutContract(module, "Issue4563.Equivalent.IScopedContract", isInterface: true, $scoped: true)
             DefineOutContract(module, "Issue4563.Equivalent.PlainSource", isInterface: false, $scoped: false)
@@ -145,13 +144,17 @@ internal class Issue4563RefSafetyRulesContracts : IDisposable {
         private func DefineOutContract(module ModuleBuilder, name string, isInterface bool, $scoped bool) {
             let type = module.DefineType(
                 name,
-                TypeAttributes.Public | TypeAttributes.Abstract | (
-                    if isInterface { TypeAttributes.Interface } else { TypeAttributes.Class }
-                )
+                TypeAttributes.Public |
+                    TypeAttributes.Abstract |
+                    (if isInterface { TypeAttributes.Interface } else { TypeAttributes.Class })
             )
             let method = type.DefineMethod(
                 "Pick",
-                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodAttributes.Public |
+                    MethodAttributes.Abstract |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot,
                 typeof(int32).MakeByRefType(),
                 []Type{typeof(int32).MakeByRefType()}
             )

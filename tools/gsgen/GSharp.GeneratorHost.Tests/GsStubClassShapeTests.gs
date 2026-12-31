@@ -403,10 +403,8 @@ open partial class Target(N int32) : Base(N) { convenience init() { init(1) } op
         AssertConstructorContract(gs, metadataName, expectedAbstract, expectedConstructors)
         Assert.DoesNotContain(
             BindStub(GsToCSharpProjection.ProjectToCSharp(gs)).GetDiagnostics(),
-            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity == Microsoft
-                .CodeAnalysis
-                .DiagnosticSeverity
-                .Error
+            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity ==
+                Microsoft.CodeAnalysis.DiagnosticSeverity.Error
         )
         let workspace = Directory.CreateTempSubdirectory("gsgen_constructor_shape_").FullName
         try {
@@ -593,10 +591,8 @@ class Plain {
         let compilation = BindStub(stub)
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),
-            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity == Microsoft
-                .CodeAnalysis
-                .DiagnosticSeverity
-                .Error
+            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity ==
+                Microsoft.CodeAnalysis.DiagnosticSeverity.Error
         )
         let baseSymbol = compilation.GetTypeByMetadataName("App.Base") ??
             compilation.GetTypeByMetadataName("App.Base`2")

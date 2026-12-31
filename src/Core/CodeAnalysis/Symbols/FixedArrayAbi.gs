@@ -237,8 +237,7 @@ internal class FixedArrayAbi {
                 ref remainingNodes,
                 &decodeMemo,
                 &validatedMemo
-            ) +
-                1
+            ) + 1
             let activeValidatedMemo = validatedMemo ?? Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
             validatedMemo = activeValidatedMemo
             activeValidatedMemo[type] = innerDepth
@@ -252,9 +251,7 @@ internal class FixedArrayAbi {
         }
         shape = NullableLifting.GetValueTypeNullableUnderlyingClr(shape) ?? shape
         if (
-            core is PointerTypeSymbol or
-                FunctionPointerTypeSymbol or
-                MetadataFunctionPointerTypeSymbol ||
+            core is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol ||
                 shape?.IsPointer == true ||
                 shape?.IsFunctionPointer == true
         ) &&
@@ -300,8 +297,7 @@ internal class FixedArrayAbi {
                 ref remainingNodes,
                 &decodeMemo,
                 &validatedMemo
-            ) +
-                1
+            ) + 1
             if childDepth > maxSubtreeDepth {
                 maxSubtreeDepth = childDepth
             }
@@ -884,7 +880,7 @@ internal class FixedArrayAbi {
                 element.IsByRefLike ||
                 element.IsFunctionPointer ||
                 element.IsGenericParameter &&
-                (element.GenericParameterAttributes & GenericParameterAttributes.AllowByRefLike) != 0 {
+                    (element.GenericParameterAttributes & GenericParameterAttributes.AllowByRefLike) != 0 {
                 throw InvalidDataException("fixed-array elements must be ordinary heap-storable generic arguments")
             }
         }
@@ -978,15 +974,14 @@ internal class FixedArrayAbi {
                     GenericParameterAttributes.None
                 } else {
                     GenericParameterAttributes.NotNullableValueTypeConstraint |
-                    GenericParameterAttributes.DefaultConstructorConstraint
+                        GenericParameterAttributes.DefaultConstructorConstraint
                 }
                 if parameters[index].GenericParameterAttributes != expected {
                     throw InvalidDataException("incompatible fixed-array generic constraints " + name)
                 }
                 let constraints = parameters[index].GetGenericParameterConstraints()
                 if constraints.Length > (if index == 0 { 0 } else { 1 }) ||
-                    constraints.Length == 1 &&
-                    constraints[0].FullName != "System.ValueType" ||
+                    constraints.Length == 1 && constraints[0].FullName != "System.ValueType" ||
                     parameters[index]
                         .GetCustomAttributesData()
                         .Any(

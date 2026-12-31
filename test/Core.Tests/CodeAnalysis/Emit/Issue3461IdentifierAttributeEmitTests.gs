@@ -40,12 +40,8 @@ class Tagged {
             isCollectible: true
         )
         try {
-            loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == typeof(
-                ImportedReservedNamedAttribute
-            )
-                .Assembly
-                .GetName()
-                .Name {
+            loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name ==
+                typeof(ImportedReservedNamedAttribute).Assembly.GetName().Name {
                 typeof(ImportedReservedNamedAttribute).Assembly
             } else {
                 default(Assembly?)

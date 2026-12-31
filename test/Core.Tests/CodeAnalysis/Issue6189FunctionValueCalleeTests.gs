@@ -50,31 +50,10 @@ open class Issue6189FunctionValueCalleeTests {
     @InlineData("P(x, 2)", "P(x)", "P", "PropertySymbol", "(int32) -> int32", "GS0144") // an implicit property
     @InlineData("D(x, 2)", "D(x)", "D", "FieldSymbol", "System.Func[int32, int32]", "GS0144") // a CLR delegate field
     @InlineData("c.G(x, 2)", "c.G(x)", "G", "FieldSymbol", "(int32) -> int32", "GS0144") // a field through a receiver
-    @InlineData(
-        "c.P(x, 2)",
-        "c.P(x)",
-        "P",
-        "PropertySymbol",
-        "(int32) -> int32",
-        "GS0144"
-    ) // a property through a receiver
-    @InlineData(
-        "c.G?(x, 2)",
-        "c.G?(x)",
-        "G",
-        "FieldSymbol",
-        "(int32) -> int32",
-        "GS0144"
-    ) // `?(...)` through a receiver
+    @InlineData("c.P(x, 2)", "c.P(x)", "P", "PropertySymbol", "(int32) -> int32", "GS0144") // a property through a receiver
+    @InlineData("c.G?(x, 2)", "c.G?(x)", "G", "FieldSymbol", "(int32) -> int32", "GS0144") // `?(...)` through a receiver
     @InlineData("c.N?(x, 2)", "c.N?(x)", "N", "FieldSymbol", "((int32) -> int32)?", "GS0144") // a nullable field
-    @InlineData(
-        "c.D(x, 2)",
-        "c.D(x)",
-        "D",
-        "FieldSymbol",
-        "System.Func[int32, int32]",
-        "GS0131"
-    ) // a CLR delegate field
+    @InlineData("c.D(x, 2)", "c.D(x)", "D", "FieldSymbol", "System.Func[int32, int32]", "GS0131") // a CLR delegate field
     @InlineData("c.Inner.G(x, 2)", "c.Inner.G(x)", "G", "FieldSymbol", "(int32) -> int32", "GS0144") // a longer chain
     @InlineData("G(x, a: 2)", "G(x)", "G", "FieldSymbol", "(int32) -> int32", "GS0144") // a named argument
     @InlineData("c.Z(x)", "c.Z()", "Z", "FieldSymbol", "() -> int32", "GS0144") // no parameters

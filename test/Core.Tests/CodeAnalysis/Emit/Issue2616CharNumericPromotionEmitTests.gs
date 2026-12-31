@@ -42,7 +42,7 @@ func tabIndex(key ConsoleKeyInfo) int32 {
                     }
                 )
                 .Single((m MethodInfo) -> m.Name == "tabIndex")
-            Assert.Equal(4, method.Invoke(nil, []object? {ConsoleKeyInfo('5', ConsoleKey.D5, false, false, false)}))
+            Assert.Equal(4, method.Invoke(nil, []object?{ConsoleKeyInfo('5', ConsoleKey.D5, false, false, false)}))
         } finally {
             context.Unload()
         }

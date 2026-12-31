@@ -91,9 +91,9 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
         }
         let ownerSupported = target.StaticOwnerType == nil ||
             target.StaticOwnerType is StructSymbol owner &&
-            owner.TypeParameters.IsDefaultOrEmpty &&
-            owner.ContainingType == nil &&
-            (owner.Accessibility == Accessibility.Public || owner.Accessibility == Accessibility.Internal)
+                owner.TypeParameters.IsDefaultOrEmpty &&
+                owner.ContainingType == nil &&
+                (owner.Accessibility == Accessibility.Public || owner.Accessibility == Accessibility.Internal)
         if !supported ||
             call.IsElidedConditionalCall ||
             !ownerSupported ||

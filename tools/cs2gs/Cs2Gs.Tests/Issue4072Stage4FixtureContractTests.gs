@@ -284,8 +284,12 @@ open class Issue4072Stage4FixtureContractTests {
         File.WriteAllText(sourceConfig, "<configuration><packageSources><clear /></packageSources></configuration>")
         let originalFixture = File.ReadAllBytes(fixture)
         let originalConfig = File.ReadAllBytes(sourceConfig)
-        let readOnlyMode = UnixFileMode.UserRead | UnixFileMode.UserExecute |
-        UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute
+        let readOnlyMode = UnixFileMode.UserRead |
+            UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead |
+            UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead |
+            UnixFileMode.OtherExecute
         let originalSourceRoot = Environment.GetEnvironmentVariable(
             GsharpTestProjectRunner.SourceRootEnvironmentVariable
         )

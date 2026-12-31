@@ -165,9 +165,8 @@ func Predicate(asin Asin) Expression[Func[Book, bool]] {
         let loadContext = AssemblyLoadContext(consumerAssemblyName, isCollectible: true)
         try {
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
-            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName()
-                .Name {
+            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name ==
+                libraryAsm.GetName().Name {
                 libraryAsm
             } else {
                 default(Assembly?)
@@ -178,7 +177,7 @@ func Predicate(asin Asin) Expression[Func[Book, bool]] {
             let run = GetProgramMethod(consumerAsm, "Predicate")
             let asinA object? = Activator.CreateInstance(asinType, "aaa")
             let asinB object? = Activator.CreateInstance(asinType, "bbb")
-            let expr object? = run.Invoke(nil, []object? {asinB})
+            let expr object? = run.Invoke(nil, []object?{asinB})
             let lambda = Assert.IsAssignableFrom[ExpressionsLambdaExpression](expr)
             let compiled = lambda.Compile()
             let book object? = Activator.CreateInstance(bookType)

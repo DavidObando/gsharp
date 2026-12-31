@@ -131,7 +131,7 @@ internal shared class MemberTokenResolver {
                         (c Symbol) -> (c is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(c)) &&
                             IsStatic(c, receiverType) == IsStatic(chosen, receiverType) &&
                             BoundSemantics.IsReceiverExtension(c, receiverType) ==
-                        BoundSemantics.IsReceiverExtension(chosen, receiverType)
+                                BoundSemantics.IsReceiverExtension(chosen, receiverType)
                     )
                 } else {
                     1
@@ -173,10 +173,9 @@ internal shared class MemberTokenResolver {
         case field is FieldSymbol: field.IsStatic
         case property is PropertySymbol: property.IsStatic
         case clrEvent is EventSymbol: clrEvent.IsStatic
-        case _ when ImportedSymbolQueries.IsImportedMethod(member): ImportedSymbolQueries.IsStaticImportedMethod(
-            member
-        ) &&
-            !BoundSemantics.IsReceiverExtension(member, receiver)
+        case _
+            when ImportedSymbolQueries.IsImportedMethod(member): ImportedSymbolQueries.IsStaticImportedMethod(member) &&
+                !BoundSemantics.IsReceiverExtension(member, receiver)
         case function is FunctionSymbol: !function.IsExtension && (function.IsStatic || function.StaticOwnerType != nil)
         case EnumMemberSymbol _: true
         default: false
@@ -474,22 +473,24 @@ internal shared class MemberTokenResolver {
         var current SyntaxNode? = token.Parent
         while current != nil && !object.ReferenceEquals(current, enclosingDecl) {
             switch current {
-                case fn is FunctionDeclarationSyntax when fn.Body != nil &&
-                    fn.Body.Span.Start <= token.Span.Start &&
-                    token.Span.End <= fn.Body!!.Span.End {
+                case fn is FunctionDeclarationSyntax
+                    when fn.Body != nil &&
+                        fn.Body.Span.Start <= token.Span.Start &&
+                        token.Span.End <= fn.Body!!.Span.End {
                     return true
                 }
-                case ctor is ConstructorDeclarationSyntax when ctor.Body.Span.Start <= token.Span.Start &&
-                    token.Span.End <= ctor.Body.Span.End {
+                case ctor is ConstructorDeclarationSyntax
+                    when ctor.Body.Span.Start <= token.Span.Start && token.Span.End <= ctor.Body.Span.End {
                     return true
                 }
-                case accessor is PropertyAccessorSyntax when accessor.Body != nil &&
-                    accessor.Body.Span.Start <= token.Span.Start &&
-                    token.Span.End <= accessor.Body!!.Span.End {
+                case accessor is PropertyAccessorSyntax
+                    when accessor.Body != nil &&
+                        accessor.Body.Span.Start <= token.Span.Start &&
+                        token.Span.End <= accessor.Body!!.Span.End {
                     return true
                 }
-                case deinit_ is DeinitDeclarationSyntax when deinit_.Body.Span.Start <= token.Span.Start &&
-                    token.Span.End <= deinit_.Body.Span.End {
+                case deinit_ is DeinitDeclarationSyntax
+                    when deinit_.Body.Span.Start <= token.Span.Start && token.Span.End <= deinit_.Body.Span.End {
                     return true
                 }
             }

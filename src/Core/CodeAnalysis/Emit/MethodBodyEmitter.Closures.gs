@@ -583,7 +583,7 @@ internal partial class MethodBodyEmitter {
                 methodGroup.MethodTypeArguments.Length
             }
             let ownTypeParameterCount = function.TypeParameters.Length -
-            this.outer.userTokens.GetPromotedExtras(function).Length
+                this.outer.userTokens.GetPromotedExtras(function).Length
             if ownTypeArgumentCount != ownTypeParameterCount {
                 throw InvalidOperationException(
                     "Generic method group '${function.Name}' has no inferred type arguments."
@@ -1166,7 +1166,7 @@ internal partial class MethodBodyEmitter {
                 methodGroup.MethodTypeArguments.Length
             }
             let ownTypeParameterCount = function.TypeParameters.Length -
-            this.outer.userTokens.GetPromotedExtras(function).Length
+                this.outer.userTokens.GetPromotedExtras(function).Length
             if ownTypeArgumentCount != ownTypeParameterCount {
                 throw InvalidOperationException(
                     "Generic method group '${function.Name}' has no inferred type arguments."

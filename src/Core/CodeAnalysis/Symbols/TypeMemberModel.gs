@@ -1061,9 +1061,9 @@ shared class TypeMemberModel {
                 let includeInternal = references != nil &&
                     references.CanAccessInternalMembers(clrCurrent.Assembly, effectiveConsumer)
                 let declaredFlags = System.Reflection.BindingFlags.Instance |
-                System.Reflection.BindingFlags.Public |
-                System.Reflection.BindingFlags.NonPublic |
-                System.Reflection.BindingFlags.DeclaredOnly
+                    System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.DeclaredOnly
                 for clrField in ClrTypeUtilities.SafeGetFields(clrCurrent, declaredFlags) {
                     if clrField.Name == parameter.Name {
                         return false

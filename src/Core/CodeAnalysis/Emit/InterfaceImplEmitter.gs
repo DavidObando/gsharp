@@ -962,7 +962,12 @@ internal class InterfaceImplEmitter {
                 .emitCtx
                 .Metadata
                 .AddMethodDefinition(
-                    MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
+                    MethodAttributes.Private |
+                        MethodAttributes.Final |
+                        MethodAttributes.Virtual |
+                        MethodAttributes.HideBySig |
+                        MethodAttributes.NewSlot |
+                        MethodAttributes.SpecialName,
                     MethodImplAttributes.IL | MethodImplAttributes.Managed,
                     this.emitCtx.Metadata.GetOrAddString(bridge.Name),
                     this.emitCtx.Metadata.GetOrAddBlob(signature),
@@ -1207,7 +1212,12 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
+                MethodAttributes.Private |
+                    MethodAttributes.Final |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.SpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 this.emitCtx.Metadata.GetOrAddString((if isAdd { "add_" } else { "remove_" }) + ev.Name),
                 this.emitCtx.Metadata.GetOrAddBlob(signature),
@@ -1698,7 +1708,10 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.SpecialName,
+                MethodAttributes.Private |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.Static |
+                    MethodAttributes.SpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 this.emitCtx.Metadata.GetOrAddString(bridge.Name),
                 this.emitCtx.Metadata.GetOrAddBlob(signature),
@@ -1761,7 +1774,10 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.SpecialName,
+                MethodAttributes.Private |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.Static |
+                    MethodAttributes.SpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 this.emitCtx.Metadata.GetOrAddString(bridge.Name),
                 this.emitCtx.Metadata.GetOrAddBlob(signature),
@@ -3499,7 +3515,11 @@ internal class InterfaceImplEmitter {
                 this.outer.customAttrEncoder.EmitIsReadOnlyAttributeOnParameter(bridgeRows.Rows[i])
             }
         }
-        var methodAttrs = MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot
+        var methodAttrs = MethodAttributes.Private |
+            MethodAttributes.Final |
+            MethodAttributes.Virtual |
+            MethodAttributes.HideBySig |
+            MethodAttributes.NewSlot
         if defMethod.IsSpecialName {
             methodAttrs |= MethodAttributes.SpecialName
         }
@@ -3629,7 +3649,12 @@ internal class InterfaceImplEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName,
+                MethodAttributes.Private |
+                    MethodAttributes.Final |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.SpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 this.emitCtx.Metadata.GetOrAddString(bridge.Name),
                 this.emitCtx.Metadata.GetOrAddBlob(signature),
@@ -3771,7 +3796,11 @@ internal class InterfaceImplEmitter {
                 this.outer.customAttrEncoder.EmitIsReadOnlyAttributeOnParameter(bridgeRows.Rows[i])
             }
         }
-        var methodAttrs = MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot
+        var methodAttrs = MethodAttributes.Private |
+            MethodAttributes.Final |
+            MethodAttributes.Virtual |
+            MethodAttributes.HideBySig |
+            MethodAttributes.NewSlot
         if importedTarget.IsSpecialName {
             methodAttrs |= MethodAttributes.SpecialName
         }
@@ -3806,8 +3835,8 @@ internal class InterfaceImplEmitter {
         for var i = 0; i < slotGenericArgs.Length; i++ {
             let ga = slotGenericArgs[i]
             let constraintMask = GenericParameterAttributes.SpecialConstraintMask |
-            GenericParameterAttributes.VarianceMask |
-            GenericParameterAttributes.AllowByRefLike
+                GenericParameterAttributes.VarianceMask |
+                GenericParameterAttributes.AllowByRefLike
             var hasUnmanaged = false
             for attr in ga.GetCustomAttributesData() {
                 if attr.AttributeType.FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute" {

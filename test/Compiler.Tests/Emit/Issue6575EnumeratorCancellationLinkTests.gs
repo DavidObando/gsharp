@@ -177,7 +177,7 @@ async func Stream(@EnumeratorCancellation ct CancellationToken) IAsyncEnumerable
 
         // Case 1: direct cancellable, passed default -> no linked CTS.
         using let directOnly = CancellationTokenSource()
-        let seq1 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object? {directOnly.Token}))
+        let seq1 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object?{directOnly.Token}))
         let enum1 = seq1.GetAsyncEnumerator(default(CancellationToken))
         try {
             Assert.Null(GetCombinedTokens(enum1))
@@ -191,7 +191,7 @@ async func Stream(@EnumeratorCancellation ct CancellationToken) IAsyncEnumerable
 
         // Case 2: direct default, passed cancellable -> no linked CTS.
         using let withOnly = CancellationTokenSource()
-        let seq2 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object? {default(CancellationToken)}))
+        let seq2 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object?{default(CancellationToken)}))
         let enum2 = seq2.GetAsyncEnumerator(withOnly.Token)
         try {
             Assert.Null(GetCombinedTokens(enum2))
@@ -205,7 +205,7 @@ async func Stream(@EnumeratorCancellation ct CancellationToken) IAsyncEnumerable
 
         // Case 3: both cancellable and equal -> no linked CTS.
         using let sharedCts = CancellationTokenSource()
-        let seq3 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object? {sharedCts.Token}))
+        let seq3 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object?{sharedCts.Token}))
         let enum3 = seq3.GetAsyncEnumerator(sharedCts.Token)
         try {
             Assert.Null(GetCombinedTokens(enum3))
@@ -220,7 +220,7 @@ async func Stream(@EnumeratorCancellation ct CancellationToken) IAsyncEnumerable
         // Case 4: both cancellable and distinct -> allocates linked CTS.
         using let c4Direct = CancellationTokenSource()
         using let c4With = CancellationTokenSource()
-        let seq4 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object? {c4Direct.Token}))
+        let seq4 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object?{c4Direct.Token}))
         let enum4 = seq4.GetAsyncEnumerator(c4With.Token)
         let linked = GetCombinedTokens(enum4)
         Assert.NotNull(linked)
@@ -257,7 +257,7 @@ async func Stream(failOnSecond bool, @EnumeratorCancellation ct CancellationToke
         // 1. Normal completion.
         using let d1 = CancellationTokenSource()
         using let w1 = CancellationTokenSource()
-        let seq1 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object? {false, d1.Token}))
+        let seq1 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object?{false, d1.Token}))
         let e1 = seq1.GetAsyncEnumerator(w1.Token)
         let linked1 = GetCombinedTokens(e1)
         Assert.NotNull(linked1)
@@ -275,7 +275,7 @@ async func Stream(failOnSecond bool, @EnumeratorCancellation ct CancellationToke
         // 2. Early break (DisposeAsync while suspended at yield).
         using let d2 = CancellationTokenSource()
         using let w2 = CancellationTokenSource()
-        let seq2 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object? {false, d2.Token}))
+        let seq2 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object?{false, d2.Token}))
         let e2 = seq2.GetAsyncEnumerator(w2.Token)
         let linked2 = GetCombinedTokens(e2)
         Assert.NotNull(linked2)
@@ -291,7 +291,7 @@ async func Stream(failOnSecond bool, @EnumeratorCancellation ct CancellationToke
         // 3. Exception path.
         using let d3 = CancellationTokenSource()
         using let w3 = CancellationTokenSource()
-        let seq3 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object? {true, d3.Token}))
+        let seq3 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object?{true, d3.Token}))
         let e3 = seq3.GetAsyncEnumerator(w3.Token)
         let linked3 = GetCombinedTokens(e3)
         Assert.NotNull(linked3)
@@ -304,7 +304,7 @@ async func Stream(failOnSecond bool, @EnumeratorCancellation ct CancellationToke
         // 4. Immediate DisposeAsync before first MoveNextAsync.
         using let d4 = CancellationTokenSource()
         using let w4 = CancellationTokenSource()
-        let seq4 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object? {false, d4.Token}))
+        let seq4 = cast[IAsyncEnumerable[int32]](streamMethod.Invoke(nil, []object?{false, d4.Token}))
         let e4 = seq4.GetAsyncEnumerator(w4.Token)
         let linked4 = GetCombinedTokens(e4)
         Assert.NotNull(linked4)
@@ -714,7 +714,7 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
         // 1. Normal completion on reused kickoff object: <>2__current is cleared so seq does not retain last item.
         using let d1 = CancellationTokenSource()
         using let w1 = CancellationTokenSource()
-        let seq1 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object? {false, d1.Token}))
+        let seq1 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object?{false, d1.Token}))
         let e1 = seq1.GetAsyncEnumerator(w1.Token)
         Assert.Same(seq1, e1)
         Assert.True(await e1.MoveNextAsync())
@@ -729,7 +729,7 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
         // 2. Early break / DisposeAsync while suspended at yield: catch path clears <>2__current.
         using let d2 = CancellationTokenSource()
         using let w2 = CancellationTokenSource()
-        let seq2 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object? {false, d2.Token}))
+        let seq2 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object?{false, d2.Token}))
         let e2 = seq2.GetAsyncEnumerator(w2.Token)
         Assert.Same(seq2, e2)
         Assert.True(await e2.MoveNextAsync())
@@ -741,7 +741,7 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
         // 3. Exception path: catch path clears <>2__current.
         using let d3 = CancellationTokenSource()
         using let w3 = CancellationTokenSource()
-        let seq3 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object? {true, d3.Token}))
+        let seq3 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object?{true, d3.Token}))
         let e3 = seq3.GetAsyncEnumerator(w3.Token)
         Assert.Same(seq3, e3)
         Assert.True(await e3.MoveNextAsync())
@@ -809,7 +809,7 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
             "WorkingFields",
             BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static
         )!!
-        let result = LifetimeNative.Value.GetMethod("ProbeWorkingFields")!!.Invoke(nil, []object? {method, scenario})
+        let result = LifetimeNative.Value.GetMethod("ProbeWorkingFields")!!.Invoke(nil, []object?{method, scenario})
         Assert.Equal("working fields cleared; replay and escaped captures preserved", cast[string](result!!))
     }
 
@@ -819,7 +819,7 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
             "DirectEnumerator",
             BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static
         )!!
-        let result = LifetimeNative.Value.GetMethod("ProbeDirectEnumerator")!!.Invoke(nil, []object? {method})
+        let result = LifetimeNative.Value.GetMethod("ProbeDirectEnumerator")!!.Invoke(nil, []object?{method})
         Assert.Equal("direct enumerator working argument cleared", cast[string](result!!))
     }
 
@@ -845,11 +845,11 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
             let probe = native.GetMethod(probeName)!!
             var expected string
             try {
-                expected = cast[string](probe.Invoke(nil, []object? {native.GetMethod(methodName)!!, scenario})!!)
+                expected = cast[string](probe.Invoke(nil, []object?{native.GetMethod(methodName)!!, scenario})!!)
             } catch (error Exception) {
                 throw InvalidOperationException("Roslyn oracle failed.", error)
             }
-            let actual = cast[string](probe.Invoke(nil, []object? {emitted, scenario})!!)
+            let actual = cast[string](probe.Invoke(nil, []object?{emitted, scenario})!!)
             Assert.Equal(expected, actual)
         }
 
@@ -1472,7 +1472,7 @@ public static class LifetimeOracle6575 {
                             if entry.GetParameters().Length == 0 {
                                 default([]?object?)
                             } else {
-                                []object? {Array.Empty[string]()}
+                                []object?{Array.Empty[string]()}
                             }
                         )
                     } catch (ex Exception) {

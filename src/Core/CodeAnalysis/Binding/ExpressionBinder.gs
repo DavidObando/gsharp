@@ -440,7 +440,8 @@ internal partial class ExpressionBinder {
         applyConditionEffectsAndHeaderAliases?(syntax, condition)
     }
 
-    private func CaptureNarrowingBindSnapshot() StatementBinder.NarrowingBindSnapshot -> if captureNarrowingSnapshot != nil {
+    private func CaptureNarrowingBindSnapshot() StatementBinder.NarrowingBindSnapshot -> if captureNarrowingSnapshot !=
+        nil {
         captureNarrowingSnapshot()
     } else {
         default(StatementBinder.NarrowingBindSnapshot)
@@ -2874,12 +2875,14 @@ internal partial class ExpressionBinder {
         for var current Type? = clrReceiverType; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
             let allowInternal = CanAccessInternalsOf(current)
             let levelFlags = ClrMemberVisibility.Widen(BindingFlags.Public | BindingFlags.Instance, allowInternal) |
-            BindingFlags.DeclaredOnly
+                BindingFlags.DeclaredOnly
             // Include `NonPublic` when enumerating properties so mixed-visibility
             // properties like `{ private get; public set; }` are surfaced and filtered
             // by `ClrMemberVisibility.IsVisible` (blocking extension-getter fallback, #6335).
-            let propLevelFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
-            BindingFlags.DeclaredOnly
+            let propLevelFlags = BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.Instance |
+                BindingFlags.DeclaredOnly
             var foundField FieldInfo? = nil
             for candidate in ClrTypeUtilities.SafeGetFields(current, levelFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) &&
@@ -2924,9 +2927,11 @@ internal partial class ExpressionBinder {
         for iface in ClrTypeUtilities.SafeGetInterfaces(clrReceiverType) {
             let allowInternal = CanAccessInternalsOf(iface)
             let ifaceFlags = ClrMemberVisibility.Widen(BindingFlags.Public | BindingFlags.Instance, allowInternal) |
-            BindingFlags.DeclaredOnly
-            let ifacePropFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
-            BindingFlags.DeclaredOnly
+                BindingFlags.DeclaredOnly
+            let ifacePropFlags = BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.Instance |
+                BindingFlags.DeclaredOnly
             for candidate in ClrTypeUtilities.SafeGetProperties(iface, ifacePropFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) &&
                     candidate.GetIndexParameters().Length == 0 &&
@@ -6110,8 +6115,8 @@ internal partial class ExpressionBinder {
                         TryGetReadOnlyAddressTarget(conditional.WhenFalse, out variable, ownReceiver)
                 }
                 case BoundVariableExpression{Variable: {IsReadOnly: true}} readOnly
-                when RefCapabilities.IsReadOnlyStorage(readOnly) ||
-                    RefCapabilities.IsCapturedValueTypeReceiverStorage(readOnly, ownReceiver) {
+                    when RefCapabilities.IsReadOnlyStorage(readOnly) ||
+                        RefCapabilities.IsCapturedValueTypeReceiverStorage(readOnly, ownReceiver) {
                     variable = readOnly.Variable
                     return true
                 }
@@ -6208,10 +6213,8 @@ internal partial class ExpressionBinder {
                         (arm SwitchExpressionArmSyntax) -> IsTargetDependentExpressionSyntax(arm.Result)
                     )
                 }
-                case binary is BinaryExpressionSyntax when binary
-                    .OperatorToken
-                    .Kind == SyntaxKind
-                    .QuestionQuestionToken {
+                case binary is BinaryExpressionSyntax
+                    when binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken {
                     return IsTargetDependentExpressionSyntax(binary.Left) ||
                         IsTargetDependentExpressionSyntax(binary.Right)
                 }
@@ -6302,10 +6305,8 @@ internal partial class ExpressionBinder {
                         (arm SwitchExpressionArmSyntax) -> CanTargetDependentExpression(arm.Result, targetType)
                     )
                 }
-                case binary is BinaryExpressionSyntax when binary
-                    .OperatorToken
-                    .Kind == SyntaxKind
-                    .QuestionQuestionToken {
+                case binary is BinaryExpressionSyntax
+                    when binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken {
                     return CanTargetDependentExpression(binary.Left, targetType) &&
                         CanTargetDependentExpression(binary.Right, targetType)
                 }
@@ -6351,9 +6352,8 @@ internal partial class ExpressionBinder {
             argument BoundExpression,
             targetType TypeSymbol,
             conversions ConversionClassifier? = nil
-        ) bool -> ClassifyDeferredBranchyArgumentForClr(argument, targetType, conversions) != ClrOverloadResolution
-            .ImplicitConversionKind
-            .None
+        ) bool -> ClassifyDeferredBranchyArgumentForClr(argument, targetType, conversions) !=
+            ClrOverloadResolution.ImplicitConversionKind.None
 
         /// Issue #6480: classifies a deferred branchy-argument placeholder
         /// against [`targetType`](paramref) by checking every already-bound
@@ -6456,9 +6456,8 @@ internal partial class ExpressionBinder {
             argument BoundExpression,
             targetType TypeSymbol,
             conversions ConversionClassifier? = nil
-        ) bool -> ClassifyUnifiedBranchyArgumentForClr(argument, targetType, conversions) != ClrOverloadResolution
-            .ImplicitConversionKind
-            .None
+        ) bool -> ClassifyUnifiedBranchyArgumentForClr(argument, targetType, conversions) !=
+            ClrOverloadResolution.ImplicitConversionKind.None
 
         /// Issue #6480: classifies a successfully unified branchy argument's
         /// leaf branches against [`targetType`](paramref) when its unified type
@@ -6510,9 +6509,10 @@ internal partial class ExpressionBinder {
             leaves List[(Branch BoundExpression, StripTopLevelNullable bool)]
         ) {
             switch expression {
-                case conv is BoundConversionExpression when conv.Syntax is not CallExpressionSyntax &&
-                    conv.Syntax is not AccessorExpressionSyntax &&
-                    conv.Syntax is not AsExpressionSyntax {
+                case conv is BoundConversionExpression
+                    when conv.Syntax is not CallExpressionSyntax &&
+                        conv.Syntax is not AccessorExpressionSyntax &&
+                        conv.Syntax is not AsExpressionSyntax {
                     CollectUnifiedBranchyLeaves(conv.Expression, stripTopLevelNullable, leaves)
                 }
                 case block is BoundBlockExpression {
@@ -6947,9 +6947,8 @@ internal partial class ExpressionBinder {
                 var parameterOffset = 0
                 for possibleMethod in clrGroup.Candidates {
                     let candidateOffset = if clrGroup.Receiver != nil && possibleMethod.IsStatic { 1 } else { 0 }
-                    if ImportedFunctionSymbol
-                        .GetLogicalParameters(possibleMethod)
-                        .Length - candidateOffset != delegateArity {
+                    if ImportedFunctionSymbol.GetLogicalParameters(possibleMethod).Length - candidateOffset !=
+                        delegateArity {
                         continue
                     }
                     if method != nil {

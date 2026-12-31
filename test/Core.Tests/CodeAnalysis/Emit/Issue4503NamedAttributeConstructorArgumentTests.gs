@@ -253,18 +253,16 @@ class IntTagged {
             .Single((type Type) -> type.Name == "EnumTagged")
             .GetCustomAttributesData()
             .Single(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .Name == "ImportedValueOrNullableValueAttribute"
+                (attribute CustomAttributeData) -> attribute.AttributeType.Name ==
+                    "ImportedValueOrNullableValueAttribute"
             )
         let intData = assembly
             .GetTypes()
             .Single((type Type) -> type.Name == "IntTagged")
             .GetCustomAttributesData()
             .Single(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .Name == "ImportedValueOrNullableValueAttribute"
+                (attribute CustomAttributeData) -> attribute.AttributeType.Name ==
+                    "ImportedValueOrNullableValueAttribute"
             )
         Assert.Equal(typeof(DayOfWeek), Assert.Single(enumData.Constructor.GetParameters()).ParameterType)
         Assert.Equal(typeof(int32), Assert.Single(intData.Constructor.GetParameters()).ParameterType)

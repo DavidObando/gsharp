@@ -65,10 +65,7 @@ internal partial class MethodBodyEmitter {
         let openRef = this.outer.memberRefs.GetMethodReference(openMoveNext)
         let sigBlob = BlobBuilder()
         let argsEncoder = BlobEncoder(sigBlob).MethodSpecificationSignature(1)
-        this
-            .outer
-            .userTokens
-            .EncodeTypeSymbolIntoSignature(argsEncoder.AddArgument(), node.SmClass) // class, not struct
+        this.outer.userTokens.EncodeTypeSymbolIntoSignature(argsEncoder.AddArgument(), node.SmClass) // class, not struct
         let methodSpec = this
             .outer
             .emitCtx

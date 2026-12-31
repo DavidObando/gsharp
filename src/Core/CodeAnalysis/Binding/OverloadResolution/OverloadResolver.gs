@@ -399,7 +399,8 @@ internal partial class OverloadResolver {
         applySubExpressionEffects?(syntax, operand)
     }
 
-    private func CaptureNarrowingBindSnapshot() StatementBinder.NarrowingBindSnapshot -> if captureNarrowingSnapshot != nil {
+    private func CaptureNarrowingBindSnapshot() StatementBinder.NarrowingBindSnapshot -> if captureNarrowingSnapshot !=
+        nil {
         captureNarrowingSnapshot()
     } else {
         default(StatementBinder.NarrowingBindSnapshot)

@@ -79,7 +79,7 @@ internal class InvocationProjection : BoundTreeWalker {
                     .GetCustomAttributesData()
                     .Any(
                         (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                        "System.Runtime.CompilerServices.ExtensionAttribute"
+                            "System.Runtime.CompilerServices.ExtensionAttribute"
                     )
             } catch (Exception) {
                 return false
@@ -192,9 +192,8 @@ internal class InvocationProjection : BoundTreeWalker {
             }
             let accessibility = switch bare {
                 case source is StructSymbol when ImportedSymbolQueries.IsSourceAggregate(source): source.Accessibility
-                case source is InterfaceSymbol when ImportedSymbolQueries.IsSourceAggregate(
-                    source
-                ): source.Accessibility
+                case source is InterfaceSymbol
+                    when ImportedSymbolQueries.IsSourceAggregate(source): source.Accessibility
                 case source is EnumSymbol when ImportedSymbolQueries.IsSourceAggregate(source): source.Accessibility
                 case source is DelegateTypeSymbol: source.Accessibility
                 default: Accessibility.Public
@@ -455,7 +454,7 @@ internal class InvocationProjection : BoundTreeWalker {
                 ownerType.ContainsGenericParameters ||
                 method.GetParameters().Length != call.Arguments.Length ||
                 !call.ArgumentRefKinds.IsDefaultOrEmpty &&
-                call.ArgumentRefKinds.Any((kind RefKind) -> kind != RefKind.None) {
+                    call.ArgumentRefKinds.Any((kind RefKind) -> kind != RefKind.None) {
                 return nil
             }
             // Keep the reduced form of an extension call: generators match `receiver.Name(...)`

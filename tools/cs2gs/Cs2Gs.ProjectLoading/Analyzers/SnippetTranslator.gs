@@ -540,9 +540,8 @@ shared class SnippetTranslator {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
             .FirstOrDefault(
-                (
-                    expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
-                ) -> expression.SpanStart == marked.Start &&
+                (expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> expression.SpanStart ==
+                    marked.Start &&
                     expression.Span.Length == marked.Text.Length
             )
         if markedExpression == nil {
@@ -554,9 +553,8 @@ shared class SnippetTranslator {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
             .Where(
-                (
-                    expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
-                ) -> expression.SpanStart < marked.Start
+                (expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> expression.SpanStart <
+                    marked.Start
             )
             .Where(
                 (expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> BelongsToUnit(

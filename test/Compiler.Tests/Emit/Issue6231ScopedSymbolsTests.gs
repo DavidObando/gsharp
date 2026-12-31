@@ -241,10 +241,8 @@ public class GenericCalls<T> {
             compilation
                 .GetDiagnostics()
                 .Where(
-                    (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
-                        .CodeAnalysis
-                        .DiagnosticSeverity
-                        .Error
+                    (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity ==
+                        Microsoft.CodeAnalysis.DiagnosticSeverity.Error
                 )
         )
         Assert.Equal("CS1540", diagnostic.Id)

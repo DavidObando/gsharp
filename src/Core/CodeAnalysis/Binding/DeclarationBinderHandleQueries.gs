@@ -1015,11 +1015,8 @@ internal shared class DeclarationBinderHandleQueries {
             }
             for param in parameters {
                 if param.Name == name ||
-                    SyntaxFacts.GetEmittedIdentifier(
-                        param.Name,
-                        IdentifierNameContext.Parameter,
-                        parameterNames
-                    ) == name {
+                    SyntaxFacts.GetEmittedIdentifier(param.Name, IdentifierNameContext.Parameter, parameterNames) ==
+                        name {
                     return true
                 }
             }
@@ -1476,13 +1473,8 @@ internal shared class DeclarationBinderHandleQueries {
                         AttrArgConvKind.NotApplicable
                     }
                 }
-                return if ClassifyAttrArgConversion(
-                    imageSet,
-                    context,
-                    value,
-                    nullableUnderlying,
-                    suppliedUnderlying
-                ) != AttrArgConvKind.NotApplicable {
+                return if ClassifyAttrArgConversion(imageSet, context, value, nullableUnderlying, suppliedUnderlying) !=
+                    AttrArgConvKind.NotApplicable {
                     AttrArgConvKind.Exact
                 } else {
                     AttrArgConvKind.NotApplicable
@@ -1494,13 +1486,8 @@ internal shared class DeclarationBinderHandleQueries {
                 }
                 return AttrArgConvKind.UntypedNullToOtherReference
             }
-            return if ClassifyAttrArgConversion(
-                imageSet,
-                context,
-                value,
-                nullableUnderlying,
-                argumentType
-            ) != AttrArgConvKind.NotApplicable {
+            return if ClassifyAttrArgConversion(imageSet, context, value, nullableUnderlying, argumentType) !=
+                AttrArgConvKind.NotApplicable {
                 AttrArgConvKind.NullableLift
             } else {
                 AttrArgConvKind.NotApplicable
@@ -2085,10 +2072,11 @@ internal shared class DeclarationBinderHandleQueries {
     internal func HasMetadataMethodParamNotNullConstraint(method MetadataMethodSymbol, parameterIndex int32) bool {
         let attrs = method.GenericParameters.Attributes[parameterIndex]
         if (
-            attrs & (
-                GenericParameterAttributes.ReferenceTypeConstraint |
-                GenericParameterAttributes.NotNullableValueTypeConstraint
-            )
+            attrs &
+                (
+                    GenericParameterAttributes.ReferenceTypeConstraint |
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                )
         ) != 0 {
             return false
         }
@@ -2610,10 +2598,10 @@ internal shared class DeclarationBinderHandleQueries {
         }
         let targetToken = MetadataTokens.GetToken(method.Handle)
         let flags = BindingFlags.Public |
-        BindingFlags.NonPublic |
-        BindingFlags.Instance |
-        BindingFlags.Static |
-        BindingFlags.DeclaredOnly
+            BindingFlags.NonPublic |
+            BindingFlags.Instance |
+            BindingFlags.Static |
+            BindingFlags.DeclaredOnly
         for candidate in ClrTypeUtilities.SafeGetMethods(ownerClr, flags) {
             try {
                 if candidate.MetadataToken == targetToken {
@@ -2641,10 +2629,10 @@ internal shared class DeclarationBinderHandleQueries {
         }
         let targetToken = MetadataTokens.GetToken(property.Handle)
         let flags = BindingFlags.Public |
-        BindingFlags.NonPublic |
-        BindingFlags.Instance |
-        BindingFlags.Static |
-        BindingFlags.DeclaredOnly
+            BindingFlags.NonPublic |
+            BindingFlags.Instance |
+            BindingFlags.Static |
+            BindingFlags.DeclaredOnly
         for candidate in ClrTypeUtilities.SafeGetProperties(ownerClr, flags) {
             try {
                 if candidate.MetadataToken == targetToken {

@@ -553,9 +553,8 @@ open partial class Parser {
 
     private func ParsePrimaryExpression() ExpressionSyntax {
         switch Current.Kind {
-            case SyntaxKind.UnderscoreKeyword when !(
-                Peek(1).Kind == SyntaxKind.RightArrowToken && this.unsafeDepth == 0
-            ) {
+            case SyntaxKind.UnderscoreKeyword
+                when !(Peek(1).Kind == SyntaxKind.RightArrowToken && this.unsafeDepth == 0) {
                 let token = NextToken()
                 if !parsingMultiAssignmentTarget {
                     Diagnostics.ReportReservedUnderscore(token.Location)
@@ -645,7 +644,7 @@ open partial class Parser {
                 return ParseLambdaExpression()
             }
             case SyntaxKind.IdentifierToken, SyntaxKind.UnderscoreKeyword
-            when Peek(1).Kind == SyntaxKind.RightArrowToken && this.unsafeDepth == 0 {
+                when Peek(1).Kind == SyntaxKind.RightArrowToken && this.unsafeDepth == 0 {
                 // Issue #932: a single-identifier arrow lambda `x -> body` is
                 // accepted as shorthand for the parenthesised single-parameter
                 // form `(x) -> body`. Disambiguation is unconditional here: in
@@ -703,8 +702,8 @@ open partial class Parser {
                 // so reaching here always means an expression context.
                 return ParseThrowExpression()
             }
-            case SyntaxKind.IdentifierToken when Current.Text == "stackalloc" &&
-                Peek(1).Kind == SyntaxKind.OpenSquareBracketToken {
+            case SyntaxKind.IdentifierToken
+                when Current.Text == "stackalloc" && Peek(1).Kind == SyntaxKind.OpenSquareBracketToken {
                 // ADR-0124 / issues #1024, #1057: `stackalloc [n]T` is a
                 // stack-allocation expression in G#-style array grammar (the
                 // bracketed count first, then the element type). `stackalloc`
@@ -714,8 +713,8 @@ open partial class Parser {
                 // plain identifier.
                 return ParsePostfixChain(ParseStackAllocExpression())
             }
-            case SyntaxKind.IdentifierToken when Current.Text == "base" &&
-                Peek(1).Kind == SyntaxKind.OpenSquareBracketToken {
+            case SyntaxKind.IdentifierToken
+                when Current.Text == "base" && Peek(1).Kind == SyntaxKind.OpenSquareBracketToken {
                 // ADR-0091 / issue #757: explicit-base interface call
                 // `base[IFoo].M(args)`. `base` is recognized as a contextual
                 // keyword only when followed by `[`; every other position

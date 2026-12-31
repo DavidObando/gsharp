@@ -1594,11 +1594,8 @@ internal partial class ExpressionBinder {
 
     private func MaterializeBareDefault(operand BoundExpression, targetType TypeSymbol) BoundExpression {
         switch operand {
-            case BoundDefaultExpression{
-                Type: var defaultType,
-                Syntax: DefaultExpressionSyntax bareDefault
-            } when defaultType ==
-            TypeSymbol.Error && bareDefault.TypeClause == nil {
+            case BoundDefaultExpression{Type: var defaultType, Syntax: DefaultExpressionSyntax bareDefault}
+                when defaultType == TypeSymbol.Error && bareDefault.TypeClause == nil {
                 return BoundDefaultExpression(bareDefault, targetType)
             }
             case block is BoundBlockExpression when block.Type == TypeSymbol.Error {
@@ -4222,10 +4219,11 @@ internal partial class ExpressionBinder {
                 case switchExpression is SwitchExpressionSyntax: switchExpression.Arms.Any(
                     (arm SwitchExpressionArmSyntax) -> IsNestedLambdaExpression(arm.Result)
                 )
-                case binary is BinaryExpressionSyntax when binary
-                    .OperatorToken
-                    .Kind == SyntaxKind.QuestionQuestionToken: IsNestedLambdaExpression(binary.Left) ||
-                    IsNestedLambdaExpression(binary.Right)
+                case binary is BinaryExpressionSyntax
+                    when binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken: IsNestedLambdaExpression(
+                        binary.Left
+                    ) ||
+                        IsNestedLambdaExpression(binary.Right)
                 case tupleLiteral is TupleLiteralExpressionSyntax: tupleLiteral.Elements.Any(
                     (element ExpressionSyntax) -> IsNestedLambdaExpression(
                         if element is NamedTupleElementSyntax named { named.Expression } else { element }
@@ -4529,12 +4527,10 @@ internal partial class ExpressionBinder {
                 !TypeSymbol.IsByRefLike(type) &&
                 (
                     type.IsValueType ||
-                        type is StructSymbol &&
-                        type.IsClass == false ||
+                        type is StructSymbol && type.IsClass == false ||
                         type is EnumSymbol ||
                         type is TupleTypeSymbol ||
-                        type is TypeParameterSymbol &&
-                        type.HasValueTypeConstraint == true
+                        type is TypeParameterSymbol && type.HasValueTypeConstraint == true
                 )
         }
 
@@ -4580,8 +4576,7 @@ internal partial class ExpressionBinder {
         private func IsUnresolvedMethodGroup(
             expression BoundExpression
         ) bool -> expression is BoundMethodGroupExpression ||
-            expression is BoundClrMethodGroupExpression &&
-            expression.ResolvedMethod == nil
+            expression is BoundClrMethodGroupExpression && expression.ResolvedMethod == nil
 
         /// Issue #4966 / #6077: reports GS0362 for unresolved bare `default`
         /// placeholders and GS0582 for targetless method groups that [`value`](paramref)
@@ -4599,11 +4594,8 @@ internal partial class ExpressionBinder {
                 return false
             }
             switch value {
-                case BoundDefaultExpression{
-                    Type: var defaultType,
-                    Syntax: DefaultExpressionSyntax bareDefault
-                } when defaultType ==
-                TypeSymbol.Error && bareDefault.TypeClause == nil {
+                case BoundDefaultExpression{Type: var defaultType, Syntax: DefaultExpressionSyntax bareDefault}
+                    when defaultType == TypeSymbol.Error && bareDefault.TypeClause == nil {
                     diagnostics.ReportBareDefaultNoTargetType(bareDefault.Location)
                     return true
                 }
@@ -4643,14 +4635,12 @@ internal partial class ExpressionBinder {
         internal func IsNegatedInt32MinValueLiteral(operatorKind SyntaxKind, operand ExpressionSyntax) bool ->
         operatorKind == SyntaxKind.MinusToken &&
             operand is LiteralExpressionSyntax{Value: uint32 negatedMagnitude} &&
-            negatedMagnitude == uint32(int32.MaxValue) +
-            uint32(1)
+            negatedMagnitude == uint32(int32.MaxValue) + uint32(1)
 
         internal func IsNegatedInt64MinValueLiteral(operatorKind SyntaxKind, operand ExpressionSyntax) bool ->
         operatorKind == SyntaxKind.MinusToken &&
             operand is LiteralExpressionSyntax{Value: uint64 magnitude, LiteralToken: var token} &&
-            magnitude == uint64(int64.MaxValue) +
-            1UL &&
+            magnitude == uint64(int64.MaxValue) + 1UL &&
             (token.RequiresInt64Negation || token.Text.Replace("_", "").TrimStart('0') == "9223372036854775808")
 
         internal func TryGetPromotedCharUnaryType(
@@ -4802,21 +4792,20 @@ internal partial class ExpressionBinder {
                     value = ToBigInteger(lit.Value)
                     return true
                 }
-                case fieldAccess is BoundFieldAccessExpression when fieldAccess.Field.IsConst &&
-                    fieldAccess.Field.HasConstantValue &&
-                    IsIntegerLiteralValue(fieldAccess.Field.ConstantValue) {
+                case fieldAccess is BoundFieldAccessExpression
+                    when fieldAccess.Field.IsConst &&
+                        fieldAccess.Field.HasConstantValue &&
+                        IsIntegerLiteralValue(fieldAccess.Field.ConstantValue) {
                     value = ToBigInteger(fieldAccess.Field.ConstantValue)
                     return true
                 }
-                case BoundVariableExpression{
-                    Variable: GlobalVariableSymbol{IsConst: true} global
-                } when IsIntegerLiteralValue(global.ConstantValue) {
+                case BoundVariableExpression{Variable: GlobalVariableSymbol{IsConst: true} global}
+                    when IsIntegerLiteralValue(global.ConstantValue) {
                     value = ToBigInteger(global.ConstantValue)
                     return true
                 }
-                case BoundVariableExpression{
-                    Variable: LocalVariableSymbol{IsConst: true} localConst
-                } when IsIntegerLiteralValue(localConst.ConstantValue) {
+                case BoundVariableExpression{Variable: LocalVariableSymbol{IsConst: true} localConst}
+                    when IsIntegerLiteralValue(localConst.ConstantValue) {
                     value = ToBigInteger(localConst.ConstantValue)
                     return true
                 }
@@ -5288,7 +5277,7 @@ internal partial class ExpressionBinder {
                     MemberLookup.TryGetExpressionTreeDelegateType(clrParameterType, out var treeDelegate) &&
                     MemberLookup.TryProjectErasedClrType(sourceType, out var sourceDelegate) &&
                     ClrOverloadResolution.ClassifyImplicit(treeDelegate, sourceDelegate) ==
-                ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate {
+                        ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate {
                     return ClrOverloadResolution.ImplicitConversionKind.LambdaToVoidDelegate
                 }
                 // Issue #6747: the candidate's builder supplies an async literal's task, so its natural
@@ -5418,9 +5407,7 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.Identity
                     }
                     if fpStandard.IsImplicit {
-                        return if sourceType is StructSymbol and
-                            {IsClass: false} or
-                            EnumSymbol ||
+                        return if sourceType is StructSymbol and {IsClass: false} or EnumSymbol ||
                             sourceType.IsStatedNullable {
                             ClrOverloadResolution.ImplicitConversionKind.Boxing
                         } else {
@@ -5485,8 +5472,7 @@ internal partial class ExpressionBinder {
                                     Conversion.IsReferenceLikeTarget(bareNativeTarget) ||
                                     Conversion.IsReferenceLikeTarget(sourceType.StripToBareShape())
                             ) ||
-                            bareNativeTarget is TypeParameterSymbol &&
-                            sourceType is FunctionTypeSymbol
+                            bareNativeTarget is TypeParameterSymbol && sourceType is FunctionTypeSymbol
                     ) &&
                     Conversion.NeedsSymbolicNominalProof(bareNativeTarget) &&
                     sourceType != TypeSymbol.Null &&
@@ -5510,8 +5496,11 @@ internal partial class ExpressionBinder {
                         TypeSymbol.ContainsTypeParameter(slotSignature) ||
                             slotSignature.ParameterTypes.Add(slotSignature.ReturnType).Any(ContainsErasedCollection) ||
                             Conversion.NeedsSymbolicNominalProof(slotSignature) &&
-                            !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
-                            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceSignature, slotSignature)
+                                !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
+                                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                    sourceSignature,
+                                    slotSignature
+                                )
                     ) {
                     // Delegate variance is a reference conversion: it is better than a conversion to `object`.
                     let usesVariance = !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
@@ -5519,7 +5508,7 @@ internal partial class ExpressionBinder {
                     // A stored function with a result is not a void delegate.
                     if !LambdaBinder.TryGetFunctionLiteral(boundArguments[argIndex], out _) &&
                         FunctionTypeSymbol.IsVoidReturn(sourceSignature.ReturnType) !=
-                    FunctionTypeSymbol.IsVoidReturn(slotSignature.ReturnType) {
+                            FunctionTypeSymbol.IsVoidReturn(slotSignature.ReturnType) {
                         return ClrOverloadResolution.ImplicitConversionKind.None
                     }
                     if nativeConversions
@@ -5692,9 +5681,7 @@ internal partial class ExpressionBinder {
                     return ClrOverloadResolution.ImplicitConversionKind.Identity
                 }
                 if standard.IsImplicit {
-                    return if sourceType is StructSymbol and
-                        {IsClass: false} or
-                        EnumSymbol ||
+                    return if sourceType is StructSymbol and {IsClass: false} or EnumSymbol ||
                         sourceType.IsStatedNullable {
                         ClrOverloadResolution.ImplicitConversionKind.Boxing
                     } else {
@@ -5726,10 +5713,7 @@ internal partial class ExpressionBinder {
             if !Conversion.NeedsSymbolicNominalProof(bare) {
                 return false
             }
-            return bare is MapTypeSymbol or
-                ChannelTypeSymbol or
-                SliceTypeSymbol or
-                ArrayTypeSymbol ||
+            return bare is MapTypeSymbol or ChannelTypeSymbol or SliceTypeSymbol or ArrayTypeSymbol ||
                 TypeSymbol.GetWrappedTypes(bare).Any(ContainsErasedCollection)
         }
 
@@ -6518,8 +6502,7 @@ internal partial class ExpressionBinder {
         /// binding is deferred until a candidate supplies its delegate type.
         internal func IsAnonymousFunctionArgument(argument BoundExpression?) bool {
             return argument is BoundFunctionLiteralExpression ||
-                argument is BoundErrorExpression &&
-                argument.Syntax is LambdaExpressionSyntax
+                argument is BoundErrorExpression && argument.Syntax is LambdaExpressionSyntax
         }
 
         /// Issue #5536: the delegate-parameter callback that every imported overload resolution with bound

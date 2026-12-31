@@ -1110,18 +1110,16 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             case fieldDecl is FieldDeclarationSyntax when object.ReferenceEquals(fieldDecl.Initializer, current) {
                 return if model.GetDeclaredSymbol(fieldDecl, ct) is FieldSymbol field { field.Type } else { nil }
             }
-            case memberAssign is MemberFieldAssignmentExpressionSyntax when object.ReferenceEquals(
-                memberAssign.Value,
-                current
-            ) {
+            case memberAssign is MemberFieldAssignmentExpressionSyntax
+                when object.ReferenceEquals(memberAssign.Value, current) {
                 return switch model.GetSymbolInfo(memberAssign, ct).Symbol {
                     case f is FieldSymbol: f.Type
                     case p is PropertySymbol: p.Type
                     default: default(TypeSymbol?)
                 }
             }
-            case cond is ConditionalExpressionSyntax when object.ReferenceEquals(cond.WhenTrue, current) ||
-                object.ReferenceEquals(cond.WhenFalse, current) {
+            case cond is ConditionalExpressionSyntax
+                when object.ReferenceEquals(cond.WhenTrue, current) || object.ReferenceEquals(cond.WhenFalse, current) {
                 return ResolveTargetType(cond, model, ct)
             }
         }

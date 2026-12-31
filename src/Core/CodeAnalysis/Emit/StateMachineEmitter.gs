@@ -2419,7 +2419,11 @@ internal class StateMachineEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
+                attributes: MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.Final,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString("MoveNext"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
@@ -2467,7 +2471,11 @@ internal class StateMachineEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                attributes: MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
+                attributes: MethodAttributes.Public |
+                    MethodAttributes.Virtual |
+                    MethodAttributes.HideBySig |
+                    MethodAttributes.NewSlot |
+                    MethodAttributes.Final,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString("SetStateMachine"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sig),

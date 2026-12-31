@@ -323,7 +323,7 @@ func Literal() []int32 -> []int32{1, 2}
     func Format_NestsTheArgumentsOfACallAfterAQualifiedPatternTypeUnderItsLine() {
         FormatterAssertions.Formats(
             "func Matches(node object) bool {\n    return switch node {\n        case stringConcatenation is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when stringConcatenation.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression): true\n        default: false\n    }\n}\n",
-            "func Matches(node object) bool {\n    return switch node {\n        case stringConcatenation is Microsoft\n            .CodeAnalysis\n            .CSharp\n            .Syntax\n            .BinaryExpressionSyntax when stringConcatenation.IsKind(\n                Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression\n            ): true\n        default: false\n    }\n}\n"
+            "func Matches(node object) bool {\n    return switch node {\n        case stringConcatenation is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax\n            when stringConcatenation.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression): true\n        default: false\n    }\n}\n"
         )
     }
 

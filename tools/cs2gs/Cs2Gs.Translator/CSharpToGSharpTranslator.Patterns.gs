@@ -139,8 +139,8 @@ partial class CSharpToGSharpTranslator {
                 case with is WithExpressionSyntax {
                     return this.TranslateWith(with)
                 }
-                case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.AsExpression) ||
-                    binary.IsKind(SyntaxKind.IsExpression) {
+                case binary is BinaryExpressionSyntax
+                    when binary.IsKind(SyntaxKind.AsExpression) || binary.IsKind(SyntaxKind.IsExpression) {
                     // A name after `is` can bind to a constant instead of a type (#5675).
                     if binary.IsKind(SyntaxKind.IsExpression) && !this.IsTypeReferencePattern(binary.Right) {
                         return this.TranslateConstantPatternTest(
@@ -279,8 +279,7 @@ partial class CSharpToGSharpTranslator {
                             this.context.GetRawCSharpExpressionType(
                                 elementAccess.Expression,
                                 RawRoslynTypeReason.SyntaxDispatch
-                            ) is IArrayTypeSymbol and
-                                {Rank: > 1}
+                            ) is IArrayTypeSymbol and {Rank: > 1}
                         ) {
                         return this.TranslateMultiDimElementAccess(elementAccess)
                     }
@@ -472,10 +471,11 @@ partial class CSharpToGSharpTranslator {
                         this.TranslateWithConditionalReceiver(conditionalAccess.WhenNotNull, nil)
                     )
                 }
-                case replacedBinding is ElementBindingExpressionSyntax when this
-                    .state
-                    .ConditionalElementBindingReplacements
-                    .TryGetValue(replacedBinding, out var bindingReplacement) {
+                case replacedBinding is ElementBindingExpressionSyntax
+                    when this
+                        .state
+                        .ConditionalElementBindingReplacements
+                        .TryGetValue(replacedBinding, out var bindingReplacement) {
                     // Issue #3700: the index step is already the inner `?` seam's
                     // target; the rest of the chain reads the conditional receiver.
                     return bindingReplacement
@@ -629,9 +629,8 @@ partial class CSharpToGSharpTranslator {
                         this.ResolveExpressionType(throwExpression)
                     )
                 }
-                case suppressNullable is PostfixUnaryExpressionSyntax when suppressNullable.IsKind(
-                    SyntaxKind.SuppressNullableWarningExpression
-                ) {
+                case suppressNullable is PostfixUnaryExpressionSyntax
+                    when suppressNullable.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
                     // C# erases `expr!`; G# checks `expr!!` at run time. Preserve
                     // the operand when its actual sink accepts nil, and use the
                     // checked G# spelling only where the sink still requires a
@@ -674,10 +673,9 @@ partial class CSharpToGSharpTranslator {
                         )
                     }
                 }
-                case postfixValue is PostfixUnaryExpressionSyntax when postfixValue.IsKind(
-                    SyntaxKind.PostIncrementExpression
-                ) ||
-                    postfixValue.IsKind(SyntaxKind.PostDecrementExpression) {
+                case postfixValue is PostfixUnaryExpressionSyntax
+                    when postfixValue.IsKind(SyntaxKind.PostIncrementExpression) ||
+                        postfixValue.IsKind(SyntaxKind.PostDecrementExpression) {
                     return this.TranslateIncDecExpression(
                         postfixValue,
                         postfixValue.Operand,
@@ -855,8 +853,7 @@ partial class CSharpToGSharpTranslator {
             if this
                 .context
                 .GetRawCSharpExpressionType(conditionalAccess, RawRoslynTypeReason.SyntaxDispatch)
-                ?.SpecialType == SpecialType
-                .System_Void {
+                ?.SpecialType == SpecialType.System_Void {
                 return BlockExpression(
                     this.WithSpillSeam(
                         () -> []GStatement{
@@ -918,7 +915,7 @@ partial class CSharpToGSharpTranslator {
             while current != nil {
                 if this.ClassifyConstrainedReceiver(current).Copy ||
                     current is ConditionalAccessExpressionSyntax nested &&
-                    this.ConditionalContinuationNeedsReceiverCopy(nested.WhenNotNull) {
+                        this.ConditionalContinuationNeedsReceiverCopy(nested.WhenNotNull) {
                     return true
                 }
                 if current == continuation {
@@ -936,10 +933,10 @@ partial class CSharpToGSharpTranslator {
         ) GExpression? {
             if staticallyNonNull ||
                 receiver is IdentifierExpression &&
-                this.context.GetRawCSharpExpressionType(
-                    conditionalAccess.Expression,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
+                    this.context.GetRawCSharpExpressionType(
+                        conditionalAccess.Expression,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
             is {IsReferenceType: true} && this.ConditionalContinuationNeedsReceiverCopy(conditionalAccess.WhenNotNull) {
                 return receiver
             }
@@ -2075,22 +2072,22 @@ partial class CSharpToGSharpTranslator {
                 return LiteralExpression.Bool(false)
             }
             switch pattern {
-                case paramsNull is ConstantPatternSyntax when this.IsNullPatternValue(paramsNull.Expression) &&
-                    this.IsParamsArrayOperand(receiverSyntax) {
+                case paramsNull is ConstantPatternSyntax
+                    when this.IsNullPatternValue(paramsNull.Expression) && this.IsParamsArrayOperand(receiverSyntax) {
                     return this.BuildParamsArrayNullTest(receiver, nonNull: false)
                 }
-                case constant is ConstantPatternSyntax when this.IsNullPatternValue(constant.Expression) &&
-                    !isNestedPatternMember &&
-                    receiverSyntax != nil &&
-                    this.activeSwitchEvaluationCache != nil {
+                case constant is ConstantPatternSyntax
+                    when this.IsNullPatternValue(constant.Expression) &&
+                        !isNestedPatternMember &&
+                        receiverSyntax != nil &&
+                        this.activeSwitchEvaluationCache != nil {
                     return UnaryExpression(
                         "!",
                         ParenthesizedExpression(this.BuildCachedSwitchNullGuard(receiver, receiverType))
                     )
                 }
-                case constant is ConstantPatternSyntax when constant.Expression.IsKind(
-                    SyntaxKind.NullLiteralExpression
-                ) {
+                case constant is ConstantPatternSyntax
+                    when constant.Expression.IsKind(SyntaxKind.NullLiteralExpression) {
                     // `x is null` → `x == nil`.
                     return BinaryExpression(receiver, "==", LiteralExpression.Null())
                 }
@@ -2307,10 +2304,9 @@ partial class CSharpToGSharpTranslator {
                         isNestedPatternMember
                     )
                 }
-                case binaryPattern is BinaryPatternSyntax when binaryPattern.OperatorToken.IsKind(
-                    SyntaxKind.OrKeyword
-                ) ||
-                    binaryPattern.OperatorToken.IsKind(SyntaxKind.AndKeyword) {
+                case binaryPattern is BinaryPatternSyntax
+                    when binaryPattern.OperatorToken.IsKind(SyntaxKind.OrKeyword) ||
+                        binaryPattern.OperatorToken.IsKind(SyntaxKind.AndKeyword) {
                     // `x is 11 or 12` → `x == 11 || x == 12`;
                     // `x is A and B` → `(x is A) && (x is B)`.
                     let isOr = binaryPattern.OperatorToken.IsKind(SyntaxKind.OrKeyword)
@@ -2634,8 +2630,8 @@ partial class CSharpToGSharpTranslator {
                 return LiteralExpression.Bool(true)
             }
             switch inner {
-                case paramsNull is ConstantPatternSyntax when this.IsNullPatternValue(paramsNull.Expression) &&
-                    this.IsParamsArrayOperand(receiverSyntax) {
+                case paramsNull is ConstantPatternSyntax
+                    when this.IsNullPatternValue(paramsNull.Expression) && this.IsParamsArrayOperand(receiverSyntax) {
                     return this.BuildParamsArrayNullTest(receiver, nonNull: true)
                 }
                 case constant is ConstantPatternSyntax when this.IsNullPatternValue(constant.Expression) {
@@ -2656,9 +2652,8 @@ partial class CSharpToGSharpTranslator {
                 case constant is ConstantPatternSyntax {
                     return this.TranslateConstantPatternTest(receiver, constant.Expression, receiverType, negated: true)
                 }
-                case RecursivePatternSyntax{Type: nil} emptyRecursive when(
-                    emptyRecursive.PropertyPatternClause is nil or {Subpatterns: {Count: 0}}
-                ) {
+                case RecursivePatternSyntax{Type: nil} emptyRecursive
+                    when(emptyRecursive.PropertyPatternClause is nil or {Subpatterns: {Count: 0}}) {
                     // `x is not { } d` → `x == nil`; the designator `d` is the
                     // non-null view (used on the matched side), bound to `x`.
                     BindPatternDesignation(emptyRecursive.Designation, receiver)
@@ -3948,10 +3943,8 @@ partial class CSharpToGSharpTranslator {
             }
             let IsDeconstructSlotCandidate = func(member ISymbol) bool {
                 return (
-                    member is IPropertySymbol &&
-                        member.IsIndexer == false ||
-                        member is IFieldSymbol &&
-                        member.IsImplicitlyDeclared == false
+                    member is IPropertySymbol && member.IsIndexer == false ||
+                        member is IFieldSymbol && member.IsImplicitlyDeclared == false
                 ) &&
                     !member.IsStatic
             }
@@ -4568,16 +4561,18 @@ partial class CSharpToGSharpTranslator {
             }
             if source is INamedTypeSymbol native {
                 let element GTypeReference? = switch mapped {
-                    case managed is ManagedReferenceTypeReference when CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(
-                        native,
-                        this.context.Compilation
-                    ): managed.ElementType
-                    case slice is NativeSliceTypeReference when CSharpTypeMapper.IsRecognizedRuntimeConsumerType(
-                        native,
-                        this.context.Compilation,
-                        "Slice",
-                        "ReadOnlySlice"
-                    ): slice.ElementType
+                    case managed is ManagedReferenceTypeReference
+                        when CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(
+                            native,
+                            this.context.Compilation
+                        ): managed.ElementType
+                    case slice is NativeSliceTypeReference
+                        when CSharpTypeMapper.IsRecognizedRuntimeConsumerType(
+                            native,
+                            this.context.Compilation,
+                            "Slice",
+                            "ReadOnlySlice"
+                        ): slice.ElementType
                     default: default(GTypeReference?)
                 }
                 if element != nil {
@@ -4939,9 +4934,8 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
-                    case assignment is AssignmentExpressionSyntax when assignment.IsKind(
-                        SyntaxKind.SimpleAssignmentExpression
-                    ) {
+                    case assignment is AssignmentExpressionSyntax
+                        when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
                         if this.IsArrayStorageAlias(assignment.Right, normalizedOwner) &&
                             this.context.GetSymbolInfo(assignment.Left).Symbol is {} targetSymbol &&
                             this.ElementPassedToNullableByRefParameter(
@@ -6010,11 +6004,8 @@ partial class CSharpToGSharpTranslator {
                 reportedTarget: collectionType,
                 reportedSlotType: targetElementSymbol
             )
-            if this.GetUserDefinedConversionInputOperator(
-                element,
-                targetElementSymbol ?? convertedSymbol,
-                out _
-            ) != nil {
+            if this.GetUserDefinedConversionInputOperator(element, targetElementSymbol ?? convertedSymbol, out _) !=
+                nil {
                 return translated
             }
             translated = this.AssertFlowNarrowedNullableReference(element, translated, elementType)
@@ -7082,8 +7073,9 @@ partial class CSharpToGSharpTranslator {
         private func PatternMatchesOnlyNull(pattern PatternSyntax?) bool -> switch pattern {
             case parenthesized is ParenthesizedPatternSyntax: this.PatternMatchesOnlyNull(parenthesized.Pattern)
             case constant is ConstantPatternSyntax: this.IsNullPatternValue(constant.Expression)
-            case binary is BinaryPatternSyntax when binary.OperatorToken.IsKind(SyntaxKind.OrKeyword) ||
-                binary.OperatorToken.IsKind(SyntaxKind.AndKeyword):
+            case binary is BinaryPatternSyntax
+                when binary.OperatorToken.IsKind(SyntaxKind.OrKeyword) ||
+                    binary.OperatorToken.IsKind(SyntaxKind.AndKeyword):
             this.PatternMatchesOnlyNull(binary.Left) && this.PatternMatchesOnlyNull(binary.Right)
             default: false
         }
@@ -7490,8 +7482,7 @@ partial class CSharpToGSharpTranslator {
             case listPattern is ListPatternSyntax: this.NodeMayWriteReferenceStorage(listPattern)
             case slicePattern is SlicePatternSyntax: (
                 this.context.SemanticModel.GetOperation(slicePattern) as ISlicePatternOperation
-            )?.SliceSymbol is IMethodSymbol or
-                IPropertySymbol
+            )?.SliceSymbol is IMethodSymbol or IPropertySymbol
             case recursive is RecursivePatternSyntax: this.UserRecordPatternDeconstruct(recursive) != nil &&
                 this.RecordPatternNeedsDeconstruction(recursive)
             default: false
@@ -7573,8 +7564,8 @@ partial class CSharpToGSharpTranslator {
                     invocation.Expression,
                     followSuppression
                 )
-                case postfix is PostfixUnaryExpressionSyntax when followSuppression &&
-                    postfix.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                case postfix is PostfixUnaryExpressionSyntax
+                    when followSuppression && postfix.IsKind(SyntaxKind.SuppressNullableWarningExpression):
                 FindLeadingConditionalBinding(postfix.Operand, followSuppression)
                 case conditionalAccess is ConditionalAccessExpressionSyntax: FindLeadingConditionalBinding(
                     conditionalAccess.Expression,

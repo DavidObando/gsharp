@@ -60,7 +60,8 @@ shared class NullConditionalChain {
     /// @returns True for an (cref:AccessorExpressionSyntax) or (cref:IndexExpressionSyntax) with
     /// `IsNullConditional` set.
     func IsNullConditionalHop(node SyntaxNode?) bool -> switch node {
-        case accessorExpressionSyntax is AccessorExpressionSyntax when accessorExpressionSyntax.IsNullConditional == true: true
+        case accessorExpressionSyntax is AccessorExpressionSyntax
+            when accessorExpressionSyntax.IsNullConditional == true: true
         case indexExpressionSyntax is IndexExpressionSyntax when indexExpressionSyntax.IsNullConditional == true: true
         default: false
     }
@@ -356,8 +357,9 @@ shared class NullConditionalChain {
     /// can produce it (`->` is a G#-only construct).
     private func TryGetChainExtendingParent(node SyntaxNode, out parent SyntaxNode?) bool {
         switch node.Parent {
-            case accessor is AccessorExpressionSyntax when object.ReferenceEquals(accessor.LeftPart, node) ||
-                object.ReferenceEquals(accessor.RightPart, node) {
+            case accessor is AccessorExpressionSyntax
+                when object.ReferenceEquals(accessor.LeftPart, node) ||
+                    object.ReferenceEquals(accessor.RightPart, node) {
                 parent = accessor
                 return true
             }
@@ -369,10 +371,11 @@ shared class NullConditionalChain {
                 parent = call
                 return true
             }
-            case deref is UnaryExpressionSyntax when deref.OperatorToken.Kind == SyntaxKind.StarToken &&
-                object.ReferenceEquals(deref.Operand, node) &&
-                deref.Parent is AccessorExpressionSyntax outer &&
-                object.ReferenceEquals(outer.LeftPart, deref) {
+            case deref is UnaryExpressionSyntax
+                when deref.OperatorToken.Kind == SyntaxKind.StarToken &&
+                    object.ReferenceEquals(deref.Operand, node) &&
+                    deref.Parent is AccessorExpressionSyntax outer &&
+                    object.ReferenceEquals(outer.LeftPart, deref) {
                 parent = outer
                 return true
             }

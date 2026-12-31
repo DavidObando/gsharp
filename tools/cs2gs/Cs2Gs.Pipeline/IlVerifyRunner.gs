@@ -782,7 +782,7 @@ open class IlVerifyRunner {
             // Walk up from this assembly's location (and then from the current
             // directory) until we find a directory holding `.config/dotnet-tools.json`
             // or `dotnet-tools.json`.
-            for start in[]string? {
+            for start in[]string?{
                 Path.GetDirectoryName(typeof(IlVerifyRunner).Assembly.Location),
                 Environment.CurrentDirectory
             } {

@@ -59,7 +59,7 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[Cols] {
             let migrationBuilderType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "MigrationBuilder")
             let migrationBuilder object? = Activator.CreateInstance(migrationBuilderType)
             let run = GetProgramMethod(consumerAsm, "Run")
-            let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
+            let tableBuilder object? = run.Invoke(nil, []object?{migrationBuilder})
             Assert.NotNull(tableBuilder)
             let getCapturedExpr MethodInfo? = tableBuilder!!
                 .GetType()
@@ -102,7 +102,7 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[StructCols] {
             let migrationBuilderType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "MigrationBuilder")
             let migrationBuilder object? = Activator.CreateInstance(migrationBuilderType)
             let run = GetProgramMethod(consumerAsm, "Run")
-            let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
+            let tableBuilder object? = run.Invoke(nil, []object?{migrationBuilder})
             Assert.NotNull(tableBuilder)
             let getCapturedExpr MethodInfo? = tableBuilder!!
                 .GetType()
@@ -146,7 +146,7 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[Cols] {
             let migrationBuilderType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "MigrationBuilder")
             let migrationBuilder object? = Activator.CreateInstance(migrationBuilderType)
             let run = GetProgramMethod(consumerAsm, "Run")
-            let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
+            let tableBuilder object? = run.Invoke(nil, []object?{migrationBuilder})
             let getCapturedExpr MethodInfo? = tableBuilder!!
                 .GetType()
                 .GetMethod("GetCapturedExpr", BindingFlags.Public | BindingFlags.Instance)
@@ -252,9 +252,8 @@ class MigrationBuilder {
         ) {
             let loadContext = AssemblyLoadContext(consumerAssemblyName, isCollectible: true)
             let libraryAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
-            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAsm
-                .GetName()
-                .Name {
+            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name ==
+                libraryAsm.GetName().Name {
                 libraryAsm
             } else {
                 default(Assembly?)

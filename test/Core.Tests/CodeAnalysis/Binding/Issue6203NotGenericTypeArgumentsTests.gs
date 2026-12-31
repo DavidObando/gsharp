@@ -70,12 +70,7 @@ open class Issue6203NotGenericTypeArgumentsTests {
     @Theory
     @InlineData("let o = Op[int32, int32]()", "[int32, int32]", "Op", int32(1)) // `Op` and `Op[T]`
     @InlineData("let o = OpPt[int32, int32]{X: x}", "[int32, int32]", "OpPt", int32(1))
-    @InlineData(
-        "let o = Tri[int32]()",
-        "[int32]",
-        "Tri",
-        int32(2)
-    ) // the lowest arity of `Tri[X, Y]` and `Tri[X, Y, Z]`
+    @InlineData("let o = Tri[int32]()", "[int32]", "Tri", int32(2)) // the lowest arity of `Tri[X, Y]` and `Tri[X, Y, Z]`
     @InlineData("let h = Host.Twin[int32, int32]()", "[int32, int32]", "Twin", int32(1))
     // #6289: nested-type lookup filters by arity before hiding, so `DerivedRack.Slot[int32, int32]()` reaches
     // the inherited `BaseRack.Slot[T]` and reports its arity.
@@ -84,12 +79,7 @@ open class Issue6203NotGenericTypeArgumentsTests {
     // reaches `func (c C) Hidden[T](x T) T` and reports its arity.
     @InlineData("let k = c.Hidden[int32, int32](x)", "[int32, int32]", "Hidden", int32(1))
     @InlineData("let b = Big[int32]()", "[int32]", "Big", int32(17)) // no limit on the number of type parameters
-    @InlineData(
-        "let i = ItemAlias[int32, int32]()",
-        "[int32, int32]",
-        "ItemAlias",
-        int32(1)
-    ) // reaches `Shelf.ItemAlias[T]`
+    @InlineData("let i = ItemAlias[int32, int32]()", "[int32, int32]", "ItemAlias", int32(1)) // reaches `Shelf.ItemAlias[T]`
     @InlineData("let t = Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1)) // `Task` and `Task<TResult>`
     // A source generic type with the name of a non-generic imported class (`System.Range`, `System.Random`,
     // `System.Version`, `System.Index`).

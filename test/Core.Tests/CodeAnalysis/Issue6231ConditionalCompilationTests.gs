@@ -660,7 +660,7 @@ class Child : Parent {
         let flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public
         let treeMap = typeof(ConditionalCompilationMap)
             .GetMethod("GetTree", flags)!!
-            .Invoke(activity, []object? {tree})!!
+            .Invoke(activity, []object?{tree})!!
         let regions = cast[System.Collections.IEnumerable](
             treeMap.GetType().GetField("Regions", flags)!!.GetValue(treeMap)!!
         )
@@ -789,7 +789,7 @@ class Child : Parent {
 
         // Replay the lazy initializer's CAS after a setter, without scheduler timing or a production hook.
         compilation.PreprocessorSymbols = ImmutableHashSet.Create("NEW")
-        publication.Invoke(nil, []object? {compilation, stale})
+        publication.Invoke(nil, []object?{compilation, stale})
         Assert.True(compilation.IsActive(tree.Root.Members[0]))
         Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
     }
@@ -815,7 +815,7 @@ class Child : Parent {
         let activity = compilation.ConditionalCompilation
         let treeMap = typeof(ConditionalCompilationMap)
             .GetMethod("GetTree", BindingFlags.Instance | BindingFlags.NonPublic)!!
-            .Invoke(activity, []object? {tree})!!
+            .Invoke(activity, []object?{tree})!!
         let regions = cast[System.Collections.ICollection](
             treeMap.GetType().GetField("Regions", BindingFlags.Instance | BindingFlags.NonPublic)!!.GetValue(treeMap)!!
         )

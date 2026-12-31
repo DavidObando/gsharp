@@ -115,8 +115,7 @@ func Main() {
             nested.Instructions,
             (instruction IlInstruction) -> IsLeave(instruction.OpCode) &&
                 IsInside(instruction.Offset, inner) &&
-                instruction.BranchTarget >= outer.HandlerOffset +
-                outer.HandlerLength
+                instruction.BranchTarget >= outer.HandlerOffset + outer.HandlerLength
         )
         Assert.Equal(2, nestedRegions.Count((region ExceptionRegion) -> IsCleanupHandler(nested, region)))
         let nestedContinue = program.ReadMethod("NestedContinueOut")
@@ -131,8 +130,7 @@ func Main() {
             nestedContinue.Instructions,
             (instruction IlInstruction) -> IsLeave(instruction.OpCode) &&
                 IsInside(instruction.Offset, continueInner) &&
-                instruction.BranchTarget >= continueOuter.HandlerOffset +
-                continueOuter.HandlerLength
+                instruction.BranchTarget >= continueOuter.HandlerOffset + continueOuter.HandlerLength
         )
         Assert.Equal(2, continueRegions.Count((region ExceptionRegion) -> IsCleanupHandler(nestedContinue, region)))
     }
@@ -336,8 +334,7 @@ func Main() {
             (region ExceptionRegion) -> method.Instructions.Count(
                 (instruction IlInstruction) -> IsLeave(instruction.OpCode) &&
                     IsInside(instruction.Offset, region) &&
-                    instruction.BranchTarget >= region.HandlerOffset +
-                    region.HandlerLength
+                    instruction.BranchTarget >= region.HandlerOffset + region.HandlerLength
             ) >= 2
         )
         AssertCleanupHandlers(method)
@@ -539,8 +536,7 @@ Console.WriteLine(trace)`
             .Instructions
             .Where(
                 (instruction IlInstruction) -> instruction.Offset >= spanCleanup.HandlerOffset &&
-                    instruction.Offset < spanCleanup.HandlerOffset +
-                    spanCleanup.HandlerLength
+                    instruction.Offset < spanCleanup.HandlerOffset + spanCleanup.HandlerLength
             )
             .ToArray()
         Assert.Equal(OpCodes.Ldc_I4_0, spanHandler[0].OpCode)
@@ -913,8 +909,7 @@ async func Run() {
                 method.Instructions.Count(
                     (instruction IlInstruction) -> IsLeave(instruction.OpCode) &&
                         IsInside(instruction.Offset, region) &&
-                        instruction.BranchTarget >= region.HandlerOffset +
-                        region.HandlerLength
+                        instruction.BranchTarget >= region.HandlerOffset + region.HandlerLength
                 ) >= 2,
                 "Expected body exit plus normal fallthrough leave in ${method.Name}."
             )
@@ -933,8 +928,7 @@ async func Run() {
                 .Instructions
                 .Where(
                     (instruction IlInstruction) -> instruction.Offset >= region.HandlerOffset &&
-                        instruction.Offset < region.HandlerOffset +
-                        region.HandlerLength
+                        instruction.Offset < region.HandlerOffset + region.HandlerLength
                 )
                 .ToArray()
             return handler.Any(
@@ -947,13 +941,10 @@ async func Run() {
             outer ExceptionRegion,
             inner ExceptionRegion
         ) bool -> outer.TryOffset <= inner.TryOffset &&
-            outer.TryOffset +
-            outer.TryLength >= inner.HandlerOffset +
-            inner.HandlerLength
+            outer.TryOffset + outer.TryLength >= inner.HandlerOffset + inner.HandlerLength
 
         private func IsInside(offset int32, region ExceptionRegion) bool -> offset >= region.TryOffset &&
-            offset < region.TryOffset +
-            region.TryLength
+            offset < region.TryOffset + region.TryLength
 
         private func IsLeave(opcode OpCode) bool -> opcode == OpCodes.Leave || opcode == OpCodes.Leave_S
 

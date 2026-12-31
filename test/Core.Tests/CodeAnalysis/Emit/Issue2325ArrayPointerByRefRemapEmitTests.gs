@@ -320,7 +320,7 @@ open class Issue2325ArrayPointerByRefRemapEmitTests {
                 throw InvalidOperationException(
                     "ReflectionMetadataEmitter's private constructor signature changed; update this test's reflection probe."
                 )
-            return cast[ReflectionMetadataEmitter](ctor.Invoke([]object? {program, references, nil, false, nil}))
+            return cast[ReflectionMetadataEmitter](ctor.Invoke([]object?{program, references, nil, false, nil}))
         }
 
         /// Assembles the same reference closure the .NET SDK (and cs2gs) would

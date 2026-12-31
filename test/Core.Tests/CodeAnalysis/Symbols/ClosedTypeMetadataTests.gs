@@ -430,7 +430,10 @@ namespace ClosedFallback6361 {
                 // FallbackBase
                 let baseBody = EmitChainingCtor(objCtorRef)
                 let baseCtorDef = metadata.AddMethodDefinition(
-                    MethodAttributes.Family | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                    MethodAttributes.Family |
+                        MethodAttributes.HideBySig |
+                        MethodAttributes.SpecialName |
+                        MethodAttributes.RTSpecialName,
                     MethodImplAttributes.IL | MethodImplAttributes.Managed,
                     metadata.GetOrAddString(".ctor"),
                     voidCtorSigHandle,
@@ -438,7 +441,10 @@ namespace ClosedFallback6361 {
                     MetadataTokens.ParameterHandle(1)
                 )
                 let baseTypeDef = metadata.AddTypeDefinition(
-                    TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+                    TypeAttributes.Public |
+                        TypeAttributes.Abstract |
+                        TypeAttributes.Class |
+                        TypeAttributes.BeforeFieldInit,
                     metadata.GetOrAddString(fromNs),
                     metadata.GetOrAddString("FallbackBase"),
                     objTypeRef,
@@ -453,7 +459,10 @@ namespace ClosedFallback6361 {
                 // SubA
                 let subABody = EmitChainingCtor(baseCtorDef)
                 let subACtorDef = metadata.AddMethodDefinition(
-                    MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                    MethodAttributes.Public |
+                        MethodAttributes.HideBySig |
+                        MethodAttributes.SpecialName |
+                        MethodAttributes.RTSpecialName,
                     MethodImplAttributes.IL | MethodImplAttributes.Managed,
                     metadata.GetOrAddString(".ctor"),
                     voidCtorSigHandle,
@@ -461,7 +470,10 @@ namespace ClosedFallback6361 {
                     MetadataTokens.ParameterHandle(1)
                 )
                 metadata.AddTypeDefinition(
-                    TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+                    TypeAttributes.Public |
+                        TypeAttributes.Sealed |
+                        TypeAttributes.Class |
+                        TypeAttributes.BeforeFieldInit,
                     metadata.GetOrAddString(fromNs),
                     metadata.GetOrAddString("SubA"),
                     baseTypeDef,
@@ -472,7 +484,10 @@ namespace ClosedFallback6361 {
                 // SubB
                 let subBBody = EmitChainingCtor(baseCtorDef)
                 let subBCtorDef = metadata.AddMethodDefinition(
-                    MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                    MethodAttributes.Public |
+                        MethodAttributes.HideBySig |
+                        MethodAttributes.SpecialName |
+                        MethodAttributes.RTSpecialName,
                     MethodImplAttributes.IL | MethodImplAttributes.Managed,
                     metadata.GetOrAddString(".ctor"),
                     voidCtorSigHandle,
@@ -480,7 +495,10 @@ namespace ClosedFallback6361 {
                     MetadataTokens.ParameterHandle(1)
                 )
                 metadata.AddTypeDefinition(
-                    TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+                    TypeAttributes.Public |
+                        TypeAttributes.Sealed |
+                        TypeAttributes.Class |
+                        TypeAttributes.BeforeFieldInit,
                     metadata.GetOrAddString(fromNs),
                     metadata.GetOrAddString("SubB"),
                     baseTypeDef,

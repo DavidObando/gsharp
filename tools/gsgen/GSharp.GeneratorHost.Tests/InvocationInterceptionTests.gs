@@ -563,7 +563,7 @@ shared class Program {
             "BoundTargets",
             BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
         )!!
-        let targets = cast[Dictionary[string, MethodInfo]](targetsMethod.Invoke(nil, []object? {compilation}))
+        let targets = cast[Dictionary[string, MethodInfo]](targetsMethod.Invoke(nil, []object?{compilation}))
         let tree = CSharpSyntaxTree.ParseText(projection, CSharpParseOptions(LanguageVersion.Latest))
         let roslyn = CSharpCompilation
             .Create("Projection")
@@ -997,9 +997,8 @@ func Use() int32 -> Run(ref State.Box.Item)`
             .DescendantNodesAndSelf()
             .OfType[GsCallExpressionSyntax]()
             .First(
-                (node GsCallExpressionSyntax) -> node
-                    .Identifier
-                    .ValueText == (if kind == "loop" { "Touch" } else { "Abs" })
+                (node GsCallExpressionSyntax) -> node.Identifier.ValueText ==
+                    (if kind == "loop" { "Touch" } else { "Abs" })
             )
         let key = InvocationInterception.Key(call)!!
         let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
@@ -1813,7 +1812,7 @@ func Run() string -> string.Concat("a", "b")`, "Input.gs"))
             BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
             []Type{typeof(GsCompilation), typeof(string)}
         )!!
-        let projection = cast[string](append.Invoke(nil, []object? {compilation, stub}))
+        let projection = cast[string](append.Invoke(nil, []object?{compilation, stub}))
         Assert.Contains("namespace __GsgenInvocations2.Site0", projection, StringComparison.Ordinal)
         let roslyn = CSharpCompilation
             .Create("Projection")
