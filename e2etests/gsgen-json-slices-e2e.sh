@@ -43,6 +43,7 @@ class Result {
 @JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)
 @JsonSerializable(typeof(Result))
 @JsonSerializable(typeof(Dictionary[string, List[int32]]), TypeInfoPropertyName: "NestedDictionary")
+@JsonSerializable(typeof(slice[int32]), TypeInfoPropertyName: "NativeSlice")
 partial class ResultContext : JsonSerializerContext {}
 
 func Main() {
@@ -63,6 +64,7 @@ func Main() {
     let nestedInfo = ResultContext.Default.NestedDictionary
     let dictionary = JsonSerializer.Deserialize("{\"x\":[1,2]}", nestedInfo)!!
     Console.WriteLine(JsonSerializer.Serialize(dictionary, nestedInfo))
+    Console.WriteLine(JsonSerializer.Serialize(slice[int32]{1, 2}, ResultContext.Default.NativeSlice))
 }
 SOURCE
 
@@ -73,5 +75,5 @@ if [[ "$build" == *SYSLIB1225* || "$build" == *CS8785* ]]; then
 fi
 output=$(dotnet run --project JsonSlices.gsproj -c Release --no-build --no-restore)
 expected='{"values":[1.5],"items":[{"label":"i"}],"nested":[[2,3]],"optionalValues":[null,4],"maybeItems":null,"optionalElements":[null,{"label":"j"}]}'
-[[ "$output" == "$expected"$'\n'"$expected"$'\n''{"x":[1,2]}' ]] || { printf 'Unexpected JSON round trips:\n%s\n' "$output"; exit 1; }
-echo 'Generated JSON context round-tripped slice properties and a nested generic dictionary.'
+[[ "$output" == "$expected"$'\n'"$expected"$'\n''{"x":[1,2]}'$'\n''[1,2]' ]] || { printf 'Unexpected JSON output:\n%s\n' "$output"; exit 1; }
+echo 'Generated JSON context round-tripped slice properties and a nested generic dictionary, and wrote a native slice.'

@@ -171,9 +171,18 @@ class Local {
     @InlineData("List[[]int32]", "System.Collections.Generic.List<int[]>")
     @InlineData(
         "Dictionary[string, slice[Local?]]",
-        "System.Collections.Generic.Dictionary<string, Gsharp.Values.Slice<App.Local>>"
+        "System.Collections.Generic.Dictionary<string, Gsharp.Values.Slice<App.Local?>>"
     )
-    @InlineData("Box[List[Local?]]", "App.Box<System.Collections.Generic.List<App.Local>>")
+    @InlineData("List[Local?]", "System.Collections.Generic.List<App.Local?>")
+    @InlineData("Box[string?]", "App.Box<string?>")
+    @InlineData(
+        "Dictionary[string, List[Local?]]",
+        "System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<App.Local?>>"
+    )
+    @InlineData("Box[List[Local?]]", "App.Box<System.Collections.Generic.List<App.Local?>>")
+    @InlineData("Local?", "App.Local")
+    @InlineData("List[_]", "System.Collections.Generic.List<>")
+    @InlineData("[][,]int32", "int[][*,*]")
     func TypeOfArgumentBindsToTheConstructedRuntimeType(operand string, expected string) {
         let stub = StubTestSupport.Project(`
 package App
@@ -190,7 +199,15 @@ class Holder {
 `.Replace("OPERAND", operand))
         let attribute = SingleAttribute(stub, "Target")
         let value = Assert.IsAssignableFrom[ITypeSymbol](attribute.ConstructorArguments.Single().Value)
-        Assert.Equal(expected, value.ToDisplayString())
+        let format = SymbolDisplayFormat.CSharpErrorMessageFormat
+        Assert.Equal(
+            expected,
+            value.ToDisplayString(
+                format.WithMiscellaneousOptions(
+                    format.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
+                )
+            )
+        )
     }
 
     @Fact
