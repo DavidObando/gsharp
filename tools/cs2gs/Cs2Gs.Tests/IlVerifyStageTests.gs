@@ -427,6 +427,7 @@ System.IndexOutOfRangeException`)
             this.run = run
             this.globalExecutable = globalExecutable
             this.runGlobal = runGlobal
+            this.StartArguments = Array.Empty[string]()
         }
 
         prop Attempts int32 {
@@ -439,13 +440,21 @@ System.IndexOutOfRangeException`)
             private set;
         }
 
+        /// The arguments with which the last process was started. The scripts
+        /// get the arguments that ilverify reads from the response file.
+        prop StartArguments IReadOnlyList[string] {
+            get;
+            private set;
+        }
+
         override func EnsureToolAvailable() bool -> true
 
         protected override func ResolveGlobalToolExecutable() string? -> this.globalExecutable
 
         protected override func RunDotnet(arguments IReadOnlyList[string])(Exit int32, Output string) {
             this.Attempts++
-            return this.run(this.Attempts, arguments)
+            this.StartArguments = arguments
+            return this.run(this.Attempts, WithResponseFileExpanded(arguments))
         }
 
         protected override func RunGlobalTool(executablePath string, arguments IReadOnlyList[string])(
@@ -453,11 +462,77 @@ System.IndexOutOfRangeException`)
             Output string
         ) {
             this.GlobalAttempts++
+            this.StartArguments = arguments
             return if this.runGlobal != nil {
-                this.runGlobal(executablePath, arguments)
+                this.runGlobal(executablePath, WithResponseFileExpanded(arguments))
             } else {
                 (1, "global ilverify not configured")
             }
+        }
+
+        shared {
+            private func WithResponseFileExpanded(arguments IReadOnlyList[string]) IReadOnlyList[string] {
+                let expanded = List[string](arguments.SkipLast(1))
+                expanded.AddRange(File.ReadAllLines(arguments.Last().Substring(1)))
+                return expanded
+            }
+        }
+    }
+
+    /// The command line stays short on every platform: it names a response
+    /// file, which is gone after the run.
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Verify_PassesTheArgumentsInAResponseFile_AndDeletesIt(useGlobalTool bool) {
+        let runner = ScriptedIlVerifyRunner(
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+                return if useGlobalTool {
+                    (1, "Cannot find a manifest file.")
+                } else {
+                    (0, "All Classes and Methods Verified.")
+                }
+            },
+            globalExecutable: "/tools/ilverify",
+            runGlobal: func(_ string, _ IReadOnlyList[string])(Exit int32, Output string) {
+                return (0, "All Classes and Methods Verified.")
+            }
+        )
+        let assembly = FakeAssembly("response-file")
+        Assert.True(runner.Verify(assembly).Succeeded)
+        let toolArguments = if useGlobalTool {
+            Array.Empty[string]()
+        } else {
+            []string{"tool", "run", "ilverify", "--"}
+        }
+        Assert.Equal(toolArguments, runner.StartArguments.SkipLast(1).ToArray())
+        let responseFile = runner.StartArguments.Last()
+        Assert.StartsWith("@", responseFile, StringComparison.Ordinal)
+        Assert.False(File.Exists(responseFile.Substring(1)))
+        File.Delete(assembly)
+    }
+
+    /// Windows refuses a command line of 32,767 characters or more. The runner
+    /// passes every library beside the assembly, here in a folder with blanks
+    /// in its name.
+    @Fact
+    func Verify_AcceptsReferencesLongerThanAWindowsCommandLine() {
+        if !IlVerifyRunner.IsEnabled || !IlVerifyToolAvailable() {
+            return
+        }
+        const CommandLineLimit = 32_767
+        let directory = NewOutputRoot("ilverify long references")
+        let assemblyPath = Path.Combine(directory, "Oahu.UI.dll")
+        EmitAvaloniaXamlClosureFixture(assemblyPath)
+        try {
+            for i in 0 ... 300 {
+                File.Copy(assemblyPath, Path.Combine(directory, "Reference.$i.dll"))
+            }
+            Assert.True(Directory.GetFiles(directory).Sum((path string) -> path.Length) > CommandLineLimit)
+            let result = IlVerifyRunner().Verify(assemblyPath)
+            Assert.True(result.Succeeded, result.Output)
+        } finally {
+            Directory.Delete(directory, recursive: true)
         }
     }
 
@@ -484,6 +559,35 @@ System.IndexOutOfRangeException`)
         Assert.True(result.Succeeded)
         Assert.Equal(1, runner.Attempts)
         Assert.Equal(1, runner.GlobalAttempts)
+        File.Delete(assembly)
+    }
+
+    /// After the fallback, the retry of a crashed verification stays with the
+    /// installed executable: the local tool would only report again that it is
+    /// missing, and the findings after the crash would be lost.
+    @Fact
+    func Verify_CrashOfGlobalIlVerify_RetriesWithTheGlobalExecutable() {
+        var globalRuns = 0
+        let runner = ScriptedIlVerifyRunner(
+            func(_ int32, _ IReadOnlyList[string])(Exit int32, Output string) {
+                return (1, "Cannot find a manifest file.")
+            },
+            globalExecutable: "/tools/ilverify",
+            runGlobal: func(_ string, arguments IReadOnlyList[string])(Exit int32, Output string) {
+                globalRuns++
+                if globalRuns == 1 {
+                    return (1, "Verifying [App]Program.Crash\nSystem.IndexOutOfRangeException")
+                }
+                Assert.Contains("--exclude", arguments)
+                return (2, ErrorLine("PostCrash"))
+            }
+        )
+        let assembly = FakeAssembly("global-crash")
+        let result = runner.Verify(assembly)
+        Assert.Equal("Program::PostCrash()", Assert.Single(result.Errors).Method)
+        Assert.Equal("[App]Program.Crash", Assert.Single(result.IncompleteMembers))
+        Assert.Equal(1, runner.Attempts)
+        Assert.Equal(2, runner.GlobalAttempts)
         File.Delete(assembly)
     }
 

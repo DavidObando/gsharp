@@ -1322,13 +1322,7 @@ shared class SpillSequenceSpiller {
                             clrGroup.SymbolicMethodTypeArguments
                         ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
                     } else {
-                        BoundClrMethodGroupExpression(
-                            clrGroup.Syntax,
-                            spilledRecv.Value,
-                            clrGroup.DeclaringType,
-                            clrGroup.MethodName,
-                            clrGroup.Candidates
-                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                        clrGroup.WithUnresolvedReceiver(spilledRecv.Value, clrGroup.DeclaringTypeSymbol)
                     }
                     return BoundSpillSequenceExpression(nil, spilledRecv.Locals, spilledRecv.SideEffects, rebuilt)
                 }

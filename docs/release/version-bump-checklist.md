@@ -110,13 +110,15 @@ ADRs, and `docs/vs-gsharp-compatibility.md` (a dated compatibility record).
 
 Stable `v*` tag pushes run `publish-finalize` inside `build.yml`; once `build`
 completes, [`.github/workflows/release-website-sync.yml`](../../.github/workflows/release-website-sync.yml)
-runs automatically via `workflow_run`:
+runs automatically via `workflow_run`. It skips missing releases, drafts, and
+prereleases. Other GitHub API errors fail the job.
 
 1. [`build/generate-release-highlights.py`](../../build/generate-release-highlights.py)
-   reads GitHub's categorized release notes (configured by `.github/release.yml`),
-   generates human-readable editorial highlights via GitHub Models (falling back
-   to categorized notes if the API is unavailable), and prepends them to the
-   GitHub Release body.
+   uses the release's `<!-- editorial-highlights -->` … `<!-- /editorial-highlights -->`
+   block as reviewed text for the website without editing the release. If there is
+   no block, it builds deterministic highlights from the categorized release notes.
+   A `Breaking changes` category appears first when present. The workflow adds the
+   new block to the release unless `skip_release_edit` is enabled.
 2. [`build/bump-website-release.py`](../../build/bump-website-release.py)
    updates `website/src/data/release.json`, tracked version references,
    historical archive hashes, docs snapshots (including cutting a new
@@ -133,6 +135,17 @@ automatically. Without that secret, the workflow falls back to `GITHUB_TOKEN`
 and opens the PR for manual check trigger or merge. You can also run the
 workflow manually via **Actions → Sync website for release** (`workflow_dispatch`)
 for any already-published tag.
+Select `regenerate_highlights` only to replace an existing reviewed block; combine
+it with `skip_release_edit` to generate website text without editing the release.
+
+[GitHub Models retired on July 30, 2026](https://docs.github.com/en/github-models).
+GitHub does not document a replacement chat-completions endpoint for the workflow's
+`GITHUB_TOKEN` and `models: read` permission. No model is required. To opt in to an
+approved, compatible HTTPS chat-completions endpoint, set the repository variables
+`RELEASE_MODELS_URL` and `RELEASE_MODELS_MODEL` and the secret `RELEASE_MODELS_TOKEN`.
+Only the public PR list is sent, never reviewed release text or local notes files.
+If the endpoint fails or returns an invalid response, the workflow uses deterministic
+highlights.
 
 ## Patch release in the same line (0.4.N to 0.4.M)
 
