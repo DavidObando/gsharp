@@ -90,6 +90,18 @@ references, including positional constructor parameters and their generated
 properties, and collection elements (`List<T>` → `List<T?>`). Collection-element
 ownership is independent of whether the collection reference is nullable.
 
+An inferred oblivious selector can pass null through when its consumers
+accept nullable results. A sequence passed to a parameter with a fixed
+non-null element type keeps the selector's existing assertion when G# cannot
+pass the sequence without checking its elements.
+
+The remaining cases include `foreach` bodies that check their element for
+null, explicit scalar locals such as `string v = q.First()`, reads through a
+local such as `z.Value`, and projected lists passed to methods. Factory and
+task cases still include `ConditionalWeakTable.GetValue` and `Task.WhenAll`.
+Reading `Task.Run(...).Result` into an explicitly typed oblivious local can
+also retain the lambda assertion.
+
 A single `CanWiden` decision requires complete source-scope discovery and a
 compatible consumer for every read. Scalar and element keys use the same full
 run traversal and parameter/contract aliases, including setter `value` reads.
