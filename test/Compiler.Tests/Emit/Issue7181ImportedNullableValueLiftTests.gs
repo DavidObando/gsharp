@@ -2,7 +2,10 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Symbols
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import System
+import System.IO
 import System.Linq
 import Xunit
 
@@ -15,7 +18,8 @@ class Issue7181ImportedNullableValueLiftTests {
     func ObliviousValueLiftsMaterializeTheWrapperAtImportedCallSites(mode MetadataModelMode, explicitReferences bool) {
         using let metadata = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let producer = fixture.CompileCSharp(`#nullable disable
+        let producer = Path.Combine(fixture.Directory, "ObliviousLift.dll")
+        let source = `#nullable disable
 using System.Collections.Generic;
 using System.Threading.Tasks;
 namespace ObliviousLift;
@@ -25,7 +29,17 @@ public static class Api {
     public static ValueTask<string> Task() => new ValueTask<string>("task");
     public static KeyValuePair<string, string> Pair() => new KeyValuePair<string, string>("k", "pair");
 }
-`, "ObliviousLift")
+`
+        let compilation = CSharpCompilation.Create(
+            "ObliviousLift",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source)},
+            ReferenceClosure
+                .RefPackAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        let emitted = compilation.Emit(producer)
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
         let refs = fixture.ReferencePackArguments(explicitReferences).Append("/r:" + producer).ToArray()
         let program = fixture.Compile(`import System
 import System.Collections.Generic
