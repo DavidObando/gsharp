@@ -1651,12 +1651,74 @@ class CSharpTypeMapper {
         )
         let reference = NamedTypeReference(syntheticName)
         this.anonymousTypeRegistry.Register(shapeKey, reference, context.FilePath, this.AnonymousOutputPackage)
+        if this.AnonymousOutputPackage.Length > 0 {
+            this.anonymousTypeRegistry.RecordCompanionProperties(syntheticName, properties, location)
+        }
         if hasContractVariant {
             this.anonymousTypeRegistry.RegisterContractVariant(reference)
         }
         this.declaredAnonymousShapes.Add(shapeKey)
         this.pendingAnonymousDataClasses.Add(declaration)
         return (reference, properties, mappedPropertyTypes)
+    }
+
+    internal func QualifySharedAnonymousDeclaration(
+        declaration TypeDeclaration,
+        context TranslationContext
+    ) TypeDeclaration {
+        let (properties, location) = this.anonymousTypeRegistry.GetCompanionProperties(declaration.Name)
+        let qualify = func(symbol INamedTypeSymbol, mapped NamedTypeReference) GTypeReference {
+            if symbol.IsAnonymousType || MapPredefinedName(symbol.SpecialType) != nil {
+                return mapped
+            }
+            if mapped.ContainingType != nil {
+                return NamedTypeReference(
+                    this.Names(context).GetName(symbol),
+                    mapped.TypeArguments,
+                    mapped.ContainingType
+                )
+            }
+            if !IsLiftedNestedDelegate(symbol) && HasGenericContainingType(symbol) {
+                return NamedTypeReference(
+                    this.Names(context).GetName(symbol),
+                    mapped.TypeArguments,
+                    this.MapDestinationSafeType(symbol.ContainingType, context, location)
+                )
+            }
+            let name = if symbol.ContainingType == nil && symbol.ContainingNamespace.IsGlobalNamespace {
+                this.Names(context).GetName(symbol)
+            } else {
+                this.RenderDestinationSafeTypeName(symbol, context, location)
+            }
+            return NamedTypeReference(name, mapped.TypeArguments)
+        }
+        let parameters = declaration
+            .PrimaryConstructorParameters!!
+            .Select(
+                (parameter Cs2Gs.CodeModel.Ast.Parameter, index int32) -> Cs2Gs
+                    .CodeModel
+                    .Ast
+                    .Parameter(
+                        parameter.Name,
+                        MergeAnonymousNullability(
+                            parameter.Type,
+                            TranslationContext.GetRawCSharpPropertyType(
+                                properties[index],
+                                RawRoslynTypeReason.InteropMetadata
+                            ),
+                            qualify
+                        )
+                    )
+            )
+            .ToList()
+        return TypeDeclaration(
+            declaration.Kind,
+            declaration.Name,
+            primaryConstructorParameters: parameters,
+            members: declaration.Members,
+            visibility: declaration.Visibility,
+            attributes: declaration.Attributes
+        )
     }
 
     internal func GetAnonymousPropertyType(
@@ -6443,7 +6505,11 @@ class CSharpTypeMapper {
             return children
         }
 
-        private func MergeAnonymousNullability(mapped GTypeReference, symbol ITypeSymbol?) GTypeReference {
+        private func MergeAnonymousNullability(
+            mapped GTypeReference,
+            symbol ITypeSymbol?,
+            qualify((INamedTypeSymbol, NamedTypeReference) -> GTypeReference)? = nil
+        ) GTypeReference {
             var symbol = symbol
             let nullableValueWrapper = symbol is INamedTypeSymbol{
                 OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T},
@@ -6456,17 +6522,76 @@ class CSharpTypeMapper {
                 symbol = nullableValue.TypeArguments[0]
             }
             let nullable = mapped.IsNullable ||
-                nullableValueWrapper ||
+                qualify == nil &&
                 (
-                    NullabilityImportAdapter.IsDeclaredNullable(symbol) &&
-                        CanAnnotateTypeParameterNullableInGSharp(symbol)
+                    nullableValueWrapper ||
+                        (
+                            NullabilityImportAdapter.IsDeclaredNullable(symbol) &&
+                                CanAnnotateTypeParameterNullableInGSharp(symbol)
+                        )
                 )
             var merged GTypeReference
             if symbol is IArrayTypeSymbol arraySymbol && mapped is ArrayTypeReference array {
                 merged = ArrayTypeReference(
-                    MergeAnonymousNullability(array.ElementType, arraySymbol.ElementType),
+                    MergeAnonymousNullability(array.ElementType, arraySymbol.ElementType, qualify),
                     array.Rank
                 )
+            } else if qualify != nil &&
+                symbol is IPointerTypeSymbol pointerSymbol &&
+                mapped is PointerTypeReference pointer {
+                merged = PointerTypeReference(
+                    MergeAnonymousNullability(pointer.ElementType, pointerSymbol.PointedAtType, qualify)
+                )
+            } else if qualify != nil &&
+                symbol is INamedTypeSymbol{TypeArguments: {Length: 1} arguments} &&
+                mapped is ManagedReferenceTypeReference managed {
+                merged = ManagedReferenceTypeReference(
+                    MergeAnonymousNullability(managed.ElementType, arguments[0], qualify),
+                    managed.IsReadOnly
+                )
+            } else if qualify != nil &&
+                symbol is INamedTypeSymbol{TypeArguments: {Length: 1} sliceArguments} &&
+                mapped is NativeSliceTypeReference slice {
+                merged = NativeSliceTypeReference(
+                    MergeAnonymousNullability(slice.ElementType, sliceArguments[0], qualify),
+                    slice.IsReadOnly
+                )
+            } else if qualify != nil &&
+                symbol is IFunctionPointerTypeSymbol pointerSignature &&
+                mapped is FunctionPointerTypeReference function &&
+                function.ParameterTypes.Count == pointerSignature.Signature.Parameters.Length {
+                let signature = pointerSignature.Signature
+                let parameters = function
+                    .ParameterTypes
+                    .Select(
+                        (parameter GTypeReference, index int32) -> MergeAnonymousNullability(
+                            parameter,
+                            TranslationContext.GetRawCSharpParameterType(
+                                signature.Parameters[index],
+                                RawRoslynTypeReason.InteropMetadata
+                            ),
+                            qualify
+                        )
+                    )
+                    .ToList()
+                let result = if function.ReturnType is {} resultType {
+                    MergeAnonymousNullability(
+                        resultType,
+                        TranslationContext.GetRawCSharpReturnType(signature, RawRoslynTypeReason.InteropMetadata),
+                        qualify
+                    )
+                } else {
+                    default(GTypeReference?)
+                }
+                merged = if function.IsUnmanagedExtended {
+                    cast[GTypeReference](
+                        FunctionPointerTypeReference(function.UnmanagedConventions, parameters, result)
+                    )
+                } else {
+                    cast[GTypeReference](
+                        FunctionPointerTypeReference(function.IsManaged, function.CallingConvention, parameters, result)
+                    )
+                }
             } else if symbol is INamedTypeSymbol{IsTupleType: true} tupleSymbol &&
                 mapped is TupleTypeReference tuple &&
                 tupleSymbol.TupleElements.Length == tuple.ElementTypes.Count {
@@ -6476,7 +6601,8 @@ class CSharpTypeMapper {
                         .Select(
                             (element IFieldSymbol, index int32) -> MergeAnonymousNullability(
                                 tuple.ElementTypes[index],
-                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata)
+                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata),
+                                qualify
                             )
                         )
                         .ToList(),
@@ -6486,23 +6612,29 @@ class CSharpTypeMapper {
                 mapped is ArrowTypeReference arrow &&
                 invoke.Parameters.Length == arrow.ParameterTypes.Count &&
                 (if invoke.ReturnsVoid { arrow.ReturnTypes.Count == 0 } else { arrow.ReturnTypes.Count == 1 }) {
-                merged = MergeAnonymousDelegateNullability(arrow, invoke)
+                merged = MergeAnonymousDelegateNullability(arrow, invoke, qualify)
             } else if symbol is INamedTypeSymbol namedSymbol &&
                 mapped is NamedTypeReference named &&
                 namedSymbol.TypeArguments.Length == named.TypeArguments.Count {
-                merged = NamedTypeReference(
+                let namedResult = NamedTypeReference(
                     named.Name,
                     namedSymbol
                         .TypeArguments
                         .Select(
                             (argument ITypeSymbol, index int32) -> MergeAnonymousNullability(
                                 named.TypeArguments[index],
-                                argument
+                                argument,
+                                qualify
                             )
                         )
                         .ToList(),
-                    MergeAnonymousContainingType(named, namedSymbol)
+                    MergeAnonymousContainingType(named, namedSymbol, qualify)
                 )
+                merged = if qualify == nil {
+                    cast[GTypeReference](namedResult)
+                } else {
+                    qualify(namedSymbol, namedResult)
+                }
             } else {
                 merged = mapped
             }
@@ -6511,28 +6643,29 @@ class CSharpTypeMapper {
 
         private func MergeAnonymousContainingType(
             mapped NamedTypeReference,
-            symbol INamedTypeSymbol
+            symbol INamedTypeSymbol,
+            qualify((INamedTypeSymbol, NamedTypeReference) -> GTypeReference)?
         ) GTypeReference? -> if symbol.ContainingType != nil &&
             mapped.ContainingType != nil {
-            MergeAnonymousNullability(mapped.ContainingType, symbol.ContainingType)
+            MergeAnonymousNullability(mapped.ContainingType, symbol.ContainingType, qualify)
         } else {
             mapped.ContainingType
         }
 
         private func MergeAnonymousDelegateNullability(
             arrow ArrowTypeReference,
-            invoke IMethodSymbol
+            invoke IMethodSymbol,
+            qualify((INamedTypeSymbol, NamedTypeReference) -> GTypeReference)? = nil
         ) ArrowTypeReference {
+            var sourceReturn = TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.InteropMetadata)
+            if qualify != nil && arrow.IsAsync && sourceReturn is INamedTypeSymbol{TypeArguments: {Length: 1} result} {
+                sourceReturn = result[0]
+            }
             let returnTypes = if invoke.ReturnsVoid {
                 arrow.ReturnTypes
             } else {
                 cast[IReadOnlyList[GTypeReference]](
-                    []GTypeReference{
-                        MergeAnonymousNullability(
-                            arrow.ReturnTypes[0],
-                            TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.InteropMetadata)
-                        )
-                    }
+                    []GTypeReference{MergeAnonymousNullability(arrow.ReturnTypes[0], sourceReturn, qualify)}
                 )
             }
             return ArrowTypeReference(
@@ -6541,7 +6674,11 @@ class CSharpTypeMapper {
                     .Select(
                         (parameter IParameterSymbol, index int32) -> MergeAnonymousNullability(
                             arrow.ParameterTypes[index],
-                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
+                            TranslationContext.GetRawCSharpParameterType(
+                                parameter,
+                                RawRoslynTypeReason.InteropMetadata
+                            ),
+                            qualify
                         )
                     )
                     .ToList(),
@@ -6628,6 +6765,19 @@ class AnonymousTypeRegistry {
     // Outer shapes must retain the actual contracts of generated types they contain.
     private let contractVariants HashSet[string] = HashSet[string](StringComparer.Ordinal)
     private let sharedDeclarations HashSet[string] = HashSet[string](StringComparer.Ordinal)
+    private let companionProperties Dictionary[string, (IReadOnlyList[IPropertySymbol], Location?)] =
+    Dictionary[string, (IReadOnlyList[IPropertySymbol], Location?)](StringComparer.Ordinal)
+
+    internal func RecordCompanionProperties(
+        name string,
+        properties IReadOnlyList[IPropertySymbol],
+        location Location?
+    ) {
+        this.companionProperties[name] = (properties, location)
+    }
+
+    internal func GetCompanionProperties(name string)(IReadOnlyList[IPropertySymbol], Location?) ->
+    this.companionProperties[name]
 
     internal func MarkSharedDeclaration(name string) {
         this.sharedDeclarations.Add(name)

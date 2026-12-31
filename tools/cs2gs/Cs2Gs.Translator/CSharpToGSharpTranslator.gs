@@ -169,6 +169,9 @@ partial class CSharpToGSharpTranslator {
         let sharedTypes = List[GNode]()
         let remaining = List[GNode]()
         let registry = context.PackageSplitAnonymousTypes
+        let mapper = CSharpTypeMapper(registry, EmittedNameAllocator.For(context.Compilation)){
+            AnalyzerApiMode = this.analyzerApiMode
+        }
         for member in unit.Members {
             if member is TypeDeclaration declaration &&
                 registry.IsSharedDeclaration(declaration.Name) &&
@@ -179,7 +182,7 @@ partial class CSharpToGSharpTranslator {
                             .FirstOrDefault()
                             ?.Value is LiteralExpression{Kind: LiteralKind.String, Value: "cs2gs:anonymous-type"}
                 ) {
-                sharedTypes.Add(member)
+                sharedTypes.Add(mapper.QualifySharedAnonymousDeclaration(declaration, context))
             } else {
                 remaining.Add(member)
             }
@@ -187,10 +190,13 @@ partial class CSharpToGSharpTranslator {
         if sharedTypes.Count == 0 {
             return (unit, nil)
         }
-        let imports = List[ImportDirective]{ImportDirective(package_)}
-        imports.AddRange(
-            unit.Imports.Where((import_ ImportDirective) -> import_.Name != package_ || import_.Alias != nil)
-        )
+        let imports = List[ImportDirective]()
+        for alias in mapper.SynthesizedTypeAliases.OrderBy(
+            (entry KeyValuePair[string, string]) -> entry.Key,
+            StringComparer.Ordinal
+        ) {
+            imports.Add(ImportDirective(alias.Value, alias.Key))
+        }
         return (
             CompilationUnit(unit.Package, unit.Imports, remaining, unit.LeadingComments, unit.FileAttributes),
             CompilationUnit(imports: imports, members: sharedTypes)
