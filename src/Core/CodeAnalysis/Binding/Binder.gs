@@ -149,17 +149,21 @@ partial class Binder {
             binderCtx.IsUncheckedContext
         )
         let snapshot = statements.CaptureNarrowingBindSnapshot()
-        for var i = probe.binderCtx.NarrowedVariables.Count; i < (snapshot.Frames?.Length ?? 0); i++ {
-            probe.binderCtx.PushNarrowingFrame(Dictionary[AccessPath, TypeSymbol]())
-        }
         probe.statements.RestoreNarrowingBindSnapshot(
-            StatementBinder.NarrowingBindSnapshot(
-                snapshot.Frames,
-                snapshot.Aliases,
-                nil,
-                NonNullByRef: snapshot.NonNullByRef
-            )
+            StatementBinder.NarrowingBindSnapshot(nil, snapshot.Aliases, nil, NonNullByRef: snapshot.NonNullByRef)
         )
+        // A frame snapshot can only roll back the frame that made it.
+        if snapshot.Frames is {} frames {
+            for frame in frames {
+                probe.binderCtx.PushNarrowingFrame(
+                    if frame == nil {
+                        Dictionary[AccessPath, TypeSymbol]()
+                    } else {
+                        Dictionary[AccessPath, TypeSymbol](frame.GetMap())
+                    }
+                )
+            }
+        }
         return probe.statements.BindStatement(syntax)
     }
 

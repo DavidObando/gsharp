@@ -12,16 +12,12 @@ import System.Linq
 internal partial class StatementBinder {
     internal prop ProbeLoopCaptures((StatementSyntax, LoopNilCaptures) -> BoundStatement?)?
     private var activeLoopCaptures LoopNilCaptures?
-    private var activeLoopCaptureOwner FunctionSymbol?
 
     internal func SetLoopCaptureFacts(facts LoopNilCaptures) {
         activeLoopCaptures = facts
-        activeLoopCaptureOwner = function
     }
 
-    private prop HasLoopCaptureFacts bool -> activeLoopCaptures is {} facts &&
-        !facts.IsEmpty &&
-        object.ReferenceEquals(activeLoopCaptureOwner, function)
+    private prop HasLoopCaptureFacts bool -> activeLoopCaptures is {} facts && !facts.IsEmpty
 
     private func LoopCaptureCanStoreNil(variable VariableSymbol) bool {
         if !HasLoopCaptureFacts || activeLoopCaptures is not{} facts {
@@ -36,13 +32,11 @@ internal partial class StatementBinder {
 
     private func BindLoopWithCaptureFacts(syntax StatementSyntax, facts LoopNilCaptures) BoundStatement? {
         let oldCaptures = activeLoopCaptures
-        let oldOwner = activeLoopCaptureOwner
         SetLoopCaptureFacts(facts)
         try {
             return BindStatementCore(syntax)
         } finally {
             activeLoopCaptures = oldCaptures
-            activeLoopCaptureOwner = oldOwner
         }
     }
 
@@ -153,7 +147,7 @@ internal partial class StatementBinder {
         override func VisitExpression(node BoundExpression?) {
             if node is BoundFunctionLiteralExpression functionLiteral && visited.Add(functionLiteral) {
                 let old = literal
-                literal = if functionLiteral.Syntax is {} syntax &&
+                literal = if (functionLiteral.Syntax ?? functionLiteral.Body.Syntax) is {} syntax &&
                     object.ReferenceEquals(syntax.SyntaxTree, loopBody.SyntaxTree) &&
                     syntax.Span.Start >= loopBody.Span.Start &&
                     syntax.Span.End <= loopBody.Span.End {

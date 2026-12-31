@@ -303,12 +303,13 @@ more:
 
 #### Typed loop-capture effects (#6997)
 
-A loop that contains a lambda with a candidate compound write uses a
+A loop that contains a lambda or function literal with a candidate compound write uses a
 separate binding probe to identify the captured slots that can receive
 nil. The probe reads the compound assignment's stored value after
 conversion. A store that preserves the non-nil fact does not contribute.
 The effect applies after each call in the loop, including calls written
-before the lambda. A later write can establish a new fact.
+before the literal and calls in another literal in the loop body.
+A later write can establish a new fact.
 
 The probe does not publish its bound tree, diagnostics, or local flow
 state. The compiler repeats discovery only when it finds another slot
