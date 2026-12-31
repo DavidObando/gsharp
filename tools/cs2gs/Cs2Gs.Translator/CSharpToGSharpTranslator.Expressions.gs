@@ -29044,23 +29044,23 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func InferredDisabledLocalStorageIsNullable(local ILocalSymbol) bool {
-            if this.IsObliviousCompilation() ||
-                !IsImplicitlyTypedLocal(local) ||
+            if !this.IsObliviousCompilation() &&
+                IsImplicitlyTypedLocal(local) &&
                 local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
-            is not VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} ||
-                Unparenthesize(initializer) is not InvocationExpressionSyntax invocation ||
-                this
+            is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} &&
+                Unparenthesize(initializer) is InvocationExpressionSyntax invocation &&
+                !this
                     .context
                     .SemanticModel
                     .GetNullableContext(invocation.SpanStart)
                     .HasFlag(NullableContext.AnnotationsEnabled) {
-                return false
+                return if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) {
+                    acceptsNil
+                } else {
+                    this.ReceiverValueIsObliviouslyReadAnnotatedResult(invocation)
+                }
             }
-            return if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) {
-                acceptsNil
-            } else {
-                this.ReceiverValueIsObliviouslyReadAnnotatedResult(invocation)
-            }
+            return false
         }
 
         private func InferredDisabledLocalRequiresReceiverCheck(identifier IdentifierNameSyntax) bool {
