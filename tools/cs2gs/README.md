@@ -805,6 +805,9 @@ An initialized field-like event uses a backing field at its original
 initialization position. Its generated accessors use compare-exchange loops;
 raises in the declaring type read the backing field.
 Reflection does not find this generated field under the original C# event name.
+Subscriptions inside closures keep an explicit receiver. In nullable-disabled
+code, interlocked exchanges of the backing field keep the declared result type
+without rejecting a nil previous value.
 Taking a managed reference to an initialized source-delegate event requires
 `System.Runtime.CompilerServices.Unsafe` in the input reference set.
 

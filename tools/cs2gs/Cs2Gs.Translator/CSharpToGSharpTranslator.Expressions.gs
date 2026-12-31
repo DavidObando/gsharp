@@ -112,13 +112,34 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateIdentifierName(identifier IdentifierNameSyntax) GExpression? {
-            if this.context.GetSymbolInfo(identifier).Symbol is IEventSymbol event_ &&
-                this.EventValueBackingName(identifier, event_) is {} eventBacking {
-                return this.TranslateInitializedEventRead(
-                    identifier,
-                    event_,
-                    this.LiftedLocalFunctionReference(event_.ContainingType, eventBacking, event_.IsStatic, identifier)
-                )
+            if this.context.GetSymbolInfo(identifier).Symbol is IEventSymbol event_ {
+                if this.EventValueBackingName(identifier, event_) is {} eventBacking {
+                    return this.TranslateInitializedEventRead(
+                        identifier,
+                        event_,
+                        this.LiftedLocalFunctionReference(
+                            event_.ContainingType,
+                            eventBacking,
+                            event_.IsStatic,
+                            identifier
+                        )
+                    )
+                }
+                if this.InitializedEventBackingName(event_) != nil &&
+                    this.IsEventSubscriptionOperand(identifier) &&
+                    identifier
+                        .Ancestors()
+                        .Any(
+                            (node Microsoft.CodeAnalysis.SyntaxNode) -> node is AnonymousFunctionExpressionSyntax or
+                                LocalFunctionStatementSyntax
+                        ) {
+                    let receiver = if event_.IsStatic {
+                        this.StaticQualifierReceiver(event_.ContainingType, identifier.GetLocation())
+                    } else {
+                        cast[GExpression](ThisExpression())
+                    }
+                    return MemberAccessExpression(receiver, this.EmittedName(event_, identifier.Identifier.ValueText))
+                }
             }
             if this.state.QueryScopeBindings.Count > 0 &&
                 this.context.GetSymbolInfo(identifier).Symbol is IRangeVariableSymbol rangeVariable &&

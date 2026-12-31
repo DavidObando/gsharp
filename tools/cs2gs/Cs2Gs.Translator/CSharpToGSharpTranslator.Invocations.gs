@@ -39,7 +39,7 @@ partial class CSharpToGSharpTranslator {
                 return this.TranslateInvocationCore(invocation)
             }
             try {
-                return this.TranslateInvocationOnce(invocation)
+                return this.PreserveInitializedEventExchangeResult(invocation, this.TranslateInvocationOnce(invocation))
             } finally {
                 this.activeInvocations.Remove(invocation)
             }

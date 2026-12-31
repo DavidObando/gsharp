@@ -92,6 +92,67 @@ public static class Demo {
     }
 
     @Fact
+    func InitializedEventSubscriptionsBindInsideClosures() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+using System;
+using System.Threading.Tasks;
+public class Owner {
+    protected string trace = "";
+    public event Action A = delegate { };
+    public static event Action S = delegate { };
+    public void Add() {
+        void Local() { A += () => trace += "l"; }
+        Local();
+        Task.Run(() => { A += () => trace += "t"; }).GetAwaiter().GetResult();
+    }
+    protected void Fire() => A();
+    public static string Static() {
+        string value = "";
+        Action subscribe = () => S += () => value += "s";
+        subscribe();
+        S();
+        return value;
+    }
+}
+public class Derived : Owner {
+    public string Run() {
+        Add();
+        Action subscribe = () => A += () => trace += "d";
+        subscribe();
+        Fire();
+        return trace + Owner.Static();
+    }
+}
+public static class Demo {
+    public static string Run() => new Derived().Run();
+}
+`, expectedOutput: "ltds", strictIl: true)
+    }
+
+    @Fact
+    func ExchangeOfInitializedEventKeepsDeclaredResultWithoutCheckingNil() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System;
+using System.Threading;
+public sealed class Source {
+    string trace = "";
+    public event Action Changed = delegate { };
+    public string Run() {
+        Changed += () => trace += "old";
+        var old = Interlocked.Exchange(ref Changed, null);
+        old();
+        var missing = Interlocked.Exchange(ref Changed, null);
+        return trace + ":" + ReferenceEquals(missing, null);
+    }
+}
+public static class Demo {
+    public static string Run() => new Source().Run();
+}
+`, expectedOutput: "old:True", strictIl: true, nullableContext: Microsoft.CodeAnalysis.NullableContextOptions.Disable)
+    }
+
+    @Fact
     func InitializedEventReadsKeepTheirTypeWithoutAssertingTheValue() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using System;

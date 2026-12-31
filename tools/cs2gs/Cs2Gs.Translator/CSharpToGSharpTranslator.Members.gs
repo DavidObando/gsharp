@@ -843,14 +843,53 @@ partial class CSharpToGSharpTranslator {
             let use = WalkUpParentheses(expression)
             if use.Parent is ArgumentSyntax argument &&
                 IsNameOfArgument(argument) ||
-                this.context.SemanticModel.GetOperation(expression)?.Parent is IEventAssignmentOperation ||
-                use.Parent is AssignmentExpressionSyntax assignment &&
-                assignment.Left == use &&
-                assignment.Kind() is SyntaxKind.AddAssignmentExpression or
-                SyntaxKind.SubtractAssignmentExpression {
+                this.IsEventSubscriptionOperand(expression) {
                 return nil
             }
             return this.InitializedEventBackingName(symbol)
+        }
+
+        private func IsEventSubscriptionOperand(expression ExpressionSyntax) bool {
+            let use = WalkUpParentheses(expression)
+            return this.context.SemanticModel.GetOperation(expression)?.Parent is IEventAssignmentOperation ||
+                use.Parent is AssignmentExpressionSyntax assignment &&
+                assignment.Left == use &&
+                assignment.Kind() is (SyntaxKind.AddAssignmentExpression or SyntaxKind.SubtractAssignmentExpression)
+        }
+
+        private func PreserveInitializedEventExchangeResult(
+            invocation InvocationExpressionSyntax,
+            result GExpression?
+        ) GExpression? {
+            let name = switch invocation.Expression {
+                case qualified is MemberAccessExpressionSyntax: qualified.Name.Identifier.ValueText
+                case simple is SimpleNameSyntax: simple.Identifier.ValueText
+                default: ""
+            }
+            if result == nil ||
+                name is not("Exchange" or "CompareExchange") ||
+                this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(invocation.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) ||
+                this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation call ||
+                call.TargetMethod.Name is not("Exchange" or "CompareExchange") ||
+                call.TargetMethod.Arity != 1 ||
+                !SymbolEqualityComparer.Default.Equals(
+                    call.TargetMethod.ContainingType,
+                    this.context.Compilation.GetTypeByMetadataName("System.Threading.Interlocked")
+                ) ||
+                call.Arguments.FirstOrDefault((arg IArgumentOperation) -> arg.Parameter?.Ordinal == 0)?.Value
+            is not IEventReferenceOperation reference ||
+                this.InitializedEventBackingName(reference.Event) == nil ||
+                NullabilityImportAdapter.IsDeclaredNullable(
+                    TranslationContext.GetRawCSharpEventType(reference.Event, RawRoslynTypeReason.SyntaxDispatch)
+                ) {
+                return result
+            }
+            let type = this.MapDeclaredEventType(reference.Event, invocation.GetLocation())
+            return if type == nil { result } else { ConversionExpression(type, result, isCheckedReferenceCast: true) }
         }
 
         private func TranslateInitializedEventRead(
