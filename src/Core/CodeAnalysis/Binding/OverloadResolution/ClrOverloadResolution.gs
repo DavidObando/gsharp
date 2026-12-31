@@ -1315,6 +1315,46 @@ internal shared class ClrOverloadResolution {
                 ) {
                 let pendingSpans = unmaterializedSpans
                 if pendingSpans == nil {
+                    if !releasedOnly &&
+                        !contextualProbe &&
+                        !requireUniqueApplicable &&
+                        candidateList.Count == 2 &&
+                        applicable.Count == 2 &&
+                        !released.IsExpanded &&
+                        expandedCandidates.Count == 0 &&
+                        argTypes.Count == 1 &&
+                        boundArgumentOffset == 0 &&
+                        argumentNames?.Any(name -> name != nil) != true &&
+                        symbolicArgTypes != nil &&
+                        symbolicArgTypes.Count == 1 &&
+                        symbolicArgTypes[0] is FunctionTypeSymbol source &&
+                        methodGroupArgumentCheck?(0) != true &&
+                        anonymousFunctionArgumentCheck?(0) != true &&
+                        (
+                            if boundArguments != nil {
+                                boundArguments.Count == 1 && boundArguments[0] is BoundVariableExpression
+                            } else {
+                                contextualCall != nil &&
+                                    contextualCall.Arguments.Count == 1 &&
+                                    contextualCall.Arguments[0] is NameExpressionSyntax
+                            }
+                        ) &&
+                        released.Best is MethodInfo objectMethod &&
+                        symbolicParameterType != nil {
+                        for form in applicable {
+                            if !form.IsExpanded &&
+                                form.Conversions[0] == ImplicitConversionKind.Reference &&
+                                form.Method is MethodInfo delegateMethod &&
+                                IsBetterStoredDelegateOverload(
+                                    source,
+                                    delegateMethod,
+                                    objectMethod,
+                                    symbolicParameterType
+                                ) {
+                                return Result[T].Single(form.Method)
+                            }
+                        }
+                    }
                     return released
                 }
                 // The old ranker could see a CLR span operator even when it could not
@@ -10858,6 +10898,40 @@ internal shared class ClrOverloadResolution {
             }
         }
         return 0
+    }
+
+    private func IsBetterStoredDelegateOverload(
+        source FunctionTypeSymbol,
+        delegateMethod MethodInfo,
+        objectMethod MethodInfo,
+        symbolicParameterType(MethodBase, int32, bool) -> TypeSymbol
+    ) bool {
+        if object.ReferenceEquals(delegateMethod, objectMethod) ||
+            delegateMethod.IsGenericMethod ||
+            objectMethod.IsGenericMethod ||
+            delegateMethod.IsStatic != objectMethod.IsStatic ||
+            !ClrTypeUtilities.AreSame(delegateMethod.DeclaringType, objectMethod.DeclaringType) ||
+            MemberLookup.HasExtensionAttribute(delegateMethod) ||
+            MemberLookup.HasExtensionAttribute(objectMethod) {
+            return false
+        }
+        let objectParameters = objectMethod.GetParameters()
+        let delegateParameters = delegateMethod.GetParameters()
+        if objectParameters.Length != 1 ||
+            delegateParameters.Length != 1 ||
+            objectParameters[0].ParameterType.IsByRef ||
+            !IsSystemObject(ClrNullability.GetOpenParameterDefinition(objectParameters[0]).ParameterType) ||
+            !MetadataTypeSymbolQueries.IsObjectType(symbolicParameterType(objectMethod, 0, false)) ||
+            !ClrTypeUtilities.IsDelegateType(delegateParameters[0].ParameterType) {
+            return false
+        }
+        let target = symbolicParameterType(delegateMethod, 0, false).StripToBareShape()
+        // The stored value must already be a valid reference of the same
+        // natural Action/Func family, not a G# adapter to another delegate.
+        return !source.HasVariadic &&
+            MemberLookupHandleQueries.IsNaturalStructuralDelegateTarget(source, target) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var slot) &&
+            Conversion.ReusesFunctionValueDelegate(source, slot)
     }
 
     private func IsSystemObject(type Type) bool {
