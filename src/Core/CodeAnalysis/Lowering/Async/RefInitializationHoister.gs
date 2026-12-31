@@ -1449,7 +1449,8 @@ shared class RefInitializationHoister {
             prelude ImmutableArray[BoundStatement].Builder,
             forceCapture bool = false
         ) BoundExpression {
-            if !forceCapture && SideEffectAnalyzer.IsPure(expression, ExpressionPurityMode.TriviallyRepeatable) {
+            if RefCapabilities.IsFixedClassReceiver(expression) ||
+                (!forceCapture && SideEffectAnalyzer.IsPure(expression, ExpressionPurityMode.TriviallyRepeatable)) {
                 return expression
             }
             let rewritten = RewriteExpression(expression)

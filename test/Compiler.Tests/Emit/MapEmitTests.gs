@@ -100,6 +100,87 @@ Console.WriteLine(m[42])`
         Assert.Equal("one${Environment.NewLine}two${Environment.NewLine}${Environment.NewLine}", output)
     }
 
+    @Fact
+    func ConstructedKeysAndValuesKeepSourceTypes() {
+        let source = `package P
+import System
+import System.Collections.Generic
+
+class A {}
+enum K { One }
+
+func roundTrip(m map[List[A], List[K]]) map[List[A], List[K]] -> m
+
+let key = List[A]{A()}
+let value = List[K]{K.One}
+var m = roundTrip(map[List[A], List[K]]{key: value})
+Console.WriteLine(cast[object](m).GetType() == typeof(Dictionary[List[A], List[K]]))
+Console.WriteLine(typeof(map[List[A], List[K]]) == typeof(Dictionary[List[A], List[K]]))
+m[key] = value
+Console.WriteLine(object.ReferenceEquals(m[key], value))
+let other = List[A]{}
+m.Add(other, value)
+Console.WriteLine(m.TryGetValue(other, out var found) && object.ReferenceEquals(found, value))
+Console.WriteLine(m.Count == 2)
+var seen = 0
+for _, v in m {
+    if object.ReferenceEquals(v, value) { seen += 1 }
+}
+Console.WriteLine(seen == 2)
+Console.WriteLine(m.Remove(other) && m.Count == 1)`
+        Assert.Equal(
+            ("True\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n").ReplaceLineEndings(Environment.NewLine),
+            CompileAndRun(source)
+        )
+    }
+
+    @Fact
+    func SymbolicMapsUseReferenceEqualityAndBclConstraints() {
+        let output = CompileAndRun(`package P
+import System
+import System.Collections.Generic
+
+class A {}
+
+func CountClass[T Dictionary[string, List[A]]](value T) int32 -> value.Count
+func HasEntriesView[T IEnumerable[KeyValuePair[string, List[A]]]](value T) bool -> value is object
+func CountNonGeneric[T System.Collections.IDictionary](value T) int32 -> value.Count
+func Pick(value object) string -> "object"
+func Pick(value IReadOnlyDictionary[string, List[A]]) string -> "dictionary"
+
+@Oblivious
+func ComparePlatformValues() bool {
+    let m map[string, List[A]] = map[string, List[A]]{}
+    let c chan[List[A]] = chan[List[A]](1)
+    return m == m && c == c
+}
+
+let m = map[string, List[A]]{"key": List[A]{}}
+let d Dictionary[string, List[A]] = m
+let serializable System.Runtime.Serialization.ISerializable = m
+let n map[string, List[A]]? = m
+let direct = map[string, A]{}
+Console.WriteLine(m == d && n == m && m != map[string, List[A]]{} && (m, direct) == (d, direct) && object.ReferenceEquals(serializable, m) && ComparePlatformValues())
+Console.WriteLine(CountClass(m) == 1 && HasEntriesView(m) && CountNonGeneric(m) == 1)
+Console.WriteLine(Pick(m))`)
+        Assert.Equal("True\nTrue\ndictionary\n".ReplaceLineEndings(Environment.NewLine), output)
+    }
+
+    @Fact
+    func MapConstraintsAndConversionsRejectErasedArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (exit, diagnostics) = fixture.TryCompile(`package P
+import System.Collections.Generic
+class A {}
+func Check[T IDictionary[string, List[object]]](value T) {}
+func RejectConstraint(m map[string, List[A]]) { Check(m) }
+func RejectConversion(m map[string, List[A]]) { let d Dictionary[string, List[object]] = m }
+`, "map-invalid-arguments", executable: false)
+        Assert.NotEqual(0, exit)
+        Assert.Matches(`map-invalid-arguments\.gs\(5,\d+,\d+,\d+\): error GS0152:`, diagnostics)
+        Assert.Matches(`map-invalid-arguments\.gs\(6,\d+,\d+,\d+\): error GS0155:`, diagnostics)
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_map_emit_").FullName

@@ -37,7 +37,7 @@ open class OverloadResolutionTests {
     }
 
     @Fact
-    func Resolve_DiagnosticCandidateRetainsSupplementaryConversionRank() {
+    func Resolve_ArrayFallbackRetainsNormalFormForContainerDiagnostics() {
         let sequenceType = typeof(IEnumerable[string])
         let normal = typeof(string).GetMethod("Join", []Type{typeof(string), sequenceType})!!
         let expanded = typeof(string).GetMethod("Join", []Type{typeof(string), typeof([]object)})!!
@@ -58,8 +58,8 @@ open class OverloadResolutionTests {
             }
         )
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.Resolved, result.Outcome)
-        Assert.Equal(expanded, result.Best)
-        Assert.True(result.IsExpanded)
+        Assert.Equal(normal, result.Best)
+        Assert.False(result.IsExpanded)
     }
 
     @Fact

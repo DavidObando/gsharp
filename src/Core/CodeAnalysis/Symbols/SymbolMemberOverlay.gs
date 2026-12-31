@@ -2538,10 +2538,16 @@ internal class SymbolMemberOverlay {
             let delegateType = MatTypeOpt(node.DelegateType)
             let declaringTypeSym = MatTypeOpt(node.DeclaringTypeSymbol)
             let symTypeArgs = MatNullableTypeArray(node.SymbolicMethodTypeArguments)
+            let preferredGroups = if node.PreferredGroups.IsDefaultOrEmpty {
+                node.PreferredGroups
+            } else {
+                MatExprArray(node.PreferredGroups)
+            }
             if object.ReferenceEquals(receiver, node.Receiver) &&
                 object.ReferenceEquals(delegateType, node.DelegateType) &&
                 object.ReferenceEquals(declaringTypeSym, node.DeclaringTypeSymbol) &&
-                symTypeArgs.Equals(node.SymbolicMethodTypeArguments) {
+                symTypeArgs.Equals(node.SymbolicMethodTypeArguments) &&
+                preferredGroups.Equals(node.PreferredGroups) {
                 return node
             }
             return if node.ResolvedMethod != nil {
@@ -2549,13 +2555,7 @@ internal class SymbolMemberOverlay {
                     DeclaringTypeSymbol = declaringTypeSym
                 }
             } else {
-                BoundClrMethodGroupExpression(
-                    node.Syntax,
-                    receiver,
-                    node.DeclaringType,
-                    node.MethodName,
-                    node.Candidates
-                ){DeclaringTypeSymbol = declaringTypeSym}
+                node.WithUnresolvedReceiver(receiver, declaringTypeSym, preferredGroups)
             }
         }
 

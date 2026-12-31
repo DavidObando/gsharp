@@ -27,6 +27,14 @@ import System.Reflection.Metadata.Ecma335
 internal partial class MethodBodyEmitter {
     private func EmitConversion(conv BoundConversionExpression) {
         RejectExpressionTreeStorageMismatch(conv.Expression, conv.Type, conv.Syntax)
+        if conv.Expression is BoundFunctionLiteralExpression literal &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(literal.FunctionType, out var supplied) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(conv.Type, out var required) &&
+            !Conversion.KeepsFunctionSlotReferences(supplied, required) {
+            throw InvalidOperationException(
+                "Delegate construction from '${supplied.Name}' to '${conv.Type.Name}' requires a compatible method signature."
+            )
+        }
         if conv.Expression.Type == TypeSymbol.Never {
             this.EmitExpression(conv.Expression)
             return
@@ -47,6 +55,20 @@ internal partial class MethodBodyEmitter {
         // A nullable target is a lift of the folded literal, which the nullable arms below emit.
         if ConstantExpressionEvaluator.TryFoldFloatingConstantConversionToLiteral(conv, out var folded) {
             this.EmitExpression(folded)
+            return
+        }
+        if Conversion.HasErasedCheckedReferenceOverlap(conv.Expression.Type, conv.Type) &&
+            !Conversion
+                .ClassifyCore(
+                    conv.Expression.Type,
+                    conv.Type,
+                    allowStructuralProjection: false,
+                    allowExplicitReference: false
+                )
+                .IsImplicit {
+            this.EmitExpression(conv.Expression)
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.ResolveElementTypeToken(conv.Type.StripReferenceNullability(deep: false)))
             return
         }
         if (
