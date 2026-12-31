@@ -179,10 +179,26 @@ Console.WriteLine(GExplicitDerived().Tag)`
         /// taking plain `int`s, and records which ran in `Tag` — so the
         /// asserted stdout discriminates the selection rather than merely proving
         /// that something compiled.
-        private const LibrarySource string = `using System.Collections.Generic;
+        private const LibrarySource string = `using System;
+using System.Collections.Generic;
 using System.Threading.Channels;
 
 namespace Interop;
+
+#nullable disable
+public class SpanReferenceBase {
+    public SpanReferenceBase(ReadOnlySpan<string> values) => Count = values.Length;
+    public int Count { get; }
+}
+public class NestedParamsBase {
+    public NestedParamsBase(params int?[][] values) => Count = values.Length;
+    public int Count { get; }
+}
+public class NamedReferenceBase {
+    public NamedReferenceBase(int a, int b, int c = 8) => Tag = $"{a},{b},{c}";
+    public string Tag { get; }
+}
+#nullable restore
 
 public class SeqHolder<T>
 {
@@ -368,6 +384,47 @@ public class PairHolder<T>
         /// source, expected stdout lines).
         /// @returns The case data.
         func Cases() sequence[[]object] {
+            yield []object{"named-base-initializer-source-order", `package P
+import System
+import Interop
+
+func mark(n int32) int32 {
+    Console.WriteLine(n)
+    return n
+}
+
+open class SourceBase {
+    init(x int32) { Console.WriteLine(x) }
+    init(a int32, b int32, c int32 = 8) { Console.WriteLine("$a,$b,$c") }
+}
+class One : SourceBase { init() : base(x: 4) {} }
+class Two : SourceBase { init() : base(b: mark(2), a: mark(1)) {} }
+class Three : NamedReferenceBase { init() : base(b: mark(6), a: mark(5)) {} }
+open class PrimaryBase(a int32 = 7, b int32 = 8) {}
+class Four() : PrimaryBase(b: mark(3)) {}
+
+let one = One()
+let two = Two()
+Console.WriteLine(Three().Tag)
+let four = Four()
+Console.WriteLine(four.a)
+Console.WriteLine(four.b)
+`, []string{"4", "2", "1", "1,2,8", "6", "5", "5,6,8", "3", "7", "3"}}
+            yield []object{"normal-form-base-interop-containers", `package P
+import System
+import Interop
+
+class SpanDerived : SpanReferenceBase {
+    init(values []string) : base(values) {}
+}
+class ParamsDerived : NestedParamsBase {
+    init(values [][]int32?) : base(values) {}
+}
+let nested = [][]int32?{[]int32?{nil}}
+Console.WriteLine(SpanDerived([]string{"a", "b"}).Count)
+Console.WriteLine(NestedParamsBase(nested).Count)
+Console.WriteLine(ParamsDerived(nested).Count)
+`, []string{"2", "1", "1"}}
             // The issue's own repro, against the BCL rather than the fixture:
             // `List[T]` declares `List(int)` and `List(IEnumerable<T>)`, so the
             // printed Count is what says which one ran — 3 for the enumerable, 0

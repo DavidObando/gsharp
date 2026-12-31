@@ -1220,7 +1220,9 @@ InterfaceMethodDecl = "func" identifier "(" Parameters? ")" TypeClause? Function
 ```
 
 A field initializer or a base-constructor argument can be a block expression.
-Base-constructor arguments are evaluated in order before the call.
+Base-constructor arguments may name the selected constructor's parameters.
+Arguments are evaluated in source order before the call, even when named
+arguments appear in a different order from their parameters.
 
 An explicit interface implementation places its interface type immediately
 after the member keyword:
