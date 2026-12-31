@@ -2383,9 +2383,7 @@ abstract class BoundTreeRewriter {
                 node.SymbolicMethodTypeArguments
             ){DeclaringTypeSymbol = node.DeclaringTypeSymbol}
         } else {
-            BoundClrMethodGroupExpression(node.Syntax, receiver, node.DeclaringType, node.MethodName, node.Candidates){
-                DeclaringTypeSymbol = node.DeclaringTypeSymbol
-            }
+            node.WithUnresolvedReceiver(receiver, node.DeclaringTypeSymbol)
         }
     }
 

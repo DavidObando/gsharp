@@ -1,12 +1,45 @@
 package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Syntax
 import System
+import System.IO
 import System.Linq
 import System.Text
+import System.Threading
 import Xunit
 
 class Issue6947NilLambdaInferenceTests {
+    @Fact
+    func AsyncNilTailKeepsActionAndMixedReturnKeepsOtherArgumentErrors() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable enable
+using System;
+namespace ReviewedAsyncNil {
+    public static class Api {
+        public static string AF(Action f) => "action";
+        public static string AF(Func<string?> f) => "wrong";
+        public static void ActI(Action f, int i) {}
+    }
+}
+`, "ReviewedAsyncNil")
+        let program = fixture.Compile(`import System
+import ReviewedAsyncNil
+Console.WriteLine(Api.AF(async () -> { Console.WriteLine("body")
+nil }))
+`, "AsyncNilTailAction", true, "/r:" + api)
+        Assert.Equal(Encoding.UTF8.GetBytes("action" + Environment.NewLine), fixture.RunBytes(program))
+        let (code, output) = fixture.TryCompile(`import ReviewedAsyncNil
+var c = true
+Api.ActI(() -> { if c { return } return nil }, "bad")
+`, "MixedReturnAndArgument", true, "/r:" + api)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0122", output)
+        Assert.Contains("error GS0154", output)
+        Assert.DoesNotContain("error GS0159", output)
+    }
+
     const ReviewApi = `#nullable enable
 using System;
 using System.Threading.Tasks;
@@ -268,6 +301,177 @@ Console.WriteLine(q.Select((n) -> nil).Count())
         Assert.Contains(".gs(7,19,7,23): error GS0151", output)
         Assert.Contains(".gs(8,21,8,39): error GS0159", output)
         Assert.DoesNotContain("GS9998", output)
+    }
+
+    @Fact
+    func MixedVoidAndNilReturnsReportAtTheValue() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`var c = true
+let f = () -> { if c { return } return nil }
+`, "MixedVoidAndNilReturns", true)
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(2,40,2,43): error GS0122", line)
+    }
+
+    @Fact
+    func TrailingNilInAsyncBlockUsesThePlainTaskTarget() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+
+Task.Run(async () -> {
+    await Task.Yield()
+    Console.WriteLine("awaited")
+    nil
+}).GetAwaiter().GetResult()
+`, "AsyncBlockTrailingNil", true)
+        Assert.Equal(Encoding.UTF8.GetBytes("awaited" + Environment.NewLine), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func ExplicitNilInAsyncBlockWithATailKeepsTheValueReturningTarget() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading
+import System.Threading.Tasks
+
+var c = true
+Task.Run(async () -> { if c { return nil } nil }).Wait()
+Task.Run(async () -> {
+    await Task.Yield()
+    if c { return nil }
+    c ? nil : nil
+}, CancellationToken.None).Wait()
+Console.WriteLine("done")
+`, "AsyncExplicitNilWithATail", true)
+        Assert.Equal(Encoding.UTF8.GetBytes("done" + Environment.NewLine), fixture.RunBytes(program))
+    }
+
+    @Theory
+    @InlineData(`let f Func[Task] = async () -> { if c { return nil } nil }`, "(5,48,5,51)")
+    @InlineData(`let f Func[Task] = async () -> { if c { return } return nil }`, "(5,57,5,60)")
+    @InlineData(`let f = () -> { if c { return } nil }`, "(5,33,5,36)")
+    @InlineData(`let f = () -> { if c { return } return 1 }`, "(5,40,5,41)")
+    @InlineData(`let f = () -> { if c { return } return default }`, "(5,40,5,47)")
+    @InlineData(`AppDomain.CurrentDomain.ProcessExit += (s, e) -> { if c { return } return nil }`, "(5,75,5,78)")
+    @InlineData(`Task.Run(async () -> { if c { return } return nil }).Wait()`, "(5,47,5,50)")
+    @InlineData(`let r = []int32{1}.Select((x) -> { if c { return } return nil })`, "(5,59,5,62)")
+    @InlineData(`func F(f () -> string?) {}
+F(() -> { if c { return } return nil })`, "(6,34,6,37)")
+    @InlineData(`Parallel.ForEach([]int32{1}, (x) -> { if c { return } return nil })`, "(5,62,5,65)")
+    @InlineData(`let f Action = () -> { if c { return } return nil }`, "(5,47,5,50)")
+    @InlineData(`var f Func[string?]? = nil
+let r = f ?? (() -> { if c { return } return nil })`, "(6,46,6,49)")
+    @InlineData(`let f Func[string?] = () -> nil
+let r = c ? f : (() -> { if c { return } return nil })`, "(6,49,6,52)")
+    func InvalidReturnShapesReportOnceAtTheValue(statement string, span string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            "import System\nimport System.Threading.Tasks\nimport System.Linq\nvar c = true\n" + statement,
+            "InvalidReturnShape",
+            true
+        )
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs$span: error GS0122", line)
+    }
+
+    @Fact
+    func ClosedGenericReceiverSuppliesTheInnerLambdaResultType() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+
+class B[T] { func R(f () -> T) T -> f() }
+class C[T] { func M(f T) T -> f }
+let b = B[Func[string?]]().R(() -> () -> nil)
+let c = C[Func[Func[string?]]]().M(() -> () -> nil)
+Console.WriteLine(b() == nil && c()() == nil)
+`, "GenericReceiverNestedNil", true)
+        Assert.Equal(Encoding.UTF8.GetBytes("True" + Environment.NewLine), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func ContextualNestedNilDoesNotBindForEachImportedCandidate() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable enable
+using System;
+namespace ContextualNestedNil {
+    public static class Api {
+        public static string Pair(Func<Func<string?>> f) => f()() == null ? "string" : "wrong";
+        public static string Pair(Func<Func<int>> f) => "wrong";
+        public static string Many(Func<Func<string?>> f) => f()() == null ? "string" : "wrong";
+        public static string Many(Func<Func<int>> f) => "wrong";
+        public static string Many(Func<Func<long>> f) => "wrong";
+        public static string Many(Func<Func<byte>> f) => "wrong";
+        public static string Many(Func<Func<bool>> f) => "wrong";
+    }
+}
+`, "ContextualNestedNil")
+        let CountBinds = func(method string) int32 {
+            let file = Path.Combine(fixture.Directory, method + ".gs")
+            let binds = [1]int32
+            LambdaBinder.LiteralBodyBound = (syntax LambdaExpressionSyntax) -> {
+                if syntax.Location.FileName == file {
+                    Interlocked.Increment(&binds[0])
+                }
+            }
+            try {
+                let program = fixture.Compile(
+                    "import System\nimport ContextualNestedNil\nConsole.WriteLine(Api." + method + "(() -> () -> nil))",
+                    method,
+                    true,
+                    "/r:" + api
+                )
+                Assert.Equal(Encoding.UTF8.GetBytes("string" + Environment.NewLine), fixture.RunBytes(program))
+                return binds[0]
+            } finally {
+                LambdaBinder.LiteralBodyBound = nil
+            }
+        }
+        let pair = CountBinds("Pair")
+        let many = CountBinds("Many")
+        Assert.InRange(pair, 2, 4)
+        Assert.Equal(pair, many)
+    }
+
+    @Fact
+    func ContextualNestedNilKeepsApplicableExpressionCandidates() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable enable
+using System;
+using System.Linq.Expressions;
+namespace NestedNilTrees {
+    public static class Api {
+        public static string Best(Func<Func<object?>> f) => "wrong";
+        public static string Best(Expression<Func<Func<string?>>> f) => f.Compile()()() == null ? "tree" : "wrong";
+        public static string Tie(Func<Func<int?>> f) => "wrong";
+        public static string Tie(Expression<Func<Func<string?>>> f) => "wrong";
+        public static string Nested(Func<Func<object?>> f) => "wrong";
+        public static string Nested(Expression<Func<Expression<Func<string?>>>> f)
+            => f.Compile()().Compile()() == null ? "nested" : "wrong";
+    }
+}
+`, "NestedNilTrees")
+        let program = fixture.Compile(`import System
+import NestedNilTrees
+Console.WriteLine(Api.Best(() -> () -> nil))
+`, "NestedNilTreeBest", true, "/r:" + api)
+        Assert.Equal(Encoding.UTF8.GetBytes("tree" + Environment.NewLine), fixture.RunBytes(program))
+        let nested = fixture.Compile(`import System
+import NestedNilTrees
+Console.WriteLine(Api.Nested(() -> () -> nil))
+`, "NestedNilTreeNested", true, "/r:" + api)
+        Assert.Equal(Encoding.UTF8.GetBytes("nested" + Environment.NewLine), fixture.RunBytes(nested))
+        let (code, output) = fixture.TryCompile(
+            "import NestedNilTrees\nApi.Tie(() -> () -> nil)\n",
+            "Tie",
+            true,
+            "/r:" + api
+        )
+        Assert.NotEqual(0, code)
+        let line = Assert.Single(output.Split('\n').Where((line string) -> line.Contains(": error ")))
+        Assert.Contains(".gs(2,5,2,25): error GS0160", line)
     }
 
     @Theory

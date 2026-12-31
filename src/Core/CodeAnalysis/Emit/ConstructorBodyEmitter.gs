@@ -271,7 +271,7 @@ internal class ConstructorBodyEmitter {
             return planned
         }
         // Synthesize a `this` parameter for the field-initializer receiver.
-        let thisParam = ParameterSymbol("this", classSym)
+        let thisParam = ParameterSymbol("this", classSym){IsReceiverParameter = true}
         // A primary-constructor class also carries a metadata-only default
         // constructor. Its source initializers may read primary parameters,
         // which do not exist in that hidden constructor; the callable primary
@@ -314,7 +314,7 @@ internal class ConstructorBodyEmitter {
         }
         let parameters = classSym.PrimaryConstructorParameters
         // Synthesize a `this` parameter for the field-initializer receiver.
-        let thisParam = ParameterSymbol("this", classSym)
+        let thisParam = ParameterSymbol("this", classSym){IsReceiverParameter = true}
         // Synthesize field-initializer assignment statements.
         let statements = BuildInstanceFieldInitializerStatements(classSym, thisParam)
         let body = Lowerer.Lower(BoundBlockStatement(nil, statements), classSym)
@@ -393,7 +393,7 @@ internal class ConstructorBodyEmitter {
             return planned
         }
         // Synthesize a `this` parameter for the field-initializer receiver.
-        let thisParam = ParameterSymbol("this", structSym)
+        let thisParam = ParameterSymbol("this", structSym){IsReceiverParameter = true}
         // A data primary-constructor struct's ordinary initializers can read
         // parameters and run only in the primary constructor. Its zero-value
         // constructor still initializes collection fields, including private ones.
@@ -446,7 +446,7 @@ internal class ConstructorBodyEmitter {
             return planned
         }
         let parameters = structSym.PrimaryConstructorParameters
-        let thisParam = ParameterSymbol("this", structSym)
+        let thisParam = ParameterSymbol("this", structSym){IsReceiverParameter = true}
         let body = Lowerer.Lower(
             BoundBlockStatement(nil, BuildInstanceFieldInitializerStatements(structSym, thisParam)),
             structSym
@@ -498,7 +498,7 @@ internal class ConstructorBodyEmitter {
         }
         let il = InstructionEncoder(BlobBuilder(), ControlFlowBuilder())
         // Synthesize a `this` parameter for the field-initializer receiver.
-        let thisParam = ParameterSymbol("this", classSym)
+        let thisParam = ParameterSymbol("this", classSym){IsReceiverParameter = true}
         using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(this.outer, il, pooled: true)
         // Pre-scan the base arguments so any scratch slots they require are
         // allocated and registered in the locals signature.

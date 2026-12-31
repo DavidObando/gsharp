@@ -28,10 +28,8 @@ import Xunit
 /// (`map[string,Status]`, `(Status) -> bool`, `chan[Status]`),
 /// qualified to the compilation's own assembly. Nothing can decode that.
 ///
-/// <b>Only reachable nested.</b> At top level `typeof(map[…])` is
-/// rejected by GS0202, which gates on the operand's `ClrType`. An imported
-/// generic closed over the erased surrogate HAS one, so `Box[map[…]]`
-/// passes the gate and the component reaches emit unchecked.
+/// Nested operands test serialization independently of the top-level binding
+/// check. Direct operands test binding and serialization together.
 ///
 /// <b>The erasure surrogate is a second, quieter shape of the same
 /// defect.</b> `map[string, List[Status]]` has a component
@@ -136,6 +134,21 @@ enum Status {
         /// controls over an all-CLR component.
         /// @returns Row name, G# declaration, expected reified description.
         func Rows() sequence[[]object] {
+            yield []object{
+                "DirectMapOverImportedGenericOfSourceEnum",
+                "typeof(map[string, List[Status]])",
+                "System.Collections.Generic.Dictionary`2@System.Private.CoreLib[System.String@System.Private.CoreLib,System.Collections.Generic.List`1@System.Private.CoreLib[P.Status@P]]"
+            }
+            yield []object{
+                "DirectChannelOverImportedGenericOfSourceEnum",
+                "typeof(in chan[List[Status]])",
+                "System.Threading.Channels.ChannelReader`1@System.Threading.Channels[System.Collections.Generic.List`1@System.Private.CoreLib[P.Status@P]]"
+            }
+            yield []object{
+                "SliceOfNativeMaps",
+                "typeof([]map[string, List[Status]])",
+                "System.Collections.Generic.Dictionary`2@System.Private.CoreLib[System.String@System.Private.CoreLib,System.Collections.Generic.List`1@System.Private.CoreLib[P.Status@P]][]"
+            }
             // --- The four kinds named in the issue, over a source enum. ---
             yield []object{
                 "MapOverSourceEnum",
