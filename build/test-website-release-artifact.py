@@ -48,7 +48,6 @@ class WebsiteArtifactTests(unittest.TestCase):
         self.commit("main")
         self.base = self.git("rev-parse", "HEAD").decode().strip()
         self.metadata()
-        (self.artifact / "highlights.md").write_text("### Highlights\n\n- Updated\n")
 
     def metadata(self, **overrides):
         (self.artifact / "metadata.json").write_text(json.dumps({
@@ -167,25 +166,9 @@ class WebsiteArtifactTests(unittest.TestCase):
         self.commit("main moved")
         self.reject(change, "does not apply to current main")
 
-    def test_reads_reviewed_text_instead_of_artifact_and_limits_generated_markdown(self):
-        file = self.artifact / "highlights.md"
-        for hostile in (
-            "Closes #12", "FIXED: owner/repo#12", "resolves <https://github.com/o/r/issues/12>",
-            "Fixes [ticket](https://github.com/o/r/issues/12)", "export const test = true", "a" * 12001,
-        ):
-            with self.subTest(text=hostile[:40]):
-                file.write_text(hostile)
-                self.assertEqual(
-                    mod.trusted_highlights(file, "Reviewed", regenerate=False, reviewed_only=True), "Reviewed",
-                )
-                with self.assertRaises(ValueError):
-                    mod.trusted_highlights(file, None, regenerate=True, reviewed_only=False)
-        file.write_text("- Improves release tooling.")
-        self.assertEqual(
-            mod.trusted_highlights(file, None, regenerate=True, reviewed_only=False), "- Improves release tooling.",
-        )
-        with self.assertRaisesRegex(ValueError, "reviewed highlights exceed"):
-            mod.trusted_highlights(file, "a" * 12001, regenerate=False, reviewed_only=True)
+    def test_artifact_cannot_carry_highlights(self):
+        (self.artifact / "highlights.md").write_text("Injected text")
+        self.reject(self.normal_patch(), "expected only regular website.patch and metadata.json")
 
 
 if __name__ == "__main__":

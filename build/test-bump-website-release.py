@@ -284,11 +284,44 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
         )
         out = bumper.sanitize_mdx_markdown(raw)
         self.assertIn(
-            r"Support List&lt;T> and Type\{ expr \} in `List<T>` and `Type{ a }` ([https://example.com](https://example.com))",
+            "Support List&lt;T> and Type&#123; expr &#125; in `List<T>` and `Type{ a }` (&lt;https://example.com>)",
             out,
         )
         self.assertNotIn("<https://example.com>", out)
         self.assertIn("let x = List<int>{ 1 }", out)
+
+    def test_sanitize_respects_code_span_run_lengths(self) -> None:
+        payload = "{sentinel}<img onError={sentinel}>"
+        escaped = "&#123;sentinel&#125;&lt;img onError=&#123;sentinel&#125;>"
+        for start in range(1, 7):
+            for end in range(1, 7):
+                with self.subTest(start=start, end=end):
+                    raw = "prefix " + "`" * start + payload + "`" * end
+                    clean = bumper.sanitize_mdx_markdown(raw)
+                    self.assertIn(payload if start == end else escaped, clean)
+                    self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
+
+    def test_sanitize_tracks_the_fence_character_and_minimum_closing_length(self) -> None:
+        for char, mixed in (("`", "~"), ("~", "`")):
+            for size in range(3, 7):
+                with self.subTest(char=char, size=size):
+                    opener = char * size
+                    raw = "\n".join((
+                        opener, mixed * (size + 1), char * (size - 1), "{inside}<inside>",
+                        "  " + char * (size + 1), "{outside}<outside>",
+                    ))
+                    clean = bumper.sanitize_mdx_markdown(raw)
+                    self.assertIn("\n{inside}<inside>\n", clean)
+                    self.assertIn("&#123;outside&#125;&lt;outside>", clean)
+                    self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
+
+    def test_sanitize_escapes_esm_and_cannot_extend_unterminated_code(self) -> None:
+        raw = "import Help from './untrusted.js'\n> export const example = {value: 1}\n```\n{code}"
+        clean = bumper.sanitize_mdx_markdown(raw)
+        self.assertIn("&#105;mport Help", clean)
+        self.assertIn("> &#101;xport const example = &#123;value: 1&#125;", clean)
+        self.assertTrue(clean.endswith("\n```\n{code}\n```"), clean)
+        self.assertEqual(bumper.sanitize_mdx_markdown(clean), clean)
 
     def test_stage_new_release_artifacts_tracks_untracked_zips(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

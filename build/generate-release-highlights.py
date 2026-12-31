@@ -20,8 +20,11 @@ from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from website_markdown import sanitize_mdx_markdown
+
 HIGHLIGHTS_START = "<!-- editorial-highlights -->"
 HIGHLIGHTS_END = "<!-- /editorial-highlights -->"
+HIGHLIGHTS_LIMIT = 12000
 DEFAULT_MODEL = "openai/gpt-4.1-mini"
 
 SYSTEM_PROMPT = """You write concise, user-facing editorial release notes for the G# programming language (a modern language for .NET).
@@ -300,6 +303,14 @@ def main(argv: list[str] | None = None) -> int:
         highlights = synthesize_highlights(
             categorized, repo=args.repo, api_url=api_url, token=token if allow_model else None, model=args.model,
         )
+        if not highlights.strip() or any(ord(char) < 32 and char not in "\r\n\t" for char in highlights):
+            parser.error("generated highlights must be nonempty Markdown text")
+        if re.search(r"(?m)^[ \t]*#{1,2}\s", highlights):
+            parser.error("generated highlights must use headings at level 3 or below")
+        highlights = sanitize_mdx_markdown(highlights)
+
+    if len(highlights.encode("utf-8")) > HIGHLIGHTS_LIMIT:
+        parser.error("editorial highlights exceed 12,000 bytes")
 
     if args.output:
         Path(args.output).write_text(highlights + "\n", encoding="utf-8", newline="\n")

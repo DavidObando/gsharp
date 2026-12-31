@@ -3,7 +3,6 @@
 
 import argparse
 import hashlib
-import html
 import json
 import os
 import re
@@ -24,7 +23,6 @@ OTHER_PATHS = {
 }
 RELEASE = "website/src/data/release.json"
 EVIDENCE = "website/static/data/concurrency-checks.json"
-HIGHLIGHTS_LIMIT = 12000
 DIRECT_PATHS = OTHER_PATHS | {
     RELEASE, "website/README.md", "website/static/llms.txt", "website/versions.json",
     "website/src/data/historical-download-hashes.json",
@@ -108,33 +106,6 @@ def valid_sidebar(sidebars: object) -> bool:
         and set(sidebars) == {"learnSidebar", "referenceSidebar", "toolingSidebar"}
         and all(items(value, 0) for value in sidebars.values())
     )
-
-
-def trusted_highlights(file: Path, reviewed: str | None, *, regenerate: bool, reviewed_only: bool) -> str:
-    if reviewed is not None and not regenerate:
-        if len(reviewed.encode("utf-8")) > HIGHLIGHTS_LIMIT:
-            raise ValueError("reviewed highlights exceed 12,000 bytes")
-        return reviewed
-    if reviewed_only:
-        raise ValueError("the current release has no reviewed highlights block")
-    with file.open("rb") as stream:
-        data = stream.read(HIGHLIGHTS_LIMIT + 1)
-    if len(data) > HIGHLIGHTS_LIMIT:
-        raise ValueError("generated highlights exceed 12,000 bytes")
-    text = data.decode("utf-8").strip()
-    normalized = html.unescape(text)
-    links = re.sub(r"\[[^\]\n]*]\((https?://[^)\s]+)\)", r"\1", normalized)
-    closing = r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s*[:\s]\s*"
-    reference = r"(?:[a-z0-9_.-]+/[a-z0-9_.-]+)?#[0-9]+|https?://\S+"
-    if re.search(closing + r"[\[<(*_`]*\s*(?:" + reference + ")", links, re.IGNORECASE):
-        raise ValueError("generated highlights contain an issue-closing keyword")
-    if (
-        not text or re.search(r"(?m)^\s*(?:import|export)\b", normalized)
-        or "<!--" in normalized or re.search(r"(?m)^#{1,2}\s", normalized)
-        or any(ord(char) < 32 and char not in "\r\n\t" for char in text)
-    ):
-        raise ValueError("generated highlights are not plain release-note Markdown")
-    return text
 
 
 def rebuild_expected(root: Path, dest: Path, tag: str, published_at: str, highlights: str, notes_only: bool) -> None:
@@ -221,11 +192,11 @@ def verify_outputs(root: Path, expected: Path, paths: set[str], index: dict, tag
 def validate_and_apply(
     root: Path, artifact: Path, tag: str, prev_tag: str, published_at: str, highlights: str, notes_only: bool,
 ) -> None:
-    expected = {"website.patch", "highlights.md", "metadata.json"}
+    expected = {"website.patch", "metadata.json"}
     if {p.name for p in artifact.iterdir()} != expected or any(
         p.is_symlink() or not p.is_file() for p in artifact.iterdir()
     ):
-        raise ValueError("expected only regular website.patch, highlights.md, and metadata.json files")
+        raise ValueError("expected only regular website.patch and metadata.json files")
     metadata = json.loads((artifact / "metadata.json").read_text(encoding="utf-8"))
     if not isinstance(metadata, dict) or metadata.get("tag") != tag or metadata.get("prev_tag") != prev_tag:
         raise ValueError("artifact tags do not match current main and the independently resolved release; rerun website sync")
@@ -264,22 +235,14 @@ def main() -> int:
     parser.add_argument("--tag", required=True)
     parser.add_argument("--prev-tag", required=True)
     parser.add_argument("--published-at", required=True)
-    parser.add_argument("--repo", required=True)
-    parser.add_argument("--highlights-output", type=Path, required=True)
+    parser.add_argument("--highlights-file", type=Path, required=True, help="Local output of the publish job's generator")
     parser.add_argument("--notes-only", action="store_true")
-    parser.add_argument("--regenerate", action="store_true")
-    parser.add_argument("--reviewed-only", action="store_true")
     args = parser.parse_args()
     try:
-        editorial = runpy.run_path(str(Path(__file__).with_name("generate-release-highlights.py")))
-        reviewed = editorial["reviewed_highlights"](editorial["fetch_release_body"](args.repo, args.tag))
-        if (args.artifact / "highlights.md").is_symlink():
-            raise ValueError("highlights artifact must be a regular file")
-        highlights = trusted_highlights(
-            args.artifact / "highlights.md", reviewed, regenerate=args.regenerate, reviewed_only=args.reviewed_only,
-        )
+        if args.highlights_file.resolve().is_relative_to(args.artifact.resolve()):
+            raise ValueError("publish highlights must not come from the artifact")
+        highlights = args.highlights_file.read_text(encoding="utf-8")
         validate_and_apply(Path.cwd(), args.artifact, args.tag, args.prev_tag, args.published_at, highlights, args.notes_only)
-        args.highlights_output.write_text(highlights.rstrip("\n") + "\n", encoding="utf-8")
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"error: rejected website release artifact: {exc}", file=sys.stderr)
         return 1

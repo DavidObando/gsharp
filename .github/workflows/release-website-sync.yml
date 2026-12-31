@@ -128,7 +128,8 @@ jobs:
           echo "highlights_only=$HIGHLIGHTS_ONLY" >> "$GITHUB_OUTPUT"
           echo "Syncing website from $CURRENT_TAG to $TAG (published $PUBLISHED_AT)."
 
-      - name: Prepare editorial release highlights
+      - &generate-highlights
+        name: Generate editorial release highlights locally
         if: steps.target.outputs.should_sync == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -139,8 +140,7 @@ jobs:
           REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
           REFRESH_WEBSITE_NOTES: ${{ inputs.refresh_website_notes || false }}
         run: |
-          mkdir -p "$RUNNER_TEMP/website-release"
-          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/website-release/highlights.md")
+          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/website-highlights.md")
           if [ "$REFRESH_WEBSITE_NOTES" = "true" ]; then
             args+=(--reviewed-only)
           elif [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then
@@ -186,7 +186,7 @@ jobs:
           PUBLISHED_AT: ${{ steps.target.outputs.published_at }}
           HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
         run: |
-          args=(--tag "$TAG" --published-at "$PUBLISHED_AT" --highlights-file "$RUNNER_TEMP/website-release/highlights.md")
+          args=(--tag "$TAG" --published-at "$PUBLISHED_AT" --highlights-file "$RUNNER_TEMP/website-highlights.md")
           if [ "$HIGHLIGHTS_ONLY" = "true" ]; then
             args+=(--refresh-highlights)
           fi
@@ -228,6 +228,7 @@ jobs:
           TAG: ${{ steps.target.outputs.tag }}
           PREV_TAG: ${{ steps.target.outputs.prev_tag }}
         run: |
+          mkdir -p "$RUNNER_TEMP/website-release"
           git add -u -- website/ .devcontainer/devcontainer.json docs/docs-authoring.md docs/sdk-usage.md \
             samples/Trail/Trail.gsproj samples/ConcurrencyPatterns/README.md samples/ConcurrencyPatterns/gsharp/Patterns.gsproj
           git diff --binary --full-index --no-renames --no-ext-diff --no-textconv --no-color \
@@ -266,26 +267,23 @@ jobs:
 
       - *resolve-target
 
+      - *generate-highlights
+
       - name: Validate and stage website changes
         id: validated
         if: steps.target.outputs.should_sync == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.target.outputs.tag }}
           PREV_TAG: ${{ steps.target.outputs.prev_tag }}
           PUBLISHED_AT: ${{ steps.target.outputs.published_at }}
           HIGHLIGHTS_ONLY: ${{ steps.target.outputs.highlights_only }}
-          REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
-          REFRESH_WEBSITE_NOTES: ${{ inputs.refresh_website_notes || false }}
         run: |
           set -euo pipefail
           git config core.hooksPath /dev/null
-          args=(--artifact "$RUNNER_TEMP/website-release" --repo "$GITHUB_REPOSITORY" \
+          args=(--artifact "$RUNNER_TEMP/website-release" \
             --tag "$TAG" --prev-tag "$PREV_TAG" --published-at "$PUBLISHED_AT" \
-            --highlights-output "$RUNNER_TEMP/validated-highlights.md")
+            --highlights-file "$RUNNER_TEMP/website-highlights.md")
           if [ "$HIGHLIGHTS_ONLY" = "true" ]; then args+=(--notes-only); fi
-          if [ "$REFRESH_WEBSITE_NOTES" = "true" ]; then args+=(--reviewed-only); fi
-          if [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then args+=(--regenerate); fi
           python3 build/website-release-artifact.py "${args[@]}"
           if git diff --cached --quiet; then
             echo "No website changes to commit."
@@ -309,7 +307,7 @@ jobs:
             echo "::error::The GitHub Release is no longer published and stable; rerun website sync."
             exit 1
           fi
-          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --publish-highlights-file "$RUNNER_TEMP/validated-highlights.md")
+          args=(--tag "$TAG" --repo "$GITHUB_REPOSITORY" --publish-highlights-file "$RUNNER_TEMP/website-highlights.md")
           if [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then
             args+=(--replace-reviewed)
           fi
@@ -357,10 +355,7 @@ jobs:
 
           $SUMMARY
 
-          ### Editorial highlights
-          EOF
-          cat "$RUNNER_TEMP/validated-highlights.md" >> "$BODY_FILE"
-          cat >> "$BODY_FILE" <<EOF
+          See the [GitHub Release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG) for the editorial highlights.
 
           ## Verification
 

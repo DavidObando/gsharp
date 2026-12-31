@@ -191,6 +191,21 @@ class GenerateReleaseHighlightsTests(unittest.TestCase):
             self.assertIn("- Prepared notes", edit.call_args.args[-1])
         generate.assert_not_called()
 
+    def test_generated_model_text_is_sanitized_without_dropping_issue_titles(self) -> None:
+        generated = "### Highlights\n\n- Fix #6851: ``{sentinel}` and <img onError={sentinel}>\nexport const bad = {value: 1}"
+        with patch.object(mod, "fetch_release_body", return_value=""), \
+                patch.object(mod, "previous_stable_release", return_value=None), \
+                patch.object(mod, "read_categorized_notes", return_value="* Fix #6851"), \
+                patch.object(mod, "synthesize_highlights", return_value=generated), \
+                redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
+            self.assertEqual(mod.main(["--tag", "v0.6.385", "--regenerate"]), 0)
+        sanitized = out.getvalue()
+        self.assertIn("Fix #6851", sanitized)
+        self.assertIn("&#123;sentinel&#125;", sanitized)
+        self.assertIn("&lt;img", sanitized)
+        self.assertIn("&#101;xport", sanitized)
+        self.assertNotIn("{sentinel}", sanitized)
+
 
 if __name__ == "__main__":
     unittest.main()

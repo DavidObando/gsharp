@@ -130,16 +130,18 @@ prereleases. Other GitHub API errors fail the job.
    `docsVersion` snapshot on minor bumps), editorial `release-notes.md`
    entries, downloadable ZIPs (`prepare-showcase.py`), and concurrency
    verification evidence (`verify-concurrency-patterns.py --race`).
-3. The read-only `prepare` job verifies the changes and uploads a binary patch,
-   highlights, and release metadata as data. `publish` downloads the artifact
+3. The read-only `prepare` job verifies the changes and uploads a binary patch
+   and release metadata as data. `publish` downloads the artifact
    outside the checkout, checks out current `main`, and resolves the release again
    from the original event and the trusted website metadata. It disables Git hooks,
    rejects paths outside the bump's outputs, reconstructs the deterministic
    changes (including both ZIPs), and stops if the patch no longer applies.
    The sidebar structure and concurrency report are checked as data; `publish`
    does not run Node or repeat the SDK and Go tests that produced the report.
-   It reads reviewed highlights directly from the release. Generated highlights
-   are limited to 12,000 bytes and must not contain issue-closing instructions.
+   It independently reads reviewed highlights or generates and sanitizes new
+   highlights, then compares the rebuilt release notes with the patch. Highlights
+   are limited to 12,000 bytes. The PR links to the release rather than copying the
+   highlights, so closing keywords in PR titles cannot close issues from the sync PR.
    If `GITHUB_TOKEN` cannot edit the release, edit its editorial highlights block
    manually after checking the website PR. The workflow still pushes the PR and
    enables squash auto-merge.
@@ -180,7 +182,9 @@ approved, compatible HTTPS chat-completions endpoint, set the repository variabl
 `RELEASE_MODELS_URL` and `RELEASE_MODELS_MODEL` and the secret `RELEASE_MODELS_TOKEN`.
 Only the public PR list is sent, never reviewed release text or local notes files.
 If the endpoint fails or returns an invalid response, the workflow uses deterministic
-highlights.
+highlights. If the optional model produces different text in preparation and
+publication, validation stops. Rerun with the endpoint disabled to use the same
+deterministic text in both jobs.
 
 ## Patch release in the same line (0.4.N to 0.4.M)
 

@@ -22,6 +22,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from website_markdown import sanitize_mdx_markdown
+
 VER = r"\d+(?:\.\d+){2,3}(?:-[0-9A-Za-z](?:[0-9A-Za-z.-]*[0-9A-Za-z])?)?"
 
 PIN_TEMPLATE = (
@@ -60,32 +62,6 @@ def version_key(version: str) -> tuple[tuple[int, ...], int, str]:
     if len(nums) == 3:
         nums = (*nums, 0)
     return (nums, 0 if sep else 1, pre)
-
-
-def sanitize_mdx_markdown(markdown: str) -> str:
-    """Escape bare MDX expression/JSX delimiters outside fenced and inline code spans."""
-    out_lines: list[str] = []
-    in_fence = False
-    for line in markdown.replace("\r\n", "\n").splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith(("```", "~~~")):
-            in_fence = not in_fence
-            out_lines.append(line)
-            continue
-        if in_fence:
-            out_lines.append(line)
-            continue
-        # Split line on inline backtick code spans (preserving them verbatim).
-        parts = re.split(r"(`+[^`]*`+)", line)
-        for idx in range(0, len(parts), 2):
-            seg = parts[idx]
-            seg = seg.replace("{", r"\{").replace("}", r"\}")
-            # Convert Markdown angle-bracket autolinks to standard links (MDX rejects <https://...>).
-            seg = re.sub(r"<(https?://[^>\s]+)>", r"[\1](\1)", seg)
-            seg = seg.replace("<", "&lt;")
-            parts[idx] = seg
-        out_lines.append("".join(parts))
-    return "\n".join(out_lines)
 
 
 def format_utc_date(iso_timestamp: str) -> tuple[str, str, str]:
