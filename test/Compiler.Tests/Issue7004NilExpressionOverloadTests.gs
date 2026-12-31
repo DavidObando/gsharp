@@ -28,7 +28,7 @@ public static class Api {
     public static string ArrayResult<T>(T value, Expression<Func<T, T[]>> f) => "func";
     public static string ArrayResult<T>(T value, Expression<Action<T>> f) => "action";
 }
-`, "NilGeneric7081")
+`, "NilGeneric7081", explicitReferences: explicitReferences)
         let program = fixture.Compile(`import System
 import NilGeneric7081
 Console.WriteLine(Api.H(Api.Platform(), x -> nil))
