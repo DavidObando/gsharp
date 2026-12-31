@@ -1,8 +1,8 @@
 // Issue #7200: ILLink derives the `this` requirement of the System.Type reflection
 // intrinsics from a constant BindingFlags argument. `Public` alone requires only the
 // public member types. An unknown flags value requires the public and non-public types.
-// ILLink does not fold `ldc; ldc; or`, so it reports the `|` cases until the compiler
-// folds them (#7199); the build finds their constant value and reports nothing.
+// The compiler folds a constant `|` to one `ldc` (#7199), so ILLink and the build both
+// see the constant value of the `Public | Instance` and `Public | Static` cases.
 // The build uses the metadata annotation for a value that it cannot prove (#7218).
 package Parity
 
@@ -15,8 +15,8 @@ func AnnotatedConstructors(
     flags BindingFlags
 ) {
     let _ = t.GetConstructors(BindingFlags.Public)
-    let _ = t.GetConstructors(BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetConstructors(BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetConstructors(BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetConstructors(BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetConstructors(flags) // illink: IL2070 build: IL2070
 }
@@ -26,8 +26,8 @@ func AnnotatedMethods(
     flags BindingFlags
 ) {
     let _ = t.GetMethods(BindingFlags.Public)
-    let _ = t.GetMethods(BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetMethods(BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetMethods(BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetMethods(BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetMethods(flags) // illink: IL2070 build: IL2070
 }
@@ -37,8 +37,8 @@ func AnnotatedFields(
     flags BindingFlags
 ) {
     let _ = t.GetFields(BindingFlags.Public)
-    let _ = t.GetFields(BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetFields(BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetFields(BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetFields(BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetFields(BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetFields(flags) // illink: IL2070 build: IL2070
 }
@@ -48,8 +48,8 @@ func AnnotatedProperties(
     flags BindingFlags
 ) {
     let _ = t.GetProperties(BindingFlags.Public)
-    let _ = t.GetProperties(BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetProperties(BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetProperties(BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetProperties(BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetProperties(flags) // illink: IL2070 build: IL2070
 }
@@ -59,8 +59,8 @@ func AnnotatedEvents(
     flags BindingFlags
 ) {
     let _ = t.GetEvents(BindingFlags.Public)
-    let _ = t.GetEvents(BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetEvents(BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetEvents(BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetEvents(BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetEvents(BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetEvents(flags) // illink: IL2070 build: IL2070
 }
@@ -70,8 +70,8 @@ func AnnotatedNestedTypes(
     flags BindingFlags
 ) {
     let _ = t.GetNestedTypes(BindingFlags.Public)
-    let _ = t.GetNestedTypes(BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetNestedTypes(BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetNestedTypes(BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetNestedTypes(BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetNestedTypes(BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetNestedTypes(flags) // illink: IL2070 build: IL2070
 }
@@ -83,8 +83,8 @@ func AnnotatedMembers(
     flags BindingFlags
 ) {
     let _ = t.GetMembers(BindingFlags.Public)
-    let _ = t.GetMembers(BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetMembers(BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetMembers(BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetMembers(BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetMembers(BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetMembers(flags) // illink: IL2070 build: IL2070
 }
@@ -94,8 +94,8 @@ func AnnotatedConstructor(
     flags BindingFlags
 ) {
     let _ = t.GetConstructor(BindingFlags.Public, []Type{typeof(int32)})
-    let _ = t.GetConstructor(BindingFlags.Public | BindingFlags.Instance, []Type{typeof(int32)}) // illink: IL2070
-    let _ = t.GetConstructor(BindingFlags.Public | BindingFlags.Static, []Type{typeof(int32)}) // illink: IL2070
+    let _ = t.GetConstructor(BindingFlags.Public | BindingFlags.Instance, []Type{typeof(int32)})
+    let _ = t.GetConstructor(BindingFlags.Public | BindingFlags.Static, []Type{typeof(int32)})
     let _ = t.GetConstructor(BindingFlags.NonPublic, []Type{typeof(int32)}) // illink: IL2070 build: IL2070
     let _ = t.GetConstructor(flags, []Type{typeof(int32)}) // illink: IL2070 build: IL2070
 }
@@ -105,8 +105,8 @@ func AnnotatedMethod(
     flags BindingFlags
 ) {
     let _ = t.GetMethod("Ping", BindingFlags.Public)
-    let _ = t.GetMethod("Ping", BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetMethod("Ping", BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetMethod("Ping", BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetMethod("Ping", BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetMethod("Ping", BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetMethod("Ping", flags) // illink: IL2070 build: IL2070
 }
@@ -116,8 +116,8 @@ func AnnotatedField(
     flags BindingFlags
 ) {
     let _ = t.GetField("Count", BindingFlags.Public)
-    let _ = t.GetField("Count", BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetField("Count", BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetField("Count", BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetField("Count", BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetField("Count", BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetField("Count", flags) // illink: IL2070 build: IL2070
 }
@@ -127,8 +127,8 @@ func AnnotatedProperty(
     flags BindingFlags
 ) {
     let _ = t.GetProperty("Name", BindingFlags.Public)
-    let _ = t.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetProperty("Name", BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetProperty("Name", BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetProperty("Name", BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetProperty("Name", flags) // illink: IL2070 build: IL2070
 }
@@ -138,8 +138,8 @@ func AnnotatedEvent(
     flags BindingFlags
 ) {
     let _ = t.GetEvent("Changed", BindingFlags.Public)
-    let _ = t.GetEvent("Changed", BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetEvent("Changed", BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetEvent("Changed", BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetEvent("Changed", BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetEvent("Changed", BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetEvent("Changed", flags) // illink: IL2070 build: IL2070
 }
@@ -149,8 +149,8 @@ func AnnotatedNestedType(
     flags BindingFlags
 ) {
     let _ = t.GetNestedType("Inner", BindingFlags.Public)
-    let _ = t.GetNestedType("Inner", BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetNestedType("Inner", BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetNestedType("Inner", BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetNestedType("Inner", BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetNestedType("Inner", BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetNestedType("Inner", flags) // illink: IL2070 build: IL2070
 }
@@ -162,8 +162,8 @@ func AnnotatedMember(
     flags BindingFlags
 ) {
     let _ = t.GetMember("Ping", BindingFlags.Public)
-    let _ = t.GetMember("Ping", BindingFlags.Public | BindingFlags.Instance) // illink: IL2070
-    let _ = t.GetMember("Ping", BindingFlags.Public | BindingFlags.Static) // illink: IL2070
+    let _ = t.GetMember("Ping", BindingFlags.Public | BindingFlags.Instance)
+    let _ = t.GetMember("Ping", BindingFlags.Public | BindingFlags.Static)
     let _ = t.GetMember("Ping", BindingFlags.NonPublic) // illink: IL2070 build: IL2070
     let _ = t.GetMember("Ping", flags) // illink: IL2070 build: IL2070
 }
