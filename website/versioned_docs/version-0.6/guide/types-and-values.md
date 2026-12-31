@@ -125,6 +125,20 @@ Arrays (`[]T`, `[N]T`) and invariant mutable containers (`List[T]`, `IList[T]`, 
 
 Native slice assignment and ranges share storage; element writes are visible through aliases. `Append` returns a new descriptor: retain its result, because growth may allocate new storage. `Clone()` copies elements into independent storage. A readonly slice prevents slot writes, not mutation of referenced objects. Use explicit `slice[T].FromArray(array)` (shares an exact CLR array) / `ToArray()` (copies) boundaries; there is no implicit array/slice conversion. See the [native slice contract](../ref/spec.md#native-shared-storage-slices) and [Tour example](../tour/types.md#arrays-and-slices).
 
+A slice descriptor holds its storage, an offset, a length and a capacity. When `Append` fits within the capacity, the new descriptor uses the same storage. When it does not, `Append` allocates a larger array and copies the elements, so the old and new slices no longer share writes:
+
+```mermaid
+flowchart LR
+    arr["CLR array T[]"]
+    a["slice[T] a"] -- shares --> arr
+    b["slice[T] b = a"] -- shares --> arr
+    a -- "Append within capacity" --> c["new descriptor, same storage"]
+    c -- shares --> arr
+    a -- "Append past capacity" --> d["new descriptor"]
+    d -- owns --> arr2["new larger array"]
+    a -- "ToArray() copies" --> arr3["independent T[]"]
+```
+
 Unsafe code can use raw pointers (`*T`) inside an `unsafe` context. Generic low-level code can constrain `T` with `unmanaged` and use `sizeof(T)`:
 
 ```gsharp
@@ -223,6 +237,27 @@ class Loud : IGreeter {
 }
 ```
 
+In this class diagram, `Hello` has a default body in `IGreeter` and `Required` is abstract. `Quiet` declares only `Required`; `Loud` declares both:
+
+```mermaid
+classDiagram
+    class IGreeter {
+        <<interface>>
+        +Hello() string
+        +Required(name string) string*
+    }
+    class Quiet {
+        +Required(name string) string
+    }
+    class Loud {
+        +Hello() string
+        +Required(name string) string
+    }
+    IGreeter <|.. Quiet
+    IGreeter <|.. Loud
+    note for IGreeter "Hello() has a default body"
+```
+
 `Quiet` inherits `Hello`; `Loud` overrides it. Dispatch through either a class-typed or interface-typed receiver lands on the correct body. When two unrelated interfaces both supply a default for the same signature, the implementing class MUST declare its own override — the binder reports `GS0318` ("conflicting default implementations") otherwise. Private interface helper methods are supported when they carry a body. The `open`, `override`, and `sealed override` interface-member modifiers remain reserved and report `GS0321`.
 
 ### Static-virtual interface members
@@ -294,6 +329,27 @@ class Combined : ILeft, IRight {
         return base[ILeft].Tag() + base[IRight].Tag()
     }
 }
+```
+
+`Combined` implements both interfaces, overrides `Tag`, and calls each inherited default directly:
+
+```mermaid
+classDiagram
+    class ILeft {
+        <<interface>>
+        +Tag() string
+    }
+    class IRight {
+        <<interface>>
+        +Tag() string
+    }
+    class Combined {
+        +Tag() string
+    }
+    ILeft <|.. Combined
+    IRight <|.. Combined
+    Combined ..> ILeft : calls base[ILeft].Tag()
+    Combined ..> IRight : calls base[IRight].Tag()
 ```
 
 `base[IFoo]` may be used inside any instance member of a class that implements `IFoo` — including private members and non-conflicting overrides ("default + extra logic"). Private interface helpers remain unreachable across the implementer / interface boundary by design (`GS0341`). The full GS0338–GS0341 diagnostic family is documented in the [diagnostics reference](../ref/diagnostics.md#explicit-base-interface-call-diagnostics-gs0338gs0341).

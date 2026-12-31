@@ -66,6 +66,20 @@ q.X = 99
 Console.WriteLine(p.X)
 ```
 
+With the struct, `q` gets its own copy, so `p.X` stays `10`. With the class, `p` and `q` refer to the same object, so `p.X` prints `99`:
+
+```mermaid
+flowchart LR
+    subgraph StructCopy["struct Point"]
+        sp["p: X = 10"]
+        sq["q: X = 99"]
+    end
+    subgraph ClassCopy["class Point"]
+        cp["p"] --> obj["Point object: X = 99"]
+        cq["q"] --> obj
+    end
+```
+
 ## Data classes and data structs
 
 `data struct` and `data class` add ergonomic value-record behavior: structural equality, `with`-copy, and deconstruction. `data struct` is value-typed; `data class` is reference-typed.

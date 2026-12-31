@@ -55,7 +55,7 @@ letter     = unicode_letter | "_" .
 The reserved keywords are:
 
 ```text
-as async await break case catch chan class const continue default defer do else enum fallthrough false finally for func go goto guard if import interface internal is let lock map nil open operator override package private protected public range rethrow return scope sealed select sequence struct suspend switch throw true try using var while yield
+_ as async await break case catch chan class const continue default defer do else enum fallthrough false finally for func go goto guard if import interface internal is let lock map nil open operator override package private protected public range rethrow return scope sealed select sequence struct suspend switch throw true try using var while yield
 ```
 
 Several words are contextual rather than reserved: they retain identifier status except in the specific grammar contexts described below. Examples include:
@@ -69,6 +69,18 @@ Notable contextual roles: `prop`, `event`, `delegate`, `data`, `inline`, `partia
 ### Operators and punctuation
 
 Compound assignment recognizes `+=`, `-=`, `*=`, `/=`, `%=`, `^=`, `&=`, `|=`, `&^=`, `<<=`, `>>=`, and `>>>=`. Built-in operands use read/operate/write lowering; when the receiver type declares the matching compound-assignment operator, that in-place operator is called instead. `>>` is the signed (arithmetic) right shift, replicating the sign bit; `>>>` is the unsigned (logical) right shift, which always shifts in zero bits regardless of the operand's signedness. Prefix and postfix `++` and `--` are value-producing expressions on assignable numeric lvalues. The null-coalescing compound assignment `??=` writes the right-hand side into the left only when the lvalue currently reads as nil; like every other assignment operator it is an expression whose value is the left operand's final value; see [Null-coalescing compound assignment](#null-coalescing-compound-assignment). The `..` range operator slices a sliceable value inside an indexer (`a[lo..hi]`) and also forms a standalone `System.Range` value (`let r = 1..3`), and prefix `^n` is a first-class `System.Index` from-end expression (`a[^1]`, `let last = ^1`, `^3..^1`); prefix `~` is one's-complement; see [Range and slice expressions](#range-and-slice-expressions). `@` begins annotations on declarations.
+
+For a nullable value variable narrowed to `T`, compound assignment and
+increment or decrement read the `T` value and write back to the declared `T?`
+storage. For a reference variable narrowed to a boxed value type, compound
+assignment boxes a value-type result before storing it. Other references to
+the original box keep its previous value.
+
+A call can invalidate a non-nil proof for a variable captured by an already
+bound closure if the closure's compound assignment can store an explicitly
+nullable value. An oblivious result does not by itself invalidate the proof.
+A lifted operator does not invalidate it if its result is non-nil whenever
+the left operand is non-nil.
 
 ### Integer literals
 
@@ -308,17 +320,56 @@ The arm-leader use of `default` inside `switch`/`select` is unchanged — the pa
 
 G# has `const`, `let`, and `var` declarations. A constant or `let` binding requires an initializer. A `var` binding may either have an initializer or name a type for a zero/default value.
 
+When a `var` of an imported struct type omits its initializer, collection
+fields get empty values. If the compiler cannot initialize a collection
+field or use a compiler-generated zero constructor, the declaration is
+rejected. A user-written constructor does not run.
+
 ```ebnf
 VariableDecl = ( "const" | "let" | "var" ) identifier TypeClause? "=" Expression
              | "async" "let" identifier TypeClause? "=" Expression   (* starts a child of the enclosing scope; read with `await name` *)
              | "var" identifier TypeClause
-             | "let" "(" identifier { "," identifier } ")" "=" Expression
+             | ( "let" | "var" ) "(" identifier { "," identifier } ")" "=" Expression
              | "let" "{" identifier "=" identifier { "," identifier "=" identifier } "}" "=" Expression .
 ```
 
-An initializer-less `var` binds the named type's **zero value**: `0`/`false` for numeric and boolean types, `nil` for reference types (including `string`), the all-zero value for structs and enums, and — for the magic collection types — a **sound empty instance** rather than a null reference. `var m map[K,V]` is an empty map, `var s []T` an empty slice, `var a [N]T` a zeroed length-`N` array, and `var q sequence[T]` an empty sequence, so the bare (non-`?`) spelling's non-null promise holds and the slot is immediately usable. This applies to locals, top-level (REPL-hoisted) globals, and struct/class fields alike (fields receive a synthesized field initializer), and recurses into a struct-typed slot's own fields at any nesting depth — a bare `var s S` local/global/field binds a sound empty instance for every magic-collection field reachable through `S`'s own field composition, whether `S` is the slot's direct type or nested inside another struct or class. `chan[T]` is carved out — an auto-created channel has no sensible default, so a global or field channel declaration without an initializer is rejected (`GS0520`); locals require definite assignment before use (`GS0522`). Initialize with `chan[T]()`, `chan[T](capacity)`, or `Chan.Unbounded[T]()`. Array/slice *elements* of collection type keep the CLR default (null) — only declaration slots get empty instances — and the explicit `= default` spelling keeps its literal CLR meaning (null), including for a struct's magic-collection fields; only an *omitted* initializer gets the sound empty instance. A struct's non-magic field explicit initializer (e.g. `var Count int32 = 5`) still does not run for a bare declaration, at any nesting depth — only the sound zero value for a magic-collection field is synthesized.
+An initializer-less `var` binds the named type's **zero value**: `0`/`false` for numeric and boolean types, `nil` for reference types, `""` for a local `string` (a `string` field, a top-level global and `default(string)` keep `nil`; issue #1714), the all-zero value for structs and enums, and — for the magic collection types — a **sound empty instance** rather than a null reference. `var m map[K,V]` is an empty map, `var s []T` an empty slice, `var a [N]T` a zeroed length-`N` array, and `var q sequence[T]` an empty sequence, so the bare (non-`?`) spelling's non-null promise holds and the slot is immediately usable. This applies to locals, top-level (REPL-hoisted) globals, and struct/class fields alike (fields receive a synthesized field initializer), and recurses into a struct-typed slot's own fields at any nesting depth — a bare `var s S` local/global/field binds a sound empty instance for every magic-collection field reachable through `S`'s own field composition, whether `S` is the slot's direct type or nested inside another struct or class. `chan[T]` is carved out — an auto-created channel has no sensible default, so a global or field channel declaration without an initializer is rejected (`GS0520`); locals require definite assignment before use (`GS0522`). Initialize with `chan[T]()`, `chan[T](capacity)`, or `Chan.Unbounded[T]()`. Array/slice *elements* of collection type keep the CLR default (null) — only declaration slots get empty instances — and the explicit `= default` spelling keeps its literal CLR meaning (null), including for a struct's magic-collection fields; only an *omitted* initializer gets the sound empty instance. A struct's non-magic field explicit initializer (e.g. `var Count int32 = 5`) still does not run for a bare declaration, at any nesting depth — only the sound zero value for a magic-collection field is synthesized.
 
-`let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction and named deconstruction use `let` forms. Multi-target assignment is statement syntax over existing writable storage and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
+`let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`. Multi-target assignment is statement syntax over existing writable storage and inline `let` or `var` targets, which declare variables (`existing, let fresh = Pair()`), and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
+
+### Discard
+
+Bare `_` is reserved and does not name a symbol. To spell an identifier whose
+name is `_`, use `$_`. Names like `_count` and `__` are ordinary identifiers.
+
+| Position | Example |
+| --- | --- |
+| Assignment statement target | `_ = Next()` |
+| Assignment list or deconstruction target | `x, _ = 2, 3` |
+| Parameter | `(_ int32, e int32) -> e + 1`, `set(_)`, `func (_ C) M()` |
+| Loop variable | `for _ in items { … }` |
+| Pattern | `case _: "other"` |
+| `out` argument | `Int32.TryParse("12", out _)` (also `out var _` and `out let _`) |
+| Open type argument | `typeof(Dictionary[_, _])`, `nameof(List[_])` |
+| Resource declaration | `using let _ = Open()` |
+| Declaration with a type clause | `let _ string = value` |
+| Inferred declaration (transition) | `let _ = Next()`, `var _ = Next()` |
+| Conditional binding | `if let _ = value`, `guard let _ = value`, `while let _ = value` |
+| Typed catch binding | `catch (_ IOException)`, `catch (_ IOException) when condition` |
+| Select binding | `case let _ = <-channel`, `case let _ = await task` |
+
+Bare `_` cannot name a constant, fixed binding, tuple element, label, `goto`
+target, import alias, type alias, type parameter, enum member, property, event,
+object initializer member, or named argument. It also cannot name a type,
+function, field, or primary-constructor parameter that introduces a member,
+or be read as a value. Escape a real identifier named `_` as `$_`.
+An escaped named argument such as `$_: value` selects a real parameter named
+`_`, never a discard slot.
+
+`_ = expr` evaluates `expr` once and discards its result. The expression
+uses the same initializer and conversion rules as an inferred discard
+declaration. A typed declaration still supplies a target type. A resource
+declaration still disposes the resource at the end of the scope.
 
 ## Types
 
@@ -400,7 +451,7 @@ Source and imported CLR rectangular arrays retain rank in fields, properties, pa
 
 Like other bare magic collection types, an uninitialized non-null rectangular slot receives a sound empty instance: every dimension has length zero. A nullable rectangular slot (`[,]?T`) retains `nil` as its zero value.
 
-Slices are backed by CLR arrays: `[]T` **is** `T[]`, so a slice's length is `.Length` and it has no separate capacity. The growable shape is `List[T]` + `Add`. The Go-style `len`, `cap`, `append`, `delete`, and `make` built-ins are retired (`GS0566`); see [Retired Go-style built-ins](#retired-go-style-built-ins) for the replacement table.
+`[]T` **is** the exact CLR array `T[]`, so its length is `.Length` and its capacity is its length. The growable shapes are `slice[T]` with `s = s.Append(v)` (see [Native shared-storage slices](#native-shared-storage-slices)) and `List[T]` with `Add`. The Go-style `len`, `cap`, `append`, `delete`, and `make` built-ins are retired (`GS0566`); see [Retired Go-style built-ins](#retired-go-style-built-ins) for the replacement table.
 
 #### Nullable arrays vs arrays of nullable elements
 
@@ -638,10 +689,10 @@ Length, reading current elements as visited. Native list-pattern rest bindings
 are shared views; CLR-array rest bindings still copy.
 
 Slices can live in fields, closures, generic values and async state machines.
-Borrowed element references/spans obey existing liveness rules. A write that
-would suspend after selecting an element or nested value-field location is
-diagnosed with GS0602 rather than silently reselecting it after suspension.
-Evaluate the suspending value first and then select the desired location.
+When a write suspends after selecting a slice element, it keeps the slice
+descriptor and index, not a managed address. The write uses the selected
+element even if another operation replaces the slice variable. Borrowed
+element references and spans still obey existing liveness rules.
 
 Changing an existing array API to native slices is an intentional public ABI
 change. cs2gs retains C# array/range/list-pattern semantics. Go fixed-value arrays
@@ -656,15 +707,22 @@ Maps are written `map[K,V]` and are backed by `Dictionary<K,V>` in the implement
 let counts = map[string,int32]{"g": 1, "sharp": 2}
 ```
 
+The CLR key and value types retain their complete generic arguments. For
+example, `map[string, List[A]]` uses `Dictionary<string, List<A>>` even when
+`A` is declared in the same assembly.
+
 ### Sequences
 
 `sequence[T]` is the sequence type and projects to `IEnumerable<T>`. A function returning `sequence[T]` can use `yield` to produce values. `async sequence[T]` projects to asynchronous enumeration. There is no dedicated sequence literal syntax today; use arrays, slices, iterator functions, or imported CLR sequence producers.
 
 ### Channels
 
-Channels are written `chan[T]` — the element type inside brackets, like `sequence[T]` and `map[K, V]`. `in chan[T]` is a receive-only handle and `out chan[T]` a send-only one; a `chan[T]` converts implicitly to either, never the reverse, which is what makes channel ownership checkable. A channel value is constructed by applying the type clause to arguments: `chan[T]()` is a **rendezvous** channel (capacity 0 — a send completes only when a receiver takes the value), `chan[T](capacity)` is buffered, and `Chan.Unbounded[T]()` is the one unbounded form, spelled through the runtime class deliberately. Prefix receive is `<-ch` (the element's zero value on a closed, drained channel — no exception); send statements are `ch <- value`; `ch.Close()` closes (closing twice throws; `Dispose()` is the idempotent close, so `using let` works); `select` multiplexes receive and send cases. `chan[T]` **is** `System.Threading.Channels.Channel<T>` (`in`/`out` are `ChannelReader<T>`/`ChannelWriter<T>`), so any BCL channel flows in with no adapter, and the conversions run in both directions and across assemblies: the lattice reads the types, not the spelling, so a `Channel<T>` — from C#, from NuGet, or read back from a G# library's own metadata — converts implicitly to a `ChannelWriter<T>` or `ChannelReader<T>` target exactly as `chan[T]` converts to `out chan[T]` or `in chan[T]`, which is also C#'s rule for the same pair (`Channel<TWrite, TRead>` declares implicit operators to both); what `chan[T](…)` constructs is the runtime's `Gsharp.Concurrency.Chan<T>` subclass, which also carries `Length()` (a racy snapshot, hence a method) and `Capacity` (fixed, hence a property). A channel global or field **must** carry an initializer (`GS0520`). A local may be declared without one, but must be definitely assigned before use (`GS0522`). An auto-created channel has no sensible default, unlike the empty-instance values of other collection declarations. A trailing `?` marks the whole channel nullable (`chan[int32]?`); a nullable element is `chan[int32?]`.
+Channels are written `chan[T]` — the element type inside brackets, like `sequence[T]` and `map[K, V]`. `in chan[T]` is a receive-only handle and `out chan[T]` a send-only one; a `chan[T]` converts implicitly to either, never the reverse, which is what makes channel ownership checkable. A channel value is constructed by applying the type clause to arguments: `chan[T]()` is a **rendezvous** channel (capacity 0 — a send completes only when a receiver takes the value), `chan[T](capacity)` is buffered, and `Chan.Unbounded[T]()` is the one unbounded form, spelled through the runtime class deliberately because an unbounded buffer is a memory-leak risk that Go does not offer. Prefix receive is `<-ch` (the element's zero value on a closed, drained channel — no exception); send statements are `ch <- value`; `ch.Close()` closes (closing twice throws; `Dispose()` is the idempotent close, so `using let` works); `select` multiplexes receive and send cases. `chan[T]` **is** `System.Threading.Channels.Channel<T>` (`in`/`out` are `ChannelReader<T>`/`ChannelWriter<T>`), so any BCL channel flows in with no adapter, and the conversions run in both directions and across assemblies: the lattice reads the types, not the spelling, so a `Channel<T>` — from C#, from NuGet, or read back from a G# library's own metadata — converts implicitly to a `ChannelWriter<T>` or `ChannelReader<T>` target exactly as `chan[T]` converts to `out chan[T]` or `in chan[T]`, which is also C#'s rule for the same pair (`Channel<TWrite, TRead>` declares implicit operators to both); what `chan[T](…)` constructs is the runtime's `Gsharp.Concurrency.Chan<T>` subclass, which also carries `Length()` (a racy snapshot, hence a method) and `Capacity` (fixed, hence a property). A foreign channel works through the public reader/writer protocol; only a channel that G# constructs has the rendezvous guarantee. A channel global or field **must** carry an initializer (`GS0520`). A local may be declared without one, but must be definitely assigned before use (`GS0522`). An auto-created channel has no sensible default, unlike the empty-instance values of other collection declarations. A trailing `?` marks the whole channel nullable (`chan[int32]?`); a nullable element is `chan[int32?]`.
 
 The retired spellings are rejected with a replacement named in the message: the juxtaposed type clause `chan T` (`GS0567` — use `chan[T]`), and the built-ins `make(chan T[, n])` and `close(ch)` (`GS0566` — use `chan[T](…)` / `Chan.Unbounded[T]()` and `ch.Close()`). The syntax needs no import (the `import Gsharp.Extensions.Go` gate is retired, GS0316); the concurrency library lives in the implicitly imported `Gsharp.Concurrency` namespace.
+
+Channel types, including directional views, also retain the complete CLR
+element type. For example, `in chan[List[A]]` uses `ChannelReader<List<A>>`.
 
 ```gsharp title="samples/Channels.gs"
 package GSharp.Samples.Channels
@@ -713,8 +771,10 @@ user-defined functions, which bind as ordinary calls.
 | `len(arr)` / `len(slice)` / `len(string)` / `len(rectangular)` | `arr.Length` / `s.Length` |
 | `len(map)` | `m.Count` |
 | `len(ch)` / `cap(ch)` | `ch.Length()` / `ch.Capacity` (on a channel you constructed) |
-| `cap(slice)` | removed — a slice is a fixed CLR array whose capacity is its length, `xs.Length` |
-| `append(slice, elem)` | keep a growable `List[T]` and call `.Add(elem)` |
+| `cap(s)` on a `slice[T]` | `s.Capacity` |
+| `cap(xs)` on a `[]T` | `xs.Length` (an exact CLR array has no spare capacity) |
+| `append(s, elem)` on a `slice[T]` | `s = s.Append(elem)` |
+| `append(xs, elem)` on a `[]T` | none — `[]T` has no `Append` (`GS0159`); use a `slice[T]`, or a `List[T]` with `.Add(elem)` |
 | `delete(map, key)` | `m.Remove(k)` |
 | `make(chan T[, cap])` | `chan[T]()` / `chan[T](cap)` / `Chan.Unbounded[T]()` |
 | `close(ch)` | `ch.Close()` |
@@ -742,6 +802,8 @@ Plain structs and data structs also support explicit `init(...)` constructors.
 Data structs also accept the existing `func init(...)` spelling and convenience constructors.
 Inline structs retain their primary-constructor-only form.
 An explicit constructor cannot duplicate its primary constructor's parameter signature (`GS0284`), including an empty data-struct primary list.
+
+Malformed base clauses, such as `class C : Base, (`, report syntax errors at the missing or unexpected tokens.
 
 Classes are reference-like and can have primary constructors, explicit `init` constructors, base classes, interfaces, fields, methods, properties, events, and `shared` static members. Plain classes are sealed for inheritance unless marked `open`; overriding requires `override` and a compatible open base method. `sealed class` declares a Kotlin-style closed hierarchy (subclasses allowed in-package, exhaustiveness-bound in `switch`). Inside an instance member of a derived class, an `override` (or any other instance member) may invoke the **base class** implementation of an inherited virtual member non-virtually via the **base-class call** syntax `base.Member(args)` — the faithful mapping of C# `base.M(...)` — or the explicit bracketed form `base[BaseClass].Member(args)`. Postfix access applies normally to the result, as in `base.Member(args).Next()`. The call emits as `ldarg.0` followed by a non-virtual `call instance R BaseClass::Member(...)`, so the nearest base implementation runs without re-dispatching through the v-table; this lets an override delegate to the member it shadows without infinite recursion. The member is resolved by walking the base chain, so a grandparent's implementation is reached when the immediate base class does not declare its own override; parameters, generics, and return values are supported. `base.Member(...)` is valid only inside an instance member of a class, or inside a function literal nested in one (the literal keeps its enclosing member's `base`, as a C# lambda or local function does; the compiler routes such a base call, including a generic one or one with `ref`/`out`/`in` arguments or a `ref` return, through a private forwarder method on the class so it stays non-virtual and verifiable); otherwise the call is rejected with GS0383. A base-qualified field or property is also a valid target of compound assignment, `??=` and increment/decrement (`base.count += 1`, `base.Name ??= v`, `base.Position++`), which reads and writes it through the base accessors non-virtually. `base.E += handler` and `base.E -= handler` subscribe through a non-virtual event the base declares (source or imported); a virtual (`open`/`override`) base event is not supported through `base` yet. The base class may be an **imported / BCL** type — a class deriving from a CLR base (e.g. `System.IO.Stream`, `System.IO.MemoryStream`, or simply `System.Object`) can delegate to an inherited virtual member via `base.Dispose(disposing)`, `base.ToString()`, `base.Position`, etc. The inherited member is resolved against the class's CLR base type (honoring `protected`/`public` accessibility and walking a user → user → BCL chain) and emits the same non-virtual `call`; a base call into an **abstract** BCL member with no implementation (e.g. `base.Read(...)` on `System.IO.Stream`) is rejected with GS0413 (matching C# CS0205). A missing member on any base reports GS0384, and a `base[Type]` selector that is not the actual base class reports GS0385 — see the diagnostics reference. A class method MAY be declared **abstract** by giving an `open func` a `;` no-body marker instead of a `{ … }` block — `open func Area() float64;` — the canonical G# spelling of a C# `abstract` method. An abstract method declares a virtual slot with no implementation (emitted as `MethodAttributes.Abstract | Virtual | NewSlot`, no IL body); it is only valid as an `open` member of an `open class` (otherwise GS0388). A class that declares — or inherits without overriding — an abstract method is itself **abstract**: it is emitted with `TypeAttributes.Abstract` and cannot be instantiated (constructing it is the compile error GS0386, never a runtime failure). A concrete (non-`open`) subclass must `override` every inherited abstract member (otherwise GS0387); an `open` subclass may leave them abstract and remain abstract itself. Abstract methods support parameters, generic type parameters, and reference- or value-typed (including `ref`) return types, and dispatch virtually through the base/abstract slot. A class can also be declared **`abstract class`** explicitly: it is inheritable (the modifier implies `open`), is emitted with `TypeAttributes.Abstract` and cannot be instantiated even when it declares no abstract member; `Foo()` and `Foo{}` are both GS0386. A **`shared class`** is the spelling of a C# `static class`: it is emitted CLR `abstract sealed` and cannot be instantiated, and its body is the shared member list — every field, `const`, property, event and `func` declared directly in it is a shared (static) member, `init { }` is its static initializer, and it has no `shared { }` block of its own (a non-shared class keeps its trailing `shared { }` block). It cannot declare an `init(…)` constructor, a primary constructor, a `deinit`, a `shared { }` block, or an `open` or `override` method, property or event (GS0617), or have a base class or interface (GS0619), and it cannot be combined with `open`, `sealed`, `abstract` or `data` (GS0618). Every part of a `partial` shared class carries `shared` (GS0479). `abstract` and `shared` are contextual modifiers valid only on a `class` head.
 
@@ -788,6 +850,19 @@ Console.WriteLine(q == r)
 
 Interfaces are declared with `interface Name { ... }`. Interface members are method, property, and event signatures. A method signature MAY carry a body — a **default-interface method** — that classes implementing the interface inherit when they do not provide their own override. A body-less (abstract) interface method is terminated by `;` — the universal no-body marker for `func` declarations, the same marker P/Invoke uses; a method carrying a `{ … }` body takes no `;`. Both abstract and default methods may appear in the same interface. An interface method MAY itself be **generic**, declaring its own type-parameter list `[T]` (or `[T, U]`) between the method name and the parameter list — the same `func Name[T](...)` form class methods and free functions use. The bodyless slot binds to a generic method (arity > 0) and is emitted as a CLR generic abstract method (signature generic-parameter count plus per-method `GenericParam` rows); an implementing class supplies a same-arity generic method, and callers invoke it through an interface-typed reference with an explicit type argument (`a.Echo[int32](x)`). A same-name class method of a different generic arity does not satisfy the slot and is rejected with **GS0187**. An interface MAY also declare **static-virtual interface members** inside a `shared { … }` block on the interface — the same `shared { … }` block that hosts static members on classes and structs. Inside an interface `shared` block, a body-less `func` (terminated by `;`) declares an abstract static-virtual slot that every implementer must supply; a `func` carrying a body declares a default static-virtual member that implementers MAY override but are not required to. An interface `shared` block MAY also declare a **static-virtual interface property** — `prop Name T { get; }` (or `{ get; set }`, or the bare `prop Name T;` get/set form) — emitted as static-virtual `get_Name`/`set_Name` accessor slots (`Static | Virtual | Abstract`) plus a `Property` row; the implementer satisfies it with a matching static property in its own `shared { … }` block (paired to the slot by a `MethodImpl` row), and a generic method constrained by the interface reads it through `T.Name` (lowered to `constrained. !!T  call <iface>::get_Name()`). A static interface property accessor MAY also carry a **body** — `prop Name T { get { … } }` — declaring a *default* static-virtual property: the accessor slots are emitted as non-abstract `Static | Virtual` methods with IL bodies, and implementers may override but are not required to (GS0396 is retired). An interface `shared` block MAY additionally declare interface static **state** — `var` / `let` / `const` fields on **non-generic or generic** interfaces — emitted as real CLR `Static` FieldDef rows on the interface TypeDef (`const` as a `Static | Literal` field with a `Constant` row, reads inlined; non-`const` initializers run in a synthesized interface `.cctor`); the storage is shared interface state read/written by bare name inside the interface's own static members or by qualified `IName.Field` (`IBox[int32].Field` for a generic interface), and compound assignment (`+=` / `-=`) is supported. On a generic interface each closed construction owns independent static storage (access sites reference the field through a `TypeSpec` for the construction, so `IBox[int32]` and `IBox[string]` are distinct), matching CLR per-construction static-field semantics. Unsupported members (such as `init` blocks or `event` declarations) inside the interface `shared` block remain unsupported and are rejected with GS0330. Implementers supply the static via their own `shared { … }` block; generic methods constrained by the interface can dispatch through `T.M(...)`, which the compiler lowers to the CLR's `constrained. !!T  call <iface>::<method>` pattern. an interface may also declare **private helper methods** — instance helpers as `private func` directly inside the interface body, or static private helpers as `private func` inside the interface's `shared { … }` block — that participate in the interface's own implementation but are NOT part of the public contract. A sibling default method on the same interface can call the helper; implementers cannot see it and cannot override it. The helper MUST carry a body and is emitted as `MethodAttributes.Private | HideBySig` (plus `Static` when declared inside the `shared { … }` block). Classes can implement interfaces and values can upcast to implemented interfaces. An interface MAY itself **extend one or more base interfaces** via a `: A, B` clause directly after the interface name, mirroring C# `interface B : A`. Each entry in the clause MUST resolve to an interface — a G# interface or an imported CLR interface; naming a class or struct base is rejected with **GS0391**. A derived interface inherits the members of every base interface (an `interface B : A` surfaces `A`'s members on `B`, so a `B`-typed reference may call inherited members and dispatch reaches the implementer), records each base interface in metadata as an `InterfaceImpl` row on its TypeDef, and a class or struct implementing the derived interface must satisfy both the inherited and the directly declared members (the implementer's interface set is expanded to the transitive closure, matching C#). `sealed interface` declares a Kotlin-style closed hierarchy. When two unrelated interfaces both supply a default body for the same signature, the implementing class must declare its own override (GS0318); inside that override (or any other instance member) the class may delegate to one of the inherited defaults via **explicit-base interface call** syntax `base[IFoo].M(args)`. The base-call emits as a non-virtual `call instance R IFoo::M(...)` so the inherited body runs without re-dispatching through the v-table; private interface helpers remain unreachable by design. The diagnostics for static-virtual members are GS0330–GS0333 (with GS0396 for a default-bodied static interface property and GS0397 for an implementer that omits a required static-virtual interface property); the diagnostics for private interface helpers are GS0334–GS0337; the diagnostics for explicit-base calls are GS0338–GS0341 (see the diagnostics reference). The `open`, `override`, and `sealed override` modifiers on interface methods remain deferred follow-ups (GS0321).
 
+An instance call on a source interface or a type parameter constrained to it
+can reach methods declared by an imported base interface. The compiler checks
+argument conversions and `ref`/`out` storage against the parameter types after
+substitution of the interface's type arguments, not against their CLR erasures.
+This check applies if either the argument or the parameter has a type that
+the compiler cannot represent exactly through reflection.
+
+A constrained generic function can also write a source static-virtual interface
+property with `T.Name = value` if the property declares a setter. This calls
+`constrained. !!T call <iface>::set_Name(value)` without calling the getter.
+Compound assignment and increment use both accessors.
+Static-abstract and static-virtual interface operators have no declaration form.
+
 ### Native protocols
 
 A native protocol declaration introduces a structural, type-preserving capability contract using the contextual keyword `protocol`:
@@ -828,6 +903,27 @@ enum Shape {
 ```
 
 The parser desugars each payload-bearing case into a class deriving from a sealed base named after the enum, so construction (`Circle(2.0)`), pattern matching (`case c is Circle:`), and exhaustiveness checking reuse the sealed-class machinery.
+
+A case without a payload, such as `Empty`, becomes a class with no parameters that derives from the same base, so every case matches the same way. Each payload becomes a primary-constructor parameter:
+
+```mermaid
+classDiagram
+    class Shape {
+        <<sealed base>>
+    }
+    class Circle {
+        +Circle(r float64)
+    }
+    class Square {
+        +Square(s float64)
+    }
+    class Empty {
+        +Empty()
+    }
+    Shape <|-- Circle
+    Shape <|-- Square
+    Shape <|-- Empty
+```
 
 ### Generics
 
@@ -920,6 +1016,23 @@ unsafe {
 
 CLR `ref struct` types such as `Span[T]` and `ReadOnlySpan[T]` are consumable as stack-only values: they are indexable (`s[i]`), ref-returning members auto-dereference in rvalue position, a `[]T` slice converts implicitly to a span, and a user `ref struct X { … }` may embed a closed generic value-type field. Stack-escape violations are reported as `GS0219`; writing through a `ReadOnlySpan[T]` element is `GS0226`. The full ref-safe-to-escape analysis is deferred.
 
+An async or iterator state machine cannot store a by-ref-like parameter, a
+by-ref-like instance receiver, or a by-ref parameter. This restriction applies
+even if the body only uses the parameter before its first suspension. Async
+functions and async iterators permit a by-ref-like local that is not live
+across suspension. Synchronous iterators do not permit by-ref-like locals.
+The signature restriction does not apply when lowering does not create a state
+machine, such as for a function that returns an already constructed sequence
+or a method emitted directly with Runtime Async.
+
+A ref struct value or managed reference cannot retain a borrow of a local
+variable's storage slot in a local declared in an outer block. This rule
+also applies to loop and pattern variables. Calls respect `scoped` contracts:
+a `scoped` reference parameter does not contribute its argument's slot to
+the escaping result or to another argument. A same-block or outer-block
+slot can be borrowed. G# permits assigning a `stackalloc` span from an
+inner block to an outer local because the allocation lives until the function
+returns, rather than in a slot whose lifetime ends with the block.
 ## Declarations and scope
 
 ### Packages and imports
@@ -977,11 +1090,25 @@ RefReturnClause   = "ref"? TypeClause .
 
 A function declared `func f(...) ref T` returns a managed pointer and pairs with the `return ref <lvalue>` statement form (diagnostics `GS0248`–`GS0255`). The `scoped` modifier on a `ref struct` / managed-pointer parameter constrains the value from escaping the call (enforced by the by-ref-like rules in `GS9004` / `GS9006`).
 
-A `ref`, `out` or `in` argument (`&x`) passes the storage location itself, so the storage's type must be the parameter type, with no conversion. The one allowance is reference nullability, as in C#: storage that differs from the parameter only in `?` annotations on reference types — `[]?int32` at `ref []int32`, `List[string?]` at `ref List[string]` — is accepted with the warning `GS0612`, reported in the direction a nil can flow through the shared storage (any difference for `ref`; nullable storage at a non-null `in`; a nullable `out` parameter over non-null storage; any nested difference). A platform (`T!`) position states nothing and never warns. `GS0612` reads *declared* types, not C#'s flow state, so it can fire where csc is silent (a `string?` local that was assigned a non-nil value) — narrow the storage or suppress the warning. A value-type `V?` is `Nullable<V>`, a different runtime type, and `V?` storage at a `V` parameter (or the reverse) is `GS0154`, for G# and imported callees alike. Overload resolution applies the same rule: a candidate whose parameter the storage cannot reach is not applicable, and an exact storage type is better than one that differs only in nullability. A compiler warning such as `GS0612` can be suppressed for one declaration or one block with `@SuppressDiagnostic("GS0612")`; compiler errors cannot be suppressed.
+A `ref`, `out` or `in` argument (`&x`) that passes a storage location requires the storage's type to match the parameter type, with no conversion. Reference nullability can differ, as in C#: storage that differs from the parameter only in `?` annotations on reference types — `[]?int32` at `ref []int32`, `List[string?]` at `ref List[string]` — is accepted with the warning `GS0612`, reported in the direction a nil can flow through the shared storage (any difference for `ref`; nullable storage at a non-null `in`; a nullable `out` parameter over non-null storage; any nested difference). A platform (`T!`) position states nothing and never warns. `GS0612` reads *declared* types, not C#'s flow state, so it can fire where csc is silent (a `string?` local that was assigned a non-nil value) — narrow the storage or suppress the warning. A value-type `V?` is `Nullable<V>`, a different runtime type: it cannot share storage with a `V` parameter (or the reverse). An exact storage match ranks ahead of a match that differs only in reference nullability. A compiler warning such as `GS0612` can be suppressed for one declaration or one block with `@SuppressDiagnostic("GS0612")`; compiler errors cannot be suppressed.
+
+Flow narrowing does not change the type of a storage location. Overload resolution first tries all narrowed reads, then all declared storage locations. Once the parameter type is known, a written `in n` uses a temporary holding the narrowed read if that type matches the parameter, and the declared location otherwise. For example, after `n is string`, at an `in object?` parameter the compiler can pass the location of the `object?` variable. G# calls can mix the two forms when their ordinary overload resolution and generic inference select a signature that accepts them. The imported overload fallback for mixed forms requires a unique non-generic candidate.
 
 A function declared `func f(name ...T)` is **variadic**: the source-level element type is `T`, the parameter is seen inside the body as a slice `[]T`, and the call site may supply either *N* trailing positional arguments (packed into a freshly allocated `[]T`) or exactly one trailing `[]T` value (forwarded unwrapped — array identity is preserved). **Generalized carriers**: when the type written after `...` is itself a supported collection shape, it is the parameter's CARRIER — mirroring C#13 params collections — and its single type argument is the element type: `...[]T` ≡ C# `params T[]`, `...List[T]` ≡ `params List<T>`, the five `IEnumerable`-family interfaces likewise, and `...Span[T]`/`...ReadOnlySpan[T]` ≡ `params (ReadOnly)Span<T>`. The callee's body sees the carrier itself; expanded call-site arguments are element-coerced and packed into the carrier (array upcast for interfaces, `new List<T>(T[])`, the span's `T[]` constructor), and a single trailing argument implicitly convertible to the carrier passes through. Any non-carrier type after `...` keeps the element interpretation above. A List/span carrier over a same-compilation element that cannot be constructed at the call site reports `GS0544`. At most one variadic parameter is allowed per signature (`GS0364`) and it must be the last parameter (`GS0145`). Variadic declarations are accepted on top-level `func`, class instance / static methods, interface methods (including default-body methods), constructors, lambdas (function-literal and arrow form), named delegate declarations, and primary-constructor parameter lists on `class` / `struct` / `data class` / `data struct` / `inline struct`. On a primary-constructor parameter list the trailing variadic promotes to a `[]T` auto-field with the same name, exactly as the explicit `init(…)` lowering would. The emitter stamps `[System.ParamArrayAttribute]` on an array-carrier last parameter — and C#13's `[System.Runtime.CompilerServices.ParamCollectionAttribute]` on a collection-carrier one — so the method is consumable by C# / F# / VB callers using their native variadic syntax. The C# `params` keyword is not recognised in G# source; encountering it reports `GS0363` pointing at the canonical `...T` form.
 
+Imported CLR params collections support expanded calls for spans, `List[T]`, the five generic collection interfaces, imported collection builders, and Add-based enumerable classes and structs. A single argument convertible to the carrier uses normal form. Expanded calls create array-backed spans, arrays for read-only interfaces, and lists for mutable interfaces. For Add-based carriers, G# checks each element against the iteration type, selects `Add` using the original argument, and evaluates the constructor followed by each argument and `Add` call in source order. When two imported params overloads tie on their other parameters, two array carriers with reference element types rank by CLR array covariance, as in C#: `[]List[T]` beats `[]IEnumerable[T]`, and `[][]string` beats `[][]object`. Elements count as related only through identity, inheritance or interface implementation; value-type and type-parameter elements are excluded. This rule only ranks imported overloads. G# arrays remain invariant (#2516), and no conversion changes.
+
+For an imported call, the compiler first considers non-array params carriers only in normal form. In this pass it expands params arrays only when no candidate applies in normal form. An array-to-span conversion that requires the newer array view instead of an existing implicit operator does not make an overload applicable in this pass. If this pass finds no unique overload, the compiler compares each candidate in its applicable normal or expanded form, including expanded non-array carriers and the newer conversions.
+
+A fixed delegate parameter can use an integer constant returned by a lambda that takes no arguments. A newer expanded params collection does not displace a unique fixed overload available in the first pass.
+
+A one-dimensional array or slice argument can use `Span[T]` with its exact element type or `ReadOnlySpan[T]` with an exact or covariant reference element type. In fallback ranking, an exact array parameter wins over a span conversion, including when reference element annotations differ or the argument is a fixed array passed to a CLR array parameter. Otherwise the span conversion ranks above a non-span conversion, and `ReadOnlySpan[T]` wins over `Span[T]` for the same element type. Array-to-span conversions do not participate in expression trees; there a covariant conversion to `[]object` ranks above a generic enumeration conversion.
+
 List/span variadic carriers support source-declared elements and in-scope generic type parameters. Their constructors retain symbolic type arguments until emission. Explicit nullable elements, such as `...List[Node?]`, keep their nullable contract.
+
+In expanded form, a bare `default` takes the element type, not the carrier type.
+For `func F(xs ...int32?)`, `F(default)` passes one element whose value is `nil`.
+An imported CLR `params` array instead follows C#: the same call uses normal form and passes a null array.
 
 A `;` in place of the `Block` body marks the declaration as "no managed body". The body-less form is reserved for functions annotated with `@DllImport("libname", ...)` or `@LibraryImport("libname", ...)` (top-level or in a `shared` block) — see [Native interop (P/Invoke)](#native-interop-pinvoke). An unannotated `;` body is rejected with `GS0325`.
 
@@ -1008,11 +1135,19 @@ collide with arrow lambdas (`(x int32) -> x + 1`).
 
 The binder picks a callee in three steps: (1) collect every name- and arity-compatible candidate (instance methods, extension methods with a matching receiver type, and free functions); (2) filter to the **applicable** subset whose parameter types accept the supplied arguments after standard conversions; (3) rank the applicable set and pick the unique most-specific candidate, otherwise report `GS0160` (ambiguous overload).
 
+Argument conversions use the parameter type after substituting the receiver and method type arguments. This applies even when the substituted type still refers to an enclosing type parameter. When the build supplies a reference pack, the compiler closes generic types in that pack's reflection context to check applicability and bind the selected call. Historical ranking may compare a released backing representation, but it does not determine whether an argument can convert.
+
+For overloads declared in G#, the compiler keeps the selection made by the 0.6.174 rules when they select one function and its arguments satisfy the current conversion rules. This check includes lambda result conversions and expression-tree targets. An inapplicable expression-tree overload does not prevent the released selection, and a quoted return conversion added after 0.6.174 does not make a historical choice valid. Otherwise the compiler uses the current applicability and ranking rules. This does not change how imported overloads are ranked.
+
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
 
-When multiple candidates survive parameter-shape ranking, the binder applies a final tie-break that prefers the candidate with the more specific generic-parameter constraints. The per-parameter ordering is `where T : struct` > `where T : class` > (no constraint); a candidate dominates another iff every type-parameter slot's score is greater-or-equal and at least one is strictly greater. Mutually-incomparable candidates remain ambiguous and report `GS0160`. An **explicitly-implemented interface member is not part of the implementing type's own surface** and is therefore not collected as a candidate for an ordinary call on that type: reaching it requires an interface-typed receiver (`cast[IList](xs).Add(v)`), as in C#. A **default-interface method** the type does not re-declare IS collected, since the type need not implement it at all; and on an *interface* receiver the members of its base interfaces are collected, being members of the derived interface. The same holds for a **collection literal**, whose synthesized `Add` binds through the ordinary call path: a member of a non-generic interface such as `System.Collections.IList.Add(object)` is reachable there only where the argument or the receiver has no CLR identity of its own and the widening is repairing that erasure, so `List[int32]{"x"}` is a compile-time error exactly as `List[int32]().Add("x")` is. A member of a *generic* interface is closed over the receiver's own type arguments and cannot widen, so it is unaffected.
+A G# type parameter can satisfy an imported non-generic base-class or interface constraint through its declared bounds, including bounds inherited through other type parameters. A top-level platform annotation on the argument does not prevent this check. For a constructed generic bound, nested reference annotations still participate in constraint comparison. An oblivious declaration does not relax the CLR's `class`, `struct`, or `new()` requirements.
+
+When multiple candidates survive parameter-shape ranking, the binder applies a final tie-break that prefers the candidate with the more specific generic-parameter constraints. The per-parameter ordering is `where T : struct` > `where T : class` > (no constraint); a candidate dominates another iff every type-parameter slot's score is greater-or-equal and at least one is strictly greater. Mutually-incomparable candidates remain ambiguous and report `GS0160`. An **explicitly-implemented interface member is not part of the implementing type's own surface** and is therefore not collected as a candidate for an ordinary call on that type: reaching it requires an interface-typed receiver (`cast[IList](xs).Add(v)`), as in C#. A **default-interface method** the type does not re-declare IS collected, since the type need not implement it at all; and on an *interface* receiver the members of its base interfaces are collected, being members of the derived interface. The same holds for a **collection literal**, whose synthesized `Add` checks the collection's declared element or key/value types. Neither a literal nor an ordinary call on a collection class can bypass those types through an explicit non-generic `IList.Add` or `IDictionary.Add` implementation. A generic interface member, such as `ICollection[KeyValuePair[K,V]].Add` for dictionary spreads, uses the receiver's own type arguments.
 
 This rule lets `Gsharp.Extensions.Optional.Map` carry two overloads — `where T : class` and `where T : struct` — under one name, with the binder picking the right one based on the receiver type.
+
+An explicit `IList`, `IDictionary`, or `ICollection` implementation is not an alternative to a class member of the same name. An interface-typed receiver can still call the interface member.
 
 ### Type declarations
 
@@ -1215,14 +1350,17 @@ as their index-parameter signatures differ. Each is
 emitted as its own `Item` property, exactly as C# emits overloaded indexers.
 An element access (`obj[i]`, `obj[row, column]`) selects the indexer by
 ordinary overload resolution over the written arguments; an ambiguous access
-reports `GS0266` and an access no indexer accepts reports `GS0267`. A second
+reports `GS0160` and an access no indexer accepts reports `GS0267`. A second
 indexer with the same signature still reports `GS0102`. A derived type's
 indexer hides only a base indexer with the same signature. A
 `System.Index` value (`obj[^1]`, `obj[saved]`) binds to a declared
-`this[System.Index]` indexer. Writes and compound assignments through a
-multi-parameter indexer evaluate the receiver and each argument once, then
-store through the setter, or through a writable `ref` getter when there is no
-setter.
+`this[System.Index]` indexer. Writes and compound assignments through an
+indexer evaluate the receiver and each argument once, then store through the
+setter, or through a writable `ref` getter when there is no setter. On a
+writable struct receiver, a compound assignment reads through the getter
+after it evaluates the index arguments. The getter and setter use the same
+receiver storage. A writable struct field is updated in place whether the
+field name is qualified or unqualified.
 
 A property declared on a **generic** type whose type mentions a class type
 parameter (`prop Value T`, or a constructed form such as `prop Items []T`) is
@@ -1417,7 +1555,9 @@ The conditional expression `cond ? whenTrue : whenFalse` requires `cond` to be `
 
 ### Null-coalescing operator `??`
 
-The binary null-coalescing operator `a ?? b` evaluates `a`; if it is non-nil the result is `a`, otherwise `b` is evaluated and yields the result. The right operand `b` is evaluated **lazily** — only when `a` reads as nil. The left operand must be of a nullable type (a nullable reference type `T?` or a `Nullable<T>` value type); for a value-type `T?`, "is nil" is `HasValue == false`. The result type is the best common type of the operands: when both sides share an underlying type `T`, the result is `T` (when `b` is non-nullable) or `T?` (when `b` is itself nullable).
+The binary null-coalescing operator `a ?? b` evaluates `a`; if it is non-nil the result is `a`, otherwise `b` is evaluated and yields the result. The right operand `b` is evaluated **lazily** — only when `a` reads as nil. The left operand can be a reference, a nullable value type, a type parameter that can represent nil, or `nil`. For a nullable value type `T?`, "is nil" is `HasValue == false`. When both sides share an underlying type `T`, the result is `T` when `b` is non-nullable, `T?` when `b` is nullable, or `T!` when `b` is a platform reference.
+
+The selected operand is implicitly converted to the result type after the nil test. A non-nullable value type on the left reports `GS0129`. A bare `nil` on the left can coalesce with a nullable value type. It reports `GS0129` with a non-nullable, non-tuple value type on the right. Structural projection between unrelated imported collections does not supply a common type for `??`: for example, `HashSet[int32]? ?? List[int32]` is not valid unless both operands can convert to an applicable contextual target without that projection. A natural common type takes precedence over a contextual target such as `object`. When choosing a natural type, `??` can reuse the left delegate but does not construct a new delegate from its value. The fallback can convert to the left delegate type, and a function literal can bind to its target callable type.
 
 `??` is **right-associative** and sits at a precedence below `||` (logical or) and above the ternary conditional, so `a ?? b ?? c` parses as `a ?? (b ?? c)` and `a ?? b ? c : d` parses as `(a ?? b) ? c : d`. The compound form `a ??= b` is the assignment analogue. (G# previously spelled this operator `?:`; that spelling was removed in favor of `??`.)
 
@@ -1443,6 +1583,9 @@ narrow on `is` / `!is`) — see *Smart casts (flow narrowing)* below.
 
 Postfix `!!`, member access `.`, null-conditional access `?.`, null-conditional indexing `?[`, indexing, calls, and generic instantiation are parsed greedily on primary expressions. This applies to **any** primary, including a parenthesized expression — for example `(a + b).GetType()`, `(nums)[0]`, and `("s").Length` are all valid. The sole exception is a bare numeric literal: `42.Member` is not accepted because it is ambiguous with float-literal lexing; wrap it as `(42).Member` instead.
 
+In a null-conditional call, the receiver is evaluated once, before any arguments. If it is `nil`, the call and its arguments are skipped, including any `await` in the arguments.
+If the call needs a borrowed value-type receiver's original storage, the arguments cannot suspend (`GS0604`). A reference receiver or a nullable value type's payload is copied before the arguments.
+
 ### Primary expressions and calls
 
 Primary expressions include literals, identifiers, calls, generic calls, struct literals, array or slice literals, map literals, function literals, general block expressions, switch expressions, if expressions, tuple literals, anonymous-object literals, channel construction `chan[T](...)`, `typeof(...)`, `nameof(...)`, and `default(...)`. Calls accept positional, named, and ref-kind-prefixed arguments:
@@ -1452,7 +1595,13 @@ Primary expressions include literals, identifiers, calls, generic calls, struct 
 
 Generic instantiation uses brackets and bounded lookahead to distinguish type arguments from indexing. Examples include `Id[int32](1)` and `Box[string]{Value: "x"}`.
 
-Function literals use `func` or `async func`. A trailing lambda can appear after an explicit call close-paren and is desugared into the final argument. G# also supports a dedicated arrow-lambda expression form: `(p1, p2) -> body`. Parameter types and the return type are **inferred** from the target delegate type; they may also be spelled explicitly (`(p1 T1, p2 T2) -> body`). A single-parameter lambda may drop the parentheses (`x -> body`). The body is either a single expression or a brace-delimited block. A block body is a statement block with an optional trailing value expression: an `if`-without-`else` and other void control-flow run as statements, `return` works anywhere, and the trailing expression (or `return`) supplies the lambda value (void when neither yields a value) — full parity with `func` literals. Arrow lambdas share the function-literal capture, lowering, and emit pipeline (closures, `ldftn`/`newobj`, delegate construction). A lambda can also convert to `System.Linq.Expressions.Expression[TDelegate]` when `TDelegate` is a delegate type (G# function type, named delegate, or imported CLR delegate). The conversion works in assignments, returns, and call arguments and emits a runtime expression tree. Unsupported expression-tree constructs — statement-bodied lambdas, async/await, assignments, switch/pattern-heavy forms, throw expressions, null propagation, tuples, unsafe/byref/pointer shapes, collection initializers, map literals, and other constructs without a stable `System.Linq.Expressions` representation — report `GS0473`; an `Expression[T]` whose `T` is not delegate-like reports `GS0474`.
+Function literals use `func` or `async func`. A trailing lambda can appear after an explicit call close-paren and is desugared into the final argument. G# also supports a dedicated arrow-lambda expression form: `(p1, p2) -> body`. Parameter types and the return type are **inferred** from the target delegate type; they may also be spelled explicitly (`(p1 T1, p2 T2) -> body`). A single-parameter lambda may drop the parentheses (`x -> body`). The body is either a single expression or a brace-delimited block. A block body is a statement block with an optional trailing value expression: an `if`-without-`else` and other void control-flow run as statements, `return` works anywhere, and the trailing expression (or `return`) supplies the lambda value (void when neither yields a value) — full parity with `func` literals. Arrow lambdas share the function-literal capture, lowering, and emit pipeline (closures, `ldftn`/`newobj`, delegate construction). A lambda can also convert to `System.Linq.Expressions.Expression[TDelegate]` when `TDelegate` is a delegate type (G# function type, named delegate, or imported CLR delegate). The conversion works in assignments, returns, and call arguments and emits a runtime expression tree. As in C#, when the lambda's return value needs a conversion that changes its representation to reach the delegate's return type (numeric, nullable, boxing or user-defined), the tree body contains that conversion: `(x uint32) -> x` against `Expression[Func[uint32, int64]]` has the body `Convert(x, Int64)`. A reference conversion (for example `string` to `object`) keeps the lambda's own body. Unsupported expression-tree constructs — statement-bodied lambdas, async/await, assignments, switch/pattern-heavy forms, throw expressions, null propagation, tuples, unsafe/byref/pointer shapes, collection initializers, map literals, and other constructs without a stable `System.Linq.Expressions` representation — report `GS0473`; an `Expression[T]` whose `T` is not delegate-like reports `GS0474`.
+
+When overloads differ in their expression-tree targets, overload resolution compares the delegate signatures inside the targets.
+An explicitly typed lambda parameter must match the corresponding expression-tree delegate parameter type.
+A lambda with a value-returning body prefers an applicable value-returning delegate over a `void` delegate with the same inputs.
+The lambda's return can also infer a type argument when the expression-tree target belongs to a single generic method.
+If a selected `void` delegate receives a call expression that returns a value, the tree keeps that call and discards its result.
 
 An inferred function value retains its declared optional defaults: `let f = (x int32 = 7) -> x; f()` returns `7`.
 Named arguments can omit optional slots.
@@ -1472,6 +1621,24 @@ TrailingLambda  = FunctionLiteral .
 LambdaExpression = "(" Parameters? ")" "->" ( Expression | Block )
                 | Identifier "->" ( Expression | Block ) .
 ```
+
+Nested lambdas in a tree can capture variables from the enclosing G# method,
+but cannot capture a parameter of the tree itself (`GS0473`). In particular, a
+nested delegate is created when the tree is built, before the tree is invoked
+with its parameter values.
+
+A lambda with only `nil` results does not supply a result type for generic
+inference. If another argument fixes that type, each `nil` result must convert
+to the selected delegate's return type. Without a function or delegate
+signature, a lambda that returns only `nil` cannot infer its return type
+(`GS0362`). For example, write `let f () -> string? = () -> nil`
+instead of `let f = () -> nil`.
+
+When an outer lambda's expected signature returns a delegate, that delegate
+can supply the signature for an inner lambda. This also applies when a
+constructed receiver supplies the expected signature through a type argument.
+An async lambda that targets a plain `Task` can discard a trailing `nil`
+expression; an explicit `return nil` still needs a value-returning target.
 
 ### Accessor chains
 
@@ -1570,6 +1737,8 @@ All four open forms (`lo..hi`, `lo..`, `..hi`, `..`) are supported, and either b
 
 Struct literals use `TypeName{Field: value}`. Data structs also support copy/update with `expr with { Field = value }`. Array and slice literals use `[N]T{...}` or `[]T{...}`, and a runtime/zero-initialised array allocation is written `[n]T`. Map literals use `map[K,V]{key: value}`.
 
+A nested member initializer such as `Owner(){ Member = { Value = 5 } }` updates an existing member, not a replacement value. The member is evaluated once before its entries run in source order. A struct member must be writable field or `ref` storage (`GS0499`); a by-value property and a readonly struct field do not qualify. This requirement also applies when the entries call `Add` or assign an indexer. Use the explicit member designator to initialize a deeper member, for example `Owner(){ Member = { .Child: { Value = 5 } } }`. Indexed entries still assign their right-hand value to the indexer, and copy/update (`with`) does not support nested member initializers.
+
 Imported generic data-class literals preserve explicit type arguments, including nullable positions. Simple and namespace-qualified names use the same construction path. Positional members supply the imported primary constructor's inputs; other members initialize the constructed instance. Primary inputs evaluate once in their written order, then construction runs once, then other initializers run in their written order. A primary input cannot follow a braced member or content element. For example, `C[string?]{Value: nil}` preserves `string?` both at the constructor input and when reading `Value`.
 
 Omitted collection inputs use the declaration's collection-shape metadata when available. An omitted nonnullable array, map, or sequence input without sufficient shape is diagnosed, including libraries without class collection-shape metadata. Declaration shapes `[]T`, `[N]T`, `map[K,T]`, and `sequence[T]` require this metadata even when an element is a consumer-defined type or an in-scope type parameter. A whole primary type parameter keeps the known collection shape of its explicit argument. Explicit collection inputs and nullable omissions remain legal. Foreign records without a matching primary signature retain the available parameterless-constructor/member-initializer path.
@@ -1667,7 +1836,13 @@ The concise member-first form `Container{ Width: 320.0, child, ...rows }`
 is also supported. Existing `Type(args){ Member = value }` object initializers
 are unchanged. A leading `Type{ ...source }` without parentheses remains
 structural projection; `Type(){ ...source }` enumerates content. Normal
-constructor and generic constraints still apply.
+constructor and generic constraints still apply. For a source class without a
+primary constructor, brace construction selects its accessible parameterless
+`init()`, regardless of declaration order. If none is declared, normal
+zero-argument overload resolution applies, including optional and variadic
+arguments. An inaccessible declared `init()` is an error. The constructor
+runs once before the member entries. An empty class primary list `()` adds no
+overload if the class has an authored `init`.
 
 ### Structural projections and object spread
 
@@ -1696,6 +1871,11 @@ The same conversion works from anonymous objects and in target-typed arguments
 and returns. It constructs a new value; it is not a cast, does not use runtime
 reflection, and never reads non-public state or writes non-public target
 storage.
+
+Object projection does not copy collection elements and is not available
+between imported collection types. Use a collection initializer or a
+constructor that consumes the elements. Convert the elements explicitly when
+their types differ.
 
 A named target literal makes the projection explicit with one leading spread:
 
@@ -1958,7 +2138,11 @@ let triple (int32) -> int32 = (x) -> {
 let inc = func (x int32) int32 { return x + 1 }
 ```
 
-Inference is **target-typed**: when an untyped arrow lambda flows into a position whose type is delegate-convertible — a G# `(T) -> R` function type, a named delegate, or a CLR `Func` / `Action` / `Predicate` — the binder extracts that shape and fills in the omitted parameter types and inferred return type. This works for arguments to free functions, instance / interface / static methods (user-declared and imported), and for typed local bindings. Where no target type is available (e.g. a class field initializer, assignment to an existing delegate-typed lvalue, or overload disambiguation that depends on the lambda's shape) the parameter type must be spelled or the explicit `func` form used; *Deferred* for the exact cases. A lambda with no inferable parameter type reports `GS0304`.
+Inference is **target-typed**: when an untyped arrow lambda flows into a position whose type is delegate-convertible — a G# `(T) -> R` function type, a named delegate, or a CLR `Func` / `Action` / `Predicate` — the binder extracts that shape and fills in the omitted parameter types and inferred return type. This works for arguments to free functions, instance / interface / static methods (user-declared and imported), and for typed local bindings. When a generic method's type parameter appears only in a delegate parameter's return type, it is inferred from the lambda's body once the delegate's parameter types are known, as in C# output-type inference: `Map(xs, x -> x.ToString())` against `func Map[T, R](xs List[T], f Func[T, R]) R` infers `R = string`. For imported methods, the inferred result can also supply an input type for another lambda in the same call. For example, in `xs.SelectMany(x -> ys, (x, y) -> x * y)` the element type of `ys` supplies the type of `y`, including when the selectors are expression trees. An untyped lambda has no type of its own, so it can't infer an ordinary `T` parameter; `Add(sp -> Gate())` selects `Add[T](f Func[IServiceProvider, T])` over `Add[T](x T)`. Where no target type is available (e.g. a class field initializer, assignment to an existing delegate-typed lvalue, or overload disambiguation that depends on the lambda's shape) the parameter type must be spelled or the explicit `func` form used; *Deferred* for the exact cases. A lambda with no inferable parameter type reports `GS0304`.
+
+For imported expression-tree overloads, a lambda whose expression body is `nil` requires a result type that admits `nil`. For example, `x -> nil` can select `Expression[Func[T, Task]]` with an oblivious `Task` result, not `Expression[Action[T]]`.
+
+A value returned by a lambda must convert implicitly to the target delegate's result type, even when the lambda spells out its parameter types and the delegate's result type is determined by generic substitution. For an async lambda, this conversion applies to the awaited result type.
 
 ### If expressions
 
@@ -2101,7 +2285,7 @@ Statement = Block | Annotation* VariableDecl | IfStmt | IfLetStmt | GuardLetStmt
 
 ### Assignment and variable statements
 
-Bindings are introduced with `let` (immutable) or `var` (mutable); the legacy Go-style `name := expr` short declaration was removed and the parser now emits `GS0305` against any occurrence of `:=`. Multi-target assignment accepts existing writable locals, fields, properties, array/map/CLR-indexer elements, nested member targets, and pointer dereferences. All target receiver/index/address components are evaluated left-to-right before any RHS; RHS values are then evaluated once, and writes occur left-to-right. A single tuple-valued RHS is evaluated once and unified by element when its arity matches the target count: `a, b = Pair()`. The parallel `a, b := x, y` form is removed (use one `let`/`var` declaration per name). Increment and decrement are available both as statements and as value-producing expressions: prefix `++x`/`--x` yields the value after mutation, postfix `x++`/`x--` yields the value before mutation. The operand is evaluated once (the receiver of an indexed or member target is not re-evaluated), so they compose correctly inside short-circuit and branching expressions (e.g. `while i > 0 && i-- > 1 { }`).
+Bindings are introduced with `let` (immutable) or `var` (mutable); the legacy Go-style `name := expr` short declaration was removed and the parser now emits `GS0305` against any occurrence of `:=`. Multi-target assignment accepts inline `let` or `var` targets, existing writable locals, fields, properties, array/map/CLR-indexer elements, nested member targets, and pointer dereferences. All target receiver/index/address components are evaluated left-to-right before any RHS; RHS values are then evaluated once, and writes occur left-to-right. A single tuple-valued RHS is evaluated once and unified by element when its arity matches the target count: `a, b = Pair()`. The parallel `a, b := x, y` form is removed (use one `let`/`var` declaration per name). Increment and decrement are available both as statements and as value-producing expressions: prefix `++x`/`--x` yields the value after mutation, postfix `x++`/`x--` yields the value before mutation. The operand is evaluated once (the receiver of an indexed or member target is not re-evaluated), so they compose correctly inside short-circuit and branching expressions (e.g. `while i > 0 && i-- > 1 { }`).
 
 A `let` or `var` may carry a `ref` prefix to declare a **ref-aliasing local** ( follow-up): `let ref m = arr[i]` produces a local whose IL slot is a managed pointer (`T&`) that aliases the right-hand-side storage. The RHS must be an lvalue (`GS0256`); ref locals are illegal at top level, inside `async` / iterator bodies, and as `const` (`GS0258`). Reads and writes through the alias forward to the underlying storage.
 
@@ -2175,7 +2359,9 @@ else-block or after the statement.
 
 `while let` and `guard let` use the same `LetBindingHeader`: their bindings
 evaluate left to right and short-circuit on the first `nil` (or closed channel
-receive in `while let v = <-ch`), a later initializer sees earlier bindings
+receive in `while let v = <-ch`; that clause is keyed on `ok`, not on `nil`, so
+a `nil` element of a `chan[T?]` reaches the body and `v` keeps the type `T?`),
+a later initializer sees earlier bindings
 narrowed, and an optional `&&` guard runs only once every binding matched with
 all bound names narrowed. For `while let`, this evaluation runs before the first
 iteration and again after every body iteration (`continue` targets that
@@ -2296,6 +2482,9 @@ The receiver's null and bounds checks occur before indexer arguments are
 evaluated. Capturing a reference owner preserves CLR field storage, including
 fields reached through a previous REPL submission. A smart-cast boxed struct
 is not writable struct storage and reports `GS0499`.
+When a block used as a value requires an empty evaluation stack, the compiler
+preserves a borrowed struct receiver's address and evaluates the receiver
+before the block. If the borrow must cross a suspension, it reports `GS0604`.
 An opaque ref-returning receiver is evaluated once through a ref alias; if
 that alias would remain live across an awaited right side, `GS0258` rejects
 the operation instead of re-evaluating the ref-returning call.
@@ -2542,6 +2731,8 @@ CheckedExpression ::= ('checked' | 'unchecked') '(' Expression ')'
 
 The function value or receiver and the arguments evaluate eagerly, in that order. The call runs at block exit, in reverse registration order. A value-type storage receiver keeps its location: a field chain captures its reference-type owner, and an array element captures its array and indices, before the arguments. The location is checked eagerly. Locals, parameters, `ref` aliases, globals, and static fields retain their storage. Reference-type receivers and value-type rvalues are captured by value. For a generic receiver, this distinction follows its runtime type. Only the eager operands affect narrowing before block exit.
 
+A deferred suspending call starts at block exit, whether the block exits normally or throws. The cleanup awaits the call in a suspending or async function. Otherwise, the cleanup blocks until the call completes. The compiler reports `GS0558` for a blocking cleanup outside the entry point. The cleanup uses a shielded context during cancellation.
+
 A reference slot narrowed to a boxed value captures the selected box, not the mutable reference slot. Ref-returning receivers retain readonly capability. A user block expression remains a value, including when its last expression returns by reference.
 A pointer dereference captures the pointer eagerly and preserves the selected location. Managed pointer captures obey scoped alias suspension restrictions. Static readonly value fields are captured by value.
 
@@ -2577,6 +2768,8 @@ Guard      = "when" Expression .   (* evaluated once on entry; a false guard kee
 ### Throw, try, catch, and finally
 
 G# uses CLR-style exceptions. A `try` statement must have at least one catch or finally semantically.
+The statement does not yield a value, including when it is the last statement of a lambda body.
+Use `return` inside the `try` or `catch` blocks to return a value from the enclosing function.
 
 ```ebnf
 TryStmt       = "try" Block CatchClause* FinallyClause? .
@@ -2591,6 +2784,14 @@ A catch clause has four forms, matching C#: `catch (name T)` binds the exception
 to `name`; `catch (T)` names the type it handles and binds nothing; a bare
 `catch` is `catch (Exception)` without a binder; and any of these may carry a
 `when` filter. `when` is contextual here, exactly as in a `switch` arm guard.
+
+`T` must be `System.Exception`, a class that derives from it, or a type
+parameter whose class constraint or bound is such a type. Any other
+type, such as `int32`, `string` or an interface, is rejected (`GS0706`).
+A type parameter of an override has the bound of the overridden method here, so
+`override func Run[T]` can catch `T` when the overridden method is
+`Run[T Exception]`. One of an interface implementation does not: write
+`func Run[T Exception]` there.
 
 A filter expression must be `bool`. It is emitted as a **CLR exception filter
 region**, so its semantics are the runtime's: it is evaluated during the *first
@@ -2647,13 +2848,19 @@ ThrowExpr     = "throw" Expression .
 
 `await expr` is a prefix expression and must appear in an async context with an awaitable operand. `await for` iterates asynchronous sequences.
 
+A nullable reference annotation on the awaitable does not change its result
+type: awaiting a `Task[T]?` yields `T`. Awaiting a nil task fails at runtime.
+
 ```ebnf
 AwaitForRangeStmt = "await" "for" identifier TypeClause? "in" Expression Block .
 ```
 
+A nullable value type cannot be awaited. Unwrap it or narrow it to its
+underlying type before awaiting it.
+
 ## Concurrency
 
-`go` launches concurrent function calls. The function value, the receiver, and each argument of `go f(args)` are evaluated once, in source order, on the spawning goroutine before the child starts, as in Go: `go Record(this.count)` passes the value that `count` has at the `go` statement. A value-type receiver is storage, so `go this.counter.Bump()` still mutates the field. The block form `go { … }` captures variables instead. Emitted code supports channels, `go`, `scope`, and `select` through lowering and CLR primitives. Outside `scope`, launched-task exceptions can be unobserved; inside `scope`, child tasks are registered and joined when the scope exits.
+`go` launches concurrent function calls. The function value, the receiver, and each argument of `go f(args)` are evaluated once, in source order, on the spawning goroutine before the child starts, as in Go: `go Record(this.count)` passes the value that `count` has at the `go` statement. A value-type receiver is storage, so `go this.counter.Bump()` still mutates the field. The block form `go { … }` captures variables instead. Emitted code supports channels, `go`, `scope`, and `select` through lowering and CLR primitives. Outside `scope`, an unhandled exception in a launched goroutine terminates the process, like an unrecovered Go panic, unless a `GoroutineRuntime.UnhandledGoroutineException` handler marks it handled; inside `scope`, child tasks are registered and joined when the scope exits.
 
 Channels are typed (`chan[T]`, with `in`/`out` directional handles), are rendezvous by default or buffered by capacity, and support `Close()`, send, receive, and `select`. Receiving from a closed channel yields the element's zero value without an exception, as shown by the `Channels` sample. The Go-flavored shapes (`go`, `chan[T]`, `<-` send, `<-` receive, `select`) are part of the language and need no import.
 
@@ -2719,7 +2926,7 @@ The modern source-generator-shaped `@LibraryImport(...)` form is also accepted o
 
 ### Struct and class marshalling
 
-A `struct` or `class` declaration may carry an `@StructLayout(LayoutKind.Sequential)` or `@StructLayout(LayoutKind.Explicit)` annotation, and the fields of an `Explicit`-layout type each carry an `@FieldOffset(N)` annotation. `LayoutKind.Auto` is rejected (GS0346) — the CLR may reorder fields under `Auto`, which breaks the bit-for-bit ABI contract that P/Invoke relies on. The optional `Pack` and `Size` named arguments are forwarded to the emitted `ClassLayout` row.
+A `struct` or `class` declaration may carry an `@StructLayout(LayoutKind.Sequential)` or `@StructLayout(LayoutKind.Explicit)` annotation, and the fields of an `Explicit`-layout type each carry an `@FieldOffset(N)` annotation. `LayoutKind.Auto` is rejected (GS0346) — the CLR may reorder fields under `Auto`, which breaks the bit-for-bit ABI contract that P/Invoke relies on. The optional `Pack` and `Size` named arguments are forwarded to the emitted `ClassLayout` row. `CharSet` selects the type string-format flags for structs and classes. `Pack` must be 0, 1, 2, 4, 8, 16, 32, 64, or 128; `Size` must be non-negative (GS0649).
 
 ```gs
 // hide-next-line
@@ -2740,7 +2947,7 @@ struct LargeInteger {
 
 Both `@StructLayout` and `@FieldOffset` are CLR *pseudo-custom attributes* — the runtime reconstructs them at reflection time from the `ClassLayout` and `FieldLayout` metadata-table rows, so the emitter writes those rows directly and skips the normal `CustomAttribute` encoding (decompilers therefore see exactly one `[StructLayout]` per type, not two).
 
-A struct or class that appears in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder rejects them with GS0349. Per-field `[MarshalAs]` for non-blittable fields remains a follow-up.
+A struct or class that appears in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder rejects them with GS0349. Field marshalling metadata does not make a non-blittable type blittable.
 
 Classes follow a stricter rule: a `class` must carry an explicit `@StructLayout(LayoutKind.Sequential|Explicit)` annotation before it can appear in a P/Invoke signature (the default class layout is `Auto`), and even then it can only flow *by reference* — using a class as a P/Invoke return type is rejected with GS0351. Return a struct or `nint` instead. The full diagnostic catalogue (GS0346–GS0351) is listed in the [Diagnostics reference](./diagnostics.md).
 
@@ -2794,9 +3001,9 @@ func native_sum_buf(
 func native_set_flag(@MarshalAs(UnmanagedType.I4) on bool) int32;
 ```
 
-The v1 supported `UnmanagedType` set is `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`, `I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`, `Struct`, `ByValTStr` (requires `SizeConst:`), `ByValArray` (requires `SizeConst:`). `LPArray` requires `SizeConst:` and/or `SizeParamIndex:`. Anything outside the set (`CustomMarshaler`, `IUnknown`, `IDispatch`, `FunctionPtr`, `Currency`, `LPStruct`) is rejected with GS0357. The binder enforces a per-UnmanagedType/G#-type compatibility table; mismatches surface as GS0358. Missing required knobs (`SizeConst:` for inline forms, `SizeParamIndex:` for `LPArray`) surface as GS0359. `@MarshalAs` on a non-P/Invoke function — or on a `@LibraryImport` *string* parameter, which is governed by the function-wide `StringMarshalling:` knob — surfaces as GS0360.
+The compiler encodes defined `UnmanagedType` values and their descriptor arguments. `ByValArray` and `ByValTStr` are valid only on fields; `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. The binder reports GS0358 for incompatible combinations and GS0359 for missing required arguments. A `@LibraryImport` string override is rejected with GS0360; use `StringMarshalling` instead.
 
-`@MarshalAs` is encoded as a CLR `FieldMarshal` table row (ECMA-335 II.23.4) and the `HasFieldMarshal` flag on the Param row; the emitter does not also write a `CustomAttribute` row, matching C#'s `[MarshalAs]` shape. The full diagnostic catalogue (GS0357–GS0360) is listed in the [Diagnostics reference](./diagnostics.md).
+`@MarshalAs` is encoded as a CLR `FieldMarshal` table row (ECMA-335 II.23.4) and the `HasFieldMarshal` flag on the Field or Param row; the emitter does not also write a `CustomAttribute` row, matching C#'s `[MarshalAs]` shape. The full diagnostic catalogue (GS0357–GS0360) is listed in the [Diagnostics reference](./diagnostics.md).
 
 ### Return `@MarshalAs` overrides
 
@@ -2812,7 +3019,7 @@ func IsReady() bool;
 
 Return overrides use the same compatibility rules, descriptor encoder, and diagnostics (`GS0357`–`GS0360`) as parameter overrides. The emitter writes a sequence-zero `Param` row carrying `ParameterAttributes.HasFieldMarshal` and the encoded `FieldMarshal` descriptor without emitting a duplicate `MarshalAsAttribute` custom-attribute row. For `@DllImport`, this metadata is attached to the native method's return parameter; for `@LibraryImport`, it is attached to both the public managed wrapper and the hidden inner P/Invoke (while other return-target custom attributes remain on the public wrapper).
 
-Inline field representations (`ByValArray`, `ByValTStr`), `@LibraryImport` string return overrides (which remain governed by `StringMarshalling:` and its non-owning return policy), and delegate return marshalling are rejected with `GS0360`.
+Inline field representations (`ByValArray`, `ByValTStr`) on parameters or returns and `@LibraryImport` string return overrides are rejected with `GS0360`. Delegate parameters and returns use the same descriptor encoding.
 
 Interpolated strings interoperate with the CLR formatting types. By default they lower to `System.Runtime.CompilerServices.DefaultInterpolatedStringHandler` (value-type holes are not boxed); a string targeted at `IFormattable` or `FormattableString` lowers to `FormattableStringFactory.Create` for deferred, culture-aware formatting; and a parameter annotated with `[InterpolatedStringHandler]` receives the handler directly, including `[InterpolatedStringHandlerArgument]` forwarding.
 
@@ -3027,10 +3234,11 @@ VariableDecl      ::= 'async' 'let' identifier TypeClause? '=' Expression
                          else to carry one. *)
                     | 'var' 'scoped'? identifier TypeClause                                  (* no initializer; binds the type's zero value — a sound empty
                                                                                                 instance for map/slice/array/sequence, GS0520 for chan *)
-                    | 'let' '(' identifier (',' identifier)* ')' '=' Expression               (* tuple deconstruction *)
+                    | ('let' | 'var') '(' identifier (',' identifier)* ')' '=' Expression     (* tuple deconstruction *)
                     | 'let' '{' identifier '=' identifier (',' identifier '=' identifier)* '}' '=' Expression   (* named deconstruction *)
 MultiAssignmentStmt ::= AssignmentTarget (',' AssignmentTarget)+ '=' Expression (',' Expression)*
 AssignmentTarget    ::= identifier
+                      | ('let' | 'var') identifier         (* declares a variable; its type is inferred *)
                       | Expression '.' identifier
                       | Expression '[' ExpressionList ']'
                       | '*' Expression
@@ -3058,6 +3266,7 @@ GotoStmt          ::= 'goto' identifier                    (* : unconditional ju
 CheckedStmt       ::= ('checked' | 'unchecked') Block       (* : names the overflow-checking context for the block's statements; 'checked'/'unchecked' are contextual, recognised only immediately before '{' *)
 SimpleStmt        ::= ('var' | 'let') 'scoped'? 'ref'? identifier TypeClause? '=' Expression
                     | 'var' 'scoped'? identifier TypeClause
+                    | ('var' | 'let') '(' identifier (',' identifier)* ')' '=' Expression
                     | IncDecStmt
                     | ExpressionStmt                       (* includes Assignment, compound assignment, and '??=' *)
 BreakStmt         ::= 'break' identifier?                  (* an optional label must be on the same source line *)

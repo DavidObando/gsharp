@@ -14,7 +14,7 @@ description: "Build, run, test, and package G# projects using the Gsharp.NET.Sdk
 The `Gsharp.Templates` package provides `dotnet new` templates. The console template is the fastest path to a runnable project.
 
 ```bash
-dotnet new install Gsharp.Templates::0.6.174
+dotnet new install Gsharp.Templates::0.6.385
 dotnet new gsharp-console -n MyApp
 cd MyApp
 dotnet build
@@ -34,7 +34,7 @@ The template pins the `Gsharp.NET.Sdk` version into the generated project, sets 
 A `.gsproj` is an SDK-style MSBuild project. The SDK attribute selects G# compilation; the usual .NET properties describe the output.
 
 ```xml title="MyApp.gsproj"
-<Project Sdk="Gsharp.NET.Sdk/0.6.174">
+<Project Sdk="Gsharp.NET.Sdk/0.6.385">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -127,6 +127,16 @@ The template defaults to `net10.0`. The SDK and compiler also support cross-targ
 
 The compiler itself is hosted on .NET 10, and loads the project's reference assemblies through an isolated metadata load context by default (with an opt-in handle-backed metadata reader path under migration) so emitted assemblies carry the target framework's BCL identities rather than the compiler host's identities.
 
+To build a project for multiple frameworks, replace `TargetFramework` with a semicolon-separated `TargetFrameworks` list:
+
+```xml
+<PropertyGroup>
+  <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+</PropertyGroup>
+```
+
+Use a .NET SDK that can target every framework in the list. `dotnet build` and `dotnet pack` include all listed frameworks. Select one framework for `dotnet run` or `dotnet publish` with `-f`, for example `dotnet run -f net10.0`. To configure properties, items, or package references for a specific framework, use a condition such as `Condition="'$(TargetFramework)' == 'net10.0'"`.
+
 ## Conditional compilation symbols
 
 Use `<DefineConstants>` to supply project-wide conditional compilation symbols for `@If` and `@defined("NAME")` predicates. Separate names with semicolons or commas; the SDK forwards them to `gsc` as `/define:<names>`, and changes trigger incremental rebuilds.
@@ -161,7 +171,7 @@ Runtime Async emission is off by default. When both properties are set, an expli
 
 ## ReadyToRun compiler payloads and SDK tools directory
 
-On .NET MSBuild hosts for supported runtime identifiers (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-x64`, and `osx-arm64`), `Gsharp.NET.Sdk` automatically downloads the matching ReadyToRun compiler package (`Gsharp.NET.Sdk.Compiler.<rid>`) to accelerate compiler startup. Set `<GsharpUseReadyToRunCompiler>false</GsharpUseReadyToRunCompiler>` to force the portable IL `gsc.dll` inside `Gsharp.NET.Sdk`.
+On .NET MSBuild hosts for supported runtime identifiers (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, and `osx-arm64`), `Gsharp.NET.Sdk` automatically downloads the matching ReadyToRun compiler package (`Gsharp.NET.Sdk.Compiler.<rid>`) to accelerate compiler startup. Set `<GsharpUseReadyToRunCompiler>false</GsharpUseReadyToRunCompiler>` to force the portable IL `gsc.dll` inside `Gsharp.NET.Sdk`. macOS on Intel (`osx-x64`) is not supported, and no ReadyToRun compiler package is published for it.
 
 Because a ReadyToRun compiler executable runs from its own RID package folder rather than alongside the portable SDK tools, the SDK passes `<GsharpSdkToolsDirectory>` to `gsc` via `/sdktoolsdir:<dir>`. `gsc` uses `/sdktoolsdir:` — or the `GSHARP_SDK_TOOLS_DIR` environment variable when invoking `gsc` directly — to locate `gsgen/gsgen.dll` and the portable G# runtime assemblies (`extensions/`, `channels/`, and `values/`). `/sdktoolsdir:` always takes precedence over `GSHARP_SDK_TOOLS_DIR`.
 
@@ -279,6 +289,21 @@ For native `.gsproj` projects, `gsgen` hosts Roslyn source generators outside `g
 4. writes deterministic `.g.gs` files under `obj\gsgen\`; and
 5. adds those generated files to `@(Compile)` before invoking `gsc`.
 
+```mermaid
+sequenceDiagram
+    participant MSBuild as dotnet build
+    participant Gsgen as gsgen
+    participant Gsc as gsc
+    MSBuild->>MSBuild: Resolve C# analyzer assets into @(GsharpAnalyzer)
+    opt Analyzers, stray .cs compile items, or an earlier manifest are present
+        MSBuild->>Gsgen: .gs sources, analyzers, additional files, project properties
+        Gsgen-->>MSBuild: Deterministic .g.gs files under obj/gsgen, possibly none, with orphans removed
+        MSBuild->>MSBuild: Add the generated files to @(Compile)
+    end
+    MSBuild->>Gsc: CoreCompile builds a response file and runs dotnet gsc.dll
+    Gsc-->>MSBuild: Assembly and diagnostics
+```
+
 `GsharpRunSourceGenerators=false` disables this pass. `GsgenToolFullPath` overrides the tool path. A project without analyzer paths or foreign C# files skips the launch, unless an earlier manifest needs orphan cleanup. Analyzer assemblies without actual generators do not trigger G# parsing, reference setup, or stub projection.
 
 `gsgen` projects G# declarations to C# stubs, runs the real Roslyn generators, translates generated C# back to G#, and emits partial `.g.gs` parts. This is the path used by source generators in migrated projects too: `cs2gs` preserves generator inputs rather than freezing generated output.
@@ -289,7 +314,7 @@ Set `GSHARP_MEASURE_PHASES` to a JSON file path to record opt-in host phases wit
 
 `GSharpUseSharedCompilation` defaults to `true`, running `BuildTask` and `GsgenTask` against one serial worker per MSBuild node and build. Set `<GSharpUseSharedCompilation>false</GSharpUseSharedCompilation>` or `-p:GSharpUseSharedCompilation=false` to opt out to one-shot execution. Each generator request loads fresh generator instances in collectible package contexts and runs a new driver. Only content-hashed immutable metadata images and host code are reused; previous generator output is never a cache key. The cache caps stored input images at 128 MiB and 512 entries, excluding Roslyn's metadata indexes and object overhead. Compiler workers reuse only consumer-independent reference metadata state in a bounded LRU cache keyed by ordered path, size, timestamp, and SHA-256 content fingerprint; compilation-owned state (`InternalsVisibleTo` visibility caches and semantic aggregates) stays isolated per request.
 
-Workers retire after 64 requests, 60 seconds idle, 256 MiB retained managed memory, or 1 GiB working set. These are post-request retirement limits, not limits on an active compilation's peak memory. A worker also retires if an analyzer context cannot unload, a generator leaves helper processes running, a request or finalizer changes Console channels or encodings, or generation used the host's implicit G# reference surface rather than an explicit reference closure. Normal retirement, MSBuild cancellation, and owner disconnection terminate the worker's owned process tree; the next request starts a fresh host. Startup failures or rejected requests explicitly fall back to one-shot execution. A dispatched request is never retried after transport loss.
+Workers retire after 64 requests, 60 seconds idle, 256 MiB retained managed memory, or 1 GiB working set. These are post-request retirement limits, not limits on an active compilation's peak memory. A worker also retires if an analyzer context cannot unload, a generator leaves helper processes running, a request or finalizer changes Console channels or encodings, or generation used the host's implicit G# reference surface rather than an explicit reference closure. Normal retirement, MSBuild cancellation, and owner disconnection terminate the worker's owned process tree; the next request starts a fresh host. Startup failures, rejected requests and a busy worker explicitly fall back to one-shot execution. A worker can be busy because both tasks yield their MSBuild node while a tool runs, so the node can start another compile. A dispatched request is never retried after transport loss.
 
 Worker responses use a private named pipe, separate from diagnostic stdout and stderr. The SDK captures both diagnostic streams, including output inherited by generator helper processes, and drains request completion fences before reporting completion. The completion packet carries the compilation result; a retired worker's OS exit code is not that result.
 
@@ -323,7 +348,7 @@ Stray `.cs` `Compile` items produced by other MSBuild targets are partitioned ou
 Use `OutputType` `Library` for reusable assemblies.
 
 ```xml title="MyLibrary.gsproj"
-<Project Sdk="Gsharp.NET.Sdk/0.6.174">
+<Project Sdk="Gsharp.NET.Sdk/0.6.385">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -382,12 +407,17 @@ cp /path/to/Gsharp.NET.Sdk.<version>.nupkg packages/
 dotnet build
 ```
 
-The examples above pin the SDK directly in `Sdk="Gsharp.NET.Sdk/0.6.174"`, so they work outside this repository. Alternatively, use the unversioned `Sdk="Gsharp.NET.Sdk"` with an adjacent `global.json`:
+The examples above pin the SDK directly in `Sdk="Gsharp.NET.Sdk/0.6.385"`, so they work outside this repository. Alternatively, use the unversioned `Sdk="Gsharp.NET.Sdk"` with an adjacent `global.json`:
 
 ```json title="global.json"
 {
   "msbuild-sdks": {
-    "Gsharp.NET.Sdk": "0.6.174"
+    "Gsharp.NET.Sdk": "0.6.385"
   }
 }
 ```
+
+
+## Trim and AOT build-time diagnostics
+
+The SDK enables `IL2026`, `IL3050`, and `IL3002` attribute-use diagnostics with the same controls as C# builds: `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer`. Their defaults follow `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. The SDK evaluates defaults after project properties. Explicit `false` values override inferred analyzer settings. `PublishTrimmed` publishes also report the ILLink dataflow warnings (for example `IL2067` and `IL2075`) at `.gs` lines. As in C#, `AnalysisLevel` defaults from the target framework and sets the default `ILLinkWarningLevel`; set `ILLinkWarningLevel` or `AnalysisLevel` to change it. Roslyn `DiagnosticAnalyzer` rules do not execute on G# source; the SDK reports that distinction and continues to run native G# analyzers and Roslyn source generators. Set `GsharpSuppressRoslynAnalyzerNotice=true` to silence the notice. Set `GsharpEnableNetAnalyzers=true` to run the SDK's G#-native versions of selected .NET code-analysis (CA) rules, such as CA1018. Set `GsharpEnableXunitAnalyzers=true` to run the SDK's G#-native versions of selected xunit.analyzers rules, such as xUnit1001.

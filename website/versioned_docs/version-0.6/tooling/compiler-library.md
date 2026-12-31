@@ -54,6 +54,50 @@ if diagnostics.IsEmpty {
 
 `EmitResult.Diagnostics` includes the diagnostics returned by `GetDiagnostics()`, so inspect one list rather than reporting both.
 
+Each `SyntaxTree` is parsed from one `SourceText`. A `Compilation` holds one or more syntax trees and uses a `ReferenceResolver`, which several compilations can share. The compilation gives you a `SemanticModel` for each tree, an `EmitResult` from `Emit`, and a `CompilationWithAnalyzers` from `WithAnalyzers`:
+
+```mermaid
+classDiagram
+    direction LR
+    class SourceText {
+        +From(text, fileName)$ SourceText
+    }
+    class SyntaxTree {
+        +Parse(text)$ SyntaxTree
+    }
+    class ReferenceResolver {
+        +ForReferencePack(targetFramework)$ ReferenceResolver
+        +Dispose()
+    }
+    class Compilation {
+        +AssemblyName string?
+        +IsLibrary bool
+        +GetDiagnostics() ImmutableArray~Diagnostic~
+        +GetSemanticModel(syntaxTree) SemanticModel
+        +Emit(peStream) EmitResult
+        +Fork(oldTree, newTree) Compilation
+        +WithAnalyzers(...) CompilationWithAnalyzers
+        +Dispose()
+    }
+    class SemanticModel {
+        +GetSymbolInfo(node) SymbolInfo
+        +GetTypeInfo(node) TypeInfo
+    }
+    class EmitResult {
+        +Success bool
+        +Diagnostics ImmutableArray~Diagnostic~
+    }
+    class CompilationWithAnalyzers {
+        +GetAnalyzerDiagnostics() ImmutableArray~Diagnostic~
+    }
+    SyntaxTree --> SourceText : parsed from
+    Compilation o-- "1..*" SyntaxTree : syntax trees
+    Compilation --> ReferenceResolver : shared references
+    Compilation ..> SemanticModel : creates
+    Compilation ..> EmitResult : returns
+    Compilation ..> CompilationWithAnalyzers : creates
+```
+
 ## Reference resolution and bundled runtimes
 
 Choose a `ReferenceResolver` factory based on how strictly your host needs to isolate referenced assemblies from the host process:

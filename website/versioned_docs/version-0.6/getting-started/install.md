@@ -12,6 +12,8 @@ Create and run a G# project with your usual .NET tools. The recommended path use
 
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for your operating system. The runtime alone is not enough to create and build projects.
 
+G# supports Windows and Linux on x64 and arm64, and macOS on Apple silicon (arm64). macOS on Intel (x64) is no longer supported: G# is not built, tested or released for it.
+
 Check that the SDK is available:
 
 ```bash
@@ -22,10 +24,10 @@ The list should include a `10.0` SDK. If `dotnet` is not found, finish installin
 
 ## Start with the project template
 
-These commands install the published **0.6.174** template and create a console application:
+These commands install the published **0.6.385** template and create a console application:
 
 ```bash
-dotnet new install Gsharp.Templates::0.6.174
+dotnet new install Gsharp.Templates::0.6.385
 dotnet new gsharp-console -n MyApp
 cd MyApp
 dotnet run
@@ -72,7 +74,7 @@ See [VS Code setup](../tooling/vscode.md) for configuration and [debugging](../t
 For an existing source directory, a minimal `.gsproj` is:
 
 ```xml title="HelloWorld.gsproj"
-<Project Sdk="Gsharp.NET.Sdk/0.6.174">
+<Project Sdk="Gsharp.NET.Sdk/0.6.385">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
