@@ -335,6 +335,11 @@ internal shared class ReadonlyReceiverDiagnostics {
 
         private func ImportedEffect(method MethodInfo) ReceiverEffect {
             if RefCapabilities.IsReadOnlyMethod(method) ||
+                (
+                    method.Name == "Clone" &&
+                        method.GetParameters().Length == 0 &&
+                        NativeSliceTypes.IsDefinition(method.DeclaringType, out _)
+                ) ||
                 (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) ||
                 (
                     method.Name == "GetType" &&

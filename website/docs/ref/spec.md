@@ -826,6 +826,10 @@ Structs use primary constructors and struct literals.
 Plain structs and data structs also support explicit `init(...)` constructors.
 Data structs also accept the existing `func init(...)` spelling and convenience constructors.
 Inline structs retain their primary-constructor-only form.
+Narrowing a nullable struct with a nil check gives a value, not writable storage
+inside the nullable slot. Assigning to a field, property, or indexer through that
+value reports `GS0499` rather than modifying a copy. To update the slot, copy its
+value into a `var`, modify that variable, and assign it back.
 An explicit constructor cannot duplicate its primary constructor's parameter signature (`GS0284`), including an empty data-struct primary list.
 
 Malformed base clauses, such as `class C : Base, (`, report syntax errors at the missing or unexpected tokens.
