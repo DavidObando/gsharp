@@ -261,17 +261,26 @@ func Main() {
         Assert.Equal("7\n0\n", fixture.Run(exe))
     }
 
-    @Fact
-    func NullableImportedStructAndConstraintSettersRejectTheUnwrappedCopy() {
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func NullableImportedStructAndConstraintSettersRejectTheUnwrappedCopy(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = fixture.CompileCSharp(`namespace Imported;
+        let pack = ReferenceClosure.RefPackAssemblies().ToArray()
+        let library = Path.Combine(fixture.Directory, "ImportedNullableSetter.dll")
+        let producer = CSharpCompilation.Create("ImportedNullableSetter", []SyntaxTree{CSharpSyntaxTree.ParseText(`namespace Imported;
 public interface IStore { int P { get; set; } }
 public struct Slot : IStore {
     public int N;
     public int P { get => N; set => N = value; }
     public int this[int i] { get => N; set => N = value; }
 }
-`, "ImportedNullableSetter")
+`)}, pack.Select(
+            (path string) -> MetadataReference.CreateFromFile(path)
+        ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+        let emitted = producer.Emit(library)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
         let (_, log) = fixture.TryCompile(`import Imported
 func Direct(input Slot) {
     var z Slot? = input
