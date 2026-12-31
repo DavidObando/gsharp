@@ -967,10 +967,10 @@ class GsStubRenderer {
                 return "'" + EscapeChar(c) + "'"
             }
             case ts is TypeSymbol {
-                return "typeof(${speller.Spell(ts)})"
+                return "typeof(${speller.SpellTypeOfOperand(ts)})"
             }
             case runtimeType is Type {
-                return "typeof(${SpellRuntimeType(runtimeType)})"
+                return "typeof(${speller.SpellRuntimeTypeOfOperand(runtimeType)})"
             }
             case f is float32 {
                 return f.ToString("R", CultureInfo.InvariantCulture) + "f"
