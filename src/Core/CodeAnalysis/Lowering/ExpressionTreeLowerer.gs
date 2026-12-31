@@ -1500,12 +1500,25 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         call BoundCallExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
+        let method = BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol)
+        if call.IsUserConversion {
+            return BoundClrStaticCallExpression(
+                call.Syntax,
+                ExpressionConvertWithMethodMethod,
+                TypeSymbol.FromClrTypeWithoutNullability(typeof(UnaryExpression), NullabilityFreeReason.TypeLiteral),
+                ImmutableArray.Create[BoundExpression](
+                    UpcastToExpression(this.TranslateExpression(call.Arguments.Single(), parameterMap)),
+                    CreateTypeOf(call.Type),
+                    method
+                )
+            )
+        }
         return BoundClrStaticCallExpression(
             call.Syntax,
             ExpressionCallStaticMethodInfoMethod,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
-                BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol),
+                method,
                 BuildExpressionArray(
                     TranslateArguments(
                         call.Arguments,

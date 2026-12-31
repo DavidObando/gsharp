@@ -157,6 +157,7 @@ open class Issue4612StoreBridgeInventoryTests {
             expected.Remove("TranslateConversionCapturingAndPatternTest")
             expected.Remove("TranslateInitializedEventRead")
             expected.Remove("TranslateLambda")
+            expected.Remove("TryTranslateNullableEnumMethodGroup")
             expected.Remove("TranslateStaticExtensionReceiver")
             expected.Remove("TryBridgeTupleValue")
             expected.Remove("TryGetSharedRecordPatternTypeGuard")
@@ -261,7 +262,8 @@ open class Issue4612StoreBridgeInventoryTests {
                 "guarded pattern-temp capture and two receiver reads after the shared record type guard"
             ),
             ["TryTranslateAnalyzerMemberAccess"] = (1, "analyzer-API member-access receiver"),
-            ["TryTranslateAnalyzerTypeNameSwitch"] = (1, "analyzer-API switch subject")
+            ["TryTranslateAnalyzerTypeNameSwitch"] = (1, "analyzer-API switch subject"),
+            ["TryTranslateNullableEnumMethodGroup"] = (1, "nil receiver check at delegate creation")
         }
 
         private func IsAssertionConstruction(node SyntaxNode) bool -> switch node {

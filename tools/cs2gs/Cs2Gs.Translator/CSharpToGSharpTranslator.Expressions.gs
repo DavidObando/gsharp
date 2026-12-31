@@ -1859,6 +1859,9 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateMemberAccess(member MemberAccessExpressionSyntax) GExpression? {
+            if this.TryTranslateNullableEnumMethodGroup(member, out var nullableEnumGroup) {
+                return nullableEnumGroup
+            }
             if this.context.GetSymbolInfo(member).Symbol is IEventSymbol event_ &&
                 this.EventValueBackingName(member, event_) is {} eventBacking {
                 return this.TranslateInitializedEventRead(
@@ -3761,8 +3764,17 @@ partial class CSharpToGSharpTranslator {
                 !MayTranslateAsConstrainedStorage(owner) {
                 return (nil, false, false, false)
             }
+            let ownAutoProperty = operation is IPropertyReferenceOperation{
+                Property: {ReturnsByRef: false, ReturnsByRefReadonly: false} candidate
+            } &&
+                this.IsEmittedAsAutoProperty(candidate) &&
+                SymbolEqualityComparer.Default.Equals(
+                    this.context.SemanticModel.GetEnclosingSymbol(recv.SpanStart)?.ContainingType?.OriginalDefinition,
+                    candidate.ContainingType.OriginalDefinition
+                )
             if !genericReceiver &&
                 operation is not IFieldReferenceOperation &&
+                !ownAutoProperty &&
                 !(
                     operation is IPropertyReferenceOperation autoProperty &&
                         IsReadOnlyAutoPropertyStorage(autoProperty.Property)
@@ -3776,6 +3788,7 @@ partial class CSharpToGSharpTranslator {
                 Property: {ReturnsByRef: false, ReturnsByRefReadonly: false}
             } property &&
                 DependsOnEnclosingConditionalReceiver(storage) &&
+                !ownAutoProperty &&
                 !IsReadOnlyAutoPropertyStorage(property.Property)
             return (
                 storage,

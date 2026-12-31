@@ -1377,6 +1377,7 @@ internal partial class StatementBinder {
                 ){
                     StaticGenericOwnerType = call.StaticGenericOwnerType,
                     StaticGenericInterfaceOwnerType = call.StaticGenericInterfaceOwnerType,
+                    IsUserConversion = call.IsUserConversion,
                     MethodTypeArguments = call.MethodTypeArguments
                 }
             }
