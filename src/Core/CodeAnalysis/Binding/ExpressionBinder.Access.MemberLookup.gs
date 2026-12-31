@@ -71,20 +71,28 @@ internal partial class ExpressionBinder {
         // extension) keeps the narrowed binding and its diagnostics.
         let narrowingUnwrap = receiver as BoundUnaryExpression
         let headToken = AccessorHeadToken(rightPart, out var callSyntax)
-        if narrowingUnwrap != nil &&
-            narrowingUnwrap.IsNarrowingUnwrap &&
-            headToken != nil &&
-            NullableOnlyMemberNames.Contains(headToken.ValueText) &&
-            !NarrowedTypeMayHaveMember(narrowingUnwrap.Type, headToken.ValueText, callSyntax) {
-            return BindAccessorStepOnReceiver(
-                narrowingUnwrap.Operand,
-                classSymbol,
-                rightPart,
-                receiverSyntax,
-                receiverStart
-            )
+        let startedLiteralCache = callSyntax != nil &&
+            receiver?.Type.StripTopLevelPlatform() is StructSymbol owner &&
+            !MetadataTypeSymbolQueries.IsImportedAggregate(owner) &&
+            binderCtx.BeginCallLiteralCache(callSyntax)
+        try {
+            if narrowingUnwrap != nil &&
+                narrowingUnwrap.IsNarrowingUnwrap &&
+                headToken != nil &&
+                NullableOnlyMemberNames.Contains(headToken.ValueText) &&
+                !NarrowedTypeMayHaveMember(narrowingUnwrap.Type, headToken.ValueText, callSyntax) {
+                return BindAccessorStepOnReceiver(
+                    narrowingUnwrap.Operand,
+                    classSymbol,
+                    rightPart,
+                    receiverSyntax,
+                    receiverStart
+                )
+            }
+            return BindAccessorStepOnReceiver(receiver, classSymbol, rightPart, receiverSyntax, receiverStart)
+        } finally {
+            binderCtx.EndRetriedBindingCaches(startedLiteralCache)
         }
-        return BindAccessorStepOnReceiver(receiver, classSymbol, rightPart, receiverSyntax, receiverStart)
     }
 
     /// Issue #4986: whether [`type`](paramref), the narrowed type of a
@@ -857,17 +865,7 @@ internal partial class ExpressionBinder {
                 } finally {
                     binderCtx.AllowedMovableFixedBufferSyntax = previousAllowedFixedBuffer
                 }
-                if indexTarget is BoundErrorExpression {
-                    return indexTarget
-                }
-                if ix.IsNullConditional {
-                    return BindNullConditionalIndexFromBoundTarget(indexTarget, ix)
-                }
-                return if ix.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
-                    BindRectangularIndexAgainstTarget(indexTarget, ix.Indices, ix.Target.Location)
-                } else {
-                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location, targetSyntax: ix.Target)
-                }
+                return BindPostfix(indexTarget, ix)
             }
             case ne is NameExpressionSyntax {
                 if ne.IdentifierToken.IsMissing {
@@ -12743,17 +12741,7 @@ internal partial class ExpressionBinder {
             }
             case ix is IndexExpressionSyntax {
                 let indexTarget = BindTypeParameterStaticAccessorStep(tpSym, leftName, ix.Target)
-                if indexTarget is BoundErrorExpression {
-                    return indexTarget
-                }
-                if ix.IsNullConditional {
-                    return BindNullConditionalIndexFromBoundTarget(indexTarget, ix)
-                }
-                return if ix.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
-                    BindRectangularIndexAgainstTarget(indexTarget, ix.Indices, ix.Target.Location)
-                } else {
-                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location)
-                }
+                return BindPostfix(indexTarget, ix)
             }
             case callSyntax is CallExpressionSyntax {
                 {

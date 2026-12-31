@@ -1208,19 +1208,12 @@ internal class LambdaBinder {
             parameterType
         )
         let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
-        let structurallyCompatibleDelegate = allowStructurallyCompatibleDelegate &&
-            refKind == RefKind.None &&
-            ConversionClassifier.HaveExactDelegateSignatures(targetParameterType, parameterType)
-        let compatible = runtimeEquivalent ||
-            structurallyCompatibleDelegate ||
-            (
-                refKind == RefKind.None &&
-                    (
-                        conversion.IsImplicit ||
-                            conversions.HasUserDefinedImplicitConversion(targetParameterType, parameterType)
-                    )
-            )
-        if !compatible {
+        if !ConversionClassifier.CanAdaptLiteralParameter(
+            targetParameterType,
+            parameterType,
+            refKind,
+            allowStructurallyCompatibleDelegate
+        ) {
             requiresAdapter = false
             let parameterMark = Diagnostics.Count
             if conversion.Exists {
@@ -1684,6 +1677,7 @@ internal class LambdaBinder {
         }
         let placeholder = FunctionSymbol(syntheticName, parameterSymbols.ToImmutable(), placeholderReturnType)
         placeholder.IsAsync = isAsync
+        placeholder.IsExpressionTreeBody = isExpressionTreeTarget
         placeholder.IsReturnTypeInferred = placeholderReturnType == TypeSymbol.Error
         // Issue #5569: a speculative bind converts its `return` values after the body, so the body binds once for
         // both the target and the natural function type.
@@ -1833,13 +1827,24 @@ internal class LambdaBinder {
         // body lambda with explicit `return` statements, the void trailing
         // produced by the body-binding pipeline is replaced by the common
         // type of all return-statement expressions.
+        let inferenceMark = Diagnostics.Count
         var returnType = InferLambdaReturnType(
             boundBody,
             syntax,
             if inferReturnTypeFromBody { default(FunctionTypeSymbol?) } else { targetFunctionType },
             isAsync,
-            Scope
+            Scope,
+            returnDiagnostics: if targetFunctionType == nil &&
+                GetOwningCallLocation(syntax) == nil &&
+                !Diagnostics.HasErrorSince(startMark) {
+                Diagnostics
+            } else {
+                nil
+            }
         )
+        if Diagnostics.HasErrorSince(inferenceMark) {
+            return InvalidLambdaReturnBody(boundBody)
+        }
         if defersReturnConversion {
             // Issue #5569: convert the returns as an eager target bind does. When a return or the trailing value
             // does not convert, the literal keeps its natural type only if no other error occurred and another
@@ -2077,7 +2082,7 @@ internal class LambdaBinder {
     /// their target type without generic-erasure preservation.
     /// @param exactTargetReturnType Whether the adapter must expose the
     /// target return type exactly instead of preserving symbolic erasure.
-    /// @param exactSourceSlots Whether resolved slots come from source, where `object` is not erased.
+    /// @param exactSourceSlots Whether the target slots are resolved types, not reflection placeholders.
     /// @returns The adapter literal; its
     /// (cref:BoundFunctionLiteralExpression.CapturedVariables)
     /// match the original literal's captures.
@@ -2138,7 +2143,7 @@ internal class LambdaBinder {
         for var i = 0; i < literal.Function.Parameters.Length - closedParamOffset; i++ {
             let original = literal.Function.Parameters[i + closedParamOffset]
             let targetSlot = targetFunctionType.ParameterTypes[i]
-            let useExactTargetParameterType = (exactSourceSlots && !TypeSymbol.ContainsTypeParameter(targetSlot)) ||
+            let useExactTargetParameterType = exactSourceSlots ||
                 (
                     !exactTargetParameterSlots.IsDefault &&
                         i < exactTargetParameterSlots.Length &&
@@ -2154,6 +2159,17 @@ internal class LambdaBinder {
                 targetSlot
             } else {
                 GetAdapterSlotType(original.Type, targetSlot)
+            }
+            if original.RefKind == RefKind.None &&
+                !ConversionClassifier.CanAdaptLiteralParameter(adapterParameterType, original.Type, original.RefKind) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(adapterParameterType, out _) &&
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(original.Type, out _) {
+                Diagnostics.ReportCannotConvert(
+                    original.DeclaringSyntax?.Location ?? literalLocation,
+                    adapterParameterType,
+                    original.Type
+                )
+                return literal
             }
             let adapterParameter = ParameterSymbol(original, adapterParameterType, original.DeclaringSyntax)
             if original.HasExplicitDefaultValue &&
@@ -2223,8 +2239,9 @@ internal class LambdaBinder {
         } else {
             (
                 if exactTargetReturnType ||
+                    exactSourceSlots ||
                     (
-                        (exactSourceSlots || targetFunctionType.ReturnType != TypeSymbol.Object) &&
+                        targetFunctionType.ReturnType != TypeSymbol.Object &&
                             !TypeSymbol.ContainsTypeParameter(targetFunctionType.ReturnType)
                     ) {
                     targetFunctionType.ReturnType
@@ -3645,6 +3662,11 @@ internal class LambdaBinder {
             return
         }
         let trailingLocation = (syntax.Body as BlockExpressionSyntax)?.Expression?.Location ?? syntax.Body.Location
+        if trailing.Type == TypeSymbol.Void {
+            Diagnostics.ReportCannotConvert(trailingLocation, trailing.Type, returnType)
+            bodyStatements.Add(BoundReturnStatement(syntax.Body, BoundErrorExpression(syntax.Body)))
+            return
+        }
         let trailingConverted = if trailing.Type == returnType {
             trailing
         } else if (
@@ -6353,7 +6375,8 @@ internal class LambdaBinder {
             syntax LambdaExpressionSyntax,
             targetFunctionType FunctionTypeSymbol?,
             isAsync bool,
-            boundScope BoundScope
+            boundScope BoundScope,
+            returnDiagnostics DiagnosticBag? = nil
         ) TypeSymbol {
             if boundBody is BoundErrorExpression {
                 return TypeSymbol.Error
@@ -6547,7 +6570,18 @@ internal class LambdaBinder {
             if result == nil {
                 result = candidates[0]
                 for var i = 1; i < candidates.Count; i++ {
-                    result = ComputeLambdaCommonType(result, candidates[i])
+                    let candidate = candidates[i]
+                    let previous = result
+                    result = ComputeLambdaCommonType(previous, candidate)
+                    if result == nil &&
+                        returnDiagnostics != nil &&
+                        previous != nil &&
+                        previous != TypeSymbol.Void &&
+                        candidate != TypeSymbol.Void &&
+                        candidate != TypeSymbol.Error {
+                        returnDiagnostics.ReportCannotConvert(syntax.ArrowToken.Location, candidate, previous)
+                        return TypeSymbol.Error
+                    }
                     if result == TypeSymbol.Error {
                         return TypeSymbol.Error
                     }

@@ -113,6 +113,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
 
     private func RemoveDiagnosticAt(index int32) {
         let removed = diagnostics[index]
+        callResolution?.Forget(removed)
         diagnostics.RemoveAt(index)
         diagnosticSerials.RemoveAt(index)
         duplicateIndex = nil
@@ -133,6 +134,107 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// while binding an expression that is subsequently re-bound (e.g. issue
     /// #1238 target-typed conditional arguments).
     prop Count int32 -> diagnostics.Count
+
+    private var callResolution CallResolution?
+    private var reportingCallRejection CallResolution?
+
+    internal func TrackCallResolution(call CallExpressionSyntax) CallResolution {
+        let frame = CallResolution(this, call, callResolution)
+        callResolution = frame
+        return frame
+    }
+
+    internal func IsTrackingCallResolution(call CallExpressionSyntax) bool -> callResolution?.Accepts(call) == true
+
+    // Only the call-resolution exit owns this diagnostic, not its argument binders.
+    internal func ReportInapplicableCall(call CallExpressionSyntax, report() -> void, candidate object? = nil) {
+        let current = callResolution
+        if current == nil || !current.Accepts(call) {
+            report()
+            return
+        }
+
+        let previous = reportingCallRejection
+        reportingCallRejection = current
+        try {
+            current.Reject(candidate)
+            report()
+        } finally {
+            reportingCallRejection = previous
+        }
+    }
+
+    internal func DeferUntargetedCallArgument(call CallExpressionSyntax, bind() -> void) bool {
+        let current = callResolution
+        if current == nil || !current.Accepts(call) {
+            return false
+        }
+        current.Defer(bind)
+        return true
+    }
+
+    internal class CallResolution : IDisposable {
+        private let owner DiagnosticBag
+        private let call CallExpressionSyntax
+        private let parent CallResolution?
+        private var complete bool = false
+        private var untargetedArguments List[Action]?
+
+        internal init(owner DiagnosticBag, call CallExpressionSyntax, parent CallResolution?) {
+            this.owner = owner
+            this.call = call
+            this.parent = parent
+        }
+
+        internal prop RejectedCandidate object?
+        internal prop RejectionDiagnostics List[Diagnostic]?
+
+        internal func Accepts(syntax CallExpressionSyntax) bool -> !complete && object.ReferenceEquals(call, syntax)
+
+        internal func Reject(candidate object?) {
+            RejectedCandidate ??= candidate
+        }
+
+        internal func Record(diagnostic Diagnostic) {
+            (RejectionDiagnostics ??= List[Diagnostic]()).Add(diagnostic)
+        }
+
+        internal func Forget(diagnostic Diagnostic) {
+            if RejectionDiagnostics is {} rejected &&
+                rejected.RemoveAll((item Diagnostic) -> object.ReferenceEquals(item, diagnostic)) != 0 &&
+                rejected.Count == 0 {
+                RejectionDiagnostics = nil
+                RejectedCandidate = nil
+            }
+            parent?.Forget(diagnostic)
+        }
+
+        internal func Reset() {
+            RejectedCandidate = nil
+            RejectionDiagnostics = nil
+            untargetedArguments = nil
+        }
+
+        internal func Defer(bind() -> void) {
+            (untargetedArguments ??= List[Action]()).Add(bind)
+        }
+
+        internal func BindUntargetedArguments() {
+            if untargetedArguments is {} pending {
+                for bind in pending {
+                    bind()
+                }
+            }
+        }
+
+        internal func Complete() {
+            complete = true
+        }
+
+        func Dispose() {
+            owner.callResolution = parent
+        }
+    }
 
     /// Gets the diagnostic added last, or `null` when the bag is empty.
     /// (cref:TruncateTo) removes rolled-back entries, so this is never a speculative diagnostic.
@@ -245,6 +347,20 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         return false
     }
 
+    internal func HasErrorIn(owner TextLocation) bool {
+        for diagnostic in diagnostics {
+            if diagnostic.Severity == DiagnosticSeverity.Error &&
+                object.ReferenceEquals(diagnostic.Location.Text, owner.Text) &&
+                diagnostic.Location.Span.Start >= owner.Span.Start &&
+                diagnostic.Location.Span.End <= owner.Span.End &&
+                !cascadeSuppressed.Contains(diagnostic) &&
+                !reboundSuppressed.Contains(diagnostic) {
+                return true
+            }
+        }
+        return false
+    }
+
     internal func RemoveDiagnosticsIn(owner TextLocation) {
         let existingCount = diagnostics.Count
         for var i = existingCount - 1; i >= 0; i-- {
@@ -257,6 +373,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 for txSuppressed in transactionSuppressed {
                     txSuppressed.Add(diagnostic)
                 }
+            }
+        }
+    }
+
+    internal func SuppressRecoveredDiagnostic(diagnostic Diagnostic) {
+        if reboundSuppressed.Add(diagnostic) {
+            reboundSuppressionLog.Add((diagnostic, diagnostics.Count))
+            for suppressed in transactionSuppressed {
+                suppressed.Add(diagnostic)
             }
         }
     }
@@ -618,6 +743,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             }
         }
         diagnostics.Add(diagnostic)
+        if reportingCallRejection is {} rejection && object.ReferenceEquals(rejection, callResolution) {
+            rejection.Record(diagnostic)
+        }
         if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(diagnostic, out _) {
             hasMarkedLambdaMismatch = true
         }

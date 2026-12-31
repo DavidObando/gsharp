@@ -4432,6 +4432,15 @@ partial class BoundScope {
                     CollectTypeParameters(aseq.ElementType, sink, depth + 1)
                     return
                 }
+                case channel is ChannelTypeSymbol {
+                    CollectTypeParameters(channel.ElementType, sink, depth + 1)
+                    return
+                }
+                case dictionary is MapTypeSymbol {
+                    CollectTypeParameters(dictionary.KeyType, sink, depth + 1)
+                    CollectTypeParameters(dictionary.ValueType, sink, depth + 1)
+                    return
+                }
                 case f is FunctionTypeSymbol {
                     if !f.ParameterTypes.IsDefaultOrEmpty {
                         for p in f.ParameterTypes {
