@@ -654,6 +654,13 @@ internal partial class ExpressionBinder {
     private func ReportTemporaryStructSetter(receiver BoundExpression, location TextLocation, member string) bool {
         if receiver.Type == TypeSymbol.Error ||
             ReceiverExpressionIsThis(receiver) ||
+            !Binder.IsNonNullableValueTypeForConstraint(receiver.Type.StripTopLevelPlatform()) ||
+            (
+                receiver is BoundClrConstructorCallExpression or
+                    BoundConstructorCallExpression &&
+                    RefCapabilities.IsReadOnlyType(receiver.Type)
+            ) ||
+            (receiver is BoundUnaryExpression{IsNarrowingUnwrap: true, Operand: var operand} && IsLvalue(operand)) ||
             RefCapabilities.ClassifyMemberReceiver(receiver) != MemberReceiverStorage.Temporary {
             return false
         }

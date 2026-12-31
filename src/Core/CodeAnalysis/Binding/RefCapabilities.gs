@@ -22,37 +22,55 @@ internal enum MemberReceiverStorage {
 }
 
 internal shared class RefCapabilities {
-    internal func ClassifyMemberReceiver(receiver BoundExpression) MemberReceiverStorage {
+    internal func ClassifyMemberReceiver(
+        receiver BoundExpression,
+        containingFunction FunctionSymbol? = nil
+    ) MemberReceiverStorage {
         if Binder.IsReferenceTypeForConstraint(receiver.Type) {
             return MemberReceiverStorage.Reference
         }
         if !ExpressionBinder.IsLvalue(receiver) && !IsRefReturningAccess(receiver) {
             return MemberReceiverStorage.Temporary
         }
-        if IsLetStorage(receiver) {
+        if IsLetStorage(receiver, containingFunction) {
             return MemberReceiverStorage.Let
         }
         return if IsReadOnlyStorage(receiver) { MemberReceiverStorage.ReadOnly } else { MemberReceiverStorage.Writable }
     }
 
-    private func IsLetStorage(receiver BoundExpression) bool -> switch receiver {
+    private func IsLetStorage(receiver BoundExpression, containingFunction FunctionSymbol?) bool -> switch receiver {
+        case BoundVariableExpression{Variable: GlobalVariableSymbol global}: global.IsReadOnly
         case BoundVariableExpression{Variable: LocalVariableSymbol local}: local is not ParameterSymbol &&
             local.RefKind == RefKind.None &&
             local.IsReadOnly &&
             !local.Name.StartsWith("<", StringComparison.Ordinal) &&
             !local.Name.StartsWith("$", StringComparison.Ordinal)
-        case field is BoundFieldAccessExpression: field.Field.IsReadOnly ||
+        case field is BoundFieldAccessExpression:
+        (field.Field.IsReadOnly && !IsOwnConstructorField(field, containingFunction)) ||
             (
                 field.Receiver != nil &&
                     !Binder.IsReferenceTypeForConstraint(field.Receiver.Type) &&
-                    IsLetStorage(field.Receiver)
+                    IsLetStorage(field.Receiver, containingFunction)
             )
-        case tuple is BoundTupleElementAccessExpression: IsLetStorage(tuple.Receiver)
-        case block is BoundBlockExpression: IsLetStorage(block.Expression)
+        case tuple is BoundTupleElementAccessExpression: IsLetStorage(tuple.Receiver, containingFunction)
+        case block is BoundBlockExpression: IsLetStorage(block.Expression, containingFunction)
         case conditional is BoundConditionalExpression:
-        IsLetStorage(conditional.WhenTrue) || IsLetStorage(conditional.WhenFalse)
+        IsLetStorage(conditional.WhenTrue, containingFunction) ||
+            IsLetStorage(conditional.WhenFalse, containingFunction)
         default: false
     }
+
+    private func IsOwnConstructorField(field BoundFieldAccessExpression, fn FunctionSymbol?) bool ->
+    fn != nil &&
+        (
+            (
+                fn.Name == ".ctor" &&
+                    field.StructType == fn.ReceiverType &&
+                    field.Receiver is BoundVariableExpression variable &&
+                    variable.Variable == fn.ThisParameter
+            ) ||
+                (fn.Name == ".cctor" && field.Receiver == nil && field.StructType == fn.StaticOwnerType)
+        )
 
     private let UnscopedRefPropertyAccessors ConditionalWeakTable[
         Type,

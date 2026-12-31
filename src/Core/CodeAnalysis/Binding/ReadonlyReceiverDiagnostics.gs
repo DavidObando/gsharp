@@ -21,10 +21,10 @@ internal shared class ReadonlyReceiverDiagnostics {
         let bag = DiagnosticBag()
         let effects = ReceiverEffects(bodies)
         let locations = HashSet[(TextLocation, string)]()
-        for body in bodies.Values {
-            CallWalker(effects, bag, locations).VisitStatement(body.PreEmitAnalysisBody ?? body)
+        for (fn, body) in bodies {
+            CallWalker(effects, bag, locations, fn).VisitStatement(body.PreEmitAnalysisBody ?? body)
         }
-        CallWalker(effects, bag, locations).VisitStatement(entry.PreEmitAnalysisBody ?? entry)
+        CallWalker(effects, bag, locations, nil).VisitStatement(entry.PreEmitAnalysisBody ?? entry)
         diagnostics.AddRange(
             bag
                 .ToImmutableArray()
@@ -145,6 +145,15 @@ internal shared class ReadonlyReceiverDiagnostics {
                 if !visited.Add(definition) {
                     continue
                 }
+                if next.IsAsyncOrSuspending ||
+                    definition.IsAsyncOrSuspending ||
+                    (
+                        bodies.TryGetValue(definition, out var iteratorBody) &&
+                            IteratorDetection.ContainsYield(iteratorBody)
+                    ) {
+                    // This call operates on a state-machine copy of the value receiver.
+                    continue
+                }
                 if definition.IsOpen ||
                     definition.IsAbstract ||
                     !bodies.TryGetValue(definition, out var body) ||
@@ -205,15 +214,20 @@ internal shared class ReadonlyReceiverDiagnostics {
         internal let Callees List[FunctionSymbol] = List[FunctionSymbol]()
 
         private func IsOwnStorage(value BoundExpression?) bool {
-            if value == nil || Binder.IsReferenceTypeForConstraint(value.Type) {
+            if value == nil || (value.Type is not ArrayTypeSymbol && Binder.IsReferenceTypeForConstraint(value.Type)) {
                 return false
             }
-            return switch OriginalReceiver(value) {
+            let original = OriginalReceiver(value)
+            if ExpressionBinder.TryGetFixedBufferFieldAccess(original, out var buffer) {
+                return IsOwnStorage(buffer)
+            }
+            return switch original {
                 case variable is BoundVariableExpression: variable.Variable == receiver
                 case field is BoundFieldAccessExpression: IsOwnStorage(field.Receiver)
                 case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: var owner}:
                 IsOwnStorage(owner)
                 case tuple is BoundTupleElementAccessExpression: IsOwnStorage(tuple.Receiver)
+                case index is BoundIndexExpression when index.Target.Type is ArrayTypeSymbol: IsOwnStorage(index.Target)
                 case address is BoundAddressOfExpression: IsOwnStorage(address.Operand)
                 case reference is BoundManagedReferenceExpression: IsOwnStorage(reference.Location)
                 case dereference is BoundDereferenceExpression: IsOwnStorage(dereference.Operand)
@@ -227,6 +241,19 @@ internal shared class ReadonlyReceiverDiagnostics {
                 case write is BoundFieldAssignmentExpression: Writes |=
                 write.Receiver == receiver || IsOwnStorage(write.ReceiverExpression)
                 case write is BoundIndirectAssignmentExpression: Writes |= IsOwnStorage(write.Pointer)
+                case write is BoundIndexAssignmentExpression: {
+                    // Fixed arrays and buffers are inline storage. A slice is a separate object.
+                    let target = write.TargetExpression ??
+                        (if write.Target != nil { BoundVariableExpression(nil, write.Target) } else { nil })
+                    if target != nil {
+                        let original = OriginalReceiver(target)
+                        Writes |= (original.Type is ArrayTypeSymbol && IsOwnStorage(original)) ||
+                            (
+                                ExpressionBinder.TryGetFixedBufferFieldAccess(original, out var buffer) &&
+                                    IsOwnStorage(buffer)
+                            )
+                    }
+                }
                 case write is BoundPropertyAssignmentExpression when IsOwnStorage(write.Receiver): {
                     if write.Property.IsAutoProperty {
                         Writes = true
@@ -276,7 +303,8 @@ internal shared class ReadonlyReceiverDiagnostics {
     private class CallWalker(
         effects ReceiverEffects,
         diagnostics DiagnosticBag,
-        locations HashSet[(TextLocation, string)]
+        locations HashSet[(TextLocation, string)],
+        containingFunction FunctionSymbol?
     ) : ReceiverWalker {
         private func Report(
             syntax SyntaxNode?,
@@ -288,7 +316,7 @@ internal shared class ReadonlyReceiverDiagnostics {
                 return
             }
             let original = OriginalReceiver(receiver)
-            if RefCapabilities.ClassifyMemberReceiver(original) != MemberReceiverStorage.Let ||
+            if RefCapabilities.ClassifyMemberReceiver(original, containingFunction) != MemberReceiverStorage.Let ||
                 ReceiverCannotChange(original) ||
                 (!object.ReferenceEquals(original, receiver) && ReceiverCannotChange(receiver)) {
                 return
@@ -308,6 +336,11 @@ internal shared class ReadonlyReceiverDiagnostics {
         private func ImportedEffect(method MethodInfo) ReceiverEffect {
             if RefCapabilities.IsReadOnlyMethod(method) ||
                 (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) ||
+                (
+                    method.Name == "GetType" &&
+                        method.DeclaringType is {} owner &&
+                        ClrTypeUtilities.AreSameDefinition(owner, typeof(object))
+                ) ||
                 IsObjectOverride(method) ||
                 ImplementsExemptClrSlot(method) {
                 return ReceiverEffect.None
@@ -319,7 +352,19 @@ internal shared class ReadonlyReceiverDiagnostics {
             switch node {
                 case literal is BoundFunctionLiteralExpression:
                 // The default walker visits the literal's creation site, not its body.
-                CallWalker(effects, diagnostics, locations).VisitStatement(literal.Body)
+                CallWalker(effects, diagnostics, locations, literal.Function).VisitStatement(literal.Body)
+                case call is BoundUserInstanceCallExpression when call.Syntax is IndexExpressionSyntax:
+                Report(
+                    call.Syntax,
+                    call.Receiver,
+                    call.Method.Name,
+                    () ->
+                    if effects.Get(call.Method) == ReceiverEffect.Writes {
+                        ReceiverEffect.Writes
+                    } else {
+                        ReceiverEffect.None
+                    }
+                )
                 case call is BoundUserInstanceCallExpression when call.Syntax is CallExpressionSyntax or
                     IndexAssignmentExpressionSyntax or
                     MemberIndexAssignmentExpressionSyntax or
@@ -328,7 +373,14 @@ internal shared class ReadonlyReceiverDiagnostics {
                     call.Syntax,
                     call.Receiver,
                     call.Method.Name,
-                    () -> if ImplementsExemptSourceSlot(call.Method) {
+                    () -> if ImplementsExemptSourceSlot(call.Method) ||
+                        (
+                            call.Method.Declaration == nil &&
+                                call.Method.ReceiverType is StructSymbol{IsData: true} &&
+                                call.Method.Name is "ToString" or
+                                "Equals" or
+                                "GetHashCode"
+                        ) {
                         ReceiverEffect.None
                     } else {
                         effects.Get(call.Method)

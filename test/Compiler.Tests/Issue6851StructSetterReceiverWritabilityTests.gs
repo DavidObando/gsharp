@@ -158,6 +158,120 @@ class C {
     }
 
     @Fact
+    func GenericReadonlyConstructionAndNullableReceiversKeepTheirWrites() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let exe = fixture.Compile(`import System
+import System.Collections.Generic
+interface IValue {
+    prop this[i int32] int32 { get; set; }
+    prop Value int32 { get; set; }
+}
+class Cell : IValue {
+    prop Value int32 { get; set; }
+    prop this[i int32] int32 { get { return Value } set { Value = value } }
+}
+struct Slot {
+    var N int32
+    prop this[i int32] int32 { get { return N } set { N = value } }
+}
+func Write[T IValue](items List[T]) {
+    items[0][0] = 5
+    Console.WriteLine(items[0].Value)
+    items[0].Value = 6
+    Console.WriteLine(items[0].Value)
+}
+func Main() {
+    Write(List[Cell]{Cell()})
+    let a = []int32{1}
+    ArraySegment[int32](a)[0] = 7
+    Console.WriteLine(a[0])
+    var z Slot? = Slot{}
+    if z != nil {
+        z[0] = 5
+        Console.WriteLine(z.N)
+    }
+}
+`, "setter-receiver-controls", true, fixture.ReferencePackArguments(true))
+        Assert.Equal("5\n6\n7\n0\n", fixture.Run(exe))
+        let (_, log) = fixture.TryCompile(`import System
+func Make(a []int32) ArraySegment[int32] -> ArraySegment[int32](a)
+func Bad() {
+    Make([]int32{1})[0] = 7
+}
+`, "readonly-call-result", false, fixture.ReferencePackArguments(true))
+        Assert.Contains("error GS0499:", log)
+    }
+
+    @Fact
+    func WarnsForOriginalStorageWritesButNotCopiesOrConstructorCalls() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, log) = fixture.TryCompile(`import System
+import System.Collections.Generic
+import System.Threading.Tasks
+struct Counter {
+    var N int32
+    var Items [3]int32
+    func Bump() { N++ }
+    func WriteItem() { Items[1] = 6 }
+    func ReadItem() int32 -> Items[1]
+    prop this[i int32] int32 {
+        get {
+            N++
+            return N
+        }
+    }
+    async func AsyncCopy() Task {
+        await Task.Yield()
+        N = 5
+    }
+    func Iterate() IEnumerable[int32] {
+        N = 7
+        yield N
+    }
+    func Channel() {
+        let c = chan[int32](1)
+        c <- 9
+        N = <-c
+    }
+    func Transitive() { Channel() }
+}
+class Holder {
+    let State Counter
+    init() { State.Bump() }
+}
+data struct Stamp(Value int32) { }
+let globalCounter = Counter{}
+globalCounter.Bump()
+func BumpGlobal() { globalCounter.Bump() }
+func Check() {
+    let c = Counter{}
+    c.AsyncCopy().Wait()
+    for item in c.Iterate() { Console.WriteLine(item) }
+    c.Transitive()
+    Console.WriteLine(c.N)
+    c.WriteItem()
+    Console.WriteLine(c.ReadItem())
+    Console.WriteLine(c[0])
+    let stamp = Stamp(1)
+    let _ = stamp.Equals(stamp)
+    let _ = stamp.ToString()
+    let _ = stamp.GetHashCode()
+    let _ = c.GetType()
+    Console.WriteLine(Holder().State.N)
+}
+BumpGlobal()
+Console.WriteLine(globalCounter.N)
+Check()
+`, "storage-or-copy", true, fixture.ReferencePackArguments(true))
+        Assert.True(code == 0, log)
+        Assert.Equal(4, Regex.Matches(log, "warning GS0707:").Count)
+        Assert.Equal(2, Regex.Matches(log, "Member 'Bump' changes").Count)
+        Assert.Contains("Member 'WriteItem' changes", log)
+        Assert.Contains("Member 'get_Item' changes", log)
+        Assert.Equal("2\n7\n0\n6\n1\n1\n", fixture.Run("storage-or-copy.dll"))
+    }
+
+    @Fact
     func LetReceiver_WarnsWithoutChangingStorage() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(`import System

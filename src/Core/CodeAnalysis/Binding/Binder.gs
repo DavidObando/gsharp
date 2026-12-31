@@ -10322,7 +10322,6 @@ partial class Binder {
             // the whole call graph; the entry point's body is one of the bodies.
             using let analysisPhase = CompilationMeasurements.BeginPhase("bodies.whole-program-analyses")
             CompilationMeasurements.Count("bodies.whole-program-analyzer-sweeps")
-            ReadonlyReceiverDiagnostics.Analyze(functionBodies, statement, diagnostics)
             let entryBodyWasTheStatementBlock = globalScope.EntryPoint is {} entryBefore &&
                 functionBodies.TryGetValue(entryBefore, out var entryBodyBefore) &&
                 object.ReferenceEquals(entryBodyBefore, statement)
@@ -10409,6 +10408,7 @@ partial class Binder {
                 // `func Main()` keeps its own body and the (empty) statement block.
                 statement = inferredEntryBody
             }
+            ReadonlyReceiverDiagnostics.Analyze(functionBodies, statement, diagnostics)
             let refStructPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
                 ReferenceEqualityComparer.Instance
             )
