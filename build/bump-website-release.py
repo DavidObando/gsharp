@@ -4,7 +4,7 @@
 Automates docs/release/version-bump-checklist.md for both patch releases (same
 docsVersion) and minor releases (cutting a new versioned_docs/version-X.Y
 snapshot). Keeps build/check-release-version-refs.py green by archiving outgoing
-download ZIP hashes into HISTORICAL_FILES and updating all tracked references.
+download ZIP hashes in the website manifest and updating all tracked references.
 """
 
 from __future__ import annotations
@@ -117,27 +117,18 @@ def resolve_tag_metadata(root: Path, tag: str) -> tuple[str, str]:
 
 
 def archive_outgoing_downloads(root: Path, old_version: str) -> list[str]:
-    """Register outgoing trail/concurrency ZIP hashes in check-release-version-refs.py."""
-    checker_path = root / "build/check-release-version-refs.py"
-    text = checker_path.read_text(encoding="utf-8")
+    """Register outgoing trail and concurrency ZIP hashes as website data."""
+    manifest_path = root / "website/src/data/historical-download-hashes.json"
+    hashes = json.loads(manifest_path.read_text(encoding="utf-8"))
     added: list[str] = []
-    insert_lines: list[str] = []
     for prefix in ("trail", "concurrency-patterns"):
         filename = f"{prefix}-{old_version}.zip"
         rel_zip = root / "website/static/downloads" / filename
-        key = f'DOWNLOADS + "{filename}"'
-        if rel_zip.is_file() and key not in text:
-            digest = sha256_file(rel_zip)
-            insert_lines.append(f'    {key}:\n        "{digest}",\n')
+        if rel_zip.is_file() and filename not in hashes:
+            hashes[filename] = sha256_file(rel_zip)
             added.append(filename)
-    if insert_lines:
-        marker = "HISTORICAL_FILES = {\n"
-        idx = text.find(marker)
-        if idx < 0:
-            raise RuntimeError("Could not locate HISTORICAL_FILES in build/check-release-version-refs.py")
-        pos = idx + len(marker)
-        text = text[:pos] + "".join(insert_lines) + text[pos:]
-        checker_path.write_text(text, encoding="utf-8", newline="\n")
+    if added:
+        manifest_path.write_text(json.dumps(hashes, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     return added
 
 

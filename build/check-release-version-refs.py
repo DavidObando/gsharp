@@ -61,6 +61,7 @@ RELEASE_JSON = "website/src/data/release.json"
 VERSIONS_JSON = "website/versions.json"
 VERSION_JSON = "version.json"
 DOWNLOADS = "website/static/downloads/"
+DOWNLOAD_HASHES = "website/src/data/historical-download-hashes.json"
 
 # Original assets and independently verified prior-cut bundles retain their provenance.
 # JSON is hashed with canonical LF, just as Git stores it.
@@ -420,15 +421,30 @@ def check(tree: Tree) -> list[str]:
 
     # 4. current downloads and immutable historical evidence
     zip_pattern = re.compile(r"(trail|concurrency-patterns)-(" + VER + r")\.zip")
+    historical = HISTORICAL_FILES.copy()
+    try:
+        hashes = json.loads(tree.read(DOWNLOAD_HASHES) or "null")
+        if not isinstance(hashes, dict) or not all(
+            zip_pattern.fullmatch(name) and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+            for name, digest in hashes.items()
+        ):
+            raise ValueError("expected ZIP filenames and SHA-256 digests")
+        for name, digest in hashes.items():
+            path = DOWNLOADS + name
+            if path in historical and historical[path] != digest:
+                raise ValueError(f"{name} cannot replace the original digest")
+            historical[path] = digest
+    except ValueError as exc:
+        problems.append(f"{DOWNLOAD_HASHES}: {exc}")
     downloads = {p[len(DOWNLOADS):] for p in paths if p.startswith(DOWNLOADS)}
     expected = {f"trail-{version}.zip", f"concurrency-patterns-{version}.zip"}
-    expected.update(p[len(DOWNLOADS):] for p in HISTORICAL_FILES if p.startswith(DOWNLOADS))
+    expected.update(p[len(DOWNLOADS):] for p in historical if p.startswith(DOWNLOADS))
     for name in sorted(expected - downloads):
         problems.append(f"{DOWNLOADS}{name}: missing (website/scripts/prepare-showcase.py writes it)")
     for name in sorted(downloads - expected):
         if zip_pattern.fullmatch(name):
             problems.append(f"{DOWNLOADS}{name}: download for a release other than {version}; delete it")
-    for path, expected_hash in HISTORICAL_FILES.items():
+    for path, expected_hash in historical.items():
         data = tree.read_bytes(path)
         if data is None:
             problems.append(f"{path}: missing historical evidence")

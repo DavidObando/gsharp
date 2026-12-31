@@ -57,9 +57,7 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
         )
         (tmp / "website/static/downloads/trail-0.5.767.zip").write_bytes(b"PK-trail")
         (tmp / "website/static/downloads/concurrency-patterns-0.5.767.zip").write_bytes(b"PK-conc")
-        (tmp / "build/check-release-version-refs.py").write_text(
-            'HISTORICAL_FILES = {\n    DOWNLOADS + "trail-0.4.591.zip":\n        "abc",\n}\n'
-        )
+        (tmp / "website/src/data/historical-download-hashes.json").write_text("{}\n")
         for root in ("website/docs", "website/versioned_docs/version-0.5"):
             (tmp / root / "getting-started/install.md").write_text(
                 "published **0.5.767**\nGsharp.Templates::0.5.767\nGsharp.NET.Sdk/0.5.767\n"
@@ -112,7 +110,8 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             self.assertTrue(result["refreshedSnapshot"])
             self.assertEqual(result["version"], "0.5.812")
             self.assertEqual(sorted(result["archivedDownloads"]), ["concurrency-patterns-0.5.767.zip", "trail-0.5.767.zip"])
-            self.assertIn("trail-0.5.767.zip", (root / "build/check-release-version-refs.py").read_text())
+            hashes = json.loads((root / "website/src/data/historical-download-hashes.json").read_text())
+            self.assertEqual(hashes["trail-0.5.767.zip"], bumper.sha256_file(root / "website/static/downloads/trail-0.5.767.zip"))
             self.assertIn("Gsharp.NET.Sdk/0.5.812", (root / "samples/Trail/Trail.gsproj").read_text())
             self.assertIn("Gsharp.Templates::0.5.812", (root / ".devcontainer/devcontainer.json").read_text())
             self.assertEqual(

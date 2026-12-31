@@ -64,6 +64,8 @@ release fails unless it is allow-listed.
 
 `HISTORICAL_FILES` in the checker pins the original 0.4.591 Trail and concurrency
 archives, Trail editor images and capture JSON by SHA-256 (canonical LF for JSON).
+Website sync registers newly retired ZIPs in `website/src/data/historical-download-hashes.json`;
+it never edits the checker.
 Missing or changed evidence fails, as does an unknown versioned archive. The
 capture's application SDK, VS Code extension and .NET SDK are independent
 historical facts, not references to the current release. Keep the historical
@@ -116,7 +118,10 @@ prereleases. Other GitHub API errors fail the job.
 1. [`build/generate-release-highlights.py`](../../build/generate-release-highlights.py)
    uses the release's `<!-- editorial-highlights -->` … `<!-- /editorial-highlights -->`
    block as reviewed text for the website without editing the release. If there is
-   no block, it builds deterministic highlights from the categorized release notes.
+   no block, it builds deterministic highlights from the first-parent PR list since
+   the previous stable published release, not the previous Git tag. It retains
+   categories from the published release notes and puts additional PRs under Other
+   Changes. The read-only job does not call GitHub's write-scoped generate-notes API.
    A `Breaking changes` category appears first when present. The workflow adds the
    new block to the release unless `skip_release_edit` is enabled.
 2. [`build/bump-website-release.py`](../../build/bump-website-release.py)
@@ -125,8 +130,12 @@ prereleases. Other GitHub API errors fail the job.
    `docsVersion` snapshot on minor bumps), editorial `release-notes.md`
    entries, downloadable ZIPs (`prepare-showcase.py`), and concurrency
    verification evidence (`verify-concurrency-patterns.py --race`).
-3. The workflow opens or updates a rolling PR (`chore/website-release`) and enables
-   squash auto-merge (`gh pr merge --auto --squash`).
+3. The read-only `prepare` job verifies the changes and uploads a binary patch,
+   highlights, and release metadata as data. `publish` uses a fresh runner and the
+   same `main` commit to validate and stage only expected paths, with Git hooks
+   disabled. It stops if `main` changed the website release or the patch no longer
+   applies. It edits the release with `GITHUB_TOKEN` unless edits were disabled,
+   then pushes and opens or updates `chore/website-release` with squash auto-merge.
 
 Configure a GitHub App so the workflow can trigger the required `ci` and
 `docs-ci` checks and complete auto-merge:
@@ -139,10 +148,9 @@ Configure a GitHub App so the workflow can trigger the required `ci` and
    `WEBSITE_SYNC_APP_PRIVATE_KEY`.
 
 Installation tokens expire after one hour. Do not store one in
-`WEBSITE_SYNC_TOKEN`. After the release check passes, the workflow creates a
-token for release highlights and a fresh token before it pushes and opens or
-updates the PR. Checkout and the release check use `WEBSITE_SYNC_TOKEN` or
-`GITHUB_TOKEN`, since the app tokens do not exist yet.
+`WEBSITE_SYNC_TOKEN`. The App private key and PAT are unavailable to preparation.
+The workflow creates the App token only in `publish`, right before push and PR
+operations. It does not persist checkout credentials.
 
 Without an app, set `WEBSITE_SYNC_TOKEN` to a fine-grained PAT with `Contents`
 and `Pull requests` write permissions. If neither is configured, the workflow
@@ -154,6 +162,9 @@ it with `skip_release_edit` to generate website text without editing the release
 For the tag already on `main`, this updates only the two website release notes
 files. It does not roll back an older tag or replace a pending sync for the same
 or a newer tag.
+Select `refresh_website_notes` instead to copy the current tag's reviewed block
+to the website without generating text or editing the GitHub Release. It defaults
+to the current website tag and requires an existing reviewed block.
 
 [GitHub Models retired on July 30, 2026](https://docs.github.com/en/github-models).
 GitHub does not document a replacement chat-completions endpoint for the workflow's

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Generate human-readable editorial release highlights and prepend them to a GitHub Release.
 
-Uses GitHub's categorized release-notes API (configured by .github/release.yml) as
-ground truth. Reuses reviewed highlights, or uses categorized bullets with an
-optional chat-completions model for public pull requests.
+Uses the published release's categories and the Git range since the previous
+stable published release. Reuses reviewed highlights, or uses categorized
+bullets with an optional chat-completions model for public pull requests.
 """
 
 from __future__ import annotations
@@ -43,13 +43,60 @@ def run_gh(args: list[str], *, input_text: str | None = None) -> subprocess.Comp
     )
 
 
-def fetch_github_generated_notes(repo: str, tag: str, prev_tag: str | None = None) -> str:
-    cmd = ["api", f"repos/{repo}/releases/generate-notes", "-f", f"tag_name={tag}"]
-    if prev_tag:
-        cmd.extend(["-f", f"previous_tag_name={prev_tag}"])
-    result = run_gh(cmd)
-    payload = json.loads(result.stdout)
-    return str(payload.get("body", "")).strip()
+def previous_stable_release(repo: str, tag: str) -> str | None:
+    def version(name: str) -> tuple[int, ...] | None:
+        if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", name):
+            return None
+        parts = tuple(map(int, name[1:].split(".")))
+        return parts if len(parts) == 4 else (*parts, 0)
+
+    target = version(tag)
+    if target is None:
+        raise ValueError(f"expected a stable release version tag, got {tag!r}")
+    releases = run_gh([
+        "api", "--paginate", f"repos/{repo}/releases?per_page=100", "--jq",
+        '.[] | select(.draft == false and .prerelease == false and .published_at != null) | .tag_name',
+    ])
+    older = [(key, name) for name in releases.stdout.splitlines() if (key := version(name)) and key < target]
+    return max(older)[1] if older else None
+
+
+def read_categorized_notes(repo: str, tag: str, prev_tag: str | None, body: str) -> str:
+    target = f"refs/tags/{tag}"
+    revision = f"refs/tags/{prev_tag}..{target}" if prev_tag else target
+    log = subprocess.check_output(["git", "log", "--first-parent", "--format=%s%x00%b", "-z", revision, "--"], text=True)
+    commits = log.split("\0")
+    pull_requests = {}
+    for subject, message in zip(commits[::2], commits[1::2]):
+        if match := re.search(r"^(.+) \(#([0-9]+)\)$", subject):
+            title, number = match.groups()
+        elif match := re.match(r"^Merge pull request #([0-9]+) ", subject):
+            number = match[1]
+            title = next((line.strip() for line in message.splitlines() if line.strip()), subject)
+        else:
+            continue
+        pull_requests.setdefault(number, title)
+
+    # GitHub's generate-notes endpoint requires Contents write. On this read-only
+    # path, retain published categories and add PRs from the full stable tag range.
+    prefix = f"https://github.com/{repo}/pull/"
+    published_pr = re.compile(rf"^[*-] .+ in {re.escape(prefix)}([0-9]+)$", re.IGNORECASE)
+    categories = {}
+    heading = "### Other Changes"
+    before, _, rest = body.partition(HIGHLIGHTS_START)
+    _, end, after = rest.partition(HIGHLIGHTS_END)
+    if end:
+        body = before + after
+    for line in body.splitlines():
+        line = line.strip()
+        if line.startswith("### "):
+            heading = line
+        if (match := published_pr.fullmatch(line)) and match[1] in pull_requests:
+            categories.setdefault(heading, []).append(line)
+            del pull_requests[match[1]]
+    for number, title in pull_requests.items():
+        categories.setdefault("### Other Changes", []).append(f"* {title} in {prefix}{number}")
+    return "\n\n".join(title + "\n" + "\n".join(items) for title, items in categories.items())
 
 
 def fallback_highlights(categorized_notes: str, max_bullets: int = 8) -> str:
@@ -66,7 +113,7 @@ def fallback_highlights(categorized_notes: str, max_bullets: int = 8) -> str:
             continue
         item = line[2:].strip()
         # Strip trailing "by @user in https://..." attribution for cleaner docs bullets.
-        item = re.sub(r"\s+by\s+@\S+\s+in\s+https://\S+$", "", item).strip()
+        item = re.sub(r"\s+(?:by\s+@\S+\s+)?in\s+https://\S+$", "", item).strip()
         if item and item not in category and (category is breaking or len(bullets) < max_bullets):
             category.append(item)
     sections = [
@@ -210,17 +257,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--notes-file", default=None, help="Read categorized notes from file (never sent to the model)")
     parser.add_argument("--output", default=None, help="Write generated highlights Markdown to this path")
     parser.add_argument("--update-release", action="store_true", help="Prepend editorial highlights to the GitHub Release")
-    parser.add_argument("--regenerate", action="store_true", help="Generate new text even when the release has highlights")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--regenerate", action="store_true", help="Generate new text even when the release has highlights")
+    mode.add_argument("--reviewed-only", action="store_true", help="Require a reviewed block; do not generate or edit")
+    mode.add_argument("--publish-highlights-file", type=Path, help="Publish prepared highlights without generating text")
+    parser.add_argument("--replace-reviewed", action="store_true", help="Allow publishing over an existing reviewed block")
     args = parser.parse_args(argv)
+
+    if args.publish_highlights_file:
+        existing = fetch_release_body(args.repo, args.tag)
+        if args.replace_reviewed or reviewed_highlights(existing) is None:
+            highlights = args.publish_highlights_file.read_text(encoding="utf-8")
+            if HIGHLIGHTS_START in highlights or HIGHLIGHTS_END in highlights:
+                parser.error("prepared highlights must not contain editorial block markers")
+            update_github_release(args.repo, args.tag, merge_release_body(existing, highlights))
+        return 0
 
     existing = fetch_release_body(args.repo, args.tag) if not args.notes_file or args.update_release else ""
     reviewed = None if args.regenerate else reviewed_highlights(existing)
+    if args.reviewed_only and (reviewed is None or args.update_release):
+        parser.error("--reviewed-only requires an existing editorial highlights block and cannot edit the release")
     if reviewed is not None:
         highlights = reviewed
     else:
         categorized = (
             Path(args.notes_file).read_text(encoding="utf-8") if args.notes_file
-            else fetch_github_generated_notes(args.repo, args.tag, args.prev_tag)
+            else read_categorized_notes(
+                args.repo, args.tag, args.prev_tag or previous_stable_release(args.repo, args.tag), existing,
+            )
         )
         api_url = os.environ.get("RELEASE_MODELS_URL")
         token = os.environ.get("RELEASE_MODELS_TOKEN")
