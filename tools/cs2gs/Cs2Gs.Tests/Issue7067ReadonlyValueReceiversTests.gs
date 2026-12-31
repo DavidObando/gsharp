@@ -195,7 +195,7 @@ public sealed class Source {
 public static class Demo {
     public static string Run() => new Source().Run();
 }
-`.Replace("DIRECTIVE", directive), expectedOutput: "hhhhhhhhh:True", strictIl: true)
+`.Replace("DIRECTIVE", directive), expectedOutput: "hhhhhhhhh:True", strictIl: true, rejectedWarning: "GS0536")
     }
 
     @Fact
