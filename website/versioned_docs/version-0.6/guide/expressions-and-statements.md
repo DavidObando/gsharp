@@ -102,10 +102,11 @@ Console.WriteLine("padded=[${label,5}]")
 ## Declarations, assignment, and deconstruction
 
 Use declaration statements for new bindings and assignment for existing
-storage. Multi-target assignment accepts locals, fields, properties, arrays,
-maps, indexers, nested members, and pointer dereferences. Target components run
-before RHS values, then writes run left-to-right; one matching tuple-valued RHS
-is evaluated once. Tuple and named declarations use `let` forms. The
+storage. Multi-target assignment accepts locals, inline `let` or `var`
+bindings, fields, properties, arrays, maps, indexers, nested members, and
+pointer dereferences. Target components run before RHS values, then writes run
+left-to-right; one matching tuple-valued RHS is evaluated once. Tuple
+declarations use `let` or `var`; named declarations use `let`. The
 null-coalescing compound assignment `a ??= b` writes `b` into `a` only when `a`
 currently reads as `nil` — the right-hand side is short-circuited otherwise.
 Like every other assignment it is an expression: its value is `a`'s final

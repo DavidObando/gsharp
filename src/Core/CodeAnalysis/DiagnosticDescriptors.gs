@@ -79,11 +79,6 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Invalid native buffer type or operation: {0}."
     )
-    internal let NativeSliceSuspendingWrite DiagnosticDescriptor = DiagnosticDescriptor(
-        "GS0602",
-        DiagnosticSeverity.Error,
-        "A native slice element write cannot suspend while its location is borrowed. Evaluate the suspending value before selecting the element."
-    )
     internal let NativeSliceReadOnlyElement DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0603",
         DiagnosticSeverity.Error,
@@ -2205,6 +2200,16 @@ internal shared class DiagnosticDescriptors {
         "This 'catch' clause is unreachable: an earlier clause catches '{0}', which already covers '{1}'. Reorder the clauses so the more specific one comes first, or give this one a 'when' filter."
     )
 
+    // C# spells the same rule CS0155. G# and C# throw only exceptions, but IL can
+    // throw any object. C# assemblies wrap such an object in a
+    // RuntimeWrappedException (WrapNonExceptionThrows); G# assemblies do not, so
+    // no G# handler catches it.
+    internal let CatchTypeNotException DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0706",
+        DiagnosticSeverity.Error,
+        "The type '{0}' of this 'catch' clause is not an exception. Catch 'System.Exception' or a type that derives from it."
+    )
+
     // ADR-0174 D4 / issue #3954: `await` makes the awaiting function
     // suspending, which changes its emitted signature — so it is only legal
     // where inference is allowed to do that. At a boundary the author must say
@@ -2759,6 +2764,11 @@ internal shared class DiagnosticDescriptors {
         "GS0699",
         DiagnosticSeverity.Error,
         "Interface event '{0}' must not have an explicit interface qualifier, and an accessor list must contain exactly one 'add' and one 'remove', each with a body."
+    )
+    internal let MissingImportedZeroConstructor DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0704",
+        DiagnosticSeverity.Error,
+        "Cannot supply a zero value for imported struct '{0}': collection field '{1}' requires a compiler-generated zero constructor. Use 'var x = {0}{{}}' when the struct has no 'init()' of its own, or initialize it explicitly. If the library was built with an older compiler, rebuild it."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",

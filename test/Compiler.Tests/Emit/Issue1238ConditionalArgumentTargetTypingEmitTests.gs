@@ -266,6 +266,26 @@ class B(Value object)
         Assert.Equal(expected, DiagnosticsOf(ImportedConstructorProgram("let x = " + expression)))
     }
 
+    /// A `default` without a type takes it from the parameter. When no imported constructor accepts the call, the
+    /// other argument is reported as it is beside an ordinary value. The call ended in the internal error GS9998.
+    /// @param expression The rejected call, which starts at column 9 of line 5.
+    /// @param expected The position and the ID of each diagnostic.
+    @Theory
+    @InlineData(`Tuple[string, string?](1, default)`, "5,9 GS0267")
+    @InlineData(`Tuple[string, string?](item2: default, item1: 1)`, "5,9 GS0267")
+    @InlineData(`System.Tuple[string, string?](1, default)`, "5,16 GS0267")
+    @InlineData(`Tuple[string, string](default)`, "5,9 GS0267")
+    @InlineData(`Tuple[string, string?](1, (default))`, "5,9 GS0267")
+    @InlineData(`Tuple[string, string?](item1: 1, nope: default)`, "5,42 GS0246")
+    @InlineData(`Tuple[string, string](c ? "a" : 1, default)`, "5,41 GS0155")
+    @InlineData(`System.Threading.Mutex("a", default, out var created)`, "5,32 GS0154")
+    // An error inside an argument stays the only one, also in the type of a `default`.
+    @InlineData(`Tuple[string, string?](missing, default)`, "5,32 GS0125")
+    @InlineData(`Tuple[string, string?](1, default(Missing))`, "5,43 GS0113")
+    func ImportedConstructorArgument_BesideBareDefault_HasOrdinaryErrors(expression string, expected string) {
+        Assert.Equal(expected, DiagnosticsOf(ImportedConstructorProgram("let x = " + expression)))
+    }
+
     shared {
         /// The library of the tests that need constructors which the framework does not have.
         private const ConstructorLibrary string = `package ConstructorLibrary

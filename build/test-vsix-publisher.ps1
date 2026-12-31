@@ -5,6 +5,18 @@ $resolver = Join-Path $PSScriptRoot "get-vsix-publisher.ps1"
 $publisher = . $resolver -Destination $destination
 $directory = Split-Path $publisher
 
+# With neither required path, the parser prints publish usage without attempting authentication.
+try {
+    $ErrorActionPreference = "Continue"
+    $usage = (& $publisher publish -oidc 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+    $usageExit = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = "Stop"
+}
+if ($usageExit -eq 0 -or $usage -notmatch '(?m)^\s+-oidc\s+' -or $usage -match '(?i)invalid argument.*oidc') {
+    throw "VsixPublisher did not list -oidc as a publish option in its usage: $usage"
+}
+
 $configPath = Join-Path $directory "VsixPublisher.exe.config"
 $smoke = Join-Path $directory "GSharp.PublisherAuthSmoke.exe"
 $smokeConfig = "$smoke.config"

@@ -137,7 +137,7 @@ For I/O-shaped asynchrony, prefer `async func` and `await`. Use `scope` so child
 
 Use `go call(...)` to start a child owned by the surrounding scope; calling two tasks with `.Wait()` one after the other is sequential, not a worker-pool example. See the complete [Tour example](../tour/concurrency.md) and [Trail walkthrough](../tutorials/trail.md) for runnable patterns.
 
-`go`, channels, and `select` are part of the language; they do not require the retired `Gsharp.Extensions.Go` import. See [Go-flavored concurrency](../extensions/go-concurrency.md). Other `Gsharp.Extensions.*` helper namespaces still have their own explicit imports.
+`go`, channels, and `select` are part of the language; they do not require the retired `Gsharp.Extensions.Go` import. See [Concurrency](concurrency.md). Other `Gsharp.Extensions.*` helper namespaces still have their own explicit imports.
 
 ## Use CLR interop instead of wrappers when possible
 

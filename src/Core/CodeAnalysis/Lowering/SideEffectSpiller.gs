@@ -985,7 +985,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         role string,
         statements ImmutableArray[BoundStatement].Builder
     ) BoundExpression {
-        if !shouldSpill {
+        if !shouldSpill || RefCapabilities.IsFixedClassReceiver(expression) {
             return expression
         }
         if expression.Type == TypeSymbol.Never {

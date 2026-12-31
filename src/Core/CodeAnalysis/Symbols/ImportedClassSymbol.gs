@@ -648,7 +648,8 @@ class ImportedClassSymbol : Symbol {
                 arguments
             } else {
                 nil
-            }
+            },
+            contextualCall: callExpression
         )
         switch result.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved {

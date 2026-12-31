@@ -754,6 +754,8 @@ class StructSymbol : TypeSymbol {
     /// bound later.
     internal prop DeclaresInstanceFieldInitializer bool
 
+    internal prop RequiresImportedZeroConstructor bool
+
     /// Gets the type parameters when this is a generic definition (Phase 4.3 / ADR-0020). Empty for
     /// non-generic types and for constructed instances.
     private var _typeParameters ImmutableArray[TypeParameterSymbol] = ImmutableArray[TypeParameterSymbol].Empty

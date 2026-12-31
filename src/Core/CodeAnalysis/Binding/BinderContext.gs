@@ -367,6 +367,9 @@ internal class BinderContext {
         sourceNullableAnnotationErrors
     )
 
+    internal func WasSourceNullableAnnotationRejected(parameter TypeParameterSymbol) bool ->
+    sourceNullableAnnotationErrors.Contains(parameter) || Services.SourceNullableAnnotationErrors.Contains(parameter)
+
     internal func BindSourceNullable(type TypeSymbol, location TextLocation, isOperator bool = false) TypeSymbol {
         let nullable = NullableTypeSymbol.Get(type)
         if nullable.UnderlyingType is TypeParameterSymbol parameter {
@@ -399,11 +402,7 @@ internal class BinderContext {
         canonicalParameter TypeParameterSymbol? = nil
     ) bool {
         if !parameter.HasKnownSourceNullableKind {
-            if !isOperator ||
-                (
-                    !sourceNullableAnnotationErrors.Contains(parameter) &&
-                        !Services.SourceNullableAnnotationErrors.Contains(parameter)
-                ) {
+            if !isOperator || !WasSourceNullableAnnotationRejected(parameter) {
                 Diagnostics.ReportNullableTypeParameterRequiresKind(location, parameter.Name)
             }
             if !isOperator {
@@ -751,6 +750,14 @@ internal class BinderContext {
         ]()
         return true
     }
+
+    internal func BeginCallLiteralCache(syntax CallExpressionSyntax) bool ->
+    RetriedFunctionLiterals == nil &&
+        syntax.Arguments.Any(
+            (argument ExpressionSyntax) ->
+            OverloadResolver.GetLambdaArgumentSyntax(OverloadResolver.UnwrapNamedArgumentValue(argument)) != nil
+        ) &&
+        BeginRetriedBindingCaches()
 
     /// Issue #5578 / #6805: ends the caches that (cref:BeginRetriedBindingCaches) started.
     /// @param started The result of (cref:BeginRetriedBindingCaches).

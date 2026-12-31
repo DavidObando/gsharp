@@ -127,7 +127,8 @@ internal partial class OverloadResolver {
             StructSymbol,
             CallExpressionSyntax,
             ImmutableArray[BoundExpression],
-            StatementBinder.NarrowingBindSnapshot
+            StatementBinder.NarrowingBindSnapshot,
+            FunctionSymbol?
         ) -> BoundExpression
     )?
     private let bindImportedClrStaticCall((Type, CallExpressionSyntax) -> BoundExpression)?
@@ -317,7 +318,8 @@ internal partial class OverloadResolver {
                 StructSymbol,
                 CallExpressionSyntax,
                 ImmutableArray[BoundExpression],
-                StatementBinder.NarrowingBindSnapshot
+                StatementBinder.NarrowingBindSnapshot,
+                FunctionSymbol?
             ) -> BoundExpression
         )? = nil,
         bindImportedClrStaticCall((Type, CallExpressionSyntax) -> BoundExpression)? = nil,
@@ -477,7 +479,8 @@ internal delegate OverloadResolver_TryBindInheritedClrInstanceCallDelegate(
     explicitTypeArgs []?Type,
     typeArgSymbols ImmutableArray[TypeSymbol],
     argumentNames ImmutableArray[string],
-    allowProtectedInherited bool = false
+    allowProtectedInherited bool = false,
+    recoveryStatic bool? = nil
 ) bool;
 
 /// Custom delegate type for the `TryGetFunctionLiteral`

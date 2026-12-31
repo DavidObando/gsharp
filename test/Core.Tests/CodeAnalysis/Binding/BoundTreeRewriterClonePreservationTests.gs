@@ -7,6 +7,7 @@ package GSharp.Core.Tests.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import System.Collections.Immutable
+import System.Reflection
 import Xunit
 
 /// Regression tests for issue #1644: (cref:BoundTreeRewriter) clone
@@ -64,6 +65,33 @@ open class BoundTreeRewriterClonePreservationTests {
         Assert.NotSame(call, result)
         Assert.Same(owner, result.StaticGenericInterfaceOwnerType)
         Assert.Null(result.StaticGenericOwnerType)
+    }
+
+    @Fact
+    func RewriteClrMethodGroupExpression_PreservesPreferredGroupsOnRewrittenReceiver() {
+        let receiver = BoundLiteralExpression(nil, 1)
+        let candidates = ImmutableArray[MethodInfo].Empty
+        let preferredClr = BoundClrMethodGroupExpression(nil, receiver, typeof(int32), "Preferred", candidates)
+        let preferredSource = FunctionSymbol("Extension", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Int32)
+        let sourceGroup = BoundMethodGroupExpression(nil, receiver, ImmutableArray.Create(preferredSource))
+        let node = BoundClrMethodGroupExpression(
+            nil,
+            receiver,
+            typeof(int32),
+            "Fallback",
+            candidates,
+            ImmutableArray.Create[BoundExpression](preferredClr, sourceGroup)
+        )
+
+        let rewritten = Assert.IsType[BoundClrMethodGroupExpression](ForceCloneRewriter().RewriteExpression(node))
+        Assert.NotSame(receiver, rewritten.Receiver)
+        Assert.Equal(2, rewritten.PreferredGroups.Length)
+        let clr = Assert.IsType[BoundClrMethodGroupExpression](rewritten.PreferredGroups[0])
+        let source = Assert.IsType[BoundMethodGroupExpression](rewritten.PreferredGroups[1])
+        Assert.Equal("Preferred", clr.MethodName)
+        Assert.Same(preferredSource, source.Function)
+        Assert.Same(rewritten.Receiver, clr.Receiver)
+        Assert.Same(rewritten.Receiver, source.Receiver)
     }
 
     @Fact

@@ -201,7 +201,7 @@ Channels carry values. `in chan[T]` can receive, `out chan[T]` can send, and `ch
 
 These are language features, not an opt-in `Gsharp.Extensions.Go` namespace. `async func` and `await` provide task-based interoperability, while `async sequence[T]` supports asynchronous iteration.
 
-Read [the concurrency guide](../guide/concurrency.md), [channel operations](../extensions/go-concurrency.md), or the [complete Trail pipeline](../tutorials/trail.md#4-coordinate-a-bounded-worker-pool).
+Read [the concurrency guide](../guide/concurrency.md) or the [complete Trail pipeline](../tutorials/trail.md#4-coordinate-a-bounded-worker-pool).
 
 ## .NET interop
 

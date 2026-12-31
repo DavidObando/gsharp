@@ -6,7 +6,6 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Emit
-import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -377,10 +376,6 @@ internal partial class ExpressionBinder {
         }
         let indexed = BindNativeSliceIndex(target, indexSyntax, boundIndex)
         let value = bindValue(elementType)
-        if AsyncBoundTreeQueries.HasAwait(value) {
-            Diagnostics.ReportNativeSliceSuspendingWrite(location)
-            return BoundErrorExpression.WithFailedOperands(indexed, value)
-        }
         if indexed is not BoundDereferenceExpression access {
             Diagnostics.ReportNativeSliceType(location, "a range is a view, not an assignable element")
             return BoundErrorExpression.WithFailedOperands(indexed, value)
@@ -404,10 +399,6 @@ internal partial class ExpressionBinder {
         }
         let indexed = BindNativeSliceIndex(target, indexSyntax)
         let value = BindExpression(valueSyntax)
-        if AsyncBoundTreeQueries.HasAwait(value) {
-            Diagnostics.ReportNativeSliceSuspendingWrite(valueSyntax.Location)
-            return BoundErrorExpression.WithFailedOperands(indexed, value)
-        }
         if indexed is not BoundDereferenceExpression access {
             Diagnostics.ReportNativeSliceType(operation.Location, "a range is not an assignable element")
             return BoundErrorExpression.WithFailedOperands(indexed, value)

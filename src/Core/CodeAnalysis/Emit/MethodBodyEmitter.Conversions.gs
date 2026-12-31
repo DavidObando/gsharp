@@ -27,6 +27,14 @@ import System.Reflection.Metadata.Ecma335
 internal partial class MethodBodyEmitter {
     private func EmitConversion(conv BoundConversionExpression) {
         RejectExpressionTreeStorageMismatch(conv.Expression, conv.Type, conv.Syntax)
+        if conv.Expression is BoundFunctionLiteralExpression literal &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(literal.FunctionType, out var supplied) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(conv.Type, out var required) &&
+            !Conversion.KeepsFunctionSlotReferences(supplied, required) {
+            throw InvalidOperationException(
+                "Delegate construction from '${supplied.Name}' to '${conv.Type.Name}' requires a compatible method signature."
+            )
+        }
         if conv.Expression.Type == TypeSymbol.Never {
             this.EmitExpression(conv.Expression)
             return
@@ -47,6 +55,20 @@ internal partial class MethodBodyEmitter {
         // A nullable target is a lift of the folded literal, which the nullable arms below emit.
         if ConstantExpressionEvaluator.TryFoldFloatingConstantConversionToLiteral(conv, out var folded) {
             this.EmitExpression(folded)
+            return
+        }
+        if Conversion.HasErasedCheckedReferenceOverlap(conv.Expression.Type, conv.Type) &&
+            !Conversion
+                .ClassifyCore(
+                    conv.Expression.Type,
+                    conv.Type,
+                    allowStructuralProjection: false,
+                    allowExplicitReference: false
+                )
+                .IsImplicit {
+            this.EmitExpression(conv.Expression)
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.ResolveElementTypeToken(conv.Type.StripReferenceNullability(deep: false)))
             return
         }
         if (
@@ -286,6 +308,47 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(conv.Expression)
             return
         }
+        if delegateSourceType is not FunctionTypeSymbol &&
+            ConversionClassifier.HaveExactDelegateSignatures(delegateSourceType, delegateTargetType) {
+            let invoke EntityHandle = if delegateSourceType is DelegateTypeSymbol declared {
+                this.outer.userTokens.ResolveDelegateInvokeToken(declared)
+            } else if MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateSourceType) {
+                this.ResolveHandleBackedDelegateInvokeToken(delegateSourceType)
+            } else {
+                let clr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                    delegateSourceType,
+                    this.outer.emitCtx.References,
+                    "a delegate has a CLR representation"
+                )
+                EntityHandle(
+                    this
+                        .outer
+                        .memberRefs
+                        .GetMethodReference(
+                            clr.GetMethod("Invoke") ??
+                                throw InvalidOperationException("A delegate has no Invoke method.")
+                        )
+                )
+            }
+            let ctor = if delegateTargetType is FunctionTypeSymbol functionType {
+                this.ResolveFunctionDelegateCtorRef(functionType)
+            } else if delegateTargetType is DelegateTypeSymbol declared {
+                this.outer.userTokens.ResolveDelegateCtorToken(declared)
+            } else if MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateTargetType) {
+                this.ResolveHandleBackedDelegateCtorToken(delegateTargetType)
+            } else if delegateTargetType is ImportedTypeSymbol{OpenDefinition: not nil} constructed {
+                this.outer.memberRefs.GetConstructedDelegateCtorRef(constructed)
+            } else {
+                let clr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                    delegateTargetType,
+                    this.outer.emitCtx.References,
+                    "a delegate has a CLR representation"
+                )
+                cast[EntityHandle](this.outer.memberRefs.GetDelegateCtorReference(clr))
+            }
+            this.EmitNullGuardedDelegateToDelegateAdaptation(conv.Expression, invoke, ctor)
+            return
+        }
         if delegateSourceType is DelegateTypeSymbol{Declaration: nil} refSource &&
             !object.ReferenceEquals(delegateSourceType, delegateTargetType) &&
             !MethodBodyHandleQueries.IsSystemDelegateBase(delegateTargetType) &&
@@ -462,6 +525,15 @@ internal partial class MethodBodyEmitter {
             return
         }
         if TryEmitEnumConversion(from, to, conv.IsChecked) {
+            return
+        }
+        if from is TypeParameterSymbol sourceParameter &&
+            to is TypeParameterSymbol targetParameter &&
+            Conversion.TypeParameterCanForwardTo(sourceParameter, targetParameter) {
+            this.il.OpCode(ILOpCode.Box)
+            this.il.Token(this.ResolveElementTypeToken(sourceParameter))
+            this.il.OpCode(ILOpCode.Unbox_any)
+            this.il.Token(this.ResolveElementTypeToken(targetParameter))
             return
         }
         if (MetadataTypeSymbolQueries.IsObjectType(to) || IsInterfaceTargetType(to)) &&

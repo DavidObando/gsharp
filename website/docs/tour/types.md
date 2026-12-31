@@ -70,6 +70,7 @@ With the struct, `q` gets its own copy, so `p.X` stays `10`. With the class, `p`
 
 ```mermaid
 flowchart LR
+    accTitle: Copy of a struct value compared with a shared class object
     subgraph StructCopy["struct Point"]
         sp["p: X = 10"]
         sq["q: X = 99"]

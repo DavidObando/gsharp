@@ -1266,6 +1266,15 @@ internal shared class CallBindingHandleQueries {
             DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(t2, out var awaited2, out _) {
             return CompareBetterConversionTargets(awaited1, awaited2)
         }
+        if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(t1, out var delegate1) &&
+            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(t2, out var delegate2) {
+            let result1 = delegate1.ReturnType
+            let result2 = delegate2.ReturnType
+            if result1 == TypeSymbol.Void || result2 == TypeSymbol.Void {
+                return if result1 == result2 { 0 } else if result1 == TypeSymbol.Void { 1 } else { -1 }
+            }
+            return CompareBetterConversionTargets(result1, result2)
+        }
         if TryGetNumericPrimitiveFullNameUnwrappingValueNullable(t1, out var name1) &&
             TryGetNumericPrimitiveFullNameUnwrappingValueNullable(t2, out var name2) {
             if SignedBeatsUnsigned.TryGetValue(name1, out var beats1) && beats1.Contains(name2) {
@@ -1784,7 +1793,7 @@ internal shared class CallBindingHandleQueries {
         references ReferenceResolver? = nil
     ) bool {
         element = nil
-        if type == nil {
+        if type == nil || type.IsValueTypeNullable {
             return false
         }
         // Handle-backed metadata awaitable (`Task<T>`, `ValueTask<T>`, custom & interface-inherited awaitables).

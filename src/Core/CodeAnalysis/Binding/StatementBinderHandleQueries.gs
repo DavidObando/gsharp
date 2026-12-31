@@ -667,6 +667,32 @@ internal shared class StatementBinderHandleQueries {
         return false
     }
 
+    /// Tells whether a `catch` clause can name [`type`](paramref) (C# CS0155): a type that `throw` accepts, by
+    /// (cref:IsAssignableToExceptionType), or a type parameter whose (cref:TypeParameterSymbol.Bound) leads to
+    /// one. Such a bound proves that every type argument derives from `System.Exception`, so the CLR can match
+    /// the thrown object against it. A constraint on the chain that has an error
+    /// (cref:TypeParameterSymbol.HasInvalidConstraint) leaves the bound unknown, so the clause is accepted.
+    /// So is an imported type whose hierarchy needs an assembly that was not supplied, which is only a warning
+    /// (GS9100).
+    /// O(d) for a chain of d bounds, plus the base walk of the final type.
+    internal func IsCatchableExceptionType(
+        type TypeSymbol,
+        exceptionType TypeSymbol,
+        references ReferenceResolver?
+    ) bool {
+        var current TypeSymbol? = type
+        // The chain ends: the declaration binder clears a cyclic dependent bound
+        // when it reports GS0581.
+        while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current) is TypeParameterSymbol parameter {
+            if parameter.HasInvalidConstraint {
+                return true
+            }
+            current = parameter.Bound
+        }
+        return IsAssignableToExceptionType(current, exceptionType, references) ||
+            DeclarationBinderHandleQueries.TryFindMissingHierarchyReference(current, references, out _)
+    }
+
     /// Tells whether an earlier unfiltered `catch (handler)` already catches `thrown` (ADR-0177 D).
     internal func IsCaughtBy(thrown TypeSymbol, handler TypeSymbol, references ReferenceResolver? = nil) bool {
         let handlerBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(handler) ?? handler
@@ -1663,7 +1689,22 @@ internal shared class StatementBinderHandleQueries {
         }
         if !TryResolveHandleBackedDisposableShape(unwrappedType, isAsync: true, references, out var shape) ||
             shape == nil {
-            diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
+            if MetadataTypeSymbolQueries.TryGetReflectionType(
+                unwrappedType,
+                references,
+                out var clr,
+                allowSymbolicErasure: true
+            ) &&
+                MemberLookup.SafeGetMethodIncludingSelfAndInterfaces(
+                    clr,
+                    "DisposeAsync",
+                    Type.EmptyTypes
+                ) is {} dispose &&
+                NullableLifting.IsValueTypeNullableClr(dispose.ReturnType) {
+                diagnostics.ReportTypeIsNotAwaitable(location, ClrNullability.GetReturnTypeSymbol(dispose))
+            } else {
+                diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
+            }
             return true
         }
         if !shape.IsPatternBased {
