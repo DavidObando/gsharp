@@ -68,22 +68,14 @@ internal shared class InteropLayout {
             FormattedPInvokeAggregate.IsExcludedFrameworkStruct(type, disabled: true) {
             return type
         }
+        let followsPointers = search == Search.Auto || search == Search.ExcludedFramework
         if TypeSymbol.TryGetPointeeType(type, out var pointee) {
-            return if search is Search.Auto or Search.ExcludedFramework {
-                Find(pointee, search, seen, depth + 1)
-            } else {
-                nil
-            }
+            return if followsPointers { Find(pointee, search, seen, depth + 1) } else { nil }
         }
-        if search is Search.Auto or
-            Search.ExcludedFramework &&
-            type is FunctionPointerTypeSymbol pointer &&
-            !pointer.IsManaged {
+        if followsPointers && type is FunctionPointerTypeSymbol pointer && !pointer.IsManaged {
             return FindSignature(pointer.ReturnType, pointer.ParameterTypes, search, seen, depth)
         }
-        if search is Search.Auto or
-            Search.ExcludedFramework &&
-            type is MetadataFunctionPointerTypeSymbol metadataPointer {
+        if followsPointers && type is MetadataFunctionPointerTypeSymbol metadataPointer {
             return FindSignature(metadataPointer.ReturnType, metadataPointer.ParameterTypes, search, seen, depth)
         }
         if MetadataStructLayout.GetBuiltInSpecialType(type) != SpecialType.None ||
