@@ -136,7 +136,8 @@ internal shared class TrimBindingFlagsIntrinsic {
 
     /// Gets the constant integral value of an argument. This is the one constant query of the trim dataflow
     /// analysis. It finds literals, enum members, `const` locals, fields and globals, and the bitwise operators
-    /// on them, also when the compiler does not fold them (issue #7199).
+    /// on them. It runs on the bound tree before the emit pipeline folds the operators (issue #7199), and both
+    /// use (cref:ConstantExpressionEvaluator), so they get the same value.
     /// @param argument The bound argument.
     /// @param value The constant value on success.
     /// @returns `true` when the argument has a constant integral value.

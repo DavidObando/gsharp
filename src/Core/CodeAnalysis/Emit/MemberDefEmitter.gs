@@ -64,13 +64,13 @@ internal class MemberDefEmitter {
     private let emitCtx EmitContext
     private let cache MetadataTokenCache
     private let wellKnown WellKnownReferences
-    private let emitFunction(FunctionSymbol, BoundBlockStatement, bool) -> MethodDefinitionHandle
+    private let emitFunction(FunctionSymbol, BoundBlockStatement, bool, bool?) -> MethodDefinitionHandle
     private let encodeTypeSymbol(SignatureTypeEncoder, TypeSymbol) -> void
     private let nextParameterHandle() -> ParameterHandle
     private let getTypeReference(Type) -> TypeReferenceHandle
     private let getTypeHandleForMember(Type) -> EntityHandle
     private let resolveFieldToken(StructSymbol, FieldSymbol) -> EntityHandle
-    private let emitNullableAttributeOnProperty(PropertyDefinitionHandle, TypeSymbol) -> void
+    private let emitNullableAttributeOnProperty(PropertyDefinitionHandle, PropertySymbol) -> void
     private let emitNullableAttributeOnEvent(EventDefinitionHandle, TypeSymbol) -> void
     private let emitMethodNullability(
         MethodDefinitionHandle,
@@ -88,13 +88,13 @@ internal class MemberDefEmitter {
         emitCtx EmitContext,
         cache MetadataTokenCache,
         wellKnown WellKnownReferences,
-        emitFunction(FunctionSymbol, BoundBlockStatement, bool) -> MethodDefinitionHandle,
+        emitFunction(FunctionSymbol, BoundBlockStatement, bool, bool?) -> MethodDefinitionHandle,
         encodeTypeSymbol(SignatureTypeEncoder, TypeSymbol) -> void,
         nextParameterHandle() -> ParameterHandle,
         getTypeReference(Type) -> TypeReferenceHandle,
         getTypeHandleForMember(Type) -> EntityHandle,
         resolveFieldToken(StructSymbol, FieldSymbol) -> EntityHandle,
-        emitNullableAttributeOnProperty(PropertyDefinitionHandle, TypeSymbol) -> void,
+        emitNullableAttributeOnProperty(PropertyDefinitionHandle, PropertySymbol) -> void,
         emitNullableAttributeOnEvent(EventDefinitionHandle, TypeSymbol) -> void,
         emitMethodNullability(
             MethodDefinitionHandle,
@@ -234,7 +234,7 @@ internal class MemberDefEmitter {
             if (emittedSetter != nil) {
                 this.emitCtx.Metadata.AddMethodSemantics(propDef, MethodSemanticsAttributes.Setter, emittedSetter)
             }
-            this.emitNullableAttributeOnProperty(propDef, prop.Type)
+            this.emitNullableAttributeOnProperty(propDef, prop)
             this.EmitReadOnlyRefAttribute(propDef, prop)
             // Issue #2129: emit user @annotations as CustomAttribute rows on
             // the PropertyDef (parity with the class/interface member path).
@@ -335,7 +335,8 @@ internal class MemberDefEmitter {
     private func AddAccessorRows(
         returnType TypeSymbol,
         readOnlyRefProperty PropertySymbol?,
-        parameters ImmutableArray[ParameterSymbol]
+        parameters ImmutableArray[ParameterSymbol],
+        obliviousPropertyGetter bool? = nil
     ) SignatureRows {
         let rows = ParameterMetadataEmitter.AddSignatureRows(
             this.emitCtx,
@@ -343,13 +344,17 @@ internal class MemberDefEmitter {
             returnType,
             readOnlyRefProperty?.ReturnRefKind ?? RefKind.None,
             parameters,
-            includeMarshalling: true
+            includeMarshalling: true,
+            obliviousPropertyGetter: obliviousPropertyGetter
         )
         if rows.ReturnRow is {} returnRow && readOnlyRefProperty != nil {
             this.EmitReadOnlyRefAttribute(returnRow, readOnlyRefProperty)
         }
         return rows
     }
+
+    private func ObliviousGetterFlag(property PropertySymbol, isGetter bool) bool? ->
+    if property.EmitsObliviousMetadata { isGetter } else { nil }
 
     /// Issue #4988: stamps the rows (cref:AddAccessorRows) minted once the
     /// accessor's MethodDef exists: parameter annotations, the planned
@@ -481,7 +486,7 @@ internal class MemberDefEmitter {
         let accessorSymbol FunctionSymbol? = if isGetter { prop.GetterSymbol } else { prop.SetterSymbol }
         if accessorSymbol != nil && this.emitCtx.Program.Functions.TryGetValue(accessorSymbol, out var body) {
             // Computed property with bound body: emit using EmitFunction infrastructure.
-            return (this.emitFunction(accessorSymbol, body, false), -1)
+            return (this.emitFunction(accessorSymbol, body, false, this.ObliviousGetterFlag(prop, isGetter)), -1)
         }
         // Fallback: throw new NotImplementedException().
         let nieIl = InstructionEncoder(BlobBuilder())
@@ -603,7 +608,12 @@ internal class MemberDefEmitter {
         } else {
             "get_${prop.Name}"
         }
-        let accessorRows = this.AddAccessorRows(prop.Type, prop, this.GetterParameters(prop))
+        let accessorRows = this.AddAccessorRows(
+            prop.Type,
+            prop,
+            this.GetterParameters(prop),
+            this.ObliviousGetterFlag(prop, true)
+        )
         let accessor = this
             .emitCtx
             .Metadata
@@ -721,7 +731,12 @@ internal class MemberDefEmitter {
         } else {
             "set_${prop.Name}"
         }
-        let accessorRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.SetterParameters(prop))
+        let accessorRows = this.AddAccessorRows(
+            TypeSymbol.Void,
+            nil,
+            this.SetterParameters(prop),
+            this.ObliviousGetterFlag(prop, false)
+        )
         let accessor = this
             .emitCtx
             .Metadata
@@ -788,9 +803,14 @@ internal class MemberDefEmitter {
             methodAttrs |= MethodAttributes.NewSlot
         }
         let accessorRows = if isGetter {
-            this.AddAccessorRows(prop.Type, nil, this.GetterParameters(prop))
+            this.AddAccessorRows(prop.Type, nil, this.GetterParameters(prop), this.ObliviousGetterFlag(prop, true))
         } else {
-            this.AddAccessorRows(TypeSymbol.Void, nil, this.SetterParameters(prop))
+            this.AddAccessorRows(
+                TypeSymbol.Void,
+                nil,
+                this.SetterParameters(prop),
+                this.ObliviousGetterFlag(prop, false)
+            )
         }
         let accessor = this
             .emitCtx
@@ -879,7 +899,7 @@ internal class MemberDefEmitter {
             if (emittedSetter != nil) {
                 this.emitCtx.Metadata.AddMethodSemantics(propDef, MethodSemanticsAttributes.Setter, emittedSetter)
             }
-            this.emitNullableAttributeOnProperty(propDef, prop.Type)
+            this.emitNullableAttributeOnProperty(propDef, prop)
             this.EmitReadOnlyRefAttribute(propDef, prop)
             // Issue #2129: emit user @annotations as CustomAttribute rows on
             // the PropertyDef (parity with the class/interface member path).
@@ -931,7 +951,12 @@ internal class MemberDefEmitter {
         } else {
             "get_${prop.Name}"
         }
-        let accessorRows = this.AddAccessorRows(prop.Type, prop, ImmutableArray[ParameterSymbol].Empty)
+        let accessorRows = this.AddAccessorRows(
+            prop.Type,
+            prop,
+            ImmutableArray[ParameterSymbol].Empty,
+            this.ObliviousGetterFlag(prop, true)
+        )
         let accessor = this
             .emitCtx
             .Metadata
@@ -981,7 +1006,12 @@ internal class MemberDefEmitter {
         } else {
             "set_${prop.Name}"
         }
-        let accessorRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.SetterParameters(prop))
+        let accessorRows = this.AddAccessorRows(
+            TypeSymbol.Void,
+            nil,
+            this.SetterParameters(prop),
+            this.ObliviousGetterFlag(prop, false)
+        )
         let accessor = this
             .emitCtx
             .Metadata
@@ -1087,7 +1117,7 @@ internal class MemberDefEmitter {
                 bodyOffset = this.EmitEventCasLoopBody(structSym, ev, backingHandle, isStatic: true, isAdd: true)
             } else if ev.AddMethodSymbol != nil &&
                 this.emitCtx.Program.Functions.TryGetValue(ev.AddMethodSymbol!!, out var addBody) {
-                let handle = this.emitFunction(ev.AddMethodSymbol!!, addBody, false)
+                let handle = this.emitFunction(ev.AddMethodSymbol!!, addBody, false, nil)
                 return handle
             } else {
                 let il = InstructionEncoder(BlobBuilder())
@@ -1152,7 +1182,7 @@ internal class MemberDefEmitter {
                 bodyOffset = this.EmitEventCasLoopBody(structSym, ev, backingHandle, isStatic: true, isAdd: false)
             } else if ev.RemoveMethodSymbol != nil &&
                 this.emitCtx.Program.Functions.TryGetValue(ev.RemoveMethodSymbol!!, out var removeBody) {
-                let handle = this.emitFunction(ev.RemoveMethodSymbol!!, removeBody, false)
+                let handle = this.emitFunction(ev.RemoveMethodSymbol!!, removeBody, false, nil)
                 return handle
             } else {
                 let il = InstructionEncoder(BlobBuilder())
@@ -1448,7 +1478,7 @@ internal class MemberDefEmitter {
             } else if ev.AddMethodSymbol != nil &&
                 this.emitCtx.Program.Functions.TryGetValue(ev.AddMethodSymbol!!, out var addBody) {
                 // Explicit accessor with bound body: emit using EmitFunction infrastructure.
-                let handle = this.emitFunction(ev.AddMethodSymbol!!, addBody, false)
+                let handle = this.emitFunction(ev.AddMethodSymbol!!, addBody, false, nil)
                 return handle
             } else {
                 // Fallback: throw new NotImplementedException().
@@ -1535,7 +1565,7 @@ internal class MemberDefEmitter {
             } else if ev.RemoveMethodSymbol != nil &&
                 this.emitCtx.Program.Functions.TryGetValue(ev.RemoveMethodSymbol!!, out var removeBody) {
                 // Explicit accessor with bound body: emit using EmitFunction infrastructure.
-                let handle = this.emitFunction(ev.RemoveMethodSymbol!!, removeBody, false)
+                let handle = this.emitFunction(ev.RemoveMethodSymbol!!, removeBody, false, nil)
                 return handle
             } else {
                 // Fallback: throw new NotImplementedException().
@@ -1609,7 +1639,7 @@ internal class MemberDefEmitter {
         if !this.emitCtx.MetadataOnly {
             if ev.RaiseMethodSymbol != nil &&
                 this.emitCtx.Program.Functions.TryGetValue(ev.RaiseMethodSymbol!!, out var raiseBody) {
-                let handle = this.emitFunction(ev.RaiseMethodSymbol!!, raiseBody, false)
+                let handle = this.emitFunction(ev.RaiseMethodSymbol!!, raiseBody, false, nil)
                 return handle
             } else {
                 // Fallback: throw new NotImplementedException().
@@ -1786,7 +1816,7 @@ internal class MemberDefEmitter {
             if (emittedSetter != nil) {
                 this.emitCtx.Metadata.AddMethodSemantics(propDef, MethodSemanticsAttributes.Setter, emittedSetter)
             }
-            this.emitNullableAttributeOnProperty(propDef, prop.Type)
+            this.emitNullableAttributeOnProperty(propDef, prop)
             this.EmitReadOnlyRefAttribute(propDef, prop)
             // Issue #2129: emit user @annotations as CustomAttribute rows on
             // the PropertyDef (parity with the class/interface member path).
@@ -1816,7 +1846,12 @@ internal class MemberDefEmitter {
         if prop.GetterSymbol != nil &&
             !prop.GetterSymbol!!.IsAbstract &&
             this.emitCtx.Program.Functions.TryGetValue(prop.GetterSymbol!!, out var getterBody) {
-            emittedGetter = this.emitFunction(prop.GetterSymbol!!, getterBody, false)
+            emittedGetter = this.emitFunction(
+                prop.GetterSymbol!!,
+                getterBody,
+                false,
+                this.ObliviousGetterFlag(prop, true)
+            )
         } else {
             let sigBlob = BlobBuilder()
             BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: !prop.IsStatic).Parameters(
@@ -1836,7 +1871,12 @@ internal class MemberDefEmitter {
             if prop.IsStatic {
                 attrs |= MethodAttributes.Static
             }
-            let accessorRows = this.AddAccessorRows(prop.Type, nil, this.GetterParameters(prop))
+            let accessorRows = this.AddAccessorRows(
+                prop.Type,
+                nil,
+                this.GetterParameters(prop),
+                this.ObliviousGetterFlag(prop, true)
+            )
             emittedGetter = this
                 .emitCtx
                 .Metadata
@@ -1860,7 +1900,12 @@ internal class MemberDefEmitter {
         if prop.SetterSymbol != nil &&
             !prop.SetterSymbol!!.IsAbstract &&
             this.emitCtx.Program.Functions.TryGetValue(prop.SetterSymbol!!, out var setterBody) {
-            emittedSetter = this.emitFunction(prop.SetterSymbol!!, setterBody, false)
+            emittedSetter = this.emitFunction(
+                prop.SetterSymbol!!,
+                setterBody,
+                false,
+                this.ObliviousGetterFlag(prop, false)
+            )
         } else {
             let sigBlob = BlobBuilder()
             BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: !prop.IsStatic).Parameters(
@@ -1890,7 +1935,12 @@ internal class MemberDefEmitter {
             if prop.IsStatic {
                 attrs |= MethodAttributes.Static
             }
-            let accessorRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.SetterParameters(prop))
+            let accessorRows = this.AddAccessorRows(
+                TypeSymbol.Void,
+                nil,
+                this.SetterParameters(prop),
+                this.ObliviousGetterFlag(prop, false)
+            )
             emittedSetter = this
                 .emitCtx
                 .Metadata
@@ -1926,7 +1976,8 @@ internal class MemberDefEmitter {
                 emittedAdd = this.emitFunction(
                     ev.AddMethodSymbol!!,
                     this.emitCtx.Program.Functions[ev.AddMethodSymbol!!],
-                    false
+                    false,
+                    nil
                 )
             } else {
                 let addSigBlob = BlobBuilder()
@@ -1957,7 +2008,8 @@ internal class MemberDefEmitter {
                 emittedRemove = this.emitFunction(
                     ev.RemoveMethodSymbol!!,
                     this.emitCtx.Program.Functions[ev.RemoveMethodSymbol!!],
-                    false
+                    false,
+                    nil
                 )
             } else {
                 let removeSigBlob = BlobBuilder()
