@@ -2075,6 +2075,7 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             // Not a method group: surface the suppressed diagnostics.
+            var missingName Diagnostic? = nil
             if $scope.TryLookupSymbol(name) == nil {
                 // ADR-0166: a pattern variable read outside the region its
                 // match dominates is a definite-assignment error, not an
@@ -2087,7 +2088,11 @@ internal partial class ExpressionBinder {
                     let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
                         CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
                     )
+                    let mark = Diagnostics.Count
                     Diagnostics.ReportUndefinedVariable(syntax.IdentifierToken.Location, name, $scope, this.function)
+                    if Diagnostics.Count > mark {
+                        missingName = Diagnostics.LastAdded
+                    }
                     Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
                 }
             } else if !($scope.TryLookupSymbol(name) is VariableSymbol) {
@@ -2106,6 +2111,9 @@ internal partial class ExpressionBinder {
             // already been emitted by ReportUndefinedVariable above.
             if name == "null" && $scope.TryLookupSymbol(name) == nil {
                 return BoundLiteralExpression(syntax, value: nil)
+            }
+            if missingName != nil {
+                return BoundErrorExpression(syntax){RecoverableNameDiagnostic = missingName}
             }
             return BoundErrorExpression(nil)
         }
@@ -3082,6 +3090,92 @@ internal partial class ExpressionBinder {
         }
     }
 
+    internal func TryRecoverBareMethodGroup(syntax NameExpressionSyntax, target TypeSymbol) BoundExpression? {
+        if binderCtx.InConstructorInitializer || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out _) {
+            return nil
+        }
+        let receiver = GetEffectiveThisParameter()
+        if (receiver?.Type ?? function?.StaticOwnerType ?? function?.LexicalEnclosingType) is not StructSymbol owner ||
+            GetInheritedClrBaseType(owner, $scope.References) is not{} importedBase {
+            return nil
+        }
+        let name = syntax.IdentifierToken.ValueText
+        let Convert = func(group BoundExpression) BoundExpression? {
+            let mark = Diagnostics.Count
+            using let probe = Diagnostics.BeginTransaction()
+            let result = conversions.BindConversion(syntax.Location, group, target)
+            if result is BoundErrorExpression || Diagnostics.HasErrorSince(mark) {
+                return nil
+            }
+            probe.Commit()
+            return result
+        }
+        let TrySource = func(level StructSymbol, staticOnly bool) BoundExpression? {
+            let methods = TypeMemberModel
+                .GetMethods(level, name, MemberQuery(!staticOnly, staticOnly, false, MemberKinds.Method))
+                .Where(
+                    (fn FunctionSymbol) -> !fn.IsOverride &&
+                        AccessibilityChecker.IsAccessible(fn.Accessibility, level, function)
+                )
+                .ToImmutableArray()
+            if TryBuildUserMethodGroup(
+                if staticOnly || receiver == nil { nil } else { BoundVariableExpression(nil, receiver) },
+                methods,
+                out var group,
+                staticOwnerType: if staticOnly { level } else { nil }
+            ) {
+                return Convert(group)
+            }
+            return nil
+        }
+        let TryImported = func(staticOnly bool) BoundExpression? {
+            let methods = CollectBareCallRecoveryMethods(importedBase, name, staticOnly, true)
+                .Where((method MethodInfo) -> !method.IsSpecialName)
+                .ToImmutableArray()
+            if methods.IsEmpty {
+                return nil
+            }
+            let symbolicBase = DeclarationBinderHandleQueries.GetNearestImportedBase(owner)
+            return Convert(
+                BoundClrMethodGroupExpression(
+                    syntax,
+                    if staticOnly || receiver == nil { nil } else { BoundVariableExpression(nil, receiver) },
+                    importedBase,
+                    name,
+                    methods
+                ){
+                    DeclaringTypeSymbol = if symbolicBase != nil &&
+                        TypeSymbol.RequiresSymbolicProjection(symbolicBase) {
+                        symbolicBase
+                    } else {
+                        nil
+                    }
+                }
+            )
+        }
+        if receiver != nil {
+            for level in owner.GetHierarchy() {
+                if TrySource(level, false) is {} source {
+                    return source
+                }
+            }
+            if TryImported(false) is {} instance {
+                return instance
+            }
+        }
+        for var level = owner.ContainingType; level != nil; level = level?.ContainingType {
+            if level is StructSymbol enclosing && TrySource(enclosing, true) is {} outer {
+                return outer
+            }
+        }
+        for level in owner.GetHierarchy() {
+            if TrySource(level, true) is {} source {
+                return source
+            }
+        }
+        return TryImported(true)
+    }
+
     private func TryBindMethodGroup(
         syntax NameExpressionSyntax,
         @NotNullWhen(true) out methodGroup BoundExpression?
@@ -3232,6 +3326,9 @@ internal partial class ExpressionBinder {
         let clrType Type? = GetEffectiveArgumentClrType(typeSymbol)
         if clrType != nil {
             return clrType
+        }
+        if typeSymbol.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+            return GetEffectiveArgumentClrTypeForOverloadResolution(referenceUnderlying)
         }
         if typeSymbol is TypeParameterSymbol {
             return typeof(object)
@@ -4001,9 +4098,6 @@ internal partial class ExpressionBinder {
             includeInternal
         )
         let candidates = ImmutableArray.CreateBuilder[MethodInfo]()
-        // Issue #529: use interface-aware method enumeration so that
-        // methods declared on a base interface are included in the
-        // method group for delegate conversions / member access.
         for method in ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(declaringType, flags) {
             if !ClrTypeUtilities.EmittedMemberNameMatches(method, name) ||
                 !ClrMemberVisibility.IsVisible(method, CanAccessInternalsOf(method.DeclaringType)) {
@@ -4037,7 +4131,33 @@ internal partial class ExpressionBinder {
         if candidates.Count == 0 {
             return false
         }
-        methodGroup = BoundClrMethodGroupExpression(nil, receiver, declaringType, name, candidates.ToImmutable())
+        let visible = candidates.ToImmutable()
+        var preferredGroups = default(ImmutableArray[BoundExpression])
+        if !wantStatic &&
+            visible.Any((candidate MethodInfo) -> MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate)) {
+            let preferred = ImmutableArray.CreateBuilder[BoundExpression]()
+            let ordinary = visible
+                .Where((candidate MethodInfo) -> !MemberLookup.IsExplicitInterfaceMethod(declaringType, candidate))
+                .ToImmutableArray()
+            if !ordinary.IsEmpty {
+                preferred.Add(BoundClrMethodGroupExpression(nil, receiver, declaringType, name, ordinary))
+            }
+            let source = $scope.TryLookupExtensionFunctions(receiver.Type, name)
+            if !source.IsDefaultOrEmpty {
+                preferred.Add(BoundMethodGroupExpression(nil, receiver, source))
+            } else {
+                let imported = CollectApplicableExtensionTypeArgumentCandidates(
+                    receiver.Type,
+                    name,
+                    hasDirectInstanceCandidates: true
+                )
+                if imported.Count > 0 {
+                    preferred.Add(BoundClrMethodGroupExpression(nil, receiver, nil, name, imported.ToImmutableArray()))
+                }
+            }
+            preferredGroups = preferred.ToImmutable()
+        }
+        methodGroup = BoundClrMethodGroupExpression(nil, receiver, declaringType, name, visible, preferredGroups)
         return true
     }
 
@@ -4290,6 +4410,9 @@ internal partial class ExpressionBinder {
         }
         if Conversion.HasIncompatibleCheckedReferenceContract(resolvedFrom, resolvedTo) {
             return false
+        }
+        if Conversion.HasErasedCheckedReferenceOverlap(resolvedFrom, resolvedTo) {
+            return true
         }
         if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resolvedFrom, resolvedTo) ||
             Conversion.HaveIdenticalTypeArgumentContracts(resolvedFrom, resolvedTo) {
@@ -4782,7 +4905,25 @@ internal partial class ExpressionBinder {
         if Conversion.Classify(valueType, referenceType).IsImplicit {
             return true
         }
-        return hasTypeParameter && ValueTypeCanImplementOpenInterface(valueType, referenceType, substitutions)
+        return hasTypeParameter &&
+            (
+                ValueTypeCanImplementOpenInterface(valueType, referenceType, substitutions) ||
+                    (
+                        !TypeSymbol.ContainsReferenceNullableAnnotation(valueType) &&
+                            !TypeSymbol.ContainsReferenceNullableAnnotation(referenceType) &&
+                            Conversion.IsConstructedImportedReferenceTarget(referenceType) &&
+                            Conversion.TryProjectTypeArgumentsToSupertype(
+                                valueType,
+                                referenceType,
+                                out _,
+                                out var targetArguments,
+                                includeAllPositions: true
+                            ) &&
+                            targetArguments.Any(
+                                (argument TypeSymbol) -> argument.StripToBareShape() is TypeParameterSymbol
+                            )
+                    )
+            )
     }
 
     private func CanOpenValueTypesMatchForAs(
@@ -6216,8 +6357,26 @@ internal partial class ExpressionBinder {
 
         /// Issue #6480: classifies a deferred branchy-argument placeholder
         /// against [`targetType`](paramref) by checking every already-bound
-        /// branch and returning the weakest required implicit conversion.
+        /// branch and returning the weakest required implicit conversion. A target
+        /// with a type parameter that inference can still fix takes every branch.
         internal func ClassifyDeferredBranchyArgumentForClr(
+            argument BoundExpression,
+            targetType TypeSymbol,
+            conversions ConversionClassifier? = nil
+        ) ClrOverloadResolution
+            .ImplicitConversionKind {
+            return if TypeSymbol.ContainsTypeParameter(targetType) &&
+                IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) &&
+                CanTargetDependentBlockArgument(deferredSyntax, targetType) {
+                ClrOverloadResolution.ImplicitConversionKind.Reference
+            } else {
+                ClassifyDeferredBranches(argument, targetType, conversions)
+            }
+        }
+
+        /// Issue #6933: classifies a waiting argument against a type that inference does not change any more, such as
+        /// the parameter of a constructor. A type parameter in it belongs to the caller, and is a type like any other.
+        internal func ClassifyDeferredBranches(
             argument BoundExpression,
             targetType TypeSymbol,
             conversions ConversionClassifier? = nil,
@@ -6232,9 +6391,6 @@ internal partial class ExpressionBinder {
             }
             if !CanTargetDependentBlockArgument(deferredSyntax, targetType) {
                 return ClrOverloadResolution.ImplicitConversionKind.None
-            }
-            if TypeSymbol.ContainsTypeParameter(targetType) {
-                return ClrOverloadResolution.ImplicitConversionKind.Reference
             }
             let errorExpr = argument as BoundErrorExpression
             if errorExpr == nil || errorExpr.DeferredBranches.IsDefaultOrEmpty {
@@ -6412,7 +6568,7 @@ internal partial class ExpressionBinder {
                 )
             }
             if IsDeferredBranchyArgumentPlaceholder(branch, out _) {
-                return ClassifyDeferredBranchyArgumentForClr(
+                return ClassifyDeferredBranches(
                     branch,
                     targetType,
                     conversions,
@@ -6436,6 +6592,14 @@ internal partial class ExpressionBinder {
             }
             if conv.IsIdentity {
                 return ClrOverloadResolution.ImplicitConversionKind.Identity
+            }
+            // ADR-0148, section F: a projection is weaker than every other conversion, also a user-defined one.
+            if conv.IsStructuralProjection {
+                return if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(branchType, targetType) {
+                    ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                } else {
+                    ClrOverloadResolution.ImplicitConversionKind.StructuralProjection
+                }
             }
             if conv.Exists && conv.IsImplicit {
                 return if branchType.IsValueType && !targetType.IsValueType {
@@ -6508,7 +6672,22 @@ internal partial class ExpressionBinder {
                 if sourceIndex < 0 || sourceIndex >= arguments.Count {
                     return nil
                 }
-                return ResolveMethodGroupInferenceSignature(arguments[sourceIndex], delegateParameterTypes, projectType)
+                let argument = arguments[sourceIndex]
+                if ResolveMethodGroupInferenceSignature(argument, delegateParameterTypes, projectType) is {} signature {
+                    return signature
+                }
+                if argument is BoundClrMethodGroupExpression group && !group.PreferredGroups.IsDefaultOrEmpty {
+                    for preferred in group.PreferredGroups {
+                        if ResolveMethodGroupInferenceSignature(
+                            preferred,
+                            delegateParameterTypes,
+                            projectType
+                        ) is {} preferredSignature {
+                            return preferredSignature
+                        }
+                    }
+                }
+                return nil
             }
         }
 

@@ -319,6 +319,18 @@ internal partial class OverloadResolver {
         return true
     }
 
+    private func NeedsContextualLambdaReturn(
+        argument BoundExpression,
+        target TypeSymbol?,
+        lambdaSyntax LambdaExpressionSyntax?
+    ) bool -> target != nil &&
+        lambdaSyntax != nil &&
+        argument.Type is FunctionTypeSymbol naturalLambda &&
+        naturalLambda.ReturnType == TypeSymbol.Void &&
+        MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(target, out var lambdaTarget) &&
+        lambdaTarget.ReturnType != TypeSymbol.Void &&
+        !TypeSymbol.ContainsTypeParameter(lambdaTarget)
+
     /// Rebinds an arrow lambda against its resolved delegate parameter type
     /// before conversion. This preserves contextual return typing, including
     /// void block lambdas whose target-less return inference produced
@@ -334,6 +346,10 @@ internal partial class OverloadResolver {
         parameter ParameterSymbol? = nil
     ) bool {
         result = nil
+        if argument is BoundErrorExpression{InvalidLambdaReturns: true} {
+            result = argument
+            return true
+        }
         if expectedType != nil && conversions.RejectUntargetedLambdaResult(argument, expectedType) {
             result = BoundErrorExpression.WithFailedOperands(argument)
             return true
@@ -872,7 +888,18 @@ internal partial class OverloadResolver {
                 }
             }
             if paramIdx < 0 {
-                Diagnostics.ReportNamedArgumentParameterNotFound(named.NameToken.Location, calleeName, name)
+                if named.Parent is CallExpressionSyntax call {
+                    Diagnostics.ReportInapplicableCall(
+                        call,
+                        () -> Diagnostics.ReportNamedArgumentParameterNotFound(
+                            named.NameToken.Location,
+                            calleeName,
+                            name
+                        )
+                    )
+                } else {
+                    Diagnostics.ReportNamedArgumentParameterNotFound(named.NameToken.Location, calleeName, name)
+                }
                 ok = false
                 continue
             }
@@ -939,10 +966,10 @@ internal partial class OverloadResolver {
             }
             if sourceIndex >= fixedParameterCount ||
                 !string.Equals(parameterNameAt(sourceIndex), name, StringComparison.Ordinal) {
-                Diagnostics.ReportNamedArgumentParameterNotFound(
-                    syntax.Arguments[sourceIndex].Location,
-                    calleeName,
-                    name
+                let location = syntax.Arguments[sourceIndex].Location
+                Diagnostics.ReportInapplicableCall(
+                    syntax,
+                    () -> Diagnostics.ReportNamedArgumentParameterNotFound(location, calleeName, name)
                 )
                 return false
             }
@@ -982,7 +1009,10 @@ internal partial class OverloadResolver {
                 } else {
                     ce.Arguments[i].Location
                 }
-                Diagnostics.ReportNamedArgumentParameterNotFound(location, methodName, name)
+                Diagnostics.ReportInapplicableCall(
+                    ce,
+                    () -> Diagnostics.ReportNamedArgumentParameterNotFound(location, methodName, name)
+                )
                 return true
             }
         }
@@ -1502,15 +1532,29 @@ internal partial class OverloadResolver {
             ref hasErrors bool
         ) BoundExpression {
             var argument = conversions.ResolveReboundSibling(argument)
-            if conversions.TryRebindBranchyArgument(argument, elementType, out var reboundBranchy) {
+            if argument.Type == TypeSymbol.Error &&
+                argument.Syntax is ExpressionSyntax branch &&
+                ExpressionBinder.IsTargetTypedBranchyArgumentSyntax(branch) &&
+                branch.DescendantNodes().Any((node SyntaxNode) -> node is DefaultExpressionSyntax{TypeClause: nil}) {
+                // Request the same contextual rebind as a deferred branchy argument.
+                argument = conversions.BindConversion(location, BoundErrorExpression(branch), elementType)
+            } else if conversions.TryRebindBranchyArgument(argument, elementType, out var reboundBranchy) {
                 argument = reboundBranchy
             }
+            // Bind a bare default to the element type before skipping error-typed arguments.
+            if argument is BoundDefaultExpression &&
+                argument.Type == TypeSymbol.Error &&
+                argument.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+                argument = conversions.BindConversion(location, argument, elementType)
+            }
             let argType TypeSymbol? = argument.Type
-            // Unknown/error argument, or an open (unsubstituted) element type whose
-            // members are erased: leave the argument untouched. Open element types
-            // follow the type-erased model where the emitter boxes as needed.
-            if argType == nil || argType == TypeSymbol.Error || elementType is TypeParameterSymbol {
-                return Invariant.Required(argument, "a finalized call argument remains bound", expression: "argument")
+            if argType == nil || argType == TypeSymbol.Error {
+                if !diagnostics.HasErrorSince(0) &&
+                    !ExpressionBinder.ReportUnresolvedTargetlessValues(diagnostics, argument, location) {
+                    diagnostics.ReportWrongArgumentType(location, parameterName, elementType, TypeSymbol.Error)
+                }
+                hasErrors = true
+                return BoundErrorExpression(argument.Syntax)
             }
             if argType == elementType {
                 return argument

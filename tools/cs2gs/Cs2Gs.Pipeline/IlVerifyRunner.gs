@@ -67,19 +67,14 @@ open class IlVerifyRunner {
             verifierArgs.Add("-g")
             verifierArgs.Add(code)
         }
-        let args = List[string]{"tool", "run", "ilverify"}
-        args.AddRange(verifierArgs)
-        var (exit, output) = this.RunDotnet(args)
-        var usedGlobalTool = false
         var globalToolExecutable string? = nil
+        var (exit, output) = this.RunVerifier(globalToolExecutable, verifierArgs)
         if exit != 0 && IsMissingToolOutput(output) {
             globalToolExecutable = this.ResolveGlobalToolExecutable()
-            if !string.IsNullOrEmpty(globalToolExecutable) {
-                usedGlobalTool = true
-                exit, output = this.RunGlobalTool(globalToolExecutable, verifierArgs)
-            } else {
+            if string.IsNullOrEmpty(globalToolExecutable) {
                 return IlVerifyResult.Unavailable(output)
             }
+            exit, output = this.RunVerifier(globalToolExecutable, verifierArgs)
         }
         let initialExit = exit
         let outputs = List[string]{output}
@@ -124,21 +119,12 @@ open class IlVerifyRunner {
                 break
             }
             excludedMembers.Add(crashingMember)
-            if usedGlobalTool {
-                let retryVerifierArgs = List[string](verifierArgs)
-                for member in excludedMembers {
-                    retryVerifierArgs.Add("--exclude")
-                    retryVerifierArgs.Add("^" + Regex.Escape(member) + "$$")
-                }
-                exit, output = this.RunGlobalTool(globalToolExecutable!!, retryVerifierArgs)
-            } else {
-                let retryArgs = List[string](args)
-                for member in excludedMembers {
-                    retryArgs.Add("--exclude")
-                    retryArgs.Add("^" + Regex.Escape(member) + "$$")
-                }
-                exit, output = this.RunDotnet(retryArgs)
+            let retryArgs = List[string](verifierArgs)
+            for member in excludedMembers {
+                retryArgs.Add("--exclude")
+                retryArgs.Add("^" + Regex.Escape(member) + "$$")
             }
+            exit, output = this.RunVerifier(globalToolExecutable, retryArgs)
             outputs.Add(output)
             errors.AddRange(FilterFalsePositives(ParseErrors(output)))
         }
@@ -151,7 +137,6 @@ open class IlVerifyRunner {
                 references,
                 unmanagedConstraintRule!!,
                 excludedMembers,
-                usedGlobalTool,
                 globalToolExecutable,
                 excludedUnmanagedModules: nil,
                 allowFilterInFinally: true,
@@ -167,7 +152,6 @@ open class IlVerifyRunner {
                 assemblyPath,
                 references,
                 excludedMembers,
-                usedGlobalTool,
                 globalToolExecutable,
                 excludedUnmanagedModules: nil,
                 out var shadowErrors,
@@ -256,6 +240,37 @@ open class IlVerifyRunner {
         return (result.ExitCode, result.Output)
     }
 
+    /// Runs ilverify with its arguments in a response file. The references of
+    /// an app that uses ASP.NET do not fit into a Windows command line, which
+    /// has fewer than 32,767 characters.
+    /// @param globalToolExecutable The installed `ilverify` executable, or `nil` for the repo-local tool.
+    /// @param verifierArgs The verifier arguments.
+    /// @returns The process exit code and combined output.
+    private func RunVerifier(globalToolExecutable string?, verifierArgs IReadOnlyList[string])(
+        Exit int32,
+        Output string
+    ) {
+        let responseFile = Path.GetTempFileName()
+        try {
+            // ilverify reads each line as one argument, also with a blank in it.
+            File.WriteAllLines(responseFile, verifierArgs)
+            if globalToolExecutable != nil {
+                return this.RunGlobalTool(globalToolExecutable, []string{"@$responseFile"})
+            }
+            // Without `--`, `dotnet tool run` expands the file itself and
+            // starts ilverify with the long command line again.
+            return this.RunDotnet([]string{"tool", "run", "ilverify", "--", "@$responseFile"})
+        } finally {
+            try {
+                File.Delete(responseFile)
+            } catch (IOException) {
+                /* Verification does not depend on removing the response file. */
+            } catch (UnauthorizedAccessException) {
+                /* Verification does not depend on removing the response file. */
+            }
+        }
+    }
+
     /// Resolves a globally or tool-path installed `ilverify` executable when
     /// no local tool manifest defines `ilverify` (#4956).
     /// @returns The executable path, or `null` when none exists.
@@ -284,7 +299,6 @@ open class IlVerifyRunner {
         references IReadOnlyList[string],
         rule IlVerifyUnmanagedConstraintRule,
         excludedMembers IReadOnlyList[string],
-        usedGlobalTool bool,
         globalToolExecutable string?,
         excludedUnmanagedModules HashSet[string]?,
         allowFilterInFinally bool,
@@ -317,13 +331,7 @@ open class IlVerifyRunner {
             }
             let shadowVerifierArgs = BuildShadowVerifierArgs(shadowAssemblyPath, shadowReferences, excludedMembers)
             var rawShadowOutput string? = nil
-            if usedGlobalTool {
-                shadowExit, rawShadowOutput = this.RunGlobalTool(globalToolExecutable!!, shadowVerifierArgs)
-            } else {
-                let dotnetArgs = List[string]{"tool", "run", "ilverify"}
-                dotnetArgs.AddRange(shadowVerifierArgs)
-                shadowExit, rawShadowOutput = this.RunDotnet(dotnetArgs)
-            }
+            shadowExit, rawShadowOutput = this.RunVerifier(globalToolExecutable, shadowVerifierArgs)
             shadowOutput = (rawShadowOutput ?? string.Empty)
                 .Replace(Path.GetFullPath(shadowAssemblyPath), assemblyPath, StringComparison.Ordinal)
                 .Replace(shadowAssemblyPath, assemblyPath, StringComparison.Ordinal)
@@ -349,7 +357,6 @@ open class IlVerifyRunner {
                             shadowReferences,
                             nextRule,
                             excludedMembers,
-                            usedGlobalTool,
                             globalToolExecutable,
                             nextExcluded,
                             allowFilterInFinally: allowFilterInFinally,
@@ -368,7 +375,6 @@ open class IlVerifyRunner {
                             shadowAssemblyPath,
                             shadowReferences,
                             excludedMembers,
-                            usedGlobalTool,
                             globalToolExecutable,
                             excludedUnmanagedModules: nextExcluded,
                             out shadowErrors,
@@ -397,7 +403,6 @@ open class IlVerifyRunner {
         assemblyPath string,
         references IReadOnlyList[string],
         excludedMembers IReadOnlyList[string],
-        usedGlobalTool bool,
         globalToolExecutable string?,
         excludedUnmanagedModules HashSet[string]?,
         out shadowErrors IReadOnlyList[IlVerifyError],
@@ -416,13 +421,7 @@ open class IlVerifyRunner {
             }
             let shadowVerifierArgs = BuildShadowVerifierArgs(shadowPath, references, excludedMembers)
             var rawShadowOutput string? = nil
-            if usedGlobalTool {
-                shadowExit, rawShadowOutput = this.RunGlobalTool(globalToolExecutable!!, shadowVerifierArgs)
-            } else {
-                let dotnetArgs = List[string]{"tool", "run", "ilverify"}
-                dotnetArgs.AddRange(shadowVerifierArgs)
-                shadowExit, rawShadowOutput = this.RunDotnet(dotnetArgs)
-            }
+            shadowExit, rawShadowOutput = this.RunVerifier(globalToolExecutable, shadowVerifierArgs)
             shadowOutput = (rawShadowOutput ?? string.Empty)
                 .Replace(Path.GetFullPath(shadowPath), assemblyPath, StringComparison.Ordinal)
                 .Replace(shadowPath, assemblyPath, StringComparison.Ordinal)
@@ -450,7 +449,6 @@ open class IlVerifyRunner {
                             references,
                             unmanagedRule,
                             excludedMembers,
-                            usedGlobalTool,
                             globalToolExecutable,
                             excludedUnmanagedModules,
                             allowFilterInFinally: false,

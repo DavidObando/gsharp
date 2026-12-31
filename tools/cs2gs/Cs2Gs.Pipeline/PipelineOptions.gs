@@ -213,7 +213,7 @@ class PipelineOptions {
     internal prop RepositorySourceFiles IReadOnlyCollection[string]?
 
     /// Gets or sets repository source paths and their emitted G# text.
-    internal prop RepositoryTranslations IDictionary[string, string]?
+    internal prop RepositoryTranslations IDictionary[string, (Text string, Project string, NullableContext string)]?
 
     /// Gets or sets source projects loaded once for repository-wide analysis.
     internal prop RepositoryLoadedProjects IReadOnlyDictionary[string, LoadedCSharpProject]?

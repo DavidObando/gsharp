@@ -114,6 +114,31 @@ Console.WriteLine(b.X)`
         Assert.Equal("42${Environment.NewLine}", output)
     }
 
+    @Fact
+    func NullableTaskReceiverPreservesTheOpenResultInFunctionsAndLambdas() {
+        let output = CompileAndRun(`import System
+import System.Threading.Tasks
+
+async func Read[T](task Task[T]?) T {
+    return await task
+}
+
+async func ReadInLambda[T](task Task[T]?) T {
+    let read = async () -> await task
+    return await read()
+}
+
+async func ReadNullableResult[T class](task Task[T?]?) T? {
+    return await task
+}
+
+Console.WriteLine(await Read[int32](Task.FromResult(5)))
+Console.WriteLine(await ReadInLambda[string](Task.FromResult("text")))
+Console.WriteLine((await ReadNullableResult[string](Task.FromResult[string?](nil))) ?? "nil")
+`)
+        Assert.Equal("5${Environment.NewLine}text${Environment.NewLine}nil${Environment.NewLine}", output)
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_1785_exe_").FullName

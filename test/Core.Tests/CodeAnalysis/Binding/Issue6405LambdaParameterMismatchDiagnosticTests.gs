@@ -529,7 +529,8 @@ func Check() {
 `
         let (errors, _, _) = BindWithModel(source, "issue6405_r6_source_generic.gs")
         let ids = errors.Select((d Diagnostic) -> d.Id).ToArray()
-        Assert.Equal([]string{"GS0160", "GS0152", "GS0160", "GS0154", "GS0160", "GS0160"}, ids)
+        Assert.Equal([]string{"GS0160", "GS0152", "GS0160", "GS0154", "GS0155", "GS0160", "GS0160"}, ids)
+        Assert.Equal("n", Snippet(source, errors[4]))
 
         // Control: omitted optional parameter typed by R does NOT disqualify unconstrained return-only R.
         const optSource = `import System

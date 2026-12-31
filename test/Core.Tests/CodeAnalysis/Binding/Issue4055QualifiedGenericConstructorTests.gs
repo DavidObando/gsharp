@@ -145,6 +145,70 @@ Console.WriteLine(box.Value)`)
         Assert.Equal("13${Environment.NewLine}", result.Output)
     }
 
+    /// What follows a qualified construction applies to the constructed value, as it does after the simple name.
+    /// @param expression The expression to print.
+    /// @param expected The printed text.
+    @Theory
+    @InlineData(`System.Text.StringBuilder("ab")[1]`, "b")
+    @InlineData(`System.Text.StringBuilder("ab")[1].ToString()`, "b")
+    @InlineData(`System.Text.StringBuilder("ab")?[1]`, "b")
+    @InlineData(`System.Text.StringBuilder("ab")?.Length`, "2")
+    @InlineData(`System.Collections.Generic.List[int32]([]int32{7, 8})[1]`, "8")
+    @InlineData(`System.Collections.Generic.List[int32]([]int32{7, 8})[^1]`, "8")
+    @InlineData(`System.Collections.Generic.List[int32](){7, 8}[1]`, "8")
+    @InlineData(`System.Collections.Generic.List[int32]{7, 8}[1]`, "8")
+    @InlineData(`System.Collections.Generic.List[string]{"ab", "cd"}[1][0]`, "c")
+    @InlineData(`System.Collections.Generic.List[string]{"ab", "cd"}[1].Length`, "2")
+    @InlineData(`System.Collections.Generic.List[string?]{"ab"}[0]!!`, "ab")
+    @InlineData(`System.Collections.Generic.List[(int32) -> int32]{(x int32) -> x + 1}[0](4)`, "5")
+    @InlineData(`System.Collections.Generic.List[((int32) -> int32)?]{(x int32) -> x + 1}[0]?(4)`, "5")
+    @InlineData(`System.ReadOnlySpan[int32]([]int32{1, 2, 3})[1..3].Length`, "2")
+    @InlineData(`System.UriBuilder(){Host = "a.b"}.Host[2]`, "b")
+    @InlineData(`System.Linq.Enumerable.ToArray[int32]([]int32{7, 8})[1]`, "8")
+    func PostfixOfQualifiedConstruction_AppliesToTheValue(expression string, expected string) {
+        let result = EmittedOracle.Evaluate("package P\nimport System\n\nConsole.WriteLine($expression)")
+        Assert.Empty(result.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
+        Assert.Equal("$expected${Environment.NewLine}", result.Output)
+    }
+
+    /// A mistake after or in a qualified construction is the only error, and it is not blamed on the namespace.
+    /// @param expression The expression with one mistake.
+    /// @param id The ID of the only error.
+    /// @param place The source text that the error names.
+    @Theory
+    @InlineData(`System.Text.StringBuilder("ab")["x"]`, "GS0267", `"x"`)
+    @InlineData(`System.Text.StringBuilder("ab")[nope]`, "GS0125", "nope")
+    @InlineData(`System.Text.StringBuilder(nope)`, "GS0125", "nope")
+    @InlineData(`System.Text.StringBuilder(nope)[0]`, "GS0125", "nope")
+    @InlineData(`System.Object()[0]`, "GS0116", "Object()")
+    @InlineData(`System.Collections.Generic.List[int32]("no")[0]`, "GS0267", "List")
+    @InlineData(`System.Collections.Generic.List[int32, int32]{7}[0]`, "GS0148", "[int32, int32]")
+    @InlineData(`System.Text.Missing[0]`, "GS0157", "Missing")
+    func MistakeWithQualifiedConstruction_ReportsOnlyTheMistake(expression string, id string, place string) {
+        let diagnostic = Assert.Single(Errors("package P\n\nlet value = $expression"))
+        Assert.Equal(id, diagnostic.Id)
+        Assert.Equal(place, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+    }
+
+    /// A type that cannot be constructed does not hide the mistakes in what follows it.
+    /// @param expression The expression with a failed type and undefined names.
+    /// @param ids The IDs of all errors, in order.
+    @Theory
+    @InlineData(`System.Collections.Generic.List[int32, int32]{7}[nope]`, "GS0125 GS0148")
+    @InlineData(`System.Collections.Generic.List[Nope](){nope1}[nope2]`, "GS0113 GS0125 GS0125")
+    @InlineData(`System.Nullable[string]()[nope]`, "GS0125 GS0152")
+    @InlineData(`System.Nullable[string](nope1)[nope2]`, "GS0125 GS0125 GS0152")
+    @InlineData(`System.Collections.Generic.List[int32]("no")[nope]`, "GS0125 GS0267")
+    @InlineData(`System.Collections.Generic.List[string]{"ab"}[nope1][nope2]`, "GS0125 GS0125")
+    @InlineData(`System.Text.StringBuilder(1, 2, 3, 4, 5).Append(nope)`, "GS0125 GS0267")
+    @InlineData(`System.Collections.Generic.KeyValuePair[Nope, int32]{Key: nope1}[nope2]`, "GS0113 GS0125 GS0125")
+    func FailedQualifiedType_ReportsTheMistakesBehindIt(expression string, ids string) {
+        let found = Errors("package P\n\nlet value = $expression")
+            .Select((diagnostic Diagnostic) -> diagnostic.Id)
+            .Order()
+        Assert.Equal(ids, string.Join(" ", found))
+    }
+
     shared {
         private func Errors(source string) []Diagnostic -> EmittedOracle
             .Evaluate(source)

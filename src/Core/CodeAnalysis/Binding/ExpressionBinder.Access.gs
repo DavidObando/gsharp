@@ -145,82 +145,14 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
-        if syntax.IsNullConditional || QualifiedAccessStartsWithValue(syntax) {
+        if !TrySplitQualifiedConstruction(syntax, out var namespacePrefix, out var construction, out var postfixes) {
             return false
         }
-        // Flatten the accessor chain into the leading namespace/type segments
-        // and the terminal constructor call. Anything that isn't a pure
-        // dotted-name chain ending in a call (optionally wrapped by an object
-        // initializer) is not a qualified constructor.
-        let segments = List[string]()
-        var current ExpressionSyntax = syntax
-        var terminalCall CallExpressionSyntax? = nil
-        var terminalObjectCreation ObjectCreationExpressionSyntax? = nil
-        var terminalCollectionInitializer CollectionInitializerExpressionSyntax? = nil
-        var trailingAccess ExpressionSyntax? = nil
-        while true {
-            if current is AccessorExpressionSyntax accessor {
-                if accessor.IsNullConditional {
-                    return false
-                }
-                if accessor.LeftPart is NameExpressionSyntax leftName {
-                    segments.Add(leftName.IdentifierToken.ValueText)
-                    current = accessor.RightPart
-                    continue
-                }
-                if segments.Count > 0 && accessor.LeftPart is CallExpressionSyntax nestedCall {
-                    // `System.Nullable[int32]().HasValue` keeps the call on the
-                    // left of the final accessor; bind it here, then continue on
-                    // the constructed value rather than re-reading `System` as a type.
-                    terminalCall = nestedCall
-                    trailingAccess = accessor.RightPart
-                    break
-                }
-                if segments.Count > 0 &&
-                    accessor.LeftPart is ObjectCreationExpressionSyntax{
-                        Target: CallExpressionSyntax nestedObjectCall
-                    } nestedObjectCreation {
-                    terminalCall = nestedObjectCall
-                    terminalObjectCreation = nestedObjectCreation
-                    trailingAccess = accessor.RightPart
-                    break
-                }
-                if segments.Count > 0 &&
-                    accessor.LeftPart is CollectionInitializerExpressionSyntax{
-                        Target: CallExpressionSyntax nestedCollectionCall
-                    } nestedCollection {
-                    terminalCall = nestedCollectionCall
-                    terminalCollectionInitializer = nestedCollection
-                    trailingAccess = accessor.RightPart
-                    break
-                }
-                return false
-            }
-            if current is CallExpressionSyntax call {
-                terminalCall = call
-                break
-            }
-            if current is ObjectCreationExpressionSyntax{Target: CallExpressionSyntax objectCall} objectCreation {
-                terminalCall = objectCall
-                terminalObjectCreation = objectCreation
-                break
-            }
-            if current is CollectionInitializerExpressionSyntax{
-                Target: CallExpressionSyntax collectionCall
-            } collectionInitializer {
-                terminalCall = collectionCall
-                terminalCollectionInitializer = collectionInitializer
-                break
-            }
-            // A bare trailing name (`System.Text.StringBuilder` with no call)
-            // is not a constructor invocation.
-            return false
-        }
-        if segments.Count == 0 || terminalCall == nil || terminalCall.Identifier.IsMissing {
+        // A bare trailing name (`System.Text.StringBuilder` with no call) is not a constructor invocation.
+        if construction is not CallExpressionSyntax terminalCall || terminalCall.Identifier.IsMissing {
             return false
         }
         let typeSimpleName = terminalCall.Identifier.ValueText
-        let namespacePrefix = string.Join(".", segments)
         if !TryResolveQualifiedClrType(
             namespacePrefix,
             typeSimpleName,
@@ -232,18 +164,15 @@ internal partial class ExpressionBinder {
             out var typeArgumentsFailed,
             honorStaticMemberHiding: true
         ) {
-            if constraintFailed {
-                result = BoundErrorExpression(syntax)
+            if constraintFailed || typeArgumentsFailed {
+                BindCallArgumentsForErrorRecovery(terminalCall.Arguments)
+                let error = BoundErrorExpression(syntax)
+                binderCtx.CompleteCall(error, terminalCall.Arguments)
+                CollectFailedPostfixes(postfixes, error)
+                result = error
                 return true
             }
             if terminalCall.TypeArgumentList is {} terminalTypeArguments {
-                if typeArgumentsFailed {
-                    BindCallArgumentsForErrorRecovery(terminalCall.Arguments)
-                    let error = BoundErrorExpression(syntax)
-                    binderCtx.CompleteCall(error, terminalCall.Arguments)
-                    result = error
-                    return true
-                }
                 if TryFindQualifiedClrTypeExpectedArity(
                     namespacePrefix,
                     typeSimpleName,
@@ -263,6 +192,7 @@ internal partial class ExpressionBinder {
                     )
                     let error = BoundErrorExpression(syntax)
                     binderCtx.CompleteCall(error, terminalCall.Arguments)
+                    CollectFailedPostfixes(postfixes, error)
                     result = error
                     return true
                 }
@@ -282,6 +212,7 @@ internal partial class ExpressionBinder {
         } else {
             TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
         }
+        let diagnosticMark = Diagnostics.Count
         let frame = CallCandidateRecorder.Begin(terminalCall, constructedTarget)
         binderCtx.ExpectCallArguments(terminalCall.Arguments)
         var handled = false
@@ -333,12 +264,15 @@ internal partial class ExpressionBinder {
             //
             // A namespace prefix with no source homonym has neither second chance,
             // so there the fallthrough can only ever produce GS0157.
+            // The error is the missing overload, or one that an argument has reported.
             if !handled &&
-                noApplicableOverload &&
+                (noApplicableOverload || Diagnostics.HasErrorSince(diagnosticMark)) &&
                 namespacePrefix.Length > 0 &&
                 !$scope.TryResolveType(namespacePrefix, out _) &&
                 !TryLookupSourceTypeWithImportPrecedence(typeSimpleName, preferredArity: -1, declaration: nil, out _) {
-                Diagnostics.ReportNoApplicableOverload(terminalCall.Identifier.Location, typeSimpleName)
+                if noApplicableOverload {
+                    ReportNoApplicableClrConstructor(terminalCall, typeSimpleName, constructedTarget, boundArguments)
+                }
                 result = BoundErrorExpression(terminalCall)
                 handled = true
             }
@@ -351,36 +285,17 @@ internal partial class ExpressionBinder {
         } finally {
             CallCandidateRecorder.End(frame)
         }
-        if handled && terminalObjectCreation != nil {
-            result = BindObjectInitializerSuffix(
-                terminalObjectCreation,
-                Invariant.Required(
-                    result,
-                    "a successful qualified constructor binding produces a bound target",
-                    expression: "result"
+        if handled {
+            for postfix in postfixes {
+                result = BindPostfix(
+                    Invariant.Required(
+                        result,
+                        "a successful qualified constructor binding produces a bound target",
+                        expression: "result"
+                    ),
+                    postfix
                 )
-            )
-        }
-        if handled && terminalCollectionInitializer != nil {
-            result = BindCollectionInitializerSuffix(
-                terminalCollectionInitializer,
-                Invariant.Required(
-                    result,
-                    "a qualified constructor produces an initializer receiver",
-                    expression: "result"
-                )
-            )
-        }
-        if handled && trailingAccess != nil && !(result is BoundErrorExpression) {
-            result = BindAccessorStep(
-                Invariant.Required(
-                    result,
-                    "a successful qualified constructor binding produces a bound target",
-                    expression: "result"
-                ),
-                classSymbol: nil,
-                trailingAccess
-            )
+            }
         }
         return handled
     }
@@ -404,46 +319,12 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
-        if syntax.IsNullConditional || QualifiedAccessStartsWithValue(syntax) {
-            return false
-        }
-        // Flatten the accessor chain into the leading namespace/type segments
-        // and the terminal struct literal. Anything that isn't a pure
-        // dotted-name chain ending in a struct literal is not a qualified
-        // literal.
-        let segments = List[string]()
-        var current ExpressionSyntax = syntax
-        var terminalLiteral StructLiteralExpressionSyntax? = nil
-        var trailingAccess ExpressionSyntax? = nil
-        while true {
-            if current is AccessorExpressionSyntax accessor {
-                if accessor.IsNullConditional {
-                    return false
-                }
-                if accessor.LeftPart is NameExpressionSyntax leftName {
-                    segments.Add(leftName.IdentifierToken.ValueText)
-                    current = accessor.RightPart
-                    continue
-                }
-                if segments.Count > 0 && accessor.LeftPart is StructLiteralExpressionSyntax nestedLiteral {
-                    terminalLiteral = nestedLiteral
-                    trailingAccess = accessor.RightPart
-                    break
-                }
-                return false
-            }
-            if current is StructLiteralExpressionSyntax literal {
-                terminalLiteral = literal
-                break
-            }
-            // A bare trailing name/call is not a struct literal.
-            return false
-        }
-        if segments.Count == 0 || terminalLiteral == nil || terminalLiteral.TypeIdentifier.IsMissing {
+        if !TrySplitQualifiedConstruction(syntax, out var namespacePrefix, out var construction, out var postfixes) ||
+            construction is not StructLiteralExpressionSyntax terminalLiteral ||
+            terminalLiteral.TypeIdentifier.IsMissing {
             return false
         }
         let typeSimpleName = terminalLiteral.TypeIdentifier.ValueText
-        let namespacePrefix = string.Join(".", segments)
         if !TryResolveQualifiedClrType(
             namespacePrefix,
             typeSimpleName,
@@ -457,9 +338,7 @@ internal partial class ExpressionBinder {
             if constraintFailed || typeArgumentsFailed {
                 let error = BoundErrorExpression(syntax)
                 CollectFailedStructLiteralBody(terminalLiteral, error)
-                if trailingAccess != nil {
-                    CollectFailedMemberTailExpressions(trailingAccess, error)
-                }
+                CollectFailedPostfixes(postfixes, error)
                 result = error
                 return true
             }
@@ -476,15 +355,15 @@ internal partial class ExpressionBinder {
                     typeSimpleName,
                     expectedArity
                 )
-                if trailingAccess != nil && error is BoundErrorExpression errorNode {
-                    CollectFailedMemberTailExpressions(trailingAccess, errorNode)
+                if error is BoundErrorExpression errorNode {
+                    CollectFailedPostfixes(postfixes, errorNode)
                 }
                 result = error
                 return true
             }
             return false
         }
-        result = BindImportedTypeLiteralExpression(
+        var literal = BindImportedTypeLiteralExpression(
             terminalLiteral,
             clrType,
             if openDefinition != nil && !symbolicArguments.IsDefaultOrEmpty {
@@ -493,18 +372,112 @@ internal partial class ExpressionBinder {
                 nil
             }
         )
-        if trailingAccess != nil && !(result is BoundErrorExpression) {
-            result = BindAccessorStep(
-                Invariant.Required(
-                    result,
-                    "a successful qualified struct-literal binding produces a bound target",
-                    expression: "result"
-                ),
-                classSymbol: nil,
-                trailingAccess
-            )
+        for postfix in postfixes {
+            literal = BindPostfix(literal, postfix)
         }
+        result = literal
         return true
+    }
+
+    /// Splits a fully qualified construction, such as `System.Text.StringBuilder("ab")[1].ToString()`, into its
+    /// namespace prefix, the construction, and what follows it. O(n) time in the number of parts.
+    /// @param syntax The accessor expression to split.
+    /// @param namespacePrefix The dotted name before the construction, `System.Text` in the example.
+    /// @param construction The first part that is not a name of the prefix, without its postfixes.
+    /// @param postfixes The expressions around the construction for (cref:BindPostfix), the innermost one first.
+    /// @returns Whether the expression starts with a name that is not a value.
+    private func TrySplitQualifiedConstruction(
+        syntax AccessorExpressionSyntax,
+        out namespacePrefix string,
+        out construction ExpressionSyntax,
+        out postfixes Stack[ExpressionSyntax]
+    ) bool {
+        let segments = List[string]()
+        var current ExpressionSyntax = syntax
+        while current is AccessorExpressionSyntax{IsNullConditional: false, LeftPart: NameExpressionSyntax name} step {
+            segments.Add(name.IdentifierToken.ValueText)
+            current = step.RightPart
+        }
+        namespacePrefix = string.Join(".", segments)
+        postfixes = Stack[ExpressionSyntax]()
+        while PostfixTarget(current) is {} target {
+            postfixes.Push(current)
+            current = target
+        }
+        construction = current
+        return segments.Count > 0 && !QualifiedAccessStartsWithValue(syntax)
+    }
+
+    /// PostfixTarget returns the expression that a member access, an index, an initializer or a call of a value applies
+    /// to, or nil when the expression is none of them. A call of a name, such as a constructor call, has no such target.
+    private func PostfixTarget(syntax ExpressionSyntax) ExpressionSyntax? -> switch syntax {
+        case accessor is AccessorExpressionSyntax: accessor.LeftPart
+        case index is IndexExpressionSyntax: index.Target
+        case call is CallExpressionSyntax: call.Callee
+        case creation is ObjectCreationExpressionSyntax: creation.Target
+        case collection is CollectionInitializerExpressionSyntax: collection.Target
+        default: nil
+    }
+
+    /// Binds a member access, an index, an initializer or a call of a value whose target is already bound. A failed
+    /// target stays the result, because its error is reported, and the operands report their own errors.
+    /// @param target The bound target.
+    /// @param postfix The expression around the target, one that (cref:PostfixTarget) accepts.
+    /// @returns The bound expression.
+    private func BindPostfix(target BoundExpression, postfix ExpressionSyntax) BoundExpression {
+        // An initializer reports the errors of its own values also when its target has failed.
+        if postfix is ObjectCreationExpressionSyntax creation {
+            return BindObjectInitializerSuffix(creation, target)
+        }
+        if postfix is CollectionInitializerExpressionSyntax collection {
+            return BindCollectionInitializerSuffix(collection, target)
+        }
+        if target is BoundErrorExpression error {
+            CollectFailedOperands(postfix, error)
+            return error
+        }
+        switch postfix {
+            case CallExpressionSyntax{Callee: {} callee} call {
+                let targetText = callee.SyntaxTree.Text.ToString(callee.Span)
+                return if call.NullableQuestionToken != nil {
+                    overloads.BindNullConditionalIndirectCallExpression(call, target, targetText, callee.Location)
+                } else {
+                    overloads.BindIndirectCallExpression(
+                        call,
+                        target,
+                        targetText,
+                        callee.Location,
+                        nullSafeInvocation: "?(...)"
+                    )
+                }
+            }
+            case index is IndexExpressionSyntax {
+                if index.IsNullConditional {
+                    return BindNullConditionalIndexFromBoundTarget(target, index)
+                }
+                return if index.Indices.Count > 1 || IsRectangularArrayType(target.Type) {
+                    BindRectangularIndexAgainstTarget(target, index.Indices, index.Target.Location)
+                } else {
+                    BindIndexAgainstTarget(target, index.Index, index.Target.Location, targetSyntax: index.Target)
+                }
+            }
+            case accessor is AccessorExpressionSyntax {
+                return if accessor.IsNullConditional {
+                    BindPossiblySkippedOperand(
+                        () -> BindNullConditionalAccessExpressionCore(
+                            target,
+                            accessor.RightPart,
+                            accessor.DotToken.Location
+                        )
+                    )
+                } else {
+                    BindAccessorStep(target, classSymbol: nil, accessor.RightPart)
+                }
+            }
+            default {
+                return target
+            }
+        }
     }
 
     private func QualifiedAccessStartsWithValue(
@@ -681,22 +654,7 @@ internal partial class ExpressionBinder {
         }
         switch remainder {
             case CallExpressionSyntax{Callee: {} callee} call {
-                let target = BindQualifiedSourceTypeRemainder(callee, sourceType)
-                if target is BoundErrorExpression {
-                    return target
-                }
-                let targetText = callee.SyntaxTree.Text.ToString(callee.Span)
-                return if call.NullableQuestionToken != nil {
-                    overloads.BindNullConditionalIndirectCallExpression(call, target, targetText, callee.Location)
-                } else {
-                    overloads.BindIndirectCallExpression(
-                        call,
-                        target,
-                        targetText,
-                        callee.Location,
-                        nullSafeInvocation: "?(...)"
-                    )
-                }
+                return BindPostfix(BindQualifiedSourceTypeRemainder(callee, sourceType), call)
             }
             case call is CallExpressionSyntax {
                 return overloads.BindCallExpression(call, sourceType)
@@ -711,18 +669,7 @@ internal partial class ExpressionBinder {
                 return BindCollectionInitializerSuffix(collection, BindQualifiedSourceTypeRemainder(target, sourceType))
             }
             case index is IndexExpressionSyntax when index.Target is not NameExpressionSyntax {
-                let indexTarget = BindQualifiedSourceTypeRemainder(index.Target, sourceType)
-                if indexTarget is BoundErrorExpression {
-                    return indexTarget
-                }
-                if index.IsNullConditional {
-                    return BindNullConditionalIndexFromBoundTarget(indexTarget, index)
-                }
-                return if index.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
-                    BindRectangularIndexAgainstTarget(indexTarget, index.Indices, index.Target.Location)
-                } else {
-                    BindIndexAgainstTarget(indexTarget, index.Index, index.Target.Location, targetSyntax: index.Target)
-                }
+                return BindPostfix(BindQualifiedSourceTypeRemainder(index.Target, sourceType), index)
             }
             case accessor is AccessorExpressionSyntax when accessor.LeftPart is CallExpressionSyntax or
                 StructLiteralExpressionSyntax or
@@ -730,15 +677,7 @@ internal partial class ExpressionBinder {
                 CollectionInitializerExpressionSyntax or
                 IndexExpressionSyntax and
                 {Target: not NameExpressionSyntax} {
-                let receiver = BindQualifiedSourceTypeRemainder(accessor.LeftPart, sourceType)
-                if receiver is BoundErrorExpression {
-                    return receiver
-                }
-                return if accessor.IsNullConditional {
-                    BindNullConditionalAccessExpressionCore(receiver, accessor.RightPart, accessor.DotToken.Location)
-                } else {
-                    BindAccessorStep(receiver, classSymbol: nil, accessor.RightPart)
-                }
+                return BindPostfix(BindQualifiedSourceTypeRemainder(accessor.LeftPart, sourceType), accessor)
             }
             case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {
                 if sourceType is EnumSymbol enumeration {

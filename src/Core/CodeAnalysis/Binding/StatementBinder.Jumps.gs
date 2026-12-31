@@ -2775,6 +2775,11 @@ internal partial class StatementBinder {
     }
 
     private sealed class ByRefLikePresenceScanner : BoundTreeWalker {
+        private let includeManagedPointers bool
+
+        init(includeManagedPointers bool = false) {
+            this.includeManagedPointers = includeManagedPointers
+        }
         internal var Found bool
 
         override func VisitExpression(node BoundExpression?) {
@@ -2782,7 +2787,9 @@ internal partial class StatementBinder {
                 return
             }
             let type = if node.Type is ByRefTypeSymbol byRef { byRef.PointeeType } else { node.Type }
-            if node is BoundStackAllocExpression || TypeSymbol.IsByRefLike(type) {
+            if node is BoundStackAllocExpression ||
+                TypeSymbol.IsByRefLike(type) ||
+                (includeManagedPointers && node.Type is ByRefTypeSymbol) {
                 Found = true
                 return
             }
@@ -2794,11 +2801,44 @@ internal partial class StatementBinder {
                 return
             }
             let type = if node.Variable.Type is ByRefTypeSymbol byRef { byRef.PointeeType } else { node.Variable.Type }
-            if TypeSymbol.IsByRefLike(type) {
+            if TypeSymbol.IsByRefLike(type) ||
+                (
+                    includeManagedPointers &&
+                        (
+                            node.Variable.Type is ByRefTypeSymbol ||
+                                node.Variable is LocalVariableSymbol{RefKind: not RefKind.None}
+                        )
+                ) {
                 Found = true
                 return
             }
             base.VisitVariableDeclaration(node)
+        }
+    }
+
+    private struct EscapeScope {
+        internal var Depth int32
+
+        shared {
+            func operator implicit(valueScope EscapeScope) bool -> valueScope.Depth != 0
+
+            func operator implicit(restricted bool) EscapeScope -> EscapeScope{Depth: if restricted { 1 } else { 0 }}
+
+            func operator | (left EscapeScope, right EscapeScope) EscapeScope -> if left.Depth >= right.Depth {
+                left
+            } else {
+                right
+            }
+
+            func operator !(valueScope EscapeScope) bool -> valueScope.Depth == 0
+
+            func operator & (include bool, valueScope EscapeScope) EscapeScope -> if include {
+                valueScope
+            } else {
+                default(EscapeScope)
+            }
+
+            func operator & (valueScope EscapeScope, include bool) EscapeScope -> include & valueScope
         }
     }
 
@@ -2808,11 +2848,11 @@ internal partial class StatementBinder {
                 ReferenceEqualityComparer.Instance
             )
             internal var HasCallerTarget bool
-            internal var HasScopedTarget bool
+            internal var HasScopedTarget EscapeScope = false
             internal var IsPartialTarget bool
 
             internal prop SingleWholeLocal LocalVariableSymbol? -> if !HasCallerTarget &&
-                !HasScopedTarget &&
+                (HasScopedTarget.Depth == 0) &&
                 !IsPartialTarget &&
                 Targets.Count == 1 {
                 Targets.First()
@@ -2822,7 +2862,7 @@ internal partial class StatementBinder {
         }
 
         private sealed class FlowState {
-            internal let ScopedLocals HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
+            internal let ScopedLocals Dictionary[VariableSymbol, EscapeScope] = Dictionary[VariableSymbol, EscapeScope](
                 ReferenceEqualityComparer.Instance
             )
             internal let PointerTargets Dictionary[LocalVariableSymbol, HashSet[LocalVariableSymbol]] = Dictionary[
@@ -2845,6 +2885,8 @@ internal partial class StatementBinder {
         private let function FunctionSymbol?
         private let diagnostics DiagnosticBag?
         private let fallbackLocalIsScoped bool
+        // The lexical pass tracks the deepest borrowed slot. The function pass uses depths 0 and 1.
+        private let trackLexicalSlots bool
         private var tryTaintedAccumulator FlowState?
         private var enclosingCatchFilterTaints FlowState = FlowState()
         private let tryFilterPrepassCache Dictionary[
@@ -2856,11 +2898,21 @@ internal partial class StatementBinder {
             CapturedAddress
         ](ReferenceEqualityComparer.Instance)
 
-        internal init(function FunctionSymbol?, diagnostics DiagnosticBag?, fallbackLocalIsScoped bool = false) {
+        internal init(
+            function FunctionSymbol?,
+            diagnostics DiagnosticBag?,
+            fallbackLocalIsScoped bool = false,
+            trackLexicalSlots bool = false,
+            reportedStores HashSet[TextLocation]? = nil
+        ) {
             this.function = function
             this.diagnostics = diagnostics
             this.fallbackLocalIsScoped = fallbackLocalIsScoped
+            this.trackLexicalSlots = trackLexicalSlots
+            this.reportedStores = reportedStores
         }
+
+        private let reportedStores HashSet[TextLocation]?
 
         internal func Analyze(block BoundBlockStatement) {
             let _ = AnalyzeBlock(block, NewState(), emitDiagnostics: true)
@@ -2869,7 +2921,7 @@ internal partial class StatementBinder {
         internal func ValidateFieldInitializer(field FieldSymbol, initializer BoundExpression) {
             let state = NewState()
             let initScoped = EvaluateExpression(initializer, state, emitDiagnostics: true)
-            if initScoped &&
+            if (initScoped.Depth != 0) &&
                 (TypeSymbol.IsByRefLike(UnwrapByRefType(initializer.Type)) || TypeSymbol.IsByRefLike(field.Type)) {
                 let location = initializer.Syntax?.Location ?? default(TextLocation)
                 ReportStoreEscape(location, initializer.Type)
@@ -2882,12 +2934,135 @@ internal partial class StatementBinder {
             emitDiagnostics: false
         )
 
+        private let syntaxDepths Dictionary[SyntaxNode, int32] = Dictionary[SyntaxNode, int32](
+            ReferenceEqualityComparer.Instance
+        )
+        private let slotDepths Dictionary[VariableSymbol, int32] = Dictionary[VariableSymbol, int32](
+            ReferenceEqualityComparer.Instance
+        )
+
+        private func SyntaxDepth(node SyntaxNode?) int32 {
+            if node == nil {
+                return 0
+            }
+            if syntaxDepths.TryGetValue(node, out var depth) {
+                return depth
+            }
+            depth = SyntaxDepth(node.Parent) + (if IsSlotScope(node) { 1 } else { 0 })
+            syntaxDepths.Add(node, depth)
+            return depth
+        }
+
+        private func SlotDepth(variable VariableSymbol) int32 {
+            if slotDepths.TryGetValue(variable, out var depth) {
+                return depth
+            }
+            depth = SyntaxDepth(variable.DeclaringSyntax?.Parent)
+            slotDepths.Add(variable, depth)
+            return depth
+        }
+
+        private func IsFunctionScopedLocal(local LocalVariableSymbol) bool ->
+        !trackLexicalSlots && IsExplicitlyScopedLocal(local)
+
+        private func CheckSlotBorrowStore(local VariableSymbol, borrowed EscapeScope, location TextLocation) {
+            if !trackLexicalSlots || borrowed.Depth == 0 {
+                return
+            }
+            let destinationDepth = SlotDepth(local)
+            if destinationDepth == 0 || borrowed.Depth <= destinationDepth {
+                return
+            }
+            if (local is LocalVariableSymbol alias && alias.RefKind != RefKind.None) || local.Type is ByRefTypeSymbol {
+                diagnostics?.ReportRefLocalRhsHasNarrowerEscapeScope(location, local.Name)
+            } else if reportedStores?.Contains(location) != true {
+                diagnostics?.ReportByRefLikeEscape(
+                    location,
+                    local.Type,
+                    "be assigned to '${local.Name}' because it borrows a slot in a narrower block"
+                )
+            }
+        }
+
+        private func ReadSlotBorrowScope(
+            expression BoundExpression,
+            state FlowState,
+            visited HashSet[LocalVariableSymbol]?
+        ) EscapeScope {
+            switch expression {
+                case BoundVariableExpression{Variable: ParameterSymbol} {
+                    return false
+                }
+                case BoundVariableExpression{Variable: LocalVariableSymbol local} {
+                    if local.RefKind == RefKind.None && local.Type is not ByRefTypeSymbol {
+                        return EscapeScope{Depth: SlotDepth(local)}
+                    }
+                    if TryReadCapturedAliasFromState(local, state) is {} captured {
+                        return captured.HasScopedTarget
+                    }
+                    if local.ManagedReferenceOrigin is {} origin {
+                        let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+                        if seen.Add(local) {
+                            try {
+                                return ReadSlotBorrowScope(origin, state, seen)
+                            } finally {
+                                seen.Remove(local)
+                            }
+                        }
+                    }
+                    return false
+                }
+                case addr is BoundAddressOfExpression {
+                    return !addr.IsUnmanaged & ReadSlotBorrowScope(addr.Operand, state, visited)
+                }
+                case deref is BoundDereferenceExpression {
+                    return ReadSlotBorrowScope(deref.Operand, state, visited)
+                }
+                case field is BoundFieldAccessExpression {
+                    return if field.Receiver is {} recv {
+                        !Binder.IsReferenceTypeForConstraint(recv.Type) & ReadSlotBorrowScope(recv, state, visited)
+                    } else {
+                        false
+                    }
+                }
+                case BoundClrPropertyAccessExpression{Member: FieldInfo, Type: ByRefTypeSymbol, Receiver: {} recv} {
+                    return ReadPostArgumentRefTargetEscapeScope(recv, state, visited)
+                }
+                case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: {} recv} {
+                    return !Binder.IsReferenceTypeForConstraint(recv.Type) & ReadSlotBorrowScope(recv, state, visited)
+                }
+                case tuple is BoundTupleElementAccessExpression {
+                    return ReadSlotBorrowScope(tuple.Receiver, state, visited)
+                }
+                case block is BoundBlockExpression {
+                    return ReadSlotBorrowScope(block.Expression, state, visited)
+                }
+                case spill is BoundSpillSequenceExpression {
+                    return ReadSlotBorrowScope(spill.Value, state, visited)
+                }
+                case cond is BoundConditionalExpression {
+                    return ReadSlotBorrowScope(cond.WhenTrue, state, visited) |
+                    ReadSlotBorrowScope(cond.WhenFalse, state, visited)
+                }
+                case cond is BoundConditionalAddressExpression {
+                    return ReadSlotBorrowScope(cond.WhenTrueOperand, state, visited) |
+                    ReadSlotBorrowScope(cond.WhenFalseOperand, state, visited)
+                }
+                default {
+                    if evaluatedRefReturnTargets.TryGetValue(expression, out var captured) {
+                        return captured.HasScopedTarget
+                    }
+                    return false
+                }
+            }
+        }
+
         private func NewState() FlowState -> FlowState()
 
         private func CloneState(source FlowState) FlowState {
             let clone = FlowState()
             for local in source.ScopedLocals {
-                clone.ScopedLocals.Add(local)
+                clone.ScopedLocals.Add(local.Key, local.Value)
             }
             for ptr in source.CallerScopedPointers {
                 clone.CallerScopedPointers.Add(ptr)
@@ -2914,11 +3089,16 @@ internal partial class StatementBinder {
         }
 
         private func StateEquals(left FlowState, right FlowState) bool {
-            if !left.ScopedLocals.SetEquals(right.ScopedLocals) ||
+            if left.ScopedLocals.Count != right.ScopedLocals.Count ||
                 !left.CallerScopedPointers.SetEquals(right.CallerScopedPointers) ||
                 !left.PartialPointers.SetEquals(right.PartialPointers) ||
                 left.PointerTargets.Count != right.PointerTargets.Count {
                 return false
+            }
+            for entry in left.ScopedLocals {
+                if ReadLocalScope(right, entry.Key).Depth != entry.Value.Depth {
+                    return false
+                }
             }
             for entry in left.PointerTargets {
                 if !right.PointerTargets.TryGetValue(entry.Key, out var other) || !entry.Value.SetEquals(other) {
@@ -2928,17 +3108,33 @@ internal partial class StatementBinder {
             return true
         }
 
-        private func MarkLocalScoped(state FlowState, local LocalVariableSymbol) {
-            state.ScopedLocals.Add(local)
+        private func ReadLocalScope(state FlowState, local VariableSymbol) EscapeScope -> state
+            .ScopedLocals
+            .GetValueOrDefault(local)
+
+        private func StoreLocalScope(state FlowState, local VariableSymbol, valueScope EscapeScope) {
+            if valueScope {
+                state.ScopedLocals[local] = valueScope
+                if tryTaintedAccumulator is {} acc {
+                    acc.ScopedLocals[local] = ReadLocalScope(acc, local) | valueScope
+                }
+            } else {
+                state.ScopedLocals.Remove(local)
+            }
+        }
+
+        private func MarkLocalScoped(state FlowState, local VariableSymbol, valueScope EscapeScope) {
+            state.ScopedLocals[local] = ReadLocalScope(state, local) | valueScope
             if tryTaintedAccumulator is {} acc {
-                acc.ScopedLocals.Add(local)
+                acc.ScopedLocals[local] = ReadLocalScope(acc, local) | valueScope
             }
         }
 
         private func UnionIntoChanged(target FlowState, source FlowState) bool {
             var changed = false
             for item in source.ScopedLocals {
-                if target.ScopedLocals.Add(item) {
+                if item.Value.Depth > ReadLocalScope(target, item.Key).Depth {
+                    target.ScopedLocals[item.Key] = item.Value
                     changed = true
                 }
             }
@@ -2978,8 +3174,10 @@ internal partial class StatementBinder {
         }
 
         private func ReplaceState(target FlowState, source FlowState) {
-            ClearState(target)
-            UnionInto(target, source)
+            if !object.ReferenceEquals(target, source) {
+                ClearState(target)
+                UnionInto(target, source)
+            }
         }
 
         private func ApplyPointerAssignment(state FlowState, pointer LocalVariableSymbol, captured CapturedAddress) {
@@ -3001,8 +3199,9 @@ internal partial class StatementBinder {
             } else {
                 state.PartialPointers.Remove(pointer)
             }
-            if captured.HasScopedTarget || IsExplicitlyScopedLocal(pointer) {
-                state.ScopedLocals.Add(pointer)
+            let pointerScope = captured.HasScopedTarget | IsFunctionScopedLocal(pointer)
+            if pointerScope {
+                state.ScopedLocals[pointer] = pointerScope
             } else {
                 state.ScopedLocals.Remove(pointer)
             }
@@ -3025,8 +3224,8 @@ internal partial class StatementBinder {
                 if captured.IsPartialTarget {
                     acc.PartialPointers.Add(pointer)
                 }
-                if captured.HasScopedTarget || IsExplicitlyScopedLocal(pointer) {
-                    acc.ScopedLocals.Add(pointer)
+                if pointerScope {
+                    acc.ScopedLocals[pointer] = ReadLocalScope(acc, pointer) | pointerScope
                 }
             }
         }
@@ -3038,9 +3237,7 @@ internal partial class StatementBinder {
             if source.HasCallerTarget {
                 target.HasCallerTarget = true
             }
-            if source.HasScopedTarget {
-                target.HasScopedTarget = true
-            }
+            target.HasScopedTarget = target.HasScopedTarget | source.HasScopedTarget
             if source.IsPartialTarget {
                 target.IsPartialTarget = true
             }
@@ -3071,7 +3268,7 @@ internal partial class StatementBinder {
             operand BoundExpression,
             state FlowState,
             visited HashSet[LocalVariableSymbol]?,
-            fallbackScoped bool = false
+            fallbackScoped EscapeScope = default(EscapeScope)
         ) CapturedAddress? {
             if !ContainsPointerIndirection(operand) {
                 return nil
@@ -3089,21 +3286,17 @@ internal partial class StatementBinder {
             captured CapturedAddress,
             state FlowState,
             visited HashSet[LocalVariableSymbol]?
-        ) bool {
-            if captured.HasScopedTarget {
-                return true
-            }
+        ) EscapeScope {
+            var result = captured.HasScopedTarget
             for target in captured.Targets {
-                if HasFunctionLocalVariableEscapeScope(target, state, visited) {
-                    return true
-                }
+                result = result | HasFunctionLocalVariableEscapeScope(target, state, visited)
             }
-            return false
+            return result
         }
 
         private func ApplyCapturedAddressStore(
             captured CapturedAddress,
-            sourceIsFunctionLocal bool,
+            sourceIsFunctionLocal EscapeScope,
             isWholeOverwrite bool,
             valueType TypeSymbol,
             location TextLocation,
@@ -3115,7 +3308,7 @@ internal partial class StatementBinder {
                 for target in captured.Targets {
                     ApplyVariableStore(
                         target,
-                        sourceIsFunctionLocal: true,
+                        sourceIsFunctionLocal,
                         isWholeOverwrite: false,
                         valueType,
                         location,
@@ -3124,7 +3317,9 @@ internal partial class StatementBinder {
                         visited
                     )
                 }
-                if (captured.HasCallerTarget || (captured.Targets.Count == 0 && !captured.HasScopedTarget)) &&
+                if (
+                    captured.HasCallerTarget || (captured.Targets.Count == 0 && (captured.HasScopedTarget.Depth == 0))
+                ) &&
                     emitDiagnostics {
                     ReportStoreEscape(location, valueType)
                 }
@@ -3147,9 +3342,9 @@ internal partial class StatementBinder {
         private func TryReadCapturedAliasFromState(local LocalVariableSymbol, state FlowState) CapturedAddress? {
             let hasTargets = state.PointerTargets.TryGetValue(local, out var ptrTargets)
             let hasCaller = state.CallerScopedPointers.Contains(local)
-            let hasScoped = state.ScopedLocals.Contains(local)
+            let hasScoped = ReadLocalScope(state, local)
             let hasPartial = state.PartialPointers.Contains(local)
-            if !hasTargets && !hasCaller && !hasScoped && !hasPartial {
+            if !hasTargets && !hasCaller && (hasScoped.Depth == 0) && !hasPartial {
                 return nil
             }
             let captured = CapturedAddress()
@@ -3166,7 +3361,7 @@ internal partial class StatementBinder {
 
         private func ExtractPointerTargetInfo(
             expression BoundExpression,
-            fallbackScoped bool,
+            fallbackScoped EscapeScope,
             state FlowState,
             captured CapturedAddress,
             visited HashSet[LocalVariableSymbol]? = nil
@@ -3204,13 +3399,14 @@ internal partial class StatementBinder {
                         if state.PartialPointers.Contains(srcLocal) {
                             captured.IsPartialTarget = true
                         }
-                        if state.ScopedLocals.Contains(srcLocal) || IsExplicitlyScopedLocal(srcLocal) {
-                            captured.HasScopedTarget = true
-                        }
+                        captured.HasScopedTarget = captured.HasScopedTarget | ReadLocalScope(
+                            state,
+                            srcLocal
+                        ) | IsFunctionScopedLocal(srcLocal)
                         if !state.PointerTargets.ContainsKey(srcLocal) &&
                             !state.CallerScopedPointers.Contains(srcLocal) &&
-                            !state.ScopedLocals.Contains(srcLocal) &&
-                            !IsExplicitlyScopedLocal(srcLocal) {
+                            !state.ScopedLocals.ContainsKey(srcLocal) &&
+                            !IsFunctionScopedLocal(srcLocal) {
                             captured.HasCallerTarget = true
                         }
                     } finally {
@@ -3236,16 +3432,14 @@ internal partial class StatementBinder {
                 }
                 default {
                     captured.HasCallerTarget = true
-                    if fallbackScoped {
-                        captured.HasScopedTarget = true
-                    }
+                    captured.HasScopedTarget = captured.HasScopedTarget | fallbackScoped
                 }
             }
         }
 
         private func ExtractAddressTarget(
             operand BoundExpression,
-            fallbackScoped bool,
+            fallbackScoped EscapeScope,
             state FlowState,
             captured CapturedAddress,
             visited HashSet[LocalVariableSymbol]?
@@ -3258,7 +3452,9 @@ internal partial class StatementBinder {
                 case varExpr is BoundVariableExpression {
                     switch varExpr.Variable {
                         case parameter is ParameterSymbol {
-                            if parameter.IsReceiverParameter {
+                            if trackLexicalSlots {
+                                captured.HasCallerTarget = true
+                            } else if parameter.IsReceiverParameter {
                                 if IsExplicitlyScopedReceiver(parameter) {
                                     captured.HasScopedTarget = true
                                 } else {
@@ -3275,13 +3471,13 @@ internal partial class StatementBinder {
                             }
                         }
                         case local is LocalVariableSymbol {
-                            if IsExplicitlyScopedLocal(local) {
+                            if IsFunctionScopedLocal(local) {
                                 captured.HasScopedTarget = true
                             }
                             if local.RefKind != RefKind.None &&
                                 TryReadCapturedAliasFromState(local, state) is {} refAlias {
                                 MergeCapturedAddress(captured, refAlias)
-                            } else if !IsExplicitlyScopedLocal(local) {
+                            } else if !IsFunctionScopedLocal(local) {
                                 if local.RefKind != RefKind.None {
                                     captured.IsPartialTarget = true
                                 }
@@ -3364,15 +3560,11 @@ internal partial class StatementBinder {
                         if !foundAny {
                             captured.HasCallerTarget = true
                         }
-                        if fallbackScoped {
-                            captured.HasScopedTarget = true
-                        }
+                        captured.HasScopedTarget = captured.HasScopedTarget | fallbackScoped
                         return
                     }
                     captured.HasCallerTarget = true
-                    if fallbackScoped {
-                        captured.HasScopedTarget = true
-                    }
+                    captured.HasScopedTarget = captured.HasScopedTarget | fallbackScoped
                 }
             }
         }
@@ -3717,13 +3909,14 @@ internal partial class StatementBinder {
             emitDiagnostics bool,
             outerJumpExits Dictionary[BoundLabel, FlowState]? = nil,
             incomingLabelJumps Dictionary[BoundLabel, FlowState]? = nil,
-            allowNormalEntry bool = true
+            allowNormalEntry bool = true,
+            reuseEntryState bool = false
         )(ExitState FlowState, NormalFallthrough bool) {
             if !ContainsControlFlowTransfer(block) && (incomingLabelJumps == nil || incomingLabelJumps.Count == 0) {
                 if !allowNormalEntry {
                     return (NewState(), false)
                 }
-                let state = CloneState(entryState)
+                let state = if reuseEntryState { entryState } else { CloneState(entryState) }
                 var fallsThrough = true
                 for stmt in block.Statements {
                     if !SimulateStatement(stmt, state, emitDiagnostics, outerJumpExits) {
@@ -4059,13 +4252,14 @@ internal partial class StatementBinder {
                         emitDiagnostics,
                         outerJumpExits,
                         incomingLabelJumps,
-                        allowNormalEntry
+                        allowNormalEntry,
+                        reuseEntryState: true
                     )
                     ReplaceState(state, outState)
                     return fallsThrough
                 }
                 case decl is BoundVariableDeclaration {
-                    var initScoped = false
+                    var initScoped EscapeScope = false
                     if decl.Initializer is {} init {
                         initScoped = EvaluateExpression(init, state, emitDiagnostics)
                     }
@@ -4075,25 +4269,57 @@ internal partial class StatementBinder {
                             if origin != nil {
                                 let captured = CapturedAddress()
                                 ExtractAddressTarget(origin, initScoped, state, captured, visited: nil)
+                                if trackLexicalSlots {
+                                    captured.HasScopedTarget = ReadSlotBorrowScope(origin, state, nil)
+                                    if emitDiagnostics {
+                                        CheckSlotBorrowStore(
+                                            local,
+                                            captured.HasScopedTarget,
+                                            origin.Syntax?.Location ?? decl.Syntax?.Location ?? default(TextLocation)
+                                        )
+                                    }
+                                }
                                 ApplyPointerAssignment(state, local, captured)
                             } else if initScoped {
-                                MarkLocalScoped(state, local)
+                                MarkLocalScoped(state, local, initScoped)
                             } else {
                                 state.ScopedLocals.Remove(local)
                             }
-                        } else if TypeSymbol.IsByRefLike(UnwrapByRefType(local.Type)) {
+                        } else if TypeSymbol.IsByRefLike(UnwrapByRefType(local.Type)) ||
+                            (trackLexicalSlots && local.Type is ByRefTypeSymbol) {
+                            if emitDiagnostics {
+                                CheckSlotBorrowStore(
+                                    local,
+                                    initScoped,
+                                    decl.Initializer?.Syntax?.Location ?? decl.Syntax?.Location ?? default(TextLocation)
+                                )
+                            }
                             if local.Type is ByRefTypeSymbol {
                                 let captured = CapturedAddress()
                                 if decl.Initializer is {} initExpr {
                                     ExtractPointerTargetInfo(initExpr, initScoped, state, captured)
                                 }
+                                if trackLexicalSlots {
+                                    captured.HasScopedTarget = initScoped
+                                }
                                 ApplyPointerAssignment(state, local, captured)
-                            } else if initScoped || IsExplicitlyScopedLocal(local) {
-                                MarkLocalScoped(state, local)
+                            } else if (initScoped.Depth != 0) || IsFunctionScopedLocal(local) {
+                                MarkLocalScoped(state, local, initScoped | IsFunctionScopedLocal(local))
                             } else {
                                 state.ScopedLocals.Remove(local)
                             }
                         }
+                    }
+                    if trackLexicalSlots &&
+                        decl.Variable is GlobalVariableSymbol{RequiresEntryPointLocalStorage: true} global {
+                        if emitDiagnostics {
+                            CheckSlotBorrowStore(
+                                global,
+                                initScoped,
+                                decl.Initializer?.Syntax?.Location ?? decl.Syntax?.Location ?? default(TextLocation)
+                            )
+                        }
+                        StoreLocalScope(state, global, initScoped)
                     }
                     return decl.Initializer?.Type != TypeSymbol.Never
                 }
@@ -4107,7 +4333,7 @@ internal partial class StatementBinder {
                         if emitDiagnostics &&
                             !ret.IsRef &&
                             TypeSymbol.IsByRefLike(expr.Type) &&
-                            valueScoped &&
+                            (valueScoped.Depth != 0) &&
                             expr is not BoundVariableExpression{Variable: LocalVariableSymbol{Name: "$$returnTemp"}} {
                             let location = if ret.Syntax is ReturnStatementSyntax retSyntax &&
                                 retSyntax.Expression != nil {
@@ -4478,8 +4704,8 @@ internal partial class StatementBinder {
                     let collScoped = EvaluateExpression(forRange.Collection, state, emitDiagnostics)
                     if forRange.ValueVariable is LocalVariableSymbol valLocal &&
                         TypeSymbol.IsByRefLike(valLocal.Type) &&
-                        (collScoped || IsExplicitlyScopedLocal(valLocal)) {
-                        MarkLocalScoped(state, valLocal)
+                        ((collScoped.Depth != 0) || IsFunctionScopedLocal(valLocal)) {
+                        MarkLocalScoped(state, valLocal, collScoped | IsFunctionScopedLocal(valLocal))
                     }
                     SimulateLoopBody(
                         forRange.Body,
@@ -4559,14 +4785,17 @@ internal partial class StatementBinder {
         private func PropertyPatternMemberHasLocalScope(
             field BoundPropertyPatternField,
             subjectType TypeSymbol?,
-            subjectIsFunctionLocal bool
-        ) bool {
+            subjectIsFunctionLocal EscapeScope
+        ) EscapeScope {
             let pointeeType = UnwrapByRefType(field.Type)
             if !TypeSymbol.IsByRefLike(pointeeType) {
                 return false
             }
-            if subjectIsFunctionLocal && subjectType != nil && TypeSymbol.IsByRefLike(subjectType) {
-                return true
+            if (subjectIsFunctionLocal.Depth != 0) && subjectType != nil && TypeSymbol.IsByRefLike(subjectType) {
+                return subjectIsFunctionLocal
+            }
+            if trackLexicalSlots {
+                return false
             }
             if !field.IsProperty || (subjectType != nil && Binder.IsReferenceTypeForConstraint(subjectType)) {
                 return false
@@ -4654,7 +4883,7 @@ internal partial class StatementBinder {
             listPattern BoundListPattern,
             elem BoundPattern,
             receiverVar BoundVariableExpression?,
-            subjectIsFunctionLocal bool,
+            subjectIsFunctionLocal EscapeScope,
             state FlowState,
             accumulatedFail FlowState,
             emitDiagnostics bool,
@@ -4688,8 +4917,8 @@ internal partial class StatementBinder {
                     state,
                     emitDiagnostics,
                     visited
-                ) ||
-                    (subjectIsFunctionLocal && TypeSymbol.IsByRefLike(listPattern.ElementType))
+                ) |
+                (TypeSymbol.IsByRefLike(listPattern.ElementType) & subjectIsFunctionLocal)
             }
             EvaluatePattern(
                 elem,
@@ -4706,7 +4935,7 @@ internal partial class StatementBinder {
         private func EvaluatePattern(
             pattern BoundPattern?,
             subjectType TypeSymbol?,
-            subjectIsFunctionLocal bool,
+            subjectIsFunctionLocal EscapeScope,
             state FlowState,
             emitDiagnostics bool,
             visited HashSet[LocalVariableSymbol]?,
@@ -4727,15 +4956,17 @@ internal partial class StatementBinder {
                     failState = CloneState(state)
                 }
                 case discard is BoundDiscardPattern {
-                    if subjectIsFunctionLocal && discard.Variable is {} v && TypeSymbol.IsByRefLike(v.Type) {
-                        MarkLocalScoped(state, v)
+                    if (subjectIsFunctionLocal.Depth != 0) &&
+                        discard.Variable is {} v &&
+                        TypeSymbol.IsByRefLike(v.Type) {
+                        MarkLocalScoped(state, v, subjectIsFunctionLocal)
                     }
                     failState = CloneState(state)
                 }
                 case typePattern is BoundTypePattern {
                     let preFail = CloneState(state)
-                    if subjectIsFunctionLocal && TypeSymbol.IsByRefLike(typePattern.Variable.Type) {
-                        MarkLocalScoped(state, typePattern.Variable)
+                    if (subjectIsFunctionLocal.Depth != 0) && TypeSymbol.IsByRefLike(typePattern.Variable.Type) {
+                        MarkLocalScoped(state, typePattern.Variable, subjectIsFunctionLocal)
                     }
                     if typePattern.PropertyPattern is {} pp {
                         EvaluatePattern(
@@ -4761,7 +4992,8 @@ internal partial class StatementBinder {
                     var hasFailState = canFailNullCheck
                     var currentSubjectScoped = subjectIsFunctionLocal
                     for field in propPattern.Fields {
-                        if PropertyPatternGetterMayTaintReceiverCopy(field, effectiveSubjectType) {
+                        if !trackLexicalSlots &&
+                            PropertyPatternGetterMayTaintReceiverCopy(field, effectiveSubjectType) {
                             currentSubjectScoped = true
                         }
                         let memberScoped = PropertyPatternMemberHasLocalScope(
@@ -4797,8 +5029,8 @@ internal partial class StatementBinder {
                         receiverLocal = listPattern.InputVariable ??
                             LocalVariableSymbol("<list-pattern-input>", isReadOnly: false, effectiveSubjectType)
                         receiverVar = BoundVariableExpression(listPattern.Syntax, receiverLocal)
-                        if subjectIsFunctionLocal && TypeSymbol.IsByRefLike(effectiveSubjectType) {
-                            MarkLocalScoped(state, receiverLocal)
+                        if (subjectIsFunctionLocal.Depth != 0) && TypeSymbol.IsByRefLike(effectiveSubjectType) {
+                            MarkLocalScoped(state, receiverLocal, subjectIsFunctionLocal)
                         } else {
                             state.ScopedLocals.Remove(receiverLocal)
                         }
@@ -4871,8 +5103,13 @@ internal partial class StatementBinder {
                                 visited
                             )
                         }
-                        let sliceSubjectScoped = subjectIsFunctionLocal ||
-                            (receiverLocal != nil && state.ScopedLocals.Contains(receiverLocal))
+                        let sliceSubjectScoped = subjectIsFunctionLocal | (
+                            if receiverLocal != nil {
+                                ReadLocalScope(state, receiverLocal)
+                            } else {
+                                default(EscapeScope)
+                            }
+                        )
                         EvaluatePattern(
                             listPattern.Elements[sliceIndex],
                             listPattern.ElementType,
@@ -4894,10 +5131,10 @@ internal partial class StatementBinder {
                     failState = accumulatedFail
                 }
                 case slicePattern is BoundSlicePattern {
-                    if subjectIsFunctionLocal &&
+                    if (subjectIsFunctionLocal.Depth != 0) &&
                         slicePattern.Variable is {} sliceVar &&
                         TypeSymbol.IsByRefLike(sliceVar.Type) {
-                        MarkLocalScoped(state, sliceVar)
+                        MarkLocalScoped(state, sliceVar, subjectIsFunctionLocal)
                     }
                     if slicePattern.Pattern is {} subPattern {
                         EvaluatePattern(
@@ -4988,39 +5225,32 @@ internal partial class StatementBinder {
             variable VariableSymbol,
             state FlowState,
             visited HashSet[LocalVariableSymbol]?
-        ) bool {
+        ) EscapeScope {
             switch variable {
                 case parameter is ParameterSymbol {
+                    if trackLexicalSlots {
+                        return false
+                    }
                     if parameter.IsReceiverParameter {
                         return IsExplicitlyScopedReceiver(parameter)
                     }
                     return parameter.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
                 }
                 case local is LocalVariableSymbol {
-                    if IsExplicitlyScopedLocal(local) {
+                    if IsFunctionScopedLocal(local) {
                         return true
                     }
                     if local.RefKind != RefKind.None {
                         if TryReadCapturedAliasFromState(local, state) is {} refAlias {
-                            if refAlias.HasScopedTarget {
-                                return true
+                            let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+                            if !seen.Add(local) {
+                                return !trackLexicalSlots
                             }
-                            if refAlias.Targets.Count > 0 {
-                                let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
-                                if !seen.Add(local) {
-                                    return true
-                                }
-                                try {
-                                    for target in refAlias.Targets {
-                                        if HasFunctionLocalVariableEscapeScope(target, state, seen) {
-                                            return true
-                                        }
-                                    }
-                                } finally {
-                                    seen.Remove(local)
-                                }
+                            try {
+                                return ReadCapturedAddressEscapeScope(refAlias, state, seen)
+                            } finally {
+                                seen.Remove(local)
                             }
-                            return false
                         }
                         if local.ManagedReferenceOrigin is {} origin {
                             let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
@@ -5036,8 +5266,8 @@ internal partial class StatementBinder {
                         return false
                     }
                     if local.Type is ByRefTypeSymbol {
-                        if state.ScopedLocals.Contains(local) {
-                            return true
+                        if state.ScopedLocals.ContainsKey(local) {
+                            return ReadLocalScope(state, local)
                         }
                         if state.PointerTargets.TryGetValue(local, out var ptrTargets) {
                             let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
@@ -5046,8 +5276,9 @@ internal partial class StatementBinder {
                             }
                             try {
                                 for target in ptrTargets {
-                                    if HasFunctionLocalVariableEscapeScope(target, state, seen) {
-                                        return true
+                                    let targetScope = HasFunctionLocalVariableEscapeScope(target, state, seen)
+                                    if targetScope {
+                                        return targetScope
                                     }
                                 }
                             } finally {
@@ -5056,10 +5287,10 @@ internal partial class StatementBinder {
                         }
                         return fallbackLocalIsScoped && local.IsScoped
                     }
-                    return state.ScopedLocals.Contains(local) || (fallbackLocalIsScoped && local.IsScoped)
+                    return ReadLocalScope(state, local) | (fallbackLocalIsScoped && local.IsScoped)
                 }
                 default {
-                    return false
+                    return ReadLocalScope(state, variable)
                 }
             }
         }
@@ -5095,18 +5326,18 @@ internal partial class StatementBinder {
             expression BoundExpression,
             state FlowState,
             visited HashSet[LocalVariableSymbol]?
-        ) bool -> switch expression {
+        ) EscapeScope -> switch expression {
             case varExpr is BoundVariableExpression: HasFunctionLocalVariableEscapeScope(
                 varExpr.Variable,
                 state,
                 visited
             )
-            case BoundFieldAccessExpression{Receiver: {} recv}: TypeSymbol.IsByRefLike(recv.Type) &&
-                ReadAddressBackedEscapeScope(recv, state, visited)
+            case BoundFieldAccessExpression{Receiver: {} recv}: TypeSymbol.IsByRefLike(recv.Type) &
+            ReadAddressBackedEscapeScope(recv, state, visited)
             case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: {} recv}: TypeSymbol.IsByRefLike(
                 recv.Type
-            ) &&
-                ReadAddressBackedEscapeScope(recv, state, visited)
+            ) &
+            ReadAddressBackedEscapeScope(recv, state, visited)
             case tuple is BoundTupleElementAccessExpression: ReadAddressBackedEscapeScope(
                 tuple.Receiver,
                 state,
@@ -5117,8 +5348,8 @@ internal partial class StatementBinder {
                 condAddr.WhenTrueOperand,
                 state,
                 visited
-            ) ||
-                ReadAddressBackedEscapeScope(condAddr.WhenFalseOperand, state, visited)
+            ) |
+            ReadAddressBackedEscapeScope(condAddr.WhenFalseOperand, state, visited)
             default: false
         }
 
@@ -5126,7 +5357,7 @@ internal partial class StatementBinder {
             expression BoundExpression,
             state FlowState,
             visited HashSet[LocalVariableSymbol]?
-        ) bool {
+        ) EscapeScope {
             if evaluatedRefReturnTargets.TryGetValue(expression, out var evalRefTarget) {
                 return ReadCapturedAddressEscapeScope(evalRefTarget, state, visited)
             }
@@ -5144,14 +5375,14 @@ internal partial class StatementBinder {
                     return ReadPostArgumentRefTargetEscapeScope(spill.Value, state, visited)
                 }
                 case cond is BoundConditionalExpression {
-                    return ReadPostArgumentRefTargetEscapeScope(cond.WhenTrue, state, visited) ||
-                        ReadPostArgumentRefTargetEscapeScope(cond.WhenFalse, state, visited)
+                    return ReadPostArgumentRefTargetEscapeScope(cond.WhenTrue, state, visited) |
+                    ReadPostArgumentRefTargetEscapeScope(cond.WhenFalse, state, visited)
                 }
                 case conv is BoundConversionExpression {
                     return ReadPostArgumentRefTargetEscapeScope(conv.Expression, state, visited)
                 }
                 case BoundClrConstructorCallExpression{FunctionLocalEscape: true} {
-                    return true
+                    return !trackLexicalSlots
                 }
                 default {
                     if RefCapabilities.TryGetRefReturnEscapeSources(
@@ -5163,22 +5394,19 @@ internal partial class StatementBinder {
                         out _,
                         widenUnverifiedOut: true
                     ) {
-                        if callReceiver != nil &&
-                            TypeSymbol.IsByRefLike(UnwrapByRefType(callReceiver.Type)) &&
-                            ReadPostArgumentRefTargetEscapeScope(callReceiver, state, visited) {
-                            return true
+                        var result EscapeScope = false
+                        if callReceiver != nil && TypeSymbol.IsByRefLike(UnwrapByRefType(callReceiver.Type)) {
+                            result = ReadPostArgumentRefTargetEscapeScope(callReceiver, state, visited)
                         }
                         for arg in byRefArgs {
-                            if TypeSymbol.IsByRefLike(UnwrapByRefType(arg.Type)) &&
-                                ReadPostArgumentRefTargetEscapeScope(arg, state, visited) {
-                                return true
+                            if TypeSymbol.IsByRefLike(UnwrapByRefType(arg.Type)) {
+                                result = result | ReadPostArgumentRefTargetEscapeScope(arg, state, visited)
                             }
                         }
                         for arg in byValByRefLikeArgs {
-                            if ReadPostArgumentRefTargetEscapeScope(arg, state, visited) {
-                                return true
-                            }
+                            result = result | ReadPostArgumentRefTargetEscapeScope(arg, state, visited)
                         }
+                        return result
                     }
                     return false
                 }
@@ -5190,7 +5418,7 @@ internal partial class StatementBinder {
             state FlowState,
             emitDiagnostics bool,
             visited HashSet[LocalVariableSymbol]? = nil
-        ) bool {
+        ) EscapeScope {
             if expression is BoundCallOperationExpression{IsElidedConditionalCall: true} {
                 return false
             }
@@ -5202,27 +5430,27 @@ internal partial class StatementBinder {
                             let _ = EvaluateExpression(elem, state, emitDiagnostics, visited)
                         }
                     }
-                    return true
+                    return !trackLexicalSlots
                 }
                 case varExpr is BoundVariableExpression {
                     return HasFunctionLocalVariableEscapeScope(varExpr.Variable, state, visited)
                 }
                 case conv is BoundConversionExpression {
                     let innerScoped = EvaluateExpression(conv.Expression, state, emitDiagnostics, visited)
-                    return innerScoped &&
-                        (
-                            TypeSymbol.IsByRefLike(conv.Expression.Type) ||
-                                conv.Expression is BoundStackAllocExpression ||
-                                conv.Expression.Type is ByRefTypeSymbol ||
-                                conv.Expression.Type is PointerTypeSymbol
-                        )
+                    return innerScoped &
+                    (
+                        TypeSymbol.IsByRefLike(conv.Expression.Type) ||
+                            conv.Expression is BoundStackAllocExpression ||
+                            conv.Expression.Type is ByRefTypeSymbol ||
+                            conv.Expression.Type is PointerTypeSymbol
+                    )
                 }
                 case asExpr is BoundAsExpression {
                     return EvaluateExpression(asExpr.Expression, state, emitDiagnostics, visited)
                 }
                 case unary is BoundUnaryExpression {
                     let operandScoped = EvaluateExpression(unary.Operand, state, emitDiagnostics, visited)
-                    return TypeSymbol.IsByRefLike(unary.Type) && operandScoped
+                    return TypeSymbol.IsByRefLike(unary.Type) & operandScoped
                 }
                 case binary is BoundBinaryExpression {
                     let leftScoped = EvaluateExpression(binary.Left, state, emitDiagnostics, visited)
@@ -5232,10 +5460,10 @@ internal partial class StatementBinder {
                         let rightState = CloneState(state)
                         let rightScoped = EvaluateExpression(binary.Right, rightState, emitDiagnostics, visited)
                         UnionInto(state, rightState)
-                        return TypeSymbol.IsByRefLike(binary.Type) && (leftScoped || rightScoped)
+                        return TypeSymbol.IsByRefLike(binary.Type) & (leftScoped | rightScoped)
                     }
                     let rightScoped = EvaluateExpression(binary.Right, state, emitDiagnostics, visited)
-                    return TypeSymbol.IsByRefLike(binary.Type) && (leftScoped || rightScoped)
+                    return TypeSymbol.IsByRefLike(binary.Type) & (leftScoped | rightScoped)
                 }
                 case cond is BoundConditionalExpression {
                     let _ = EvaluateExpression(cond.Condition, state, emitDiagnostics, visited)
@@ -5245,7 +5473,7 @@ internal partial class StatementBinder {
                     let falseScoped = EvaluateExpression(cond.WhenFalse, falseState, emitDiagnostics, visited)
                     UnionInto(trueState, falseState)
                     ReplaceState(state, trueState)
-                    return trueScoped || falseScoped
+                    return trueScoped | falseScoped
                 }
                 case condAddr is BoundConditionalAddressExpression {
                     let _ = EvaluateExpression(condAddr.Condition, state, emitDiagnostics, visited)
@@ -5261,17 +5489,26 @@ internal partial class StatementBinder {
                         visited
                     )
                     ExtractAddressTarget(condAddr.WhenFalseOperand, falseScoped, falseState, condCaptured, visited)
+                    if trackLexicalSlots {
+                        condCaptured.HasScopedTarget = ReadSlotBorrowScope(
+                            condAddr.WhenTrueOperand,
+                            trueState,
+                            visited
+                        ) |
+                        ReadSlotBorrowScope(condAddr.WhenFalseOperand, falseState, visited)
+                    }
                     evaluatedRefReturnTargets[condAddr] = condCaptured
                     UnionInto(trueState, falseState)
                     ReplaceState(state, trueState)
-                    return trueScoped || falseScoped
+                    return if trackLexicalSlots { condCaptured.HasScopedTarget } else { trueScoped | falseScoped }
                 }
                 case block is BoundBlockExpression {
                     if !block.Statements.IsDefaultOrEmpty {
                         let (outState, _) = AnalyzeBlock(
                             BoundBlockStatement(block.Syntax, block.Statements),
                             state,
-                            emitDiagnostics
+                            emitDiagnostics,
+                            reuseEntryState: true
                         )
                         ReplaceState(state, outState)
                     }
@@ -5282,7 +5519,8 @@ internal partial class StatementBinder {
                         let (outState, _) = AnalyzeBlock(
                             BoundBlockStatement(spill.Syntax, spill.SideEffects),
                             state,
-                            emitDiagnostics
+                            emitDiagnostics,
+                            reuseEntryState: true
                         )
                         ReplaceState(state, outState)
                     }
@@ -5292,7 +5530,7 @@ internal partial class StatementBinder {
                     let discScoped = EvaluateExpression(sw.Discriminant, state, emitDiagnostics, visited)
                     let joined = NewState()
                     let fallthroughState = CloneState(state)
-                    var resultScoped = false
+                    var resultScoped EscapeScope = false
                     var reachedCatchAll = false
                     for var pass = 0; pass < 2 && !reachedCatchAll; pass++ {
                         let visitDefault = pass == 1
@@ -5323,9 +5561,12 @@ internal partial class StatementBinder {
                             } else if !arm.PatternMatchesAllInputs {
                                 ReplaceState(fallthroughState, patternFailState)
                             }
-                            if EvaluateExpression(arm.Result, armState, emitDiagnostics, visited) {
-                                resultScoped = true
-                            }
+                            resultScoped = resultScoped | EvaluateExpression(
+                                arm.Result,
+                                armState,
+                                emitDiagnostics,
+                                visited
+                            )
                             UnionInto(joined, armState)
                             if arm.IsCatchAll {
                                 reachedCatchAll = true
@@ -5341,10 +5582,10 @@ internal partial class StatementBinder {
                 case nullCond is BoundNullConditionalAccessExpression {
                     let recvScoped = EvaluateExpression(nullCond.Receiver, state, emitDiagnostics, visited)
                     let notNullState = CloneState(state)
-                    if recvScoped &&
+                    if (recvScoped.Depth != 0) &&
                         nullCond.Capture is LocalVariableSymbol captureLocal &&
                         TypeSymbol.IsByRefLike(captureLocal.Type) {
-                        MarkLocalScoped(notNullState, captureLocal)
+                        MarkLocalScoped(notNullState, captureLocal, recvScoped)
                     }
                     let whenNotNullScoped = EvaluateExpression(
                         nullCond.WhenNotNull,
@@ -5370,12 +5611,14 @@ internal partial class StatementBinder {
                     return false
                 }
                 case lit is BoundStructLiteralExpression {
-                    var resultScoped = false
+                    var resultScoped EscapeScope = false
                     if lit.CopySource is {} copySource {
-                        if EvaluateExpression(copySource, state, emitDiagnostics, visited) &&
-                            TypeSymbol.IsByRefLike(lit.Type) {
-                            resultScoped = true
-                        }
+                        resultScoped = TypeSymbol.IsByRefLike(lit.Type) & EvaluateExpression(
+                            copySource,
+                            state,
+                            emitDiagnostics,
+                            visited
+                        )
                     }
                     let primaryParams = if lit.CallsPrimaryConstructor {
                         lit.StructType.PrimaryConstructorParameters
@@ -5389,12 +5632,15 @@ internal partial class StatementBinder {
                             if init.Property is {} prop {
                                 if prop.ImportedMember is PropertyInfo clrProp {
                                     let setter = clrProp.GetSetMethod(nonPublic: true)
-                                    if setter == nil ||
+                                    if !trackLexicalSlots &&
                                         (
-                                            !RefCapabilities.IsReadOnlyMethod(setter) &&
+                                            setter == nil ||
                                                 (
-                                                    !RefCapabilities.UsesUpdatedEscapeRules(setter) ||
-                                                        RefCapabilities.HasUnscopedRef(setter)
+                                                    !RefCapabilities.IsReadOnlyMethod(setter) &&
+                                                        (
+                                                            !RefCapabilities.UsesUpdatedEscapeRules(setter) ||
+                                                                RefCapabilities.HasUnscopedRef(setter)
+                                                        )
                                                 )
                                         ) {
                                         resultScoped = true
@@ -5407,7 +5653,7 @@ internal partial class StatementBinder {
                                     }
                                 } else if !prop.IsAutoProperty {
                                     let nativeSetter = prop.SetterSymbol
-                                    if nativeSetter == nil || nativeSetter.HasUnscopedRef {
+                                    if !trackLexicalSlots && (nativeSetter == nil || nativeSetter.HasUnscopedRef) {
                                         resultScoped = true
                                     }
                                     if nativeSetter != nil && !nativeSetter.Parameters.IsDefaultOrEmpty {
@@ -5415,7 +5661,7 @@ internal partial class StatementBinder {
                                     }
                                 }
                             }
-                            if valScoped &&
+                            if (valScoped.Depth != 0) &&
                                 (TypeSymbol.IsByRefLike(init.MemberType) || TypeSymbol.IsByRefLike(init.Value.Type)) {
                                 var paramScoped = setterValueParam != nil &&
                                     !setterValueParam.CanEscapeIncomingValueToCaller()
@@ -5428,7 +5674,7 @@ internal partial class StatementBinder {
                                     }
                                 }
                                 if !paramScoped {
-                                    resultScoped = true
+                                    resultScoped = resultScoped | valScoped
                                 }
                             }
                         }
@@ -5438,9 +5684,9 @@ internal partial class StatementBinder {
                 case fa is BoundFieldAccessExpression {
                     if fa.Receiver is {} recv {
                         let recvScoped = EvaluateExpression(recv, state, emitDiagnostics, visited)
-                        return TypeSymbol.IsByRefLike(UnwrapByRefType(fa.Type)) &&
-                            TypeSymbol.IsByRefLike(recv.Type) &&
-                            recvScoped
+                        return (
+                            TypeSymbol.IsByRefLike(UnwrapByRefType(fa.Type)) && TypeSymbol.IsByRefLike(recv.Type)
+                        ) & recvScoped
                     }
                     return false
                 }
@@ -5448,9 +5694,9 @@ internal partial class StatementBinder {
                     if prop.Property.IsAutoProperty {
                         if prop.Receiver is {} recv {
                             let recvScoped = EvaluateExpression(recv, state, emitDiagnostics, visited)
-                            return TypeSymbol.IsByRefLike(UnwrapByRefType(prop.Type)) &&
-                                TypeSymbol.IsByRefLike(recv.Type) &&
-                                recvScoped
+                            return (
+                                TypeSymbol.IsByRefLike(UnwrapByRefType(prop.Type)) && TypeSymbol.IsByRefLike(recv.Type)
+                            ) & recvScoped
                         }
                         return false
                     }
@@ -5486,23 +5732,28 @@ internal partial class StatementBinder {
                     }
                     if clrProp.Receiver is {} recv {
                         let recvScoped = EvaluateExpression(recv, state, emitDiagnostics, visited)
-                        return TypeSymbol.IsByRefLike(UnwrapByRefType(clrProp.Type)) &&
-                            TypeSymbol.IsByRefLike(recv.Type) &&
-                            recvScoped
+                        return (
+                            TypeSymbol.IsByRefLike(UnwrapByRefType(clrProp.Type)) && TypeSymbol.IsByRefLike(recv.Type)
+                        ) & recvScoped
                     }
                     return false
                 }
                 case idx is BoundIndexExpression {
                     let targetScoped = EvaluateExpression(idx.Target, state, emitDiagnostics, visited)
-                    var argScoped = false
+                    var argScoped EscapeScope = false
                     for indexExpr in idx.Indices {
-                        if EvaluateExpression(indexExpr, state, emitDiagnostics, visited) &&
-                            TypeSymbol.IsByRefLike(indexExpr.Type) {
-                            argScoped = true
-                        }
+                        argScoped = argScoped | (
+                            TypeSymbol.IsByRefLike(indexExpr.Type) & EvaluateExpression(
+                                indexExpr,
+                                state,
+                                emitDiagnostics,
+                                visited
+                            )
+                        )
                     }
-                    return TypeSymbol.IsByRefLike(UnwrapByRefType(idx.Type)) &&
-                        ((TypeSymbol.IsByRefLike(idx.Target.Type) && targetScoped) || argScoped)
+                    return TypeSymbol.IsByRefLike(UnwrapByRefType(idx.Type)) & (
+                        (TypeSymbol.IsByRefLike(idx.Target.Type) & targetScoped) | argScoped
+                    )
                 }
                 case clrIdx is BoundClrIndexExpression {
                     let getter = clrIdx.Indexer.GetGetMethod(nonPublic: true)
@@ -5528,18 +5779,26 @@ internal partial class StatementBinder {
                 case deref is BoundDereferenceExpression {
                     let innerScoped = EvaluateExpression(deref.Operand, state, emitDiagnostics, visited)
                     if deref.Operand is BoundVariableExpression{Variable: ParameterSymbol pointerParam} {
-                        return pointerParam.IsScoped ||
-                            pointerParam.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
+                        return !trackLexicalSlots &&
+                            (
+                                pointerParam.IsScoped ||
+                                    pointerParam.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
+                            )
                     }
                     return innerScoped
                 }
                 case addr is BoundAddressOfExpression {
-                    return EvaluateExpression(addr.Operand, state, emitDiagnostics, visited)
+                    let operandScoped = EvaluateExpression(addr.Operand, state, emitDiagnostics, visited)
+                    return if !trackLexicalSlots {
+                        operandScoped
+                    } else {
+                        !addr.IsUnmanaged & ReadSlotBorrowScope(addr.Operand, state, visited)
+                    }
                 }
                 case assign is BoundAssignmentExpression {
                     let valScoped = EvaluateExpression(assign.Expression, state, emitDiagnostics, visited)
                     if assign.Variable is LocalVariableSymbol{Name: "$$returnTemp"} {
-                        if emitDiagnostics && TypeSymbol.IsByRefLike(assign.Expression.Type) && valScoped {
+                        if emitDiagnostics && TypeSymbol.IsByRefLike(assign.Expression.Type) && (valScoped.Depth != 0) {
                             let loc = assign.Expression.Syntax?.Location ??
                                 assign.Syntax?.Location ??
                                 default(TextLocation)
@@ -5547,14 +5806,39 @@ internal partial class StatementBinder {
                         }
                         return valScoped
                     }
+                    if trackLexicalSlots &&
+                        assign.Variable is GlobalVariableSymbol{RequiresEntryPointLocalStorage: true} global {
+                        if emitDiagnostics {
+                            CheckSlotBorrowStore(
+                                global,
+                                valScoped,
+                                assign.Expression.Syntax?.Location ?? assign.Syntax?.Location ?? default(TextLocation)
+                            )
+                        }
+                        StoreLocalScope(state, global, valScoped)
+                        return valScoped
+                    }
                     if TypeSymbol.IsByRefLike(UnwrapByRefType(assign.Expression.Type)) ||
-                        TypeSymbol.IsByRefLike(UnwrapByRefType(assign.Variable.Type)) {
+                        TypeSymbol.IsByRefLike(UnwrapByRefType(assign.Variable.Type)) ||
+                        (trackLexicalSlots && assign.Variable.Type is ByRefTypeSymbol) {
                         if assign.Variable is LocalVariableSymbol ptrLocal &&
                             ptrLocal is not ParameterSymbol &&
                             ptrLocal.RefKind == RefKind.None &&
                             ptrLocal.Type is ByRefTypeSymbol {
                             let captured = CapturedAddress()
                             ExtractPointerTargetInfo(assign.Expression, valScoped, state, captured, visited)
+                            if trackLexicalSlots {
+                                captured.HasScopedTarget = valScoped
+                            }
+                            if emitDiagnostics {
+                                CheckSlotBorrowStore(
+                                    ptrLocal,
+                                    valScoped,
+                                    assign.Expression.Syntax?.Location ??
+                                        assign.Syntax?.Location ??
+                                        default(TextLocation)
+                                )
+                            }
                             ApplyPointerAssignment(state, ptrLocal, captured)
                         } else {
                             let loc = assign.Expression.Syntax?.Location ??
@@ -5580,7 +5864,7 @@ internal partial class StatementBinder {
                         capturedRecv = TryCapturePointerTarget(recvExpr, state, visited)
                     }
                     let valScoped = EvaluateExpression(fieldAssign.Value, state, emitDiagnostics, visited)
-                    if valScoped &&
+                    if (valScoped.Depth != 0) &&
                         (
                             TypeSymbol.IsByRefLike(fieldAssign.Value.Type) ||
                                 TypeSymbol.IsByRefLike(fieldAssign.Field.Type)
@@ -5591,7 +5875,7 @@ internal partial class StatementBinder {
                         if capturedRecv != nil {
                             ApplyCapturedAddressStore(
                                 capturedRecv,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: valScoped,
                                 isWholeOverwrite: false,
                                 fieldAssign.Value.Type,
                                 loc,
@@ -5602,7 +5886,7 @@ internal partial class StatementBinder {
                         } else if fieldAssign.ReceiverExpression is {} recvExpr {
                             ApplyExpressionStore(
                                 recvExpr,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: valScoped,
                                 isWholeOverwrite: false,
                                 fieldAssign.Value.Type,
                                 loc,
@@ -5612,7 +5896,7 @@ internal partial class StatementBinder {
                         } else if fieldAssign.Receiver is {} recvVar {
                             ApplyVariableStore(
                                 recvVar,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: valScoped,
                                 isWholeOverwrite: false,
                                 fieldAssign.Value.Type,
                                 loc,
@@ -5633,7 +5917,7 @@ internal partial class StatementBinder {
                             capturedRecv = TryCapturePointerTarget(recv, state, visited)
                         }
                         let valScoped = EvaluateExpression(propAssign.Value, state, emitDiagnostics, visited)
-                        if valScoped &&
+                        if (valScoped.Depth != 0) &&
                             (
                                 TypeSymbol.IsByRefLike(propAssign.Value.Type) ||
                                     TypeSymbol.IsByRefLike(propAssign.Property.Type)
@@ -5644,7 +5928,7 @@ internal partial class StatementBinder {
                             if capturedRecv != nil {
                                 ApplyCapturedAddressStore(
                                     capturedRecv,
-                                    sourceIsFunctionLocal: true,
+                                    sourceIsFunctionLocal: valScoped,
                                     isWholeOverwrite: false,
                                     propAssign.Value.Type,
                                     loc,
@@ -5655,7 +5939,7 @@ internal partial class StatementBinder {
                             } else if propAssign.Receiver is {} recv {
                                 ApplyExpressionStore(
                                     recv,
-                                    sourceIsFunctionLocal: true,
+                                    sourceIsFunctionLocal: valScoped,
                                     isWholeOverwrite: false,
                                     propAssign.Value.Type,
                                     loc,
@@ -5689,7 +5973,7 @@ internal partial class StatementBinder {
                         out var valScoped
                     )
                     if propAssign.Receiver == nil &&
-                        valScoped &&
+                        (valScoped.Depth != 0) &&
                         TypeSymbol.IsByRefLike(propAssign.Value.Type) &&
                         (setterParams.IsDefaultOrEmpty || setterParams[^1].CanEscapeIncomingValueToCaller()) &&
                         emitDiagnostics {
@@ -5720,7 +6004,7 @@ internal partial class StatementBinder {
                                 out var valScoped
                             )
                             if clrPropAssign.Receiver == nil &&
-                                valScoped &&
+                                (valScoped.Depth != 0) &&
                                 TypeSymbol.IsByRefLike(clrPropAssign.Value.Type) &&
                                 (parameters.IsDefaultOrEmpty || parameters[^1].CanEscapeIncomingValueToCaller()) &&
                                 emitDiagnostics {
@@ -5746,14 +6030,14 @@ internal partial class StatementBinder {
                             visited
                         )
                         let valScoped = EvaluateExpression(clrPropAssign.Value, state, emitDiagnostics, visited)
-                        if valScoped && TypeSymbol.IsByRefLike(clrPropAssign.Value.Type) {
+                        if (valScoped.Depth != 0) && TypeSymbol.IsByRefLike(clrPropAssign.Value.Type) {
                             let loc = clrPropAssign.Value.Syntax?.Location ??
                                 clrPropAssign.Syntax?.Location ??
                                 default(TextLocation)
                             if clrPropAssign.Receiver is {} recv {
                                 ApplyExpressionStore(
                                     recv,
-                                    sourceIsFunctionLocal: true,
+                                    sourceIsFunctionLocal: valScoped,
                                     isWholeOverwrite: false,
                                     clrPropAssign.Value.Type,
                                     loc,
@@ -5772,14 +6056,14 @@ internal partial class StatementBinder {
                         capturedRecv = TryCapturePointerTarget(recv, state, visited)
                     }
                     let valScoped = EvaluateExpression(clrPropAssign.Value, state, emitDiagnostics, visited)
-                    if valScoped && TypeSymbol.IsByRefLike(clrPropAssign.Value.Type) {
+                    if (valScoped.Depth != 0) && TypeSymbol.IsByRefLike(clrPropAssign.Value.Type) {
                         let loc = clrPropAssign.Value.Syntax?.Location ??
                             clrPropAssign.Syntax?.Location ??
                             default(TextLocation)
                         if capturedRecv != nil {
                             ApplyCapturedAddressStore(
                                 capturedRecv,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: valScoped,
                                 isWholeOverwrite: false,
                                 clrPropAssign.Value.Type,
                                 loc,
@@ -5790,7 +6074,7 @@ internal partial class StatementBinder {
                         } else if clrPropAssign.Receiver is {} recv {
                             ApplyExpressionStore(
                                 recv,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: valScoped,
                                 isWholeOverwrite: false,
                                 clrPropAssign.Value.Type,
                                 loc,
@@ -5810,11 +6094,12 @@ internal partial class StatementBinder {
                         capturedTarget = TryCapturePointerTarget(targetExpr, state, visited)
                     }
                     var escapingIndexType TypeSymbol? = nil
+                    var escapingScope EscapeScope = false
                     var escapingIndexLocation = default(TextLocation)
                     for indexExpr in idxAssign.Indices {
-                        if EvaluateExpression(indexExpr, state, emitDiagnostics, visited) &&
-                            TypeSymbol.IsByRefLike(indexExpr.Type) &&
-                            escapingIndexType == nil {
+                        let indexScope = EvaluateExpression(indexExpr, state, emitDiagnostics, visited)
+                        if TypeSymbol.IsByRefLike(indexExpr.Type) && indexScope.Depth > escapingScope.Depth {
+                            escapingScope = indexScope
                             escapingIndexType = indexExpr.Type
                             escapingIndexLocation = indexExpr.Syntax?.Location ??
                                 idxAssign.Syntax?.Location ??
@@ -5822,13 +6107,14 @@ internal partial class StatementBinder {
                         }
                     }
                     let valScoped = EvaluateExpression(idxAssign.Value, state, emitDiagnostics, visited)
-                    let escapingType = if valScoped && TypeSymbol.IsByRefLike(idxAssign.Value.Type) {
+                    let escapingType = if (valScoped.Depth != 0) && TypeSymbol.IsByRefLike(idxAssign.Value.Type) {
                         cast[TypeSymbol?](idxAssign.Value.Type)
                     } else {
                         escapingIndexType
                     }
                     if escapingType != nil {
-                        let loc = if valScoped && TypeSymbol.IsByRefLike(idxAssign.Value.Type) {
+                        let storeScope = valScoped | escapingScope
+                        let loc = if (valScoped.Depth != 0) && TypeSymbol.IsByRefLike(idxAssign.Value.Type) {
                             idxAssign.Value.Syntax?.Location ?? idxAssign.Syntax?.Location ?? default(TextLocation)
                         } else {
                             escapingIndexLocation
@@ -5836,7 +6122,7 @@ internal partial class StatementBinder {
                         if capturedTarget != nil {
                             ApplyCapturedAddressStore(
                                 capturedTarget,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: storeScope,
                                 isWholeOverwrite: false,
                                 escapingType,
                                 loc,
@@ -5847,7 +6133,7 @@ internal partial class StatementBinder {
                         } else if idxAssign.TargetExpression is {} targetExpr {
                             ApplyExpressionStore(
                                 targetExpr,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: storeScope,
                                 isWholeOverwrite: false,
                                 escapingType,
                                 loc,
@@ -5857,7 +6143,7 @@ internal partial class StatementBinder {
                         } else if idxAssign.Target is {} targetVar {
                             ApplyVariableStore(
                                 targetVar,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: storeScope,
                                 isWholeOverwrite: false,
                                 escapingType,
                                 loc,
@@ -5920,14 +6206,14 @@ internal partial class StatementBinder {
                         visited
                     )
                     let valueScoped = EvaluateExpression(clrIdxAssign.Value, state, emitDiagnostics, visited)
-                    if valueScoped && TypeSymbol.IsByRefLike(clrIdxAssign.Value.Type) {
+                    if (valueScoped.Depth != 0) && TypeSymbol.IsByRefLike(clrIdxAssign.Value.Type) {
                         let loc = clrIdxAssign.Value.Syntax?.Location ??
                             clrIdxAssign.Syntax?.Location ??
                             default(TextLocation)
                         if receiver != nil {
                             ApplyExpressionStore(
                                 receiver,
-                                sourceIsFunctionLocal: true,
+                                sourceIsFunctionLocal: valueScoped,
                                 isWholeOverwrite: false,
                                 clrIdxAssign.Value.Type,
                                 loc,
@@ -6133,7 +6419,7 @@ internal partial class StatementBinder {
                         emitDiagnostics,
                         visited
                     )
-                    return scoped || clrCtor.FunctionLocalEscape
+                    return scoped | (!trackLexicalSlots && clrCtor.FunctionLocalEscape)
                 }
                 case chain is BoundConstructorChainingExpression {
                     let thisReceiver = if function?.ThisParameter is {} thisParam {
@@ -6380,7 +6666,7 @@ internal partial class StatementBinder {
             state FlowState,
             emitDiagnostics bool,
             visited HashSet[LocalVariableSymbol]?
-        ) bool -> EvaluateCallLike(
+        ) EscapeScope -> EvaluateCallLike(
             callExpression,
             receiver,
             isReadOnlyMember,
@@ -6405,13 +6691,13 @@ internal partial class StatementBinder {
             state FlowState,
             emitDiagnostics bool,
             visited HashSet[LocalVariableSymbol]?,
-            out lastArgumentScoped bool
-        ) bool {
+            out lastArgumentScoped EscapeScope
+        ) EscapeScope {
             lastArgumentScoped = false
             let resultPointeeType = UnwrapByRefType(resultType)
             let isRefReturning = resultType is ByRefTypeSymbol || RefCapabilities.IsRefReturningAccess(callExpression)
-            var receiverValueScoped = false
-            var receiverRefScoped = false
+            var receiverValueScoped EscapeScope = false
+            var receiverRefScoped EscapeScope = false
             var capturedReceiver CapturedAddress? = nil
             var receiverRefReturnCapture CapturedAddress? = nil
             if receiver != nil {
@@ -6427,15 +6713,20 @@ internal partial class StatementBinder {
                     }
                 }
                 if !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
-                    RefCapabilities.ReceiverContributesRefScope(callExpression, receiver) &&
-                    HasLocalOrSpilledReceiverStorageScope(
-                        receiver,
-                        receiver.Type.StripToBareShape(),
-                        function,
-                        isReadOnlyMember,
-                        visited
-                    ) {
-                    receiverRefScoped = true
+                    RefCapabilities.ReceiverContributesRefScope(callExpression, receiver) {
+                    receiverRefScoped = if trackLexicalSlots {
+                        ReadSlotBorrowScope(receiver, state, visited)
+                    } else {
+                        cast[EscapeScope](
+                            HasLocalOrSpilledReceiverStorageScope(
+                                receiver,
+                                receiver.Type.StripToBareShape(),
+                                function,
+                                isReadOnlyMember,
+                                visited
+                            )
+                        )
+                    }
                 }
             }
             let argCount = if arguments.IsDefault { 0 } else { arguments.Length }
@@ -6449,7 +6740,7 @@ internal partial class StatementBinder {
                     IsByRef bool,
                     PointeeType TypeSymbol,
                     IsByRefLike bool,
-                    PreValScoped bool,
+                    PreValScoped EscapeScope,
                     CapturedTarget CapturedAddress?,
                     RefReturnCapture CapturedAddress?
                 )
@@ -6533,7 +6824,7 @@ internal partial class StatementBinder {
                         }
                     }
                 }
-                if target.Targets.Count == 0 && !target.HasCallerTarget && !target.HasScopedTarget {
+                if target.Targets.Count == 0 && !target.HasCallerTarget && (target.HasScopedTarget.Depth == 0) {
                     target.HasCallerTarget = true
                 }
                 refReturnTarget = target
@@ -6549,22 +6840,24 @@ internal partial class StatementBinder {
                 } else if IsPureAddressableStorage(receiver) {
                     receiverValueScoped = ReadAddressBackedEscapeScope(receiver, state, visited)
                 } else {
-                    receiverValueScoped = receiverValueScoped ||
-                        ReadPostArgumentRefTargetEscapeScope(receiver, state, visited)
+                    receiverValueScoped = receiverValueScoped |
+                    ReadPostArgumentRefTargetEscapeScope(receiver, state, visited)
                 }
             }
-            let escapeInputs = List[(SourceIndex int32, IsRefStorage bool, Location TextLocation, Type TypeSymbol)]()
+            let escapeInputs = List[
+                (SourceIndex int32, IsRefStorage bool, Location TextLocation, Type TypeSymbol, Scope EscapeScope)
+            ]()
             if receiver != nil {
                 let recvLoc = receiver.Syntax?.Location ?? callExpression.Syntax?.Location ?? default(TextLocation)
-                if TypeSymbol.IsByRefLike(receiver.Type) && receiverValueScoped {
-                    escapeInputs.Add((-1, false, recvLoc, receiver.Type))
+                if TypeSymbol.IsByRefLike(receiver.Type) && (receiverValueScoped.Depth != 0) {
+                    escapeInputs.Add((-1, false, recvLoc, receiver.Type, receiverValueScoped))
                 }
                 if receiverRefScoped {
-                    escapeInputs.Add((-1, true, recvLoc, receiver.Type))
+                    escapeInputs.Add((-1, true, recvLoc, receiver.Type, receiverRefScoped))
                 }
             }
-            var returnFromArgsScoped = false
-            var nonTrackedRefReturnScoped = false
+            var returnFromArgsScoped EscapeScope = false
+            var nonTrackedRefReturnScoped EscapeScope = false
             let outputArgs = List[
                 (
                     ArgIndex int32,
@@ -6582,32 +6875,43 @@ internal partial class StatementBinder {
                     } else if IsPureAddressableStorage(entry.Operand) {
                         ReadAddressBackedEscapeScope(entry.Operand, state, visited)
                     } else {
-                        entry.PreValScoped || ReadPostArgumentRefTargetEscapeScope(entry.Operand, state, visited)
+                        entry.PreValScoped | ReadPostArgumentRefTargetEscapeScope(entry.Operand, state, visited)
                     }
                 } else {
                     entry.PreValScoped
                 }
+                let hasScopedContract = trackLexicalSlots && (param?.IsScoped ?? false)
                 let canEscapeValue = param == nil ||
-                    RefCapabilities.CanParameterEscapeIncomingValueToCaller(param, trustParameterScopedContract)
+                    (
+                        !(hasScopedContract && param.RefKind == RefKind.None) &&
+                            RefCapabilities.CanParameterEscapeIncomingValueToCaller(param, trustParameterScopedContract)
+                    )
                 let argLoc = entry.Arg.Syntax?.Location ??
                     entry.Operand.Syntax?.Location ??
                     callExpression.Syntax?.Location ??
                     default(TextLocation)
-                let effectiveRefScope = if param != nil {
+                let effectiveRefScope = if hasScopedContract {
+                    ParameterRefScope.FunctionLocal
+                } else if param != nil {
                     RefCapabilities.GetEffectiveParameterRefScope(param, trustParameterScopedContract)
                 } else {
                     ParameterRefScope.ReturnOnly
                 }
-                if entry.IsByRefLike && canEscapeValue && argValScoped {
-                    returnFromArgsScoped = true
-                    escapeInputs.Add((entry.ArgIndex, false, argLoc, entry.PointeeType))
+                if entry.IsByRefLike && canEscapeValue && (argValScoped.Depth != 0) {
+                    returnFromArgsScoped = returnFromArgsScoped | argValScoped
+                    escapeInputs.Add((entry.ArgIndex, false, argLoc, entry.PointeeType, argValScoped))
                     if !entry.IsByRef || effectiveRefScope == ParameterRefScope.FunctionLocal {
                         nonTrackedRefReturnScoped = true
                     }
                 }
                 if entry.IsByRef {
                     let refScope = effectiveRefScope
-                    if refScope != ParameterRefScope.FunctionLocal &&
+                    let storageScope EscapeScope = if refScope == ParameterRefScope.FunctionLocal ||
+                        (trackLexicalSlots && entry.Arg is BoundAddressOfExpression{IsUnmanaged: true}) {
+                        false
+                    } else if trackLexicalSlots {
+                        ReadSlotBorrowScope(entry.Operand, state, visited)
+                    } else {
                         HasFunctionLocalRefScope(
                             entry.Operand,
                             function,
@@ -6616,17 +6920,19 @@ internal partial class StatementBinder {
                             nil,
                             visited,
                             widenUnverifiedOut: true
-                        ) {
+                        )
+                    }
+                    if storageScope {
                         if !isRefReturning ||
                             !RefCapabilities.IsDescriptorForwardingRefReturn(
                                 requireRefReturn: true,
                                 resultType,
                                 entry.PointeeType
                             ) {
-                            returnFromArgsScoped = true
+                            returnFromArgsScoped = returnFromArgsScoped | storageScope
                         }
                         if refScope == ParameterRefScope.Caller {
-                            escapeInputs.Add((entry.ArgIndex, true, argLoc, entry.PointeeType))
+                            escapeInputs.Add((entry.ArgIndex, true, argLoc, entry.PointeeType, storageScope))
                         }
                     }
                     let refKind = if param != nil {
@@ -6649,25 +6955,25 @@ internal partial class StatementBinder {
                     }
                 }
             }
-            var receiverTaintedByCall = false
+            var receiverTaintedByCall EscapeScope = false
             if receiver != nil &&
                 TypeSymbol.IsByRefLike(receiver.Type) &&
                 RefCapabilities.ReceiverMayBeMutatedByMemberAccess(receiver, isReadOnlyMember) {
-                let receiverMayStoreOwnStorage = receiverRefScoped &&
+                let receiverMayStoreOwnStorage = (receiverRefScoped.Depth != 0) &&
                     RefCapabilities.ReceiverMayStoreOwnStorage(callExpression, receiver)
-                var foundOther = false
+                var otherScope EscapeScope = false
                 var otherLoc = default(TextLocation)
                 var otherType TypeSymbol? = nil
                 for input in escapeInputs {
-                    if input.SourceIndex != -1 || (input.IsRefStorage && receiverMayStoreOwnStorage) {
-                        foundOther = true
+                    if (input.SourceIndex != -1 || (input.IsRefStorage && receiverMayStoreOwnStorage)) &&
+                        input.Scope.Depth > otherScope.Depth {
+                        otherScope = input.Scope
                         otherLoc = input.Location
                         otherType = input.Type
-                        break
                     }
                 }
-                if foundOther {
-                    receiverTaintedByCall = true
+                if otherScope {
+                    receiverTaintedByCall = otherScope
                     let loc = if otherLoc.Text != nil {
                         otherLoc
                     } else {
@@ -6676,7 +6982,7 @@ internal partial class StatementBinder {
                     if capturedReceiver != nil {
                         ApplyCapturedAddressStore(
                             capturedReceiver,
-                            sourceIsFunctionLocal: true,
+                            sourceIsFunctionLocal: otherScope,
                             isWholeOverwrite: false,
                             otherType ?? receiver.Type,
                             loc,
@@ -6687,7 +6993,7 @@ internal partial class StatementBinder {
                     } else {
                         ApplyExpressionStore(
                             receiver,
-                            sourceIsFunctionLocal: true,
+                            sourceIsFunctionLocal: otherScope,
                             isWholeOverwrite: false,
                             otherType ?? receiver.Type,
                             loc,
@@ -6698,18 +7004,18 @@ internal partial class StatementBinder {
                 }
             }
             for output in outputArgs {
-                var foundOther = false
+                var otherScope EscapeScope = false
                 var otherLoc = default(TextLocation)
                 var otherType TypeSymbol? = nil
                 for input in escapeInputs {
-                    if input.SourceIndex != output.ArgIndex || input.IsRefStorage {
-                        foundOther = true
+                    if (input.SourceIndex != output.ArgIndex || input.IsRefStorage) &&
+                        input.Scope.Depth > otherScope.Depth {
+                        otherScope = input.Scope
                         otherLoc = input.Location
                         otherType = input.Type
-                        break
                     }
                 }
-                if foundOther {
+                if otherScope {
                     let loc = if otherLoc.Text != nil {
                         otherLoc
                     } else {
@@ -6718,7 +7024,7 @@ internal partial class StatementBinder {
                     if output.CapturedTarget is {} capturedOut {
                         ApplyCapturedAddressStore(
                             capturedOut,
-                            sourceIsFunctionLocal: true,
+                            sourceIsFunctionLocal: otherScope,
                             isWholeOverwrite: output.IsOut,
                             otherType ?? output.PointeeType,
                             loc,
@@ -6729,7 +7035,7 @@ internal partial class StatementBinder {
                     } else {
                         ApplyExpressionStore(
                             output.Operand,
-                            sourceIsFunctionLocal: true,
+                            sourceIsFunctionLocal: otherScope,
                             isWholeOverwrite: output.IsOut,
                             otherType ?? output.PointeeType,
                             loc,
@@ -6762,10 +7068,22 @@ internal partial class StatementBinder {
                     }
                 }
             }
+            if trackLexicalSlots {
+                let hasNarrowOrigin = returnFromArgsScoped | receiverRefScoped |
+                (
+                    (receiver != nil && TypeSymbol.IsByRefLike(receiver.Type)) & (
+                        receiverValueScoped | receiverTaintedByCall
+                    )
+                )
+                if refReturnTarget != nil {
+                    refReturnTarget.HasScopedTarget = hasNarrowOrigin
+                }
+                return (isRefReturning || TypeSymbol.IsByRefLike(resultPointeeType)) & hasNarrowOrigin
+            }
             if !TypeSymbol.IsByRefLike(resultPointeeType) {
                 return false
             }
-            var postCallByRefArgScoped = false
+            var postCallByRefArgScoped EscapeScope = false
             for entry in evaluatedArgs {
                 if entry.IsByRef && entry.IsByRefLike && (entry.Parameter?.RefKind != RefKind.Out || isRefReturning) {
                     let postScoped = if entry.CapturedTarget is {} capturedArg {
@@ -6781,16 +7099,21 @@ internal partial class StatementBinder {
                     }
                 }
             }
-            let postCallReceiverValueScoped = receiverValueScoped || receiverTaintedByCall
-            let receiverStorageEscapesReturn = receiverRefScoped &&
+            let postCallReceiverValueScoped = receiverValueScoped | receiverTaintedByCall
+            let receiverStorageEscapesReturn = (receiverRefScoped.Depth != 0) &&
                 (!isRefReturning || RefCapabilities.MayContainByRefLikeRefField(resultPointeeType))
             if refReturnTarget != nil &&
-                ((nonTrackedRefReturnScoped && refReturnTarget.HasCallerTarget) || receiverStorageEscapesReturn) {
+                (
+                    ((nonTrackedRefReturnScoped.Depth != 0) && refReturnTarget.HasCallerTarget) ||
+                        receiverStorageEscapesReturn
+                ) {
                 refReturnTarget.HasScopedTarget = true
             }
-            return returnFromArgsScoped ||
-                postCallByRefArgScoped ||
-                (receiver != nil && TypeSymbol.IsByRefLike(receiver.Type) && postCallReceiverValueScoped) ||
+            return (returnFromArgsScoped.Depth != 0) ||
+                (postCallByRefArgScoped.Depth != 0) ||
+                (
+                    receiver != nil && TypeSymbol.IsByRefLike(receiver.Type) && (postCallReceiverValueScoped.Depth != 0)
+                ) ||
                 receiverStorageEscapesReturn
         }
 
@@ -6799,7 +7122,7 @@ internal partial class StatementBinder {
             state FlowState,
             emitDiagnostics bool,
             visited HashSet[LocalVariableSymbol]?
-        ) bool {
+        ) EscapeScope {
             if interp.Handler is not{} handler {
                 for part in interp.Parts {
                     if !part.IsLiteral && part.Value is {} partVal {
@@ -6878,8 +7201,8 @@ internal partial class StatementBinder {
                 emitDiagnostics,
                 visited
             )
-            if ctorScoped && TypeSymbol.IsByRefLike(handler.HandlerType) {
-                MarkLocalScoped(state, handlerLocal)
+            if (ctorScoped.Depth != 0) && TypeSymbol.IsByRefLike(handler.HandlerType) {
+                MarkLocalScoped(state, handlerLocal, ctorScoped)
             }
             var gated = handler.HasTrailingOutBool
             let joinedState = if gated { CloneState(state) } else { NewState() }
@@ -6976,17 +7299,17 @@ internal partial class StatementBinder {
                     }
                 } else {
                     let partScoped = EvaluateExpression(partVal, state, emitDiagnostics, visited)
-                    if partScoped &&
+                    if (partScoped.Depth != 0) &&
                         TypeSymbol.IsByRefLike(partVal.Type) &&
                         TypeSymbol.IsByRefLike(handler.HandlerType) {
-                        MarkLocalScoped(state, handlerLocal)
+                        MarkLocalScoped(state, handlerLocal, partScoped)
                     }
                 }
             }
             if gated {
                 UnionInto(state, joinedState)
             }
-            let handlerScoped = TypeSymbol.IsByRefLike(handler.HandlerType) && state.ScopedLocals.Contains(handlerLocal)
+            let handlerScoped = TypeSymbol.IsByRefLike(handler.HandlerType) & ReadLocalScope(state, handlerLocal)
             state.ScopedLocals.Remove(handlerLocal)
             if tryTaintedAccumulator is {} acc {
                 acc.ScopedLocals.Remove(handlerLocal)
@@ -6996,7 +7319,7 @@ internal partial class StatementBinder {
 
         private func ApplyVariableStore(
             variable VariableSymbol,
-            sourceIsFunctionLocal bool,
+            sourceIsFunctionLocal EscapeScope,
             isWholeOverwrite bool,
             valueType TypeSymbol,
             location TextLocation,
@@ -7006,7 +7329,7 @@ internal partial class StatementBinder {
         ) {
             switch variable {
                 case parameter is ParameterSymbol {
-                    if !sourceIsFunctionLocal {
+                    if sourceIsFunctionLocal.Depth == 0 {
                         return
                     }
                     let destinationIsScoped = (
@@ -7046,7 +7369,7 @@ internal partial class StatementBinder {
                                     emitDiagnostics,
                                     seen
                                 )
-                            } else if sourceIsFunctionLocal && emitDiagnostics {
+                            } else if (sourceIsFunctionLocal.Depth != 0) && emitDiagnostics {
                                 ReportStoreEscape(location, valueType)
                             }
                         } finally {
@@ -7055,13 +7378,30 @@ internal partial class StatementBinder {
                         return
                     }
                     if sourceIsFunctionLocal {
-                        MarkLocalScoped(state, local)
-                    } else if isWholeOverwrite && !IsExplicitlyScopedLocal(local) {
+                        if isWholeOverwrite {
+                            StoreLocalScope(state, local, sourceIsFunctionLocal)
+                        } else {
+                            MarkLocalScoped(state, local, sourceIsFunctionLocal)
+                        }
+                        if emitDiagnostics {
+                            CheckSlotBorrowStore(local, sourceIsFunctionLocal, location)
+                        }
+                    } else if isWholeOverwrite && !IsFunctionScopedLocal(local) {
                         state.ScopedLocals.Remove(local)
                     }
                 }
+                case global is GlobalVariableSymbol when trackLexicalSlots && global.RequiresEntryPointLocalStorage {
+                    if emitDiagnostics {
+                        CheckSlotBorrowStore(global, sourceIsFunctionLocal, location)
+                    }
+                    if isWholeOverwrite {
+                        StoreLocalScope(state, global, sourceIsFunctionLocal)
+                    } else if sourceIsFunctionLocal {
+                        MarkLocalScoped(state, global, sourceIsFunctionLocal)
+                    }
+                }
                 default {
-                    if sourceIsFunctionLocal && emitDiagnostics {
+                    if (sourceIsFunctionLocal.Depth != 0) && emitDiagnostics {
                         ReportStoreEscape(location, valueType)
                     }
                 }
@@ -7070,20 +7410,20 @@ internal partial class StatementBinder {
 
         private func ApplyPointerStore(
             pointer BoundExpression,
-            sourceIsFunctionLocal bool,
+            sourceIsFunctionLocal EscapeScope,
             valueType TypeSymbol,
             location TextLocation,
             state FlowState,
             emitDiagnostics bool,
             visited HashSet[LocalVariableSymbol]? = nil
         ) {
-            if !sourceIsFunctionLocal {
+            if sourceIsFunctionLocal.Depth == 0 {
                 return
             }
             if pointer is BoundAddressOfExpression addr {
                 ApplyExpressionStore(
                     addr.Operand,
-                    sourceIsFunctionLocal: true,
+                    sourceIsFunctionLocal,
                     isWholeOverwrite: false,
                     valueType,
                     location,
@@ -7098,7 +7438,7 @@ internal partial class StatementBinder {
                     for target in ptrTargets {
                         ApplyVariableStore(
                             target,
-                            sourceIsFunctionLocal: true,
+                            sourceIsFunctionLocal,
                             isWholeOverwrite: false,
                             valueType,
                             location,
@@ -7110,7 +7450,7 @@ internal partial class StatementBinder {
                 }
                 if (
                     state.CallerScopedPointers.Contains(ptrLocal) ||
-                        (!state.PointerTargets.ContainsKey(ptrLocal) && !state.ScopedLocals.Contains(ptrLocal))
+                        (!state.PointerTargets.ContainsKey(ptrLocal) && !state.ScopedLocals.ContainsKey(ptrLocal))
                 ) &&
                     emitDiagnostics {
                     ReportStoreEscape(location, valueType)
@@ -7122,7 +7462,7 @@ internal partial class StatementBinder {
 
         private func ApplyExpressionStore(
             target BoundExpression,
-            sourceIsFunctionLocal bool,
+            sourceIsFunctionLocal EscapeScope,
             isWholeOverwrite bool,
             valueType TypeSymbol,
             location TextLocation,
@@ -7155,7 +7495,7 @@ internal partial class StatementBinder {
                             emitDiagnostics,
                             visited
                         )
-                    } else if sourceIsFunctionLocal && emitDiagnostics {
+                    } else if (sourceIsFunctionLocal.Depth != 0) && emitDiagnostics {
                         ReportStoreEscape(location, valueType)
                     }
                 }
@@ -7171,7 +7511,7 @@ internal partial class StatementBinder {
                             emitDiagnostics,
                             visited
                         )
-                    } else if sourceIsFunctionLocal && emitDiagnostics {
+                    } else if (sourceIsFunctionLocal.Depth != 0) && emitDiagnostics {
                         ReportStoreEscape(location, valueType)
                     }
                 }
@@ -7279,7 +7619,7 @@ internal partial class StatementBinder {
                     )
                 }
                 default {
-                    if sourceIsFunctionLocal && emitDiagnostics {
+                    if (sourceIsFunctionLocal.Depth != 0) && emitDiagnostics {
                         ReportStoreEscape(location, valueType)
                     }
                 }
@@ -7287,6 +7627,9 @@ internal partial class StatementBinder {
         }
 
         private func ReportReturnEscape(location TextLocation, type TypeSymbol) {
+            if trackLexicalSlots {
+                return
+            }
             diagnostics?.ReportByRefLikeEscape(
                 location,
                 type,
@@ -7295,6 +7638,10 @@ internal partial class StatementBinder {
         }
 
         private func ReportStoreEscape(location TextLocation, type TypeSymbol) {
+            if trackLexicalSlots {
+                return
+            }
+            reportedStores?.Add(location)
             diagnostics?.ReportByRefLikeEscape(
                 location,
                 type,
@@ -7304,6 +7651,20 @@ internal partial class StatementBinder {
     }
 
     shared {
+        private func IsSlotScope(node SyntaxNode) bool -> node.Kind is SyntaxKind.BlockStatement or
+            SyntaxKind.BlockExpression or
+            SyntaxKind.CompilationUnit or
+            SyntaxKind.ForClauseStatement or
+            SyntaxKind.ForRangeStatement or
+            SyntaxKind.ForTupleRangeStatement or
+            SyntaxKind.AwaitForRangeStatement or
+            SyntaxKind.SwitchCase or
+            SyntaxKind.SwitchExpressionArm or
+            SyntaxKind.CatchClause or
+            SyntaxKind.IfLetStatement or
+            SyntaxKind.IfLetExpression or
+            SyntaxKind.WhileLetStatement
+
         internal var SpeculativeRollbackWorkCount int64
 
         internal func RecordSpeculativeRollbackWork(units int32 = 1) {
@@ -8397,7 +8758,11 @@ internal partial class StatementBinder {
         }
 
         /// Returns whether a body or signature can produce or store a by-ref-like value.
-        internal func MayNeedByRefLikeEscapeAnalysis(body BoundNode?, function FunctionSymbol?) bool {
+        internal func MayNeedByRefLikeEscapeAnalysis(
+            body BoundNode?,
+            function FunctionSymbol?,
+            includeManagedPointers bool = false
+        ) bool {
             if body == nil {
                 return false
             }
@@ -8413,7 +8778,7 @@ internal partial class StatementBinder {
                     }
                 }
             }
-            let scanner = ByRefLikePresenceScanner()
+            let scanner = ByRefLikePresenceScanner(includeManagedPointers)
             scanner.Visit(body)
             return scanner.Found
         }
@@ -8463,10 +8828,23 @@ internal partial class StatementBinder {
             function FunctionSymbol?,
             diagnostics DiagnosticBag
         ) {
-            if lowered == nil || !MayNeedByRefLikeEscapeAnalysis(lowered, function) {
+            if lowered == nil {
                 return
             }
-            ByRefLikeEscapeAnalyzer(function, diagnostics).Analyze(lowered)
+            let reportedStores = HashSet[TextLocation]()
+            if MayNeedByRefLikeEscapeAnalysis(lowered, function) {
+                ByRefLikeEscapeAnalyzer(function, diagnostics, reportedStores: reportedStores).Analyze(lowered)
+            }
+            let scanner = ByRefLikePresenceScanner(includeManagedPointers: true)
+            scanner.Visit(lowered)
+            if scanner.Found {
+                ByRefLikeEscapeAnalyzer(
+                    function,
+                    diagnostics,
+                    trackLexicalSlots: true,
+                    reportedStores: reportedStores
+                ).Analyze(lowered)
+            }
         }
 
         private func HasLocalOrSpilledReceiverStorageScope(

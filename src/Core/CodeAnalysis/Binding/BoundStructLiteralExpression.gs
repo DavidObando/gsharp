@@ -228,7 +228,16 @@ class BoundStructLiteralExpression : BoundExpression {
             } else {
                 syntax?.Location ?? default(TextLocation)
             }
-            diagnostics.ReportCannotAssign(location, field.Name)
+            if StructType.RequiresImportedZeroConstructor {
+                diagnostics.ReportMissingImportedZeroConstructor(
+                    Syntax?.Location ?? location,
+                    Type.ToString(),
+                    field.Name
+                )
+                return
+            } else {
+                diagnostics.ReportCannotAssign(location, field.Name)
+            }
         }
     }
 

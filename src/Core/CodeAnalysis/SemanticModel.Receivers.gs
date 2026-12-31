@@ -886,9 +886,16 @@ partial class SemanticModel {
     private func PeelConversions(node BoundExpression?, expression ExpressionSyntax) BoundExpression? {
         let receiverSyntax = AssignmentTargetSyntaxFacts.UnwrapParentheses(expression)
         var current = node
-        while current is BoundConversionExpression conversion &&
-            IsSynthesizedWrapper(conversion, conversion.Expression, receiverSyntax) {
-            current = conversion.Expression
+        while current != nil {
+            if current is BoundClrConversionCallExpression{ImplicitConversionOperand: {} operand} &&
+                IsSynthesizedWrapper(current, operand, receiverSyntax) {
+                current = operand
+            } else if current is BoundConversionExpression conversion &&
+                IsSynthesizedWrapper(conversion, conversion.Expression, receiverSyntax) {
+                current = conversion.Expression
+            } else {
+                break
+            }
         }
         return current
     }
@@ -978,7 +985,7 @@ partial class SemanticModel {
         inner BoundExpression,
         expression ExpressionSyntax? = nil
     ) bool -> (
-        wrapper is BoundConversionExpression &&
+        wrapper is (BoundConversionExpression or BoundClrConversionCallExpression) &&
             object.ReferenceEquals(wrapper.ImplicitConversionOperand, inner) &&
             (
                 expression == nil ||

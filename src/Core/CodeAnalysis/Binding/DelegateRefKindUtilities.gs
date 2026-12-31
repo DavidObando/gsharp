@@ -334,32 +334,10 @@ internal shared class DelegateRefKindUtilities {
             case group is BoundClrMethodGroupExpression {
                 return TryGetClrMethodGroupParameterRefKinds(group, out refKinds)
             }
-            case {Type: sourceDelegate is DelegateTypeSymbol} {
-                let sourceDelegateKinds = ImmutableArray.CreateBuilder[RefKind](sourceDelegate.Parameters.Length)
-                for parameter in sourceDelegate.Parameters {
-                    sourceDelegateKinds.Add(parameter.RefKind)
-                }
-                refKinds = sourceDelegateKinds.MoveToImmutable()
-                return true
-            }
-            case {Type: {ClrType: sourceType is Type}} when ClrTypeUtilities.IsDelegateType(sourceType) {
-                // Issue #3752: the third sibling of the same probe. A direct
-                // `Invoke` reflection answers null for a delegate closed over
-                // a MetadataLoadContext-projected type, which used to abandon
-                // the source's ref kinds entirely.
-                if ClrLoadContext.TryGetDelegateSignature(sourceType, out var sourceParameters, out _) {
-                    refKinds = GetDelegateParameterRefKinds(sourceType, sourceParameters.Length, out _)
-                    return true
-                }
-            }
-            case {Type: sourceFunction is FunctionTypeSymbol} {
-                let sourceFunctionKinds = ImmutableArray.CreateBuilder[RefKind](sourceFunction.Arity)
-                for var i = 0; i < sourceFunction.Arity; i++ {
-                    sourceFunctionKinds.Add(RefKind.None)
-                }
-                refKinds = sourceFunctionKinds.MoveToImmutable()
-                return true
-            }
+        }
+        if MemberLookup.TryGetDelegateFunctionTypeFromSymbol(expression.Type, out var signature) {
+            refKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(expression.Type, signature.Arity, out _)
+            return true
         }
         refKinds = default(ImmutableArray[RefKind])
         return false

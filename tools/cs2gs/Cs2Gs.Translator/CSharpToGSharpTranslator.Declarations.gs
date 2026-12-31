@@ -168,32 +168,41 @@ partial class CSharpToGSharpTranslator {
                         this.context.GetDeclaredSymbol(method),
                         entryPoint
                     ) {
-                        // Issue #1904: `Main`'s own `string[]` parameter may be
-                        // named anything (`args`, `arguments`, …), but the
-                        // top-level statements it is hoisted into only ever
-                        // declare the fixed, implicit `args` slot (ADR-0066
-                        // D1). Bind every reference to Main's parameter to that
-                        // identifier — the same patternBindings substitution
-                        // used for pattern-bound locals — for the duration of
-                        // the entry body's translation only.
-                        let renamedArgs = entryPoint!!.Parameters.Length == 1 &&
-                            entryPoint!!.Parameters[0].Name != "args"
-                        if renamedArgs {
-                            this.state.PatternBindings[entryPoint!!.Parameters[0]] = IdentifierExpression("args")
-                        }
-                        let body = this.TranslateBody(method, "entry point '${entryPoint!!.Name}'")
-                        if renamedArgs {
-                            this.state.PatternBindings.Remove(entryPoint!!.Parameters[0])
-                        }
-                        if body.Statements.Count == 0 {
-                            // An empty Main() hoisted to zero top-level statements leaves an
-                            // Exe with no entry point (GS0634); emit an explicit empty func Main.
+                        // Issue #7051: G# top-level statements already declare `args`.
+                        // Keep an explicit `func Main` when the entry body declares that name.
+                        if this.EntryMethodDeclaresArgs(method) {
                             let (entryFunc, _) = this.TranslateMethod(method, TypeDeclarationKind.Class)
                             if entryFunc != nil {
                                 funcs.Add(entryFunc)
                             }
                         } else {
-                            statements.AddRange(body.Statements)
+                            // Issue #1904: `Main`'s own `string[]` parameter may be
+                            // named anything (`args`, `arguments`, …), but the
+                            // top-level statements it is hoisted into only ever
+                            // declare the fixed, implicit `args` slot (ADR-0066
+                            // D1). Bind every reference to Main's parameter to that
+                            // identifier — the same patternBindings substitution
+                            // used for pattern-bound locals — for the duration of
+                            // the entry body's translation only.
+                            let renamedArgs = entryPoint!!.Parameters.Length == 1 &&
+                                entryPoint!!.Parameters[0].Name != "args"
+                            if renamedArgs {
+                                this.state.PatternBindings[entryPoint!!.Parameters[0]] = IdentifierExpression("args")
+                            }
+                            let body = this.TranslateBody(method, "entry point '${entryPoint!!.Name}'")
+                            if renamedArgs {
+                                this.state.PatternBindings.Remove(entryPoint!!.Parameters[0])
+                            }
+                            if body.Statements.Count == 0 {
+                                // An empty Main() hoisted to zero top-level statements leaves an
+                                // Exe with no entry point (GS0634); emit an explicit empty func Main.
+                                let (entryFunc, _) = this.TranslateMethod(method, TypeDeclarationKind.Class)
+                                if entryFunc != nil {
+                                    funcs.Add(entryFunc)
+                                }
+                            } else {
+                                statements.AddRange(body.Statements)
+                            }
                         }
                     }
                     case method is MethodDeclarationSyntax {
@@ -211,6 +220,38 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return (funcs, statements)
+        }
+
+        /// Issue #7051: detect a declaration of `args` in the entry method.
+        /// Skip the method's own parameters. Hoisting such a body to top-level
+        /// statements collides with the implicit `args` slot (GS0102).
+        /// Nested locals, patterns, lambdas, and local functions count too.
+        /// @param method The entry-point method declaration.
+        /// @returns Whether the method declares the identifier `args`.
+        private func EntryMethodDeclaresArgs(method MethodDeclarationSyntax) bool {
+            for node in method.DescendantNodes() {
+                let declaresArgs = switch node {
+                    case declarator is VariableDeclaratorSyntax:
+                    declarator.Identifier.ValueText == "args"
+                    case designation is SingleVariableDesignationSyntax:
+                    designation.Identifier.ValueText == "args"
+                    case loop is ForEachStatementSyntax:
+                    loop.Identifier.ValueText == "args"
+                    case catchDecl is CatchDeclarationSyntax:
+                    catchDecl.Identifier.ValueText == "args"
+                    case localFunction is LocalFunctionStatementSyntax:
+                    localFunction.Identifier.ValueText == "args"
+                    case parameter is ParameterSyntax:
+                    parameter.Identifier.ValueText == "args" &&
+                        !(parameter.Parent is ParameterListSyntax list && list.Parent == method)
+                    default:
+                    false
+                }
+                if declaresArgs {
+                    return true
+                }
+            }
+            return false
         }
 
         /// Issue #2382: translates a native C# top-level-statements program
@@ -236,16 +277,22 @@ partial class CSharpToGSharpTranslator {
         /// call-before-decl hoist behavior, issue #2231).
         /// @param globalStatements Every top-level `GlobalStatementSyntax` in this file, in source order.
         /// @param entryPoint The synthesized top-level-statements entry-point method symbol.
+        /// @param requiresMethod Whether the body needs an explicit `Main` frame for ref aliases.
         /// @returns The hoisted top-level funcs (capture-free local functions) and the entry's top-level
         /// statements.
         func TranslateTopLevelProgram(
             globalStatements IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax],
-            entryPoint IMethodSymbol?
+            entryPoint IMethodSymbol?,
+            requiresMethod bool
         )(Funcs IReadOnlyList[GNode], Statements IReadOnlyList[GNode]) {
             this.context.Report(
                 TranslationDiagnostic(
                     "GlobalStatement",
-                    "C# native top-level statements are translated directly to G# top-level statements (ADR-0066): a capture-free top-level local function is hoisted to a sibling top-level 'func', and a capturing one keeps its ordered 'let' binding among the statements (issue #2382).",
+                    if requiresMethod {
+                        "The entry point uses an explicit 'Main' because a ref foreach needs a local reference."
+                    } else {
+                        "C# native top-level statements are translated directly to G# top-level statements (ADR-0066): a capture-free top-level local function is hoisted to a sibling top-level 'func', and a capturing one keeps its ordered 'let' binding among the statements (issue #2382)."
+                    },
                     globalStatements[0].GetLocation(),
                     TranslationSeverity.Info
                 )
@@ -307,11 +354,10 @@ partial class CSharpToGSharpTranslator {
             }
             let topLevelHoistedStatements = HashSet[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax](
                 topLevelLocalFunctions.Where(
-                    (candidate LocalFunctionStatementSyntax) -> this.IsTopLevelLocalFunctionCaptureFree(
-                        candidate,
-                        argsParameter,
-                        enclosingSpan
-                    )
+                    (candidate LocalFunctionStatementSyntax) -> (
+                        !requiresMethod || candidate.Identifier.ValueText != "Main"
+                    ) &&
+                        this.IsTopLevelLocalFunctionCaptureFree(candidate, argsParameter, enclosingSpan, requiresMethod)
                 )
             )
             var shrank = true
@@ -388,6 +434,19 @@ partial class CSharpToGSharpTranslator {
                 if renamedArgs {
                     this.state.PatternBindings.Remove(argsParameter!!)
                 }
+            }
+            if requiresMethod {
+                let isAsync = entryPoint!!.IsAsync
+                funcs.Add(
+                    MethodDeclaration(
+                        "Main",
+                        []Parameter{Parameter("args", ArrayTypeReference(NamedTypeReference("string")))},
+                        this.MapDelegateLikeReturnType(entryPoint, isAsync, globalStatements[0].GetLocation()),
+                        BlockStatement(statements.OfType[GStatement]().ToList()),
+                        isAsync: isAsync
+                    )
+                )
+                statements.Clear()
             }
             return (funcs, statements)
         }
@@ -511,12 +570,12 @@ partial class CSharpToGSharpTranslator {
         private func IsTopLevelLocalFunctionCaptureFree(
             localFunction LocalFunctionStatementSyntax,
             argsParameter IParameterSymbol?,
-            enclosingSpan TextSpan
+            enclosingSpan TextSpan,
+            requiresMethod bool
         ) bool {
-            // A `static` local function can never capture in C# (CS8421) — the
-            // language guarantees this shape is already capture-free, so no
-            // body walk is needed.
-            if localFunction.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) {
+            // Static local functions cannot capture variables, but they can name
+            // constants that move inside an explicit Main.
+            if !requiresMethod && localFunction.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) {
                 return true
             }
             for id in localFunction.DescendantNodes().OfType[IdentifierNameSyntax]() {
@@ -1539,6 +1598,19 @@ partial class CSharpToGSharpTranslator {
                 for part in otherParts {
                     mergedMembers.AddRange(part.Members)
                 }
+            }
+            var hasRefFields = false
+            for field in mergedMembers.OfType[FieldDeclarationSyntax]() {
+                if field.Declaration.Type is RefTypeSyntax {
+                    this.context.ReportUnsupported(
+                        field,
+                        "G# cannot declare a CLR ref field. A value field would lose the alias."
+                    )
+                    hasRefFields = true
+                }
+            }
+            if hasRefFields {
+                return nil
             }
             // T2 (ADR-0115 §B.3): canonicalize immutable-field initialization.
             // A `let` field is read-only after construction but — like a C#
