@@ -39,7 +39,7 @@ partial class CSharpToGSharpTranslator {
                 return this.TranslateInvocationCore(invocation)
             }
             try {
-                return this.TranslateInvocationOnce(invocation)
+                return this.PreserveInitializedEventRefResult(invocation, this.TranslateInvocationOnce(invocation))
             } finally {
                 this.activeInvocations.Remove(invocation)
             }
@@ -191,6 +191,21 @@ partial class CSharpToGSharpTranslator {
                 return LiteralExpression.String(name)
             }
             if this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol invokedMethod {
+                if invokedMethod.ContainingType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                    invokedMethod.ContainingType.TypeArguments[0].TypeKind == TypeKind.Enum &&
+                    invokedMethod.Name == "ToString" &&
+                    invokedMethod.Parameters.Length == 0 &&
+                    invocation.Expression is MemberAccessExpressionSyntax nullableEnum &&
+                    !this.IsWithinExpressionTreeLambda(invocation) &&
+                    !this.IsWithinQuotedQueryClause(invocation) {
+                    let name = this.NewSpillName()
+                    return IfLetExpression(
+                        []IfLetBinding{IfLetBinding(name, this.TranslateExpression(nullableEnum.Expression))},
+                        nil,
+                        InvocationExpression(MemberAccessExpression(IdentifierExpression(name), "ToString")),
+                        LiteralExpression.String("")
+                    )
+                }
                 if invokedMethod.IsConditional {
                     this.ConditionalInvocations.Add(invocation)
                 }
@@ -5709,9 +5724,7 @@ partial class CSharpToGSharpTranslator {
                     effectiveCastTargetType
                 )
             }
-            if StripParentheses(cast.Expression).IsKind(
-                Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
-            ) &&
+            if IsNullOrSuppressedNull(cast.Expression) &&
                 (targetSymbol != nil && targetSymbol.IsReferenceType == true || targetType!!.IsNullable) {
                 // Typed null keeps overload selection without an unparseable
                 // conversion such as `[]char(nil)` or `Guid?(nil)`.
@@ -5721,10 +5734,10 @@ partial class CSharpToGSharpTranslator {
             if this.TranslateNarrowEnumCast(cast, operand, sourceSymbol, targetSymbol) is {} narrowEnum {
                 return narrowEnum
             }
-            let conversion = if sourceSymbol == nil || targetSymbol == nil {
+            let conversion = if targetSymbol == nil {
                 default(Conversion)
             } else {
-                this.context.Compilation.ClassifyConversion(sourceSymbol, targetSymbol)
+                this.context.SemanticModel.ClassifyConversion(cast.Expression, targetSymbol, isExplicitInSource: true)
             }
             if !(cast.Type is NullableTypeSyntax) &&
                 this.CastUsesCheckedReferenceConversion(cast) &&
@@ -5793,7 +5806,23 @@ partial class CSharpToGSharpTranslator {
             // heads, so `slice[T]?(value)` does not parse as a conversion call.
             // The intrinsic form accepts any type clause and preserves the
             // explicit nullable value conversion.
-            let unambiguous = this.CastUsesCheckedReferenceConversion(cast) ||
+            let unwrapsTarget = sourceSymbol is INamedTypeSymbol nullable &&
+                nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                SymbolEqualityComparer.Default.Equals(nullable.TypeArguments[0], targetSymbol)
+            let unambiguous = !conversion.Exists ||
+                this.CastUsesCheckedReferenceConversion(cast) ||
+                (
+                    (conversion.IsUserDefined || conversion.IsUnboxing || conversion.IsIdentity || unwrapsTarget) &&
+                        targetSymbol is INamedTypeSymbol named &&
+                        (named.OriginalDefinition.SpecialType == SpecialType.None || conversion.IsUserDefined) &&
+                        named.InstanceConstructors.Any(
+                            (constructor IMethodSymbol) -> constructor.Parameters.Length > 0 &&
+                                constructor
+                                    .Parameters
+                                    .Skip(1)
+                                    .All((parameter IParameterSymbol) -> parameter.IsOptional || parameter.IsParams)
+                        )
+                ) ||
                 targetSymbol is INamedTypeSymbol &&
                 targetSymbol.IsTupleType == true ||
                 conversionTargetType is NativeSliceTypeReference ||

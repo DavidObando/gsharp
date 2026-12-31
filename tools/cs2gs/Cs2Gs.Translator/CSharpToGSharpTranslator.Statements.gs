@@ -8371,6 +8371,24 @@ partial class CSharpToGSharpTranslator {
             } else {
                 this.TranslateBinaryRightOperand(binary)
             }
+            if equality &&
+                !IsNullOrSuppressedNull(binary.Left) &&
+                !IsNullOrSuppressedNull(binary.Right) &&
+                (
+                    this.context.GetRawCSharpExpressionType(binary.Left, RawRoslynTypeReason.SyntaxDispatch)
+                    is INamedTypeSymbol{IsAnonymousType: true} ||
+                        this.context.GetRawCSharpExpressionType(binary.Right, RawRoslynTypeReason.SyntaxDispatch)
+                    is INamedTypeSymbol{IsAnonymousType: true}
+                ) &&
+                this.context.SemanticModel.GetOperation(binary) is IBinaryOperation{OperatorMethod: nil} &&
+                !this.IsWithinExpressionTreeLambda(binary) &&
+                !this.IsWithinQuotedQueryClause(binary) {
+                let identity = InvocationExpression(
+                    MemberAccessExpression(TypeExpression(NamedTypeReference("object")), "ReferenceEquals"),
+                    []GExpression{left!!, right!!}
+                )
+                return if op == "==" { cast[GExpression](identity) } else { UnaryExpression("!", identity) }
+            }
             if this.NullComparisonUsesUserOperator(binary) {
                 // Preserve C#'s selected operator. An untyped G# nil comparison uses the built-in null test.
                 left = this.PreserveUserOperatorNullOperand(binary.Left, left)
@@ -11258,8 +11276,14 @@ partial class CSharpToGSharpTranslator {
         private func TranslateAssignmentTarget(left ExpressionSyntax) GExpression? {
             let left = Unparenthesize(left) ?? left
             if left is MemberAccessExpressionSyntax member {
+                let emittedName = if this.context.GetSymbolInfo(member).Symbol is IEventSymbol event_ &&
+                    this.EventValueBackingName(member, event_) is {} backing {
+                    backing
+                } else {
+                    this.EmittedName(member, member.Name.Identifier)
+                }
                 if this.TryTranslateConstrainedReceiver(member.Expression, out var constrainedReceiver) {
-                    return MemberAccessExpression(constrainedReceiver, this.EmittedName(member, member.Name.Identifier))
+                    return MemberAccessExpression(constrainedReceiver, emittedName)
                 }
                 if member.Expression is IdentifierNameSyntax receiverId &&
                     this.context.GetSymbolInfo(receiverId).Symbol is {IsStatic: false} receiverSymbol &&
@@ -11277,7 +11301,7 @@ partial class CSharpToGSharpTranslator {
                         ) {
                         qualifiedReceiver = EnsureNonNullAssertion(qualifiedReceiver)
                     }
-                    return MemberAccessExpression(qualifiedReceiver, this.EmittedName(member, member.Name.Identifier))
+                    return MemberAccessExpression(qualifiedReceiver, emittedName)
                 }
                 // ADR-0186 step 6 (PR 0): an oblivious-metadata receiver is
                 // `T!`, which gsc checks itself.
@@ -11293,7 +11317,7 @@ partial class CSharpToGSharpTranslator {
                     ) {
                     return MemberAccessExpression(
                         EnsureNonNullAssertion(this.TranslateExpression(member.Expression)),
-                        this.EmittedName(member, member.Name.Identifier)
+                        emittedName
                     )
                 }
             }
