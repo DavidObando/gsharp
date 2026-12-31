@@ -4510,8 +4510,18 @@ internal class LambdaBinder {
         private let reported HashSet[LambdaExpressionSyntax] = HashSet[LambdaExpressionSyntax](
             ReferenceEqualityComparer.Instance
         )
+        private let reportedDefaults HashSet[DefaultExpressionSyntax] = HashSet[DefaultExpressionSyntax](
+            ReferenceEqualityComparer.Instance
+        )
 
-        internal prop HasErrors bool -> reported.Count > 0
+        internal prop HasErrors bool -> reported.Count > 0 || reportedDefaults.Count > 0
+
+        protected override func VisitReturnStatement(node BoundReturnStatement) {
+            if ExpressionBinder.GetDeferredDefaultSyntax(node.Expression) is {} syntax && reportedDefaults.Add(syntax) {
+                diagnostics.ReportBareDefaultNoTargetType(syntax.Location)
+            }
+            base.VisitReturnStatement(node)
+        }
 
         override func VisitExpression(node BoundExpression?) {
             if node is BoundFunctionLiteralExpression literal {

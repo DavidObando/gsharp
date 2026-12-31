@@ -5114,19 +5114,8 @@ internal class ConversionClassifier {
     }
 
     private func CanReuseDefaultBranch(branch BoundExpression, target TypeSymbol) bool {
-        var result = branch
-        while result is BoundBlockExpression block {
-            result = block.Expression
-        }
-        return (
-            result is BoundDefaultExpression ||
-                result is BoundLiteralExpression ||
-                result is BoundCallExpression ||
-                result is BoundUserInstanceCallExpression ||
-                result is BoundImportedInstanceCallExpression ||
-                result is BoundImportedCallExpression
-        ) &&
-            Conversion.ClassifyNonStructural(branch.Type, target).IsImplicit
+        return ClassifyArgumentConversion(branch, target).IsImplicit ||
+            CanApplyUserDefinedImplicitArgumentConversion(branch, target)
     }
 
     /// Issue #4400 (ADR-0060 amendment): binds an argument written WITHOUT a

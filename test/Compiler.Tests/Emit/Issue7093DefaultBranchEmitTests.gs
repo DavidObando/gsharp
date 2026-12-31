@@ -9,6 +9,55 @@ class Issue7093DefaultBranchEmitTests {
     @Theory
     @InlineData(false)
     @InlineData(true)
+    func BlockReturnsCanWaitForADelegateTarget(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+func F(f Func[string?]) string? -> f()
+func A(f Func[Task[string?]]) string? -> f().Result
+func G[T](f Func[T], value T) T -> f()
+var no = false
+let opt int32? = nil
+Console.WriteLine(F(() -> { return if no { nil } else { default } }) == nil)
+Console.WriteLine(F(() -> { return if no { throw InvalidOperationException() } else { default } }) == nil)
+Console.WriteLine(F(() -> { return if no { default } else { default } }) == nil)
+Console.WriteLine(F(() -> { return if let i = opt { nil } else { default } }) == nil)
+Console.WriteLine(F(() -> { return switch no { case true: nil default: default } }) == nil)
+Console.WriteLine(A(async () -> { return if no { nil } else { default } }) == nil)
+Console.WriteLine(G[string?](() -> { return if no { nil } else { default } }, "anchor") == nil)
+let natural = () -> { return if no { 7 } else { default } }
+Console.WriteLine(natural())
+`, "DeferredBlockReturns", true, fixture.ReferencePackArguments(explicitReferences))
+        IlVerifier.Verify(program)
+        Assert.Equal("True\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n0\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func AssignmentKeepsTheContextOfWrappedDefaultBranches(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let program = fixture.Compile(`import System
+var no = false
+var value int32? = 1
+value = (if no { 7 } else { default })
+Console.WriteLine(value == nil)
+value = checked(if no { 7 } else { default })
+Console.WriteLine(value == nil)
+var boxed object? = 1
+boxed = (switch no { case true: 7 default: default })
+Console.WriteLine(boxed == nil)
+var pair (int32?, int32) = (1, 2)
+pair.Item1 = (if no { 7 } else { default })
+Console.WriteLine(pair.Item1 == nil)
+`, "DefaultNestedAssignmentTargets", true, fixture.ReferencePackArguments(explicitReferences))
+        IlVerifier.Verify(program)
+        Assert.Equal("True\nTrue\nTrue\nTrue\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
     func ParenthesesCheckedLambdasAndYieldsKeepTheDefaultTarget(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`import System
@@ -65,6 +114,7 @@ Console.WriteLine(effects)
     @InlineData("if c { default } else { default }")
     @InlineData("switch c { case true: default default: default }")
     @InlineData("(default, 1)")
+    @InlineData("() -> { return if c { nil } else { default } }")
     func ADefaultWithNoTargetReportsAnOrdinaryError(expression string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, diagnostics) = fixture.TryCompile(

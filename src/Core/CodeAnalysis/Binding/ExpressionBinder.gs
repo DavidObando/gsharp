@@ -6151,6 +6151,64 @@ internal partial class ExpressionBinder {
                 )
         }
 
+        internal func HasBareDefaultBranch(syntax ExpressionSyntax) bool {
+            var value = syntax
+            while true {
+                if value is ParenthesizedExpressionSyntax parenthesized {
+                    value = parenthesized.Expression
+                } else if value is CheckedExpressionSyntax checkedExpr {
+                    value = checkedExpr.Expression
+                } else if value is BlockExpressionSyntax{Expression: {} tail} {
+                    value = tail
+                } else {
+                    break
+                }
+            }
+            return IsTargetTypedBranchyArgumentSyntax(value) &&
+                IsTargetDependentExpressionSyntax(value, onlyDefault: true)
+        }
+
+        internal func HasOnlyTargetlessResultArms(syntax ExpressionSyntax) bool {
+            switch syntax {
+                case parenthesized is ParenthesizedExpressionSyntax {
+                    return HasOnlyTargetlessResultArms(parenthesized.Expression)
+                }
+                case checkedExpression is CheckedExpressionSyntax {
+                    return HasOnlyTargetlessResultArms(checkedExpression.Expression)
+                }
+                case block is BlockExpressionSyntax {
+                    if block.Expression is {} tail {
+                        return HasOnlyTargetlessResultArms(tail)
+                    }
+                    return !block.Statements.IsEmpty &&
+                        block.Statements[block.Statements.Length - 1] is ThrowStatementSyntax
+                }
+                case IfExpressionSyntax{ThenBlock: var left, ElseExpression: {} right} {
+                    return HasOnlyTargetlessResultArms(left) && HasOnlyTargetlessResultArms(right)
+                }
+                case IfLetExpressionSyntax{ThenBlock: var left, ElseExpression: {} right} {
+                    return HasOnlyTargetlessResultArms(left) && HasOnlyTargetlessResultArms(right)
+                }
+                case conditional is ConditionalExpressionSyntax {
+                    return HasOnlyTargetlessResultArms(conditional.WhenTrue) &&
+                        HasOnlyTargetlessResultArms(conditional.WhenFalse)
+                }
+                case switchExpression is SwitchExpressionSyntax {
+                    return switchExpression.Arms.All(
+                        (arm SwitchExpressionArmSyntax) -> HasOnlyTargetlessResultArms(arm.Result)
+                    )
+                }
+                case DefaultExpressionSyntax{TypeClause: nil},
+                LiteralExpressionSyntax{LiteralToken: {Kind: SyntaxKind.NilKeyword}},
+                ThrowExpressionSyntax {
+                    return true
+                }
+                default {
+                    return false
+                }
+            }
+        }
+
         /// Issue #3355: returns true when a block argument's trailing value cannot
         /// be bound before overload resolution supplies a parameter target type.
         /// Prefix statements do not affect that decision.

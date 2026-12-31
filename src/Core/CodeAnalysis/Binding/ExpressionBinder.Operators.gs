@@ -2154,10 +2154,7 @@ internal partial class ExpressionBinder {
                 }
             )
         }
-        return if targetType == nil ||
-            !(
-                IsNestedLambdaExpression(bodySyntax) || IsTargetDependentExpressionSyntax(bodySyntax, onlyDefault: true)
-            ) {
+        return if targetType == nil || !(IsNestedLambdaExpression(bodySyntax) || HasBareDefaultBranch(bodySyntax)) {
             BindExpression(bodySyntax, canBeVoid: true)
         } else {
             BindExpression(bodySyntax, targetType)
@@ -4681,6 +4678,21 @@ internal partial class ExpressionBinder {
             } else {
                 nil
             }
+        }
+
+        internal func GetDeferredDefaultSyntax(expression BoundExpression?) DefaultExpressionSyntax? {
+            var value = expression
+            while value is BoundBlockExpression block {
+                value = block.Expression
+            }
+            if value is BoundErrorExpression deferred && !deferred.DeferredBranches.IsDefaultOrEmpty {
+                for branch in deferred.DeferredBranches {
+                    if (GetUntypedDefaultSyntax(branch) ?? GetDeferredDefaultSyntax(branch)) is {} syntax {
+                        return syntax
+                    }
+                }
+            }
+            return nil
         }
 
         internal func MaterializeBareDefault(operand BoundExpression, targetType TypeSymbol) BoundExpression {
