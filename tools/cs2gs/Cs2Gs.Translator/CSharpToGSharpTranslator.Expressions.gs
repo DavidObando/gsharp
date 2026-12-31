@@ -3544,7 +3544,8 @@ partial class CSharpToGSharpTranslator {
             if translated is ConditionalReceiverExpression {
                 return translated
             }
-            if !this.IteratorForeachReceiverRequiresAssertion(recv) &&
+            if !this.state.NullableSelectorReceivers.Contains(recv) &&
+                !this.IteratorForeachReceiverRequiresAssertion(recv) &&
                 !this.IsNullableForEachBindingUse(recv) &&
                 !this.YieldsValueNilableBeyondItsCSharpType(recv) &&
                 this.GSharpExpressionIsStaticallyNonNull(recv, translated) {
@@ -3824,6 +3825,9 @@ partial class CSharpToGSharpTranslator {
             )
 
         private func ReceiverRequiresNonNullAssertion(recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
+            if this.state.NullableSelectorReceivers.Contains(recv) {
+                return true
+            }
             // Issue #5935: Nullable<T> members consume the nullable value itself.
             // ADR-0186: gsc checks a T! receiver without an explicit assertion,
             // except when ADR-0169 retargets it to the nullable G# analyzer API (#4287).
@@ -3846,6 +3850,7 @@ partial class CSharpToGSharpTranslator {
                         !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(recv) &&
                         (
                             this.ComposedReceiverMayBeNull(recv) ||
+                                this.ExplicitOutLocalStorageAcceptsNil(recv, inferredOnly: true) == true ||
                                 this.ReceiverNeedsNullForgiveness(recv, isDereferenceReceiver: true) ||
                                 this.ReceiverIsNullableReferenceFieldOrProperty(recv) ||
                                 this.NullableReferenceValueMayBeNull(recv)
@@ -13327,6 +13332,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if translated is NonNullAssertionExpression ||
+                this.ExplicitOutLocalStorageAcceptsNil(value) == false ||
                 resultAcceptsNil ||
                 IsNullOrSuppressedNull(value) ||
                 value is PostfixUnaryExpressionSyntax &&
@@ -14395,8 +14401,39 @@ partial class CSharpToGSharpTranslator {
             ) {
                 node = node!!.Parent
             }
+            if node!!.Parent is ArgumentSyntax{Parent: {Parent: BaseObjectCreationExpressionSyntax creation}} ctorArg &&
+                this.context.SemanticModel.GetOperation(ctorArg) is IArgumentOperation{Parameter: {} ctorParameter} &&
+                GetDelegateInvokeMethod(
+                    TranslationContext.GetRawCSharpParameterType(
+                        ctorParameter.OriginalDefinition,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                ) is {} ctorInvoke &&
+                TranslationContext.GetRawCSharpReturnType(ctorInvoke, RawRoslynTypeReason.PrePassAnalysis)
+            is ITypeParameterSymbol ctorResult {
+                return tuplePath.Count == 0 &&
+                    this.FactoryResultCanBeNullable(creation, value, ctorResult, this.context.SemanticModel)
+            }
             if !(node!!.Parent is ArgumentSyntax{Parent: {Parent: InvocationExpressionSyntax invocation}} argument) {
                 return false
+            }
+            if tuplePath.Count == 0 &&
+                this.FreshFactoryResult(invocation, this.context.SemanticModel) is {} factoryResult &&
+                this
+                    .context
+                    .SemanticModel
+                    .GetOperation(argument) is IArgumentOperation{Parameter: {} factoryParameter} &&
+                GetDelegateInvokeMethod(
+                    TranslationContext.GetRawCSharpParameterType(
+                        factoryParameter.OriginalDefinition,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                ) is {} factoryInvoke &&
+                SymbolEqualityComparer.Default.Equals(
+                    TranslationContext.GetRawCSharpReturnType(factoryInvoke, RawRoslynTypeReason.PrePassAnalysis),
+                    factoryResult
+                ) {
+                return true
             }
             // Issue #4074: observing or filtering the invocation's result says
             // nothing about an unrelated callback's fixed return contract
@@ -14407,6 +14444,34 @@ partial class CSharpToGSharpTranslator {
                         !this.effectiveTypes.GetProjectedCallable(invocation).WasProjected
                 ) {
                 return false
+            }
+            if tuplePath.Count == 0 &&
+                !ValueFeedsExplicitTypeArguments(lambda) &&
+                !this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(lambda.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) &&
+                GetDelegateInvokeMethod(
+                    TranslationContext.GetRawCSharpParameterType(
+                        selectorParam!!.OriginalDefinition,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                ) is {} openInvoke &&
+                GetEffectiveReturnType(
+                    TranslationContext.GetRawCSharpReturnType(openInvoke, RawRoslynTypeReason.SyntaxDispatch),
+                    lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
+                ) is ITypeParameterSymbol inferredResult &&
+                !this.ResultSinkRejectsPromotion(
+                    invocation,
+                    inferredResult,
+                    "",
+                    this.context.SemanticModel,
+                    this.ObliviousContainerFlowState(),
+                    requireInferredReadProof: true,
+                    allowScalarDereference: this.ExpressionMayBeNullAtTopLevel(value, this.context.SemanticModel)
+                ) {
+                return true
             }
             if tuplePath.Count > 0 {
                 if !this.LambdaResultFeedsNullFilteringInvocation(
@@ -14849,7 +14914,7 @@ partial class CSharpToGSharpTranslator {
         /// Issue #6702: whether every read of [`local`](paramref) accepts a `T?` value in G#. C# flow
         /// can prove a read non-null (after `Assert.NotNull`) where G# flow cannot, so only a read that
         /// is a nullable argument, a null test, a `?.` receiver or a `??` left operand qualifies.
-        private func EveryLocalReadAcceptsNullable(local ILocalSymbol) bool {
+        private func EveryLocalReadAcceptsNullable(local ILocalSymbol, nestedOnly bool = false) bool {
             let scope_ Microsoft.CodeAnalysis.SyntaxNode? = this.GetNullabilityScope(local)
             if scope_ == nil {
                 return false
@@ -14861,6 +14926,40 @@ partial class CSharpToGSharpTranslator {
                 var read Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax = identifier
                 while read.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
                     read = parenthesized
+                }
+                if nestedOnly {
+                    if read.Parent is ElementAccessExpressionSyntax element &&
+                        element.Expression == read &&
+                        this.NullableScalarReadIsObserved(element) {
+                        continue
+                    }
+                    if read.Parent is ForEachStatementSyntax loop &&
+                        loop.Expression == read &&
+                        this.ForEachReadAcceptsNullable(loop) {
+                        continue
+                    }
+                    if read.Parent is ArgumentSyntax argument &&
+                        argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) &&
+                        this.context.SemanticModel.GetOperation(argument) is IArgumentOperation{Parameter: {} param} &&
+                        GetEnumerableElementType(
+                            TranslationContext.GetRawCSharpParameterType(param, RawRoslynTypeReason.SyntaxDispatch)
+                        ) is {} elementType &&
+                        NullabilityImportAdapter.IsDeclaredNullable(elementType) {
+                        continue
+                    }
+                    // This read does not expose the type of the container's elements.
+                    if read.Parent is not MemberAccessExpressionSyntax member ||
+                        member.Expression != read ||
+                        this.context.GetSymbolInfo(member).Symbol is not IPropertySymbol property ||
+                        MentionsTypeParameter(
+                            TranslationContext.GetRawCSharpPropertyType(
+                                property.OriginalDefinition,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            )
+                        ) {
+                        return false
+                    }
+                    continue
                 }
                 let accepted = switch read.Parent {
                     case assignment is Microsoft
@@ -14893,6 +14992,57 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return true
+        }
+
+        private func ForEachReadAcceptsNullable(loop ForEachStatementSyntax) bool ->
+        this.context.GetDeclaredSymbol(loop) is ILocalSymbol item &&
+            (
+                NullabilityImportAdapter.IsDeclaredNullable(
+                    TranslationContext.GetRawCSharpLocalType(item, RawRoslynTypeReason.SyntaxDispatch)
+                ) ||
+                    loop.Type.IsVar &&
+                    this.EveryLocalReadAcceptsNullable(item)
+            )
+
+        private func NullableScalarReadIsObserved(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            allowDereference bool = false
+        ) bool {
+            var whole = value
+            while whole.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax paren {
+                whole = paren
+            }
+            if allowDereference &&
+                whole.Parent is MemberAccessExpressionSyntax member &&
+                member.Expression == whole &&
+                !this.MemberBindsToNullableThisExtension(member) &&
+                !this.IsWithinExpressionTreeLambda(whole) {
+                this.state.NullableSelectorReceivers.Add(whole)
+                return true
+            }
+            return switch whole.Parent {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax:
+                (
+                    binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression) ||
+                        binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression)
+                ) &&
+                    (IsNullOrSuppressedNull(binary.Left) || IsNullOrSuppressedNull(binary.Right)) ||
+                    binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                    binary.Left == whole
+                case pattern is IsPatternExpressionSyntax: pattern.Expression == whole
+                case conditional is ConditionalAccessExpressionSyntax: conditional.Expression == whole
+                case argument is ArgumentSyntax:
+                argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) &&
+                    this.ArgumentAcceptsNullable(argument)
+                case EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator}:
+                this.context.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
+                    (
+                        this.ShouldPromoteToNullableReference(local) ||
+                            IsImplicitlyTypedLocal(local) &&
+                            this.EveryLocalReadAcceptsNullable(local)
+                    )
+                default: false
+            }
         }
 
         private func AssertFlowNarrowedNullableReference(
@@ -14944,6 +15094,9 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             if checkNullableForEachBinding && this.IsNullableForEachBindingUse(expression) {
                 return false
+            }
+            if this.ExplicitOutLocalStorageAcceptsNil(expression, inferredOnly: true) is {} outAcceptsNil {
+                return !outAcceptsNil || this.IsGSharpFlowNarrowedLocal(expression, requireRoslynFlowNotNull: false)
             }
             // Issue #5537: G# types an element of oblivious container storage `T?`.
             if this.ReadsObliviousContainerStorageElement(expression) {
@@ -28837,7 +28990,15 @@ partial class CSharpToGSharpTranslator {
         private func ReceiverValueIsObliviouslyReadAnnotatedResult(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) bool {
-            if !this.IsObliviousCompilation() {
+            if expression == nil ||
+                (
+                    !this.IsObliviousCompilation() &&
+                        this
+                            .context
+                            .SemanticModel
+                            .GetNullableContext(expression.SpanStart)
+                            .HasFlag(NullableContext.AnnotationsEnabled)
+                ) {
                 return false
             }
             switch expression {
