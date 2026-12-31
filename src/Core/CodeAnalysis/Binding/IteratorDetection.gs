@@ -25,7 +25,14 @@ shared class IteratorDetection {
     internal func ContainsActiveYield(body SyntaxNode, activeCode ConditionalCompilationMap) bool ->
     ContainsYieldSyntax(body, activeCode)
 
-    private func ContainsYieldSyntax(node SyntaxNode?, activeCode ConditionalCompilationMap? = nil) bool {
+    internal func ContainsSuspensionInferenceBoundary(body SyntaxNode) bool ->
+    ContainsYieldSyntax(body, includeFixed: true)
+
+    private func ContainsYieldSyntax(
+        node SyntaxNode?,
+        activeCode ConditionalCompilationMap? = nil,
+        includeFixed bool = false
+    ) bool {
         if node == nil || activeCode?.IsActive(node) == false {
             return false
         }
@@ -33,13 +40,13 @@ shared class IteratorDetection {
             if activeCode?.IsActive(child) == false {
                 continue
             }
-            if child is YieldStatementSyntax {
+            if child is YieldStatementSyntax || (includeFixed && child is FixedStatementSyntax) {
                 return true
             }
             if (child is FunctionDeclarationSyntax or FunctionLiteralExpressionSyntax or LambdaExpressionSyntax) {
                 continue
             }
-            if ContainsYieldSyntax(child, activeCode) {
+            if ContainsYieldSyntax(child, activeCode, includeFixed) {
                 return true
             }
         }
