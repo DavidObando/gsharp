@@ -939,6 +939,10 @@ that parameter creates a positional property. It does not annotate the
 constructor parameter. If the positional member uses an existing property,
 annotate the property declaration instead.
 
+On a property, the unqualified name `@ObliviousMetadata` always selects the
+intrinsic, even if the project declares `ObliviousMetadataAttribute`. Use the
+qualified attribute name to select that class.
+
 In the declaring compilation, `@ObliviousMetadata prop Name string` still has
 type `string`. Binding, inference, flow analysis, overload resolution, and
 runtime checks stay the same. The annotation does not permit a nil write or
@@ -969,7 +973,9 @@ rejects both on the same declaration. In an oblivious scope,
 Implementation and reference assemblies emit the same flags in the same CLR
 locations. Existing CLR readers interpret flag `0` as oblivious. Reflection
 reports `Unknown`, and a separate G# compilation imports `T!` in platform-types
-mode. There is no reader exception for the source annotation. Existing flow
+mode for concrete reference types. The existing reader imports `prop V T` in
+`G[T class]` as `T`, or as `string` for `G[string]`, not as a platform type.
+This is the same limit as for C# `#nullable disable` libraries. Existing flow
 attributes keep their reader precedence.
 
 The translator must not write the annotation until the released compiler that

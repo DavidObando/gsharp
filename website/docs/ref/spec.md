@@ -419,6 +419,10 @@ or override declares its own annotation. It cannot share a declaration with
 `@Oblivious`. A separate compilation sees the exported value as oblivious;
 the declaring compilation continues to use its original type.
 
+On a property, the unqualified name `@ObliviousMetadata` always selects the
+intrinsic, even if the project declares `ObliviousMetadataAttribute`. Use the
+qualified attribute name to select that class.
+
 ### Arrays and slices
 
 There are two distinct buffer representations. `[]T` (also `array[T]`) and
