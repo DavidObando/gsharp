@@ -2218,9 +2218,8 @@ internal partial class DeclarationBinder {
         /// CLR (cref:Type) is the type-ERASED surrogate rather than the type
         /// the author named, so the custom-attribute blob must be written from the
         /// SYMBOL instead.
-        /// @remarks A top-level nullable value type's legacy backing names the
-        /// underlying type. A same-compilation type can likewise be missing from
-        /// the CLR backing, even inside a closed generic, slice, array or nilable.
+        /// @remarks Nullable value types and same-compilation types can be
+        /// missing from the CLR backing, including inside arrays and generics.
         ///
         /// Deliberately NOT `RequiresSymbolicProjection`, which also
         /// answers `true` for a reference-nullable annotation
@@ -2231,9 +2230,21 @@ internal partial class DeclarationBinder {
         /// @param type The bound `typeof` operand.
         /// @returns `true` when the CLR projection is a surrogate.
         private func AttributeTypeArgumentIsErased(type TypeSymbol) bool ->
-        type.TryGetValueNullableUnderlying(out _) ||
-            !MetadataTypeSymbolQueries.HasLegacyClrType(type) ||
-            TypeSymbol.ContainsSameCompilationUserType(type)
+        !MetadataTypeSymbolQueries.HasLegacyClrType(type) ||
+            TypeSymbol.ContainsSameCompilationUserType(type) ||
+            ContainsAttributeNullableValueType(type)
+
+        private func ContainsAttributeNullableValueType(type TypeSymbol) bool {
+            if type.TryGetValueNullableUnderlying(out _) {
+                return true
+            }
+            for inner in TypeSymbol.GetWrappedTypes(type) {
+                if ContainsAttributeNullableValueType(inner) {
+                    return true
+                }
+            }
+            return false
+        }
 
         /// Issue #4095: returns `true` when a `typeof` operand
         /// names a type the custom-attribute blob can describe, so an operand whose

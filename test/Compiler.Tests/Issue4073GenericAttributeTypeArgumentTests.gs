@@ -127,16 +127,22 @@ open class Issue4073GenericAttributeTypeArgumentTests {
             using let fixture = NativeSliceLanguageTests.Fixture()
             let oracle = fixture.CompileCSharpExecutable(`
 using System;
+using System.Collections.Generic;
 using System.Linq;
 sealed class MarkerAttribute(Type value) : Attribute {}
 [Marker(typeof(int?))] class NullableValue {}
 [Marker(typeof(int))] class PlainValue {}
 [Marker(typeof(string))] class ReferenceValue {}
 [Marker(typeof(int?[]))] class NestedValue {}
+[Marker(typeof(int?[,]))] class RectangularValue {}
+[Marker(typeof(int?[][,]))] class MixedArrays {}
+[Marker(typeof(List<int?[,]>))] class GenericValue {}
 class Program {
     static void Main() {
         Console.WriteLine(typeof(int?));
-        foreach (var t in new[] { typeof(NullableValue), typeof(PlainValue), typeof(ReferenceValue), typeof(NestedValue) })
+        Console.WriteLine(typeof(List<int?[,]>));
+        foreach (var t in new[] { typeof(NullableValue), typeof(PlainValue), typeof(ReferenceValue), typeof(NestedValue),
+                typeof(RectangularValue), typeof(MixedArrays), typeof(GenericValue) })
             Console.WriteLine(t.GetCustomAttributesData().Single(a => a.AttributeType == typeof(MarkerAttribute))
                 .ConstructorArguments[0].Value);
     }
@@ -144,6 +150,7 @@ class Program {
 `, "TypeOfOracle")
             let app = fixture.Compile(`
 import System
+import System.Collections.Generic
 import System.Linq
 class MarkerAttribute(value Type) : Attribute {}
 @Marker(typeof(int32?))
@@ -154,8 +161,16 @@ class PlainValue {}
 class ReferenceValue {}
 @Marker(typeof([]int32?))
 class NestedValue {}
+@Marker(typeof([,]int32?))
+class RectangularValue {}
+@Marker(typeof([][,]int32?))
+class MixedArrays {}
+@Marker(typeof(List[[,]int32?]))
+class GenericValue {}
 Console.WriteLine(typeof(int32?))
-for t in []Type{typeof(NullableValue), typeof(PlainValue), typeof(ReferenceValue), typeof(NestedValue)} {
+Console.WriteLine(typeof(List[[,]int32?]))
+for t in []Type{typeof(NullableValue), typeof(PlainValue), typeof(ReferenceValue), typeof(NestedValue),
+    typeof(RectangularValue), typeof(MixedArrays), typeof(GenericValue)} {
     Console.WriteLine(t.GetCustomAttributesData().Single((a) -> a.AttributeType == typeof(MarkerAttribute))
         .ConstructorArguments[0].Value)
 }
