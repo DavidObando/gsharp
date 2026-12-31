@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding.Suspension
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
@@ -358,16 +359,22 @@ internal shared class SuspensionInference {
     internal func IsBoundary(function FunctionSymbol, body BoundBlockStatement) bool ->
     IsSignatureBoundary(function) || IteratorDetection.ContainsYield(body) || BodyFacts.ContainsFixed(body)
 
-    internal func DirectArgumentInfersSuspension(function FunctionSymbol, argument BoundExpression) bool {
-        // A direct suspension point suffices. Do not predict a later call-graph result.
+    internal func DirectArgumentInfersSuspension(
+        function FunctionSymbol,
+        argument BoundExpression,
+        entryPoint FunctionSymbol?,
+        isInScopeBody bool
+    ) bool {
+        // A scope exit contributes a suspension point even when the receive already has a scope context.
         return function.Declaration is {} declaration &&
-            function.Name != "Main" &&
+            !object.ReferenceEquals(function, entryPoint) &&
             !IsSignatureBoundary(function) &&
             !function.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None) &&
-            SuspensionPointCollector.Collect(argument).HasDirectPoint &&
-            !declaration
-                .DescendantNodes()
-                .Any((node SyntaxNode) -> node is YieldStatementSyntax or FixedStatementSyntax)
+            !IteratorDetection.ContainsSuspensionInferenceBoundary(declaration) &&
+            (
+                SuspensionPointCollector.Collect(argument).HasDirectPoint ||
+                    (isInScopeBody && AsyncBoundTreeQueries.HasSuspension(argument, channelsSuspend: true))
+            )
     }
 
     private func IsSignatureBoundary(function FunctionSymbol) bool {

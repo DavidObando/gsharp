@@ -214,7 +214,73 @@ Console.Write(span[0])
 `, "(6,24,6,43): error GS0219:", "/target:exe")
     }
 
+    @Theory
+    @InlineData("ReadOnlySpan[int32](i + 5)")
+    @InlineData("Borrowing.Api.Take(i + 5)")
+    @InlineData("Borrowing.Api.Optional()")
+    @InlineData("if i == 7 { Borrowing.Api.Take(i + 5) } else { span }")
+    func ImplicitInTemporaryCannotEscapeItsBlock(call string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`namespace Borrowing;
+public static class Api {
+    public static System.ReadOnlySpan<int> Take(in int v) => new(in v);
+    public static System.ReadOnlySpan<int> Optional(in int v = 5) => new(in v);
+}`, "Borrowing")
+        let source = `import System
+func Probe() int32 {
+    var initial = 0
+    var span = ReadOnlySpan[int32](in initial)
+    for i in []int32{7, 8} {
+        let next = ` + call + `
+        if i == 7 { span = next }
+    }
+    return span[0]
+}`
+        Reject(
+            source,
+            "(7,28,7,32): error GS0219:",
+            "/target:library",
+            fixture.ReferencePackArguments(true).Concat([]string{"/r:" + library}).ToArray()
+        )
+    }
+
+    @Fact
+    func ImplicitInTemporaryRemainsUsableInItsBlock() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+func Probe() int32 {
+    var total = 0
+    for i in []int32{7, 8} {
+        let next = ReadOnlySpan[int32](i + 5)
+        total += next[0]
+    }
+    return total
+}
+Console.WriteLine(Probe())
+`, "SameBlockTemporaryBorrow", true, fixture.ReferencePackArguments(true))
+        Assert.Equal("25\n", fixture.Run(assembly))
+    }
+
+    @Fact
+    func ValueArmsKeepSeparateTemporarySlotsInTheirStatementBlock() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`import System
+for i in []int32{7, 8} {
+    let a = if i == 7 { ReadOnlySpan[int32](i + 5) } else { ReadOnlySpan[int32](i + 6) }
+    let b = switch i { case 7: ReadOnlySpan[int32](i + 15) default: ReadOnlySpan[int32](i + 16) }
+    let c = ReadOnlySpan[int32](i + 25)
+    Console.WriteLine("${a[0]}:${b[0]}:${c[0]}")
+}
+`, "ValueArmTemporaryBorrow", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(assembly)
+        Assert.Equal("12:22:32\n14:24:33\n", fixture.Run(assembly))
+    }
+
     private func Reject(source string, diagnostic string, target string) {
+        Reject(source, diagnostic, target, []string{})
+    }
+
+    private func Reject(source string, diagnostic string, target string, references []string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let input = Path.Combine(fixture.Directory, "Borrow.gs")
         let output = Path.Combine(fixture.Directory, "Borrow.dll")
@@ -222,7 +288,7 @@ Console.Write(span[0])
         let (code, stdout, stderr) = ByteStringLanguageTests.RunDriver(
             "Compiler",
             "gsc.dll",
-            []string{target, "/targetframework:net10.0", "/out:" + output, input}
+            []string{target, "/targetframework:net10.0", "/out:" + output, input}.Concat(references).ToArray()
         )
         Assert.NotEqual(0, code)
         let errors = (stdout + stderr)

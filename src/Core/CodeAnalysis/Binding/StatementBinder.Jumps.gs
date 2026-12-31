@@ -3504,6 +3504,10 @@ internal partial class StatementBinder {
                             }
                         }
                         case local is LocalVariableSymbol {
+                            if trackLexicalSlots && ConversionClassifier.IsImplicitInTemp(local) {
+                                captured.HasScopedTarget = captured.HasScopedTarget |
+                                ReadLocalStorageScope(local, varExpr.Syntax)
+                            }
                             if IsFunctionScopedLocal(local) {
                                 captured.HasScopedTarget = true
                             }
