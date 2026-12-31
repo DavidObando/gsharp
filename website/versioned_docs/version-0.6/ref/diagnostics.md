@@ -14,7 +14,7 @@ Every diagnostic emitted by `gsc` carries a stable `GS####` identifier, a severi
 
 ## Imported attribute support gaps
 
-Attributes on referenced CLR types and members do not necessarily receive the same treatment as attributes on G# source declarations. For example, source `@Obsolete` can produce GS0204, but an imported `[Obsolete]` does not. Imported symbols do not populate the source-bound `Symbol.Attributes` collection; separate metadata readers provide selected attribute support.
+Attributes on referenced CLR types and members do not necessarily receive the same treatment as attributes on G# source declarations. Imported symbols do not populate the source-bound `Symbol.Attributes` collection, so separate metadata readers provide selected attribute support. G# now enforces source and imported `Obsolete`, `Experimental`, `RequiresUnreferencedCode`, `RequiresDynamicCode`, and `RequiresAssemblyFiles` use sites through that shared query path.
 
 The following inventory accounts for the twelve families in [#5177](https://github.com/DavidObando/gsharp/issues/5177). These are acknowledged gaps, intentionally deferred during imported-metadata parity work, not new compatibility decisions. See the [canonical support inventory](https://github.com/DavidObando/gsharp/blob/main/docs/diagnostics.md#imported-attribute-support-gaps) for the accepted deferral and implementation references. This documentation does not enable them.
 
@@ -22,14 +22,14 @@ Attribute names below omit the `Attribute` suffix.
 
 | Imported attribute | Current support and gap |
 | --- | --- |
-| `Obsolete` | No imported obsolete-use warning or error, including the attribute's error form. Source obsolete-use diagnostics remain supported. |
+| `Obsolete` | Source and imported obsolete-use diagnostics are supported, including the attribute's error form. The compiler-generated compatibility marker on imported by-ref-like types is not a deprecation. |
 | `RequiredMember` | Imported required fields and properties do not cause missing-initialization diagnostics when constructing their type. |
 | `SetsRequiredMembers` | Imported constructor annotations do not participate in required-member validation; that imported validation is itself missing. |
-| `CompilerFeatureRequired` | Enforced across imported CLR types, constructors, and members: non-optional features outside `RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1` (such as C# 15 `ClosedClasses` or `RequiredMembers`) report GS0644; attributes with `IsOptional = true` are ignored. |
+| `CompilerFeatureRequired` | Enforced across imported CLR types, constructors, and members: non-optional unsupported features (such as C# 15 `ClosedClasses`) report GS0644; attributes with `IsOptional = true` are ignored. Imported required-member construction is checked separately (GS0651). |
 | `Dynamic` | The imported marker does not enable C# dynamic binding; the underlying CLR signature remains available. |
 | `ParamCollection` | Partial: an overload-check guard recognizes the imported marker, but CLR variadic expansion still requires a one-dimensional array marked `ParamArray`. Imported non-array params collections do not gain element expansion. |
 | `InlineArray` | The imported marker does not supply C# inline-array indexing or conversions. Ordinary CLR member access is separate. |
-| `Experimental` | No imported experimental-use diagnostics are produced from this marker. |
+| `Experimental` | Source and imported use sites report the attribute `DiagnosticId`. A matching declaration annotation suppresses the use site. |
 | `OverloadResolutionPriority` | The imported priority does not affect overload selection. Other overload rules still apply. |
 | `CallerMemberName`, `CallerFilePath`, `CallerLineNumber`, `CallerArgumentExpression` | Omitting an optional imported argument uses its declared default, not the caller's member, path, line, or argument expression. |
 | `CollectionBuilder` | The imported marker does not select a custom collection builder. Other collection construction paths are separate. |
@@ -37,11 +37,32 @@ Attribute names below omit the `Attribute` suffix.
 
 Source variadic collection carriers can emit `ParamCollection`; their source-call packing support does not establish imported params-collection support. Likewise, importing an attribute class for use in a source annotation does not establish support for its semantics on imported declarations. This table does not mean that all CLR attributes are ignored.
 
+## Attribute-driven use-site diagnostics
+
+| ID | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| Attribute `DiagnosticId` | Error | Use of a source or imported declaration marked `ExperimentalAttribute`. | Replace the experimental API, or use it only from a declaration with the same experimental `DiagnosticId`; `NoWarn`, editorconfig, and scoped suppression also apply. |
+| IL2026 | Warning | A `RequiresUnreferencedCodeAttribute` member was used while trim analysis is enabled. Direct calls to intrinsics such as `Type.GetType(string)` leave diagnostics to ILLink. | Avoid the member or place the call in a similarly annotated or `UnconditionalSuppressMessage`-suppressed scope. |
+| IL2067 | Warning | A parameter of the current function is passed to a `DynamicallyAccessedMembers`-annotated parameter whose requirements its own annotation does not cover, while trim analysis is enabled. | Annotate the source parameter with at least the target's member types, or suppress with `UnconditionalSuppressMessage`. |
+| IL2070 | Warning | A parameter of the current function is the receiver of a `DynamicallyAccessedMembers`-annotated method (for example `Type.GetMethods`) and its annotation does not cover the requirements. | Annotate the source parameter with at least the required member types, or suppress with `UnconditionalSuppressMessage`. |
+| IL2072 | Warning | The return value of a call is passed directly to a `DynamicallyAccessedMembers`-annotated parameter and the called method's return annotation does not cover the requirements. | Annotate the source method's return with `@return:DynamicallyAccessedMembers(...)`, or suppress with `UnconditionalSuppressMessage`. |
+| IL2075 | Warning | The return value of a call is the direct receiver of a `DynamicallyAccessedMembers`-annotated method (for example `Pick().GetMethods()`) and the called method's return annotation does not cover the requirements. | Annotate the source method's return with at least the required member types, or suppress with `UnconditionalSuppressMessage`. |
+| IL3050 | Warning | A `RequiresDynamicCodeAttribute` member was used while AOT analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
+| IL3002 | Warning | A `RequiresAssemblyFilesAttribute` member was used while single-file analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
+
+The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067, IL2070, IL2072 and IL2075 are advisory: the build reports them only when the source is a bare parameter of the current function or the return value of a call written directly as the argument or receiver (methods declared under `System`, which include the ILLink intrinsics, and generic source methods are not classified), so a clean build does not mean a clean trimmed publish. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
+
 ## Unmanaged callbacks
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
 | GS0648 | Error | An `@UnmanagedCallersOnly` method is instance, virtual, generic, declared in a generic type, async task-returning or suspending, or uses by-reference or non-blittable signature values. | Use a synchronous non-generic static method in a non-generic type and pass supported values by value; use raw pointers for reference-like arguments. |
+
+## Invocation interceptors
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0650 | Error | An interceptor location is stale, unsupported, duplicated, or has an incompatible signature, nullability, flow, or escape contract. | Regenerate the source and use a supported static interceptor. |
 
 ## Fixed-array ABI imports
 
@@ -83,7 +104,7 @@ value lowering of ordinary source `[N]T`.
 | --- | --- | --- | --- |
 | GS0600 | Error | Native slices require compatible `Gsharp.Runtime.Values` support and the .NET 10 target. | Use the matching SDK runtime reference; no fallback to arrays occurs. |
 | GS0601 | Error | Invalid native-buffer type, element, sharing conversion or literal shape. | Supply one heap-storable element type, preserve element nullability when sharing, and use positional literal elements (`AppendRange` for ranges). |
-| GS0602 | Error | A selected native element/value-field write would suspend while its location is borrowed. | Evaluate the suspending value before selecting the element. Ordinary async slice values and segment-local borrows are supported. |
+| GS0602 | Retired | Selected native slice elements can be reconstructed across suspension. | Use GS0604 and reference-liveness diagnostics for borrows that cannot cross suspension. |
 | GS0603 | Error | A store requires writable elements but its descriptor is `readonly slice[T]`. | Use a writable alias or explicitly clone; readonly views are not deep immutable copies. |
 
 <span id="persistent-managed-references-adr-0188"></span>
@@ -115,7 +136,7 @@ value lowering of ordinary source `[N]T`.
 
 | Flag | MSBuild property | Effect |
 |------|-----------------|--------|
-| `/nowarn:<ids>` | `<NoWarn>` | Suppress the listed warning IDs. Errors cannot be suppressed. |
+| `/nowarn:<ids>` | `<NoWarn>` | Suppress the listed IDs. Ordinary compiler errors cannot be suppressed; attribute-driven error IDs such as Experimental diagnostics can be disabled. |
 | `/warnaserror` | `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` | Promote every warning to an error. |
 | `/warnaserror-` | — | Disable global promotion. The last global enable or disable option wins; selected-ID settings remain unchanged. |
 | `/warnaserror+:<ids>` | `<WarningsAsErrors>` | Promote only the listed IDs to errors. |
@@ -276,7 +297,7 @@ Selected binding diagnostics populate `Diagnostic.Properties` with stable string
 | GS0157 | Error | Cannot find type (possibly missing import). | A package-qualified type name that resolves to nothing. |
 | GS0158 | Error | Cannot resolve member access. | A field, property, or event access does not resolve, or its nullable receiver lacks valid non-null narrowing. |
 | GS0159 | Error | Cannot resolve function call. | A function name does not resolve, or its nullable receiver lacks valid non-null narrowing. |
-| GS0160 | Error | Ambiguous overload. | A call that matches more than one overload equally well. Generic candidates are filtered against their `where`-constraints; the constraint-disjoint case usually resolves to one candidate, but two candidates with mutually-incomparable constraint specificity remain ambiguous and report this code. |
+| GS0160 | Error | Ambiguous overload. | A call that matches more than one overload equally well, whether the candidates are source (user-written) or imported overloads (Roslyn CS0121; #6807 retired the source-only GS0266). Generic candidates are filtered against their `where`-constraints; the constraint-disjoint case usually resolves to one candidate, but two candidates with mutually-incomparable constraint specificity remain ambiguous and report this code. |
 | GS0161 | Error | `copy`/`with` receiver is not a `data struct`. | `.copy(…)` used on a plain `struct`. |
 | GS0162 | Error | Named arguments only supported for `data struct` `.copy(…)`. | Named arguments passed to a regular function. |
 | GS0163 | Error | Deconstruction field count mismatch. | `let (a, b) = p` where `p` is a `data struct` with three fields. |
@@ -337,7 +358,7 @@ Kotlin-style attribute syntax (`@Foo(...)`) and the `@Attribute` declaration sug
 | GS0201 | Error | Attribute target is not valid at this position. | `@field:Obsolete func Foo() {}` — `field` is not allowed on a function. |
 | GS0202 | Error | Attribute arguments must be compile-time constants. | `@Trace(myVar)` — argument is not a primitive, string, `typeof`, enum, or 1-D array thereof. |
 | GS0203 | Error | Class tagged `@Attribute` cannot also declare an explicit base class. | `@Attribute class Trace : Other {}` — the `@Attribute` sugar implies `: System.Attribute`. |
-| GS0204 | **Warning** (Error if `IsError=true`) | Reference to a symbol marked `[Obsolete]`. | Calling a function, instantiating a class (`Old(5)`), writing a struct literal (`Old{}`), naming a struct/class/interface/enum in a type clause, reading an obsolete parameter, reading/writing an obsolete `var`/`let`/`const`, reading an obsolete enum member (`Color.Red`), or reading/writing an obsolete struct/class field (`p.Old`) — all declared with `@Obsolete("use Bar")`. Severity is promoted to error when the attribute's second argument is `true`. |
+| GS0204 | **Warning** (Error if `IsError=true`) | Reference to a symbol marked `[Obsolete]`. | Calling a function, instantiating a class (`Old(5)`), writing a struct literal (`Old{}`), naming a struct/class/interface/enum in a type clause, reading an obsolete parameter, reading/writing an obsolete `var`/`let`/`const`, reading an obsolete enum member (`Color.Red`), or reading/writing an obsolete struct/class field (`p.Old`) — all declared with `@Obsolete("use Bar")`. Severity is promoted to error when the attribute's second argument is `true`. Source and imported attributes honor custom `DiagnosticId` and `UrlFormat` values. |
 | GS0205 | Error | Attribute is reserved for compiler synthesis. | `@CompilerGenerated`, `@Extension`, `@AsyncStateMachine`, `@Nullable`, or `@NullableContext` written in user source. |
 | GS0206 | Error | An annotation appears on an unsupported statement or accessor. | `@Obsolete\nreturn` inside a function body. Ordinary annotations on property/event accessors are also rejected rather than silently discarded; compiler-only scoped symbol annotations remain supported. |
 | GS0207 | Error | Parameter `{name}` is annotated `@EnumeratorCancellation` but has type `{type}`; only `System.Threading.CancellationToken` parameters can carry this annotation. | `@EnumeratorCancellation` placed on a `string` parameter. |
@@ -353,7 +374,7 @@ User class constructor flow — explicit `init(...)` constructors, primary const
 
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
-| GS0213 | Error | A base-constructor argument list requires an explicit base class. | `init() : base(1) { }` written on a class with no `: BaseType` clause. |
+| GS0213 | Error | A base-constructor argument list requires an explicit base class. | `init() : base(1) { }` written on a class with no `: BaseType` clause, or arguments on a part of a partial class that does not name the base class. |
 | GS0214 | Error | Class `{base}` has no accessible constructor that takes `{N}` argument(s). | `init() : base(1, 2)` when the base only declares `init()`. |
 | GS0215 | Error | Class `{name}` cannot declare both a primary constructor and an explicit `init` constructor. | `class Customer(id int32) { init(name string) { } }`. |
 | GS0216 | Error | Class `{name}` declares multiple `init` constructors; only a single explicit constructor is supported. | Two `init(...)` declarations in the same class body. |
@@ -397,7 +418,7 @@ Such a type is emitted with `System.Runtime.CompilerServices.IsByRefLikeAttribut
 
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
-| GS0219 | Error | A by-ref-like (`ref struct`) value is used in a position that would let it escape the stack: boxing / converting it to a reference type (`object`, an interface, a delegate base), storing it in a field of a non-ref-struct (instance, primary-constructor, or static — **including an auto-property's compiler-synthesized backing field**), capturing it in a closure, declaring it as a local in an `async` function or an iterator (where it would be hoisted into the heap-allocated state machine), using it as a generic type argument, or returning it from a function when its value scope is explicit or implicitly `scoped`. A `ref` parameter of ref-struct type is implicitly value-scoped; use `@UnscopedRef` only when its value may intentionally escape. | `var o object = span` (box); a `class`/`struct` field typed `Span[int32]`; `struct X { prop Values Span[int32] }` (auto-property backing field); `ref struct X { shared { prop Values Span[int32] } }` (static backing field); capturing a `ReadOnlySpan[char]` local inside `func() { ... }`; declaring a `Span[int32]` local in an `async` function; `List[ReadOnlySpan[int32]]`; `func f(ref s Span[int32]) Span[int32] { return s }` — add `@UnscopedRef` to opt out. |
+| GS0219 | Error | A by-ref-like (`ref struct`) value is used in a position that would let it escape the stack: boxing or converting it to a reference type (`object`, an interface, a delegate base), storing it in a field of a non-ref-struct (including an auto-property's backing field) or a static field, capturing it in a closure, storing it as a parameter or receiver in an async or iterator state machine, declaring a local in a synchronous iterator, keeping a local live across suspension in an async function or async iterator, using it as a generic type argument, returning it when its value is explicitly or implicitly `scoped`, or storing a borrow of an inner local slot in an outer local. A `ref` parameter of ref-struct type is implicitly value-scoped; use `@UnscopedRef` only when its value may intentionally escape. | `var o object = span`; a `Span[int32]` field or auto-property in an ordinary struct; `ref struct X { shared { prop Values Span[int32] } }`; capturing a `ReadOnlySpan[char]` local in a lambda; an async state-machine method with a `Span[int32]` parameter; `List[ReadOnlySpan[int32]]`; `func f(ref s Span[int32]) Span[int32] { return s }`. |
 
 A **computed** property of a by-ref-like type is fine — it has no backing field, so nothing reaches the heap — and so is an *instance* auto-property inside a `ref struct`. Indexers cannot reach this rule at all: G# has no auto-indexer form (a bodiless indexer is GS0371), so an indexer never synthesizes a backing field.
 
@@ -432,7 +453,7 @@ func firstElement(scoped s ReadOnlySpan[int32]) int32 {
 | GS0592 | Error | A tuple-destructuring arrow-lambda parameter pattern requires at least two elements — G# has no 1-tuples. | `let f = ((x int32)) -> x` — add a second element, or use an ordinary parameter (`(x int32) -> x`) instead. |
 | GS0607 | Error | `partial` is not valid here; only a `func` member of a `partial class` or `partial struct` (including a `data class` or `data struct`) may be partial. | `partial prop P int32 { … }`, `partial func F()` at top level, `partial func` on an interface member, or a partial method with a receiver clause or explicit-interface qualifier (`partial func (IFoo) Bar()`) — all out of scope. |
 | GS0608 | Error | A partial method must be declared inside a `partial class` or `partial struct`, including a `data class` or `data struct` (the C# CS0751 analogue). | `class A { partial func F() int32; … }` — mark the enclosing type `partial`. |
-| GS0609 | Error | A partial method has no implementing part; every partial method declared in G# must be implemented by exactly one part with a body. G# deliberately diverges from C#, which silently elides an unimplemented `void` partial method and its call sites. | `partial class A { partial func F() int32; }` with no second part — add the implementing part, or drop `partial` and give the declaration a body. |
+| GS0609 | Error | A partial method has no implementing part; every partial method declared in G# must be implemented by exactly one part with a body. G# deliberately diverges from C#, which silently elides an unimplemented `void` partial method and its call sites. | `partial class A { partial func F() int32; }` with no second part — add the implementing part, or drop `partial` and give the declaration a body. For `@LibraryImport`, remove `partial` and keep the `;` body marker: G# generates the native stub directly. |
 | GS0610 | Error | A partial method must have exactly one signature-only declaring part and one implementing part with a body. | Two parts that both have bodies, two parts that are both signature-only, or an implementing part with no declaring part (the C# CS0759 analogue). |
 | GS0611 | Error | The declaring and implementing parts of a partial method disagree on some aspect of the signature — return type, parameter names/modifiers, accessibility, `open`/`override`, `async`/`suspend`, `ref` return, or type parameters; also a return or parameter type whose IDENTICAL spelling resolves to two different types across the two files' imports. A textually *different* parameter type never reaches GS0611: the grouping key treats it as a distinct, unmatched overload and reports GS0609/GS0610 instead. | `partial func F(x int32) int32;` paired with `partial func F(y int32) int32 { … }` — the parameter names differ. |
 | GS0612 | Warning | A by-reference argument's storage type differs from the parameter type only in reference nullability (the C# CS8620/CS8601 analogue). The storage is shared, so a nil can flow through it: the warning fires for any difference at a `ref` parameter, for nullable storage at a non-null `in` parameter, for a nullable `out` parameter over non-null storage, and for any nested difference (`List[string?]` against `List[string]`). A platform (`T!`) position never warns. GS0612 reads declared types, not C#'s flow state, so it can fire where csc is silent (a `string?` local that holds a non-nil value). A value-type `int32?` is a different runtime type and is GS0154, not GS0612. Suppressible with `@SuppressDiagnostic("GS0612")`. | `var s string? = nil` then `f(&s)` where `f(ref s string)` — give the storage the parameter's type, or narrow into a non-null local first. |
@@ -453,7 +474,7 @@ func firstElement(scoped s ReadOnlySpan[int32]) int32 {
 | GS9001 | Error | Cannot take the address of a non-lvalue. | `&(1 + 2)` — the operand is a temporary expression. |
 | GS9002 | Error | Argument must be passed by `ref`. | A `ref` parameter called without the `ref` modifier. |
 | GS9003 | Error | Variable not definitely assigned before `ref` use. | `ref x` where `x` has not been assigned. |
-| GS9004 | Error | By-ref value cannot escape its declaration scope. | Returning a `*T` (managed-pointer) value from a function, capturing a `*T` local in a closure, hoisting a `*T` local into an `async`/iterator state machine, referencing an entry-point-local top-level `*T` or `ref struct` variable from a function or lambda, or using a `*T` return type in a function literal. Also raised when returning a `ref struct` parameter annotated as `scoped`. |
+| GS9004 | Error | By-ref value cannot escape its declaration scope. | Returning a `*T` (managed-pointer) value from a function, capturing a `*T` local in a closure, storing a by-ref parameter or a `*T` local in an async or iterator state machine, referencing an entry-point-local top-level `*T` or `ref struct` variable from a function or lambda, or using a `*T` return type in a function literal. |
 | GS9005 | Error | Cannot take the address of a constant. | `&myConst` where `myConst` is declared `const`. |
 | GS9006 | Error | Pointer type cannot be a field type. | A struct or class field (including static `shared` fields and top-level globals) declared with a `*T` (managed-pointer) type **outside an `unsafe` context**. Inside an `unsafe` context `*T` is an unmanaged pointer and IS legal as a field type. |
 | GS9009 | Error | Readonly storage cannot be passed to a writable `ref` or `out` parameter. | An imported `ref`/`out` parameter receives the readonly address `in view`. |
@@ -520,13 +541,15 @@ the generator's IDs (for example `SYSLIB1043`).
 | GS9200 | Error | `gsgen` failed outright: an invalid response file, a missing input file, or an unexpected exception. The message carries the reason. |
 | GS9201 | Reserved | Reserved: parse-fatal G# input. |
 | GS9202 | Reserved | Reserved: the C# stub rendered from the G# declarations did not re-parse (a host bug). |
-| GS9203 | Warning | A generator threw, or its assembly could not be loaded. That generator's output is skipped and the others still run. |
+| GS9203 | Warning | A generator threw, or its assembly could not be loaded. That generator's output is skipped and the others still run. Analyzer load failures include the Roslyn failure code and exception detail when available. |
 | GS9204 | Info | A G# type in a declaration signature has no C# spelling in the stub, so generators see it as `object`. |
 | GS9205 | Reserved | Reserved: analyzer assembly load failure (reported as GS9203 today). |
 | GS9206 | Reserved | Reserved: a generator matched nothing although its trigger attribute appears in user code. |
 | GS9207 | Info | A note about the `gsgen` invocation, such as an unrecognized or malformed argument that was ignored. |
 | GS9208 | Error | A generated implementing part of a partial method could not take its declaring part's header. It is reported at the declaring part in two cases. First, the generated implementation names a parameter differently: its body uses the generated names, so the header is left as generated and `gsc` reports the two parts as mismatched. Second, an alias the header needs is already bound to a different target in the generated file: either by the generated code, or by another file's declaring part whose header went into the same file. Give the alias one meaning across the partial class's files, or spell the type without it. |
 | GS9209 | Error | A generator declared a positional parameter list on a G# `data class` or `data struct` that already has one (partial data types). Only one part of a data type may state it, so the generated part keeps its list and `gsc` also reports the two parts (`GS0482`). It is reported at your positional list. Remove your list if the generator is meant to supply it. |
+| GS9210 | Error | A generator interceptor targets a call without a mapped G# location. Use a typed delegate and a supported static or extension call. |
+| GS9211 | Info | No C# form of a G# call resolves to the method that G# bound, so the generator host gives generators no interception witness for that call. The call compiles and runs without interception. |
 
 ### Internal diagnostics (GS9996–GS9999)
 
@@ -627,7 +650,7 @@ Cause/fix examples:
 | Code | Severity | Message |
 |------|----------|---------|
 | GS0256 | Error | The right-hand side of a 'ref' local declaration must be an lvalue (variable, field, indexer, or dereference). |
-| GS0257 | Error | A 'ref' local cannot be initialized from an expression with a narrower escape scope than the local itself. |
+| GS0257 | Error | A managed reference to a local slot cannot be stored in a reference local declared in an outer block. |
 | GS0258 | Error | A 'ref' local cannot be declared here — only inside non-async, non-iterator function bodies (no top-level, no `const`). |
 
 Cause/fix examples:
@@ -639,11 +662,11 @@ Cause/fix examples:
 
 ## Conditional expression diagnostics (GS0259–GS0263)
 
-The conditional expression `cond ? a : b` is available in value contexts and in ref/out/in argument payloads. GS0259 is retired for ordinary value-context conditionals; the remaining diagnostics still fire in their byref contexts, and GS0263 covers the value-context "no common type" failure.
+The conditional expression `cond ? a : b` is available in value contexts and in ref/out/in argument payloads. GS0259 applies only when a branch uses an inner ref-kind modifier outside a reference position. The other diagnostics for conditional addresses apply in byref contexts. GS0263 covers the value-context "no common type" failure.
 
 | Code | Severity | Message |
 |------|----------|---------|
-| GS0259 | Error (retired) | Conditional lvalue expression (`cond ? a : b`) is only legal as the payload of a 'ref'/'out'/'in' argument modifier or as the operand of '&'. Now only fires for the legacy inner-ref-modifier shape outside ref context. |
+| GS0259 | Error | Conditional lvalue expression (`cond ? a : b`) is only legal as the payload of a 'ref'/'out'/'in' argument modifier or as the operand of '&'. Only fires for the legacy inner-ref-modifier shape outside ref context. |
 | GS0260 | Error | Both branches of a conditional ref-argument must produce lvalues of the same type, but the true branch is `{trueType}` and the false branch is `{falseType}`. |
 | GS0261 | Error | An 'out var'/'out let'/'out _' inline declaration cannot appear inside a branch of a conditional ref-argument (the new local would only conditionally exist). Declare the local before the call instead. |
 | GS0262 | Error | Inner ref-kind modifier `{innerModifier}` on a conditional ref-argument branch must match the outer modifier `{outerModifier}`. |
@@ -706,14 +729,14 @@ The v0 "one declaration per name" rule, so G# user functions can carry overload 
 |------|----------|---------|
 | GS0264 | Error | An overload of `{name}` with signature `{signature}` is already declared. Two overloads must differ by parameter types or ref-kinds. |
 | GS0265 | Error | Optional parameter `{parameterName}` is invalid: `{reason}`. |
-| GS0266 | Error | Call to `{name}` is ambiguous between multiple overloads. Disambiguate with explicit types or named arguments. |
+| GS0266 | _Retired_ | Previously: a call to `{name}` over source (user-written) overloads was ambiguous. Since #6807 every ambiguous call reports GS0160, whether the candidates come from source or imported metadata; this diagnostic is no longer emitted. |
 | GS0267 | Error | No overload of `{name}` is applicable to the given argument list. |
 
 Cause/fix examples:
 
 - **GS0264** — two `func F(x int32) {}` declarations, or two declarations that differ only in return type. Fix: change the parameter list (different types, arity, or ref-kinds); return type alone is not a distinguishing signature.
 - **GS0265** — a default-value expression that is not constant, a parameter whose default depends on another parameter, an optional parameter preceding a required one without all trailing parameters also optional, or an optional ref/out parameter. Fix: use a compile-time-constant default, place optional parameters at the end of the list, and avoid combining `ref`/`out` with defaults.
-- **GS0266** — `Greet("ada")` when both `Greet(string)` and `Greet(name string)` are visible via different paths. Fix: rename one, change one signature, or use a named argument that only one overload accepts.
+- **GS0160** (formerly GS0266) — `Greet("ada")` when both `Greet(string)` and `Greet(name string)` are visible via different paths. Fix: rename one, change one signature, or use a named argument that only one overload accepts.
 - **GS0267** — `Greet(42)` when only `Greet(string)` is declared. Fix: pass a value of the expected type, or add an overload covering the new argument shape.
 
 ## `if let`, `guard let`, and `while let` binding diagnostics (GS0296–GS0297, GS0624–GS0626)
@@ -1175,12 +1198,12 @@ variadic COLLECTION carrier (`...List[T]`, `...ReadOnlySpan[T]`) packs its
 expanded call-site arguments via the carrier's CLR construction form
 (`new List<T>(T[])`, the span's `T[]` constructor). Source-declared elements
 and generic type parameters use symbolic constructor emission.
-GS0544 reports an unavailable carrier representation or supported constructor.
-Use the array carrier (`...T`) instead, or pass an existing collection directly.
+GS0544 reports an unavailable carrier representation, constructor, or collection builder.
+For a source variadic declaration, use an array carrier (`...T`). For an imported API, pass an existing collection directly.
 
 | ID | Severity | Message | Example |
 |---|---|---|---|
-| GS0544 | Error | `Variadic carrier '<carrier>' cannot be constructed over element type '<element>' at this call site; use an array carrier ('...T') or pass the collection directly.` | Expanded List/span carrier without a supported constructor |
+| GS0544 | Error | `Variadic carrier '<carrier>' cannot be constructed over element type '<element>' at this call site; use an array carrier ('...T') or pass the collection directly.` | Expanded carrier without a supported constructor, or an inaccessible imported collection builder |
 
 ## Interpolated-string handler missing from the target framework (GS0545)
 
@@ -1276,7 +1299,7 @@ is not a spelling gsc accepts today (GS0157).
 | GS0583 | Error | `Attribute '<name>' has no constructor that accepts the argument list (<argument types>). Change the arguments to match one of its constructors (C# spells the same rule CS1729 and CS1503).` | `@Many([]object{1})` where `ManyAttribute` declares only `ManyAttribute(Type[] values)` — before #4097 the whole attribute was dropped from the assembly with no diagnostic |
 | GS0584 | Error | `Constructor parameter '<name>' of user-defined attribute '<attribute>' has type '<type>', which is not a valid attribute parameter type. An attribute constructor parameter must be a primitive, string, System.Type, object, an enum, or a 1-D array thereof (C# spells the same rule CS0181, and reports it on the attribute's declaration rather than on each use).` | `class BadAttribute(Value Widget) : Attribute` applied as `@Bad(nil)`, where `Widget` is a class — `csc` reports CS0181 on the same shape. Unreachable for this shape as of #4143: GS0585 now rejects the declaration before any use exists |
 | GS0585 | Error | `Attribute constructor parameter '<name>' has type '<type>', which is not a valid attribute parameter type. An attribute constructor parameter must be a primitive, string, System.Type, object, an enum, or a 1-D array thereof (C# spells the same rule CS0181).` | `class BoxedAttribute(Value Holder) : Attribute` where `Holder` is an ordinary class — reported on the class's own declaration, even if the attribute is never applied anywhere |
-| GS0558 | Warning | `'<name>' is a suspending function; called from a function that neither suspends nor is 'async', it blocks the calling thread until it completes. Make the caller a 'suspend func' or an 'async func', or accept the block at a root such as the entry point.` | `suspend func take(ch chan[int32]) int32 { return <-ch }` then `func f(ch chan[int32]) int32 { return take(ch) }` |
+| GS0558 | Warning | `'<name>' is a suspending function; called from a function that neither suspends nor is 'async', it blocks the calling thread until it completes. Make the caller a 'suspend func' or an 'async func', or accept the block at a root such as the entry point.` | `defer Clean()` in an `open func` when `Clean` is suspending. The caller blocks at block exit. |
 | GS0556 | Error | `A select arm's 'when' guard must be a 'bool'; '<type>' is not.` | `select { case <-ch when 1 { } }` |
 | GS0557 | Error | `'case cancelled' observes the ambient context, and there is none here; put the select inside a 'scope', or take a 'ctx Context' parameter.` | `select { case cancelled { } case <-ch { } }` written outside any `scope` |
 | GS0564 | Warning | `'<name>' is both sent to and received from by this select, so it can complete by talking to itself.` | `select { case ch <- 1 { } case <-ch { } }` |
@@ -1328,7 +1351,7 @@ Cause/fix:
 
 ## Channel operations and retired spellings
 
-These diagnostics explain channel direction, receive bindings, and migration from retired spellings. See [Go-flavored concurrency](../extensions/go-concurrency.md) for complete examples.
+These diagnostics explain channel direction, receive bindings, and migration from retired spellings. See [Concurrency](../guide/concurrency.md) for complete examples.
 
 **GS0548** warns that `chan[T]()` creates a rendezvous channel: a send waits for a receiver. Pass a capacity for buffering, or use `Chan.Unbounded[T]()` when an unbounded buffer is intended. **GS0549** rejects sending through a receive-only `in chan[T]` handle; **GS0550** rejects receiving through a send-only `out chan[T]` handle.
 
@@ -1449,7 +1472,7 @@ blanket-rejection at GS0211 has been retired.
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
 | GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
 | GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
-| GS0327 | Error | `@DllImport` `CharSet` value `{value}` is not recognised; valid values are `CharSet.Ansi`, `CharSet.Unicode`, `CharSet.Auto`, and `CharSet.None`. | `@DllImport("libc", CharSet: "Utf8")`. |
+| GS0327 | Error | `@DllImport` or `@StructLayout` `CharSet` value `{value}` is not recognised; valid values are `CharSet.Ansi`, `CharSet.Unicode`, `CharSet.Auto`, and `CharSet.None`. | `@DllImport("libc", CharSet: "Utf8")`. |
 | GS0328 | Error | `@DllImport` `CallingConvention` value `{value}` is not recognised; valid values are `CallingConvention.Winapi`, `Cdecl`, `StdCall`, `ThisCall`, and `FastCall`. | `@DllImport("libc", CallingConvention: "MyCall")`. |
 | GS0329 | Error | `@DllImport` `EntryPoint` must be a non-empty string. | `@DllImport("libc", EntryPoint: "")`. |
 
@@ -1906,7 +1929,7 @@ Cause/fix:
   type is blittable iff every field is a primitive integer / float, a
   pointer (`*T`), or a blittable nested struct. `bool`, `char`,
   `string`, `decimal`, slices, sequences, and unannotated classes are
-  non-blittable in v1. Per-field `[MarshalAs]` is not supported in this release.
+  non-blittable. Fields with `@MarshalAs` are conservatively treated as non-blittable; formatted aggregate runtime marshalling is not yet supported.
 - **GS0350** — `@FieldOffset` accepts a non-negative `int32` literal
   (typically `0`, `4`, `8`, …); other forms (negative, non-integer,
   expression) are rejected.
@@ -2016,52 +2039,31 @@ field and call `GC.KeepAlive(<delegate>)` at the end of the scope.
 
 ## P/Invoke `@MarshalAs` parameter override diagnostics (GS0357 – GS0360)
 
-G# now honours `@MarshalAs(UnmanagedType.…)`
-on a P/Invoke parameter (`@DllImport` or `@LibraryImport`), emitting a
-CLR `FieldMarshal` table row per ECMA-335 II.23.4 so the runtime
-marshaller picks up the explicit override at the unmanaged boundary.
-The v1 supported `UnmanagedType` set is: `LPStr`, `LPWStr`,
-`LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`,
-`I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`,
-`Struct`, `ByValTStr`, `ByValArray`. Anything else (`CustomMarshaler`,
-`IUnknown`, `IDispatch`, `FunctionPtr`, `Currency`, `LPStruct`) is
-rejected.
+G# encodes `@MarshalAs(UnmanagedType.…)` on fields, parameters and returns as CLR `FieldMarshal` metadata (ECMA-335 II.23.4). The annotation can also describe managed method and delegate signatures.
 
 | ID | Severity | Description |
 |----|----------|-------------|
-| GS0357 | Error | `@MarshalAs` UnmanagedType `{value}` is not in the v1 supported set. Supported values: `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`, `I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`, `Struct`, `ByValTStr`, `ByValArray`. |
+| GS0357 | Error | The `@MarshalAs` unmanaged type is not a defined `UnmanagedType` value. |
 | GS0358 | Error | `@MarshalAs(UnmanagedType.{X})` is not valid on parameter `{name}` of type `{T}`. The per-UnmanagedType type-compatibility table defines which G# types each marshaller accepts. |
-| GS0359 | Error | `@MarshalAs(UnmanagedType.{X})` on parameter `{name}` requires the `{arg}` named argument. `ByValTStr` and `ByValArray` require `SizeConst:`; `LPArray` requires `SizeConst:` and/or `SizeParamIndex:`. |
-| GS0360 | Error | `@MarshalAs` on parameter `{name}` is not supported: `{reason}`. Two reasons fire today — the enclosing function is not a P/Invoke declaration, or the parameter is a `string` on a `@LibraryImport` (use the function-wide `StringMarshalling:` knob instead). |
+| GS0359 | Error | `@MarshalAs(UnmanagedType.{X})` requires `{arg}`. `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. |
+| GS0360 | Error | `@MarshalAs` is not supported for this combination, such as a `@LibraryImport` string override or inline-field marshalling on a parameter or return. |
 
 Cause/fix:
 
-- **GS0357 — unsupported UnmanagedType.** Pick a value from the v1
-  supported set above. `CustomMarshaler` and `IUnknown`-style COM
-  interop are deliberately deferred; raw function pointers already
- Have first-class syntax (`unmanaged[CC] (...) -> R`,).
+- **GS0357 — unsupported UnmanagedType.** Use a defined `UnmanagedType` value.
 - **GS0358 — type mismatch.** Each `UnmanagedType` only accepts a
   narrow set of G# parameter types — strings for `LPStr` /
   `LPWStr` / `LPUTF8Str` / `BStr` / `ByValTStr`; integers (or
-  `bool` / `char`) for `I1`…`U8`; slices for `LPArray` /
+  `bool` / `char` / enums) for `I1`…`U8`; slices for `LPArray` /
   `SafeArray` / `ByValArray`; struct values for `Struct`. Either
   change the parameter type to match the marshaller, or drop the
  `@MarshalAs` and let the default marshalling rule apply.
-- **GS0359 — missing required knob.** Inline / sized forms need a
-  compile-time element count. `ByValTStr(SizeConst: N)`,
-  `ByValArray(SizeConst: N)`, `LPArray(SizeConst: N)` or
-  `LPArray(SizeParamIndex: i)`.
-- **GS0360 — rejected combination.** `@MarshalAs` has no meaning on
-  a managed (non-P/Invoke) function — the runtime never reads
-  `FieldMarshal` rows for managed methods. On `@LibraryImport`
-  string parameters, the function-wide `StringMarshalling:` knob is
-  the only lever — `@LibraryImport(StringMarshalling:
-  StringMarshalling.Utf8)` (or `Utf16`) replaces a per-parameter
-  `@MarshalAs(UnmanagedType.LPUTF8Str)` / `LPWStr`.
+- **GS0359 — missing required knob.** Specify `SizeConst` for `ByValTStr`, or `MarshalType` or `MarshalTypeRef` for `CustomMarshaler`.
+- **GS0360 — rejected combination.** Use the function-wide `StringMarshalling` setting for a `@LibraryImport` string. Inline field forms cannot describe parameters or returns.
 
 Pseudo-custom attribute: `@MarshalAs` is encoded
 exclusively as a `FieldMarshal` table row + the `HasFieldMarshal`
-flag on the Param row. The emitter does *not* also write a
+flag on the Field or Param row. The emitter does *not* also write a
 `CustomAttribute` row for it — this matches C#'s `[MarshalAs]`
 treatment and keeps the metadata byte-for-byte interoperable with
 `ildasm`, ILSpy, and decompilers.
@@ -2090,25 +2092,27 @@ Cause/fix:
   constructor at the CLR level. The emitter sets both flag bits
   whenever it sees `struct`, so the explicit `init()` adds nothing.
 
-## Target-typed bare `default` literal diagnostic (GS0362)
+## Value requires a target type (GS0362)
 
 The bare `default` literal (without an
 accompanying `(T)` type clause) takes its type from the surrounding
 target-typed position: the initializer of `let`/`var` with an explicit
 type clause, the value of `return` when the enclosing function has a
 known return type, an argument to a parameter of known type, and a
-conditional branch typed by its sibling. When no target type is
-available, GS0362 fires.
+conditional branch typed by its sibling. A lambda that returns only
+`nil` likewise needs a function or delegate signature that fixes its
+return type. When no suitable type is available, GS0362 fires.
 
 | Code | Severity | Message |
 |----|----------|-------------|
-| GS0362 | Error | The bare `default` literal can only be used where its type is known from context. Use `default(T)` to spell the default value of an explicit type. |
+| GS0362 | Error | A value needs a type from context. For a bare `default` literal, write `default(T)` or supply a target type. For a lambda that returns only `nil`, supply a function or delegate type, or give a result an explicit type. |
 
 Cause/fix:
 
 - **`var x = default` with no type clause and no initializer-typed sibling.** Either add a type clause (`var x int32 = default`) or use the typed form (`var x = default(int32)`).
 - **`Console.WriteLine(default)` against an overloaded method.** Pick the overload by writing `default(T)`, where `T` matches the parameter type you want, or assign the value to a typed local first.
 - **`return default` from a function whose return type cannot be inferred.** Annotate the function's return type, or use `return default(T)` directly.
+- **`let f = () -> nil`.** Supply a signature (`let f () -> string? = () -> nil`) or type the result (`let f = () -> default(string?)`). `object` and `Delegate` alone do not specify a return type.
 
 ## Variadic-parameter diagnostics (GS0363, GS0364, GS0365)
 
@@ -2417,7 +2421,7 @@ above retain their longer explanations and examples.
 | GS0470 | Error | Two `goto` labels in the same function have the same name.  | |
 | GS0471 | Error | An explicit-arity open-generic `typeof` name resolves to different CLR types from multiple imported namespaces.  | |
 | GS0472 | Error | Code outside the declaring top-level type accesses one of its private members.  | |
-| GS0473 | Error | An expression-tree lambda contains a language construct that cannot be represented in an expression tree.  | |
+| GS0473 | Error | An expression-tree lambda contains an unsupported construct, such as a nested lambda that captures a parameter of the tree. | |
 | GS0474 | Error | A lambda targets `Expression[T]` where `T` is not a delegate type.  | |
 | GS0475 | Error | One declaration in a partial-type group omits `partial`.  | |
 | GS0476 | Error | Partial declarations disagree on whether the type is a class, struct, or interface.  | |
@@ -2447,11 +2451,25 @@ above retain their longer explanations and examples.
 | GS0641 | Error | A source annotation or nullable-producing operator requires `T?`, but `T` has no proven reference or nonnullable value kind. | Constrain the actual domain with `class`, `class?`, a sufficient reference-class bound, `struct`, or `unmanaged`. `notnull`, interface-only bounds, and a dependent parameter's bare class bound are insufficient. Use bare `T` for a complete nullable type argument. |
 | GS0642 | Error | A constructor initializer uses a target other than `base` after `:`. | Use `: base(args)` for a superclass constructor, or `convenience init() { init(args) }` for same-class chaining. |
 | GS0643 | Error | Call, construction, or conversion position gives type arguments to a function, method, function value, delegate `Invoke`, or type that is not generic (`Use[int32](x)`, `c.M[int32](x)`, `Plain[int32]()`, `Pt[int32]{X: 1}`, `D[int32](Id)`, `Color[int32](0)`). Type positions — including type clauses (`var p Plain[int32]`), `typeof`, `default`, `cast`, base types, constraints, aliases, and static-member type receivers (`Plain[int32].Make()`) — report GS0149 instead. | Remove the type arguments, or call, construct, or convert with a generic function or type. |
-| GS0644 | Error | An imported CLR type, constructor, or member carries a non-optional `System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute` naming a compiler feature that `gsc` does not support (for example `ClosedClasses`, `RequiredMembers`, or an unknown feature). Attributes with `IsOptional = true`, `RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1` are allowed. | Use an API or constructor that does not require the unsupported compiler feature (for example, do not instantiate or derive from an imported C# 15 closed class, or use a factory method or `[SetsRequiredMembers]` constructor). |
+| GS0644 | Error | An imported CLR type, constructor, or member carries a non-optional `System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute` naming a compiler feature that `gsc` does not support (for example `ClosedClasses` or an unknown feature). Attributes with `IsOptional = true`, `RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1` are allowed. A constructor's `RequiredMembers` marker is recognized only where its required-member contract is checked. | Use an API or constructor that does not require the unsupported compiler feature (for example, do not instantiate or derive from an imported C# 15 closed class, or use a factory method or `[SetsRequiredMembers]` constructor). |
 | GS0645 | Error | Runtime Async emission (`/runtime-async+`, `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>`, or `<Features>runtime-async=on</Features>`) was explicitly enabled against a target framework whose core libraries do not expose `System.Runtime.CompilerServices.AsyncHelpers` (with all 10 required suspension entry points) and `MethodImplOptions.Async` (`0x2000`), such as `net10.0` or earlier. | Target `.NET 11` (`net11.0`) or newer, or disable `/runtime-async+`. |
 | GS0646 | Error | User source manually applied `@MethodImpl(MethodImplOptions.Async)` (or raw bit `0x2000`). Only the compiler's Runtime Async emitter may set `MethodImplAttributes.Async` (`0x2000`). | Remove `MethodImplOptions.Async` (and bit `0x2000`) from `@MethodImpl`; opt into Runtime Async emission with `/runtime-async+` or `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>` instead. |
 | GS0647 | Error | An imported type, base class, interface, constraint, or member signature depends on a type defined in an assembly that is not referenced by the compilation (C# spells the same rule CS0012). | Add a reference (`/r:`, `<Reference>`, or `<PackageReference>`) to the assembly named in the diagnostic. |
-| GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
+| GS0652 | Error | A parameter has `@In` on `out`, `@Out` on `in`, or `@Out` without `@In` on `ref`. | Remove the conflicting direction annotation, or add `@In` to the `ref` parameter. |
+| GS0653 | Error | A `@ComImport` class declares an instance constructor or needs instance field initialization. | Remove the constructor or instance initializer. |
+| GS0654 | Error | A `@ComImport` type declares a member with a managed body. | Remove the managed body or use an abstract or external member. |
+| GS0655 | Error | A `@ComImport` class or interface lacks `@Guid`. | Add a `@Guid` annotation to the declaration. |
+| GS0656 | Error | A `@ComImport` class declares an explicit base class. | Remove the base class; interfaces may still be implemented. |
+| GS0657 | Warning | An argument to a `ref readonly` parameter is passed without an `in` or `ref` modifier. | Pass an addressable variable with `in` or `ref`, or accept the temporary. |
+| GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
+| GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
+| GS0702 | Warning | An `if`, `else`, `for`, `while`, `catch`, or `finally` statement block contains neither code nor a comment. | Add the missing code, or put a comment inside the braces that explains why the block does nothing. |
+| GS0703 | Error | Bare `_` is used as a name or a value outside a discard position. | Use `$_` for an identifier named `_`. |
+| GS0704 | Error | An imported struct has a collection field that needs a compiler-generated zero constructor. | Use `var x = T{}` when `T` has no `init()` of its own, or initialize the value explicitly. If the library was built with an older compiler, rebuild it. |
+| GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
+| GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
+| GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |
+| GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |
 | GS0505 | Error | Historical nullable-iterator specialization diagnostic. Unsupported source annotations now report GS0641. | |
@@ -2472,12 +2490,13 @@ site. G# spells it with a dedicated keyword rather than C#'s bare `throw;`
 because G# statements are not newline-terminated: a bare `throw` followed by a
 statement on the next line would parse as `throw <that expression>`.
 
-## Catch clause filters and reachability (GS0572, GS0573)
+## Catch clause types, filters and reachability (GS0572, GS0573, GS0706)
 
 | ID | Severity | Meaning | Example |
 | --- | --- | --- | --- |
 | GS0572 | Error | An `await` appears in a `catch` clause's `when` filter. A filter runs during the CLR's *first pass*, on the throwing thread, before any unwinding — there is no suspension point available there, so the filter cannot be asynchronous. Move the `await` into the handler body, or compute the value before the `try`. | `catch (e Exception) when await IsTransient(e) { … }` |
 | GS0573 | Error | A `catch` clause can never run because an earlier, unfiltered clause already catches its exception type. Reorder the clauses so the more specific type comes first, or delete the shadowed clause. | `catch (e Exception) { … } catch (e FormatException) { … }` |
+| GS0706 | Error | A `catch` clause names a type that is not an exception: neither `System.Exception`, a class that derives from it, nor a type parameter whose class constraint or bound is one of them (C# spells the same rule CS0155). Catch `Exception`, or the exception type that the code throws. | `catch (e int32) { … }` |
 
 Catch clauses follow C#. A
 `when` filter is emitted as a real CLR filter region, so it is evaluated before

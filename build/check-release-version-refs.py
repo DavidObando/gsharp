@@ -66,6 +66,10 @@ DOWNLOAD_HASHES = "website/src/data/historical-download-hashes.json"
 # Original assets and independently verified prior-cut bundles retain their provenance.
 # JSON is hashed with canonical LF, just as Git stores it.
 HISTORICAL_FILES = {
+    DOWNLOADS + "trail-0.6.174.zip":
+        "7f3dd6954b49b0de28a4e2ba8281a8f27fc88c46673ffdedcbdfaff12129b88a",
+    DOWNLOADS + "concurrency-patterns-0.6.174.zip":
+        "09b550c1a9d330e396967d24e5b4a3d62e20ad409aa70e0336468ac508a8591b",
     DOWNLOADS + "trail-0.6.85.zip":
         "252281f4326aeb2db8c2716f90f9bd23eee9577e066bf148d41b5b917bf2f2e6",
     DOWNLOADS + "concurrency-patterns-0.6.85.zip":

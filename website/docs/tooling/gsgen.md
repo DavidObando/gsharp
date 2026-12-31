@@ -16,6 +16,7 @@ description: "Run Roslyn source generators and translate generated C# into G# pa
 
 ```mermaid
 flowchart TD
+    accTitle: Steps of the source generator tool
     discover["Discover generators in the /analyzer: assemblies"] --> generators{"Generators found?"}
     generators -- Yes --> project["Bind the .gs declarations and project them into C# stubs"]
     project --> run["Run the Roslyn generator driver"]

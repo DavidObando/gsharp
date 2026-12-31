@@ -77,6 +77,7 @@ This sequence shows a throw from inside a `try` that has a `finally`, caught by 
 
 ```mermaid
 sequenceDiagram
+    accTitle: Order of the filter, the inner finally block and the catch body
     participant Inner as inner try/finally
     participant Runtime as CLR runtime
     participant Filter as outer when filter
