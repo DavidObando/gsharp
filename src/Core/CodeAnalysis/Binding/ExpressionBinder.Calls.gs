@@ -2172,6 +2172,7 @@ internal partial class ExpressionBinder {
                 TryResolveSymbolicDelegateTargetForCtor(
                     openGenericDefinition,
                     symbolicTypeArgs,
+                    ctorLambdaSyntax.Parameters.Count,
                     sourceArgIndex: i,
                     argName: argName,
                     out var symbolicTarget
@@ -2361,7 +2362,7 @@ internal partial class ExpressionBinder {
             if hasUserClassArg {
                 supplementaryInterfaceCheck = CheckUserClassInterface
             }
-            let resolution = ClrOverloadResolution.Resolve(
+            let ResolveConstructor = (checkSymbolicArguments bool) -> ClrOverloadResolution.Resolve(
                 ctors,
                 argTypes,
                 interpolatedStringArgs: ComputeInterpolatedStringArgFlags(syntax.Arguments, boundArguments.Count),
@@ -2378,12 +2379,21 @@ internal partial class ExpressionBinder {
                 ),
                 erasedArgumentMismatchCheck: MakeErasedArgumentMismatchCheck(boundArguments),
                 delegateArgumentCheck: MakeDelegateArgumentCheck(boundArguments),
-                symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
-                    boundArguments,
-                    nativeConversions: conversions,
-                    openGenericDefinition: openGenericDefinition,
-                    symbolicTypeArguments: symbolicTypeArgs
-                ),
+                symbolicArgTypes: if checkSymbolicArguments {
+                    boundArguments.Select((argument BoundExpression) -> argument.Type).ToArray()
+                } else {
+                    nil
+                },
+                symbolicArgumentConversionClassifier: if checkSymbolicArguments {
+                    MakeSymbolicArgumentConversionClassifier(
+                        boundArguments,
+                        nativeConversions: conversions,
+                        openGenericDefinition: openGenericDefinition,
+                        symbolicTypeArguments: symbolicTypeArgs
+                    )
+                } else {
+                    nil
+                },
                 symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> MemberLookup
                     .GetClrMethodParameterTypeSymbol(
                         BuildClrCallTargetType(clrType, openGenericDefinition, symbolicTypeArgs),
@@ -2393,6 +2403,7 @@ internal partial class ExpressionBinder {
                 anonymousFunctionArgumentCheck: MakeAnonymousFunctionArgumentCheck(boundArguments),
                 boundArguments: boundArguments
             )
+            let resolution = ResolveConstructor(true)
             // Issue #6933: a constructor goes before a conversion, as with an ordinary argument, unless it would
             // round. Then no constructor is chosen, and the failure path converts the argument.
             let best = if resolution.Best is {} only { ImmutableArray.Create(only) } else { resolution.Ambiguous }
@@ -2465,6 +2476,36 @@ internal partial class ExpressionBinder {
                         return true
                     }
                 }
+            }
+            if bestCtor == nil &&
+                !converts &&
+                boundArguments.Count == 1 &&
+                syntax.NullableQuestionToken == nil &&
+                (
+                    Conversion.HasCheckedReferenceConversion(boundArguments[0].Type, constructedType()) ||
+                        Conversion.HasCheckedUnboxingConversion(boundArguments[0].Type, constructedType()) ||
+                        Conversion.Classify(boundArguments[0].Type, constructedType()).Exists
+                ) &&
+                ResolveConstructor(false).Best is {} rejectedConstructor {
+                // Erasure can identify a constructor for diagnostics, not make it applicable.
+                if !TryReportClrConstructorArgumentTypeMismatch(
+                    syntax,
+                    []ConstructorInfo{rejectedConstructor},
+                    argumentNames,
+                    boundArguments,
+                    openGenericDefinition,
+                    symbolicTypeArgs
+                ) {
+                    ReportNoApplicableClrConstructor(
+                        syntax,
+                        clrType.Name,
+                        constructedType(),
+                        boundArguments.ToImmutable(),
+                        []ConstructorInfo{rejectedConstructor}
+                    )
+                }
+                result = BoundErrorExpression(syntax)
+                return true
             }
         }
         if bestCtor == nil {
@@ -4641,6 +4682,7 @@ internal partial class ExpressionBinder {
         private func TryResolveSymbolicDelegateTargetForCtor(
             openGenericDefinition Type?,
             symbolicTypeArgs ImmutableArray[TypeSymbol],
+            lambdaArity int32,
             sourceArgIndex int32,
             argName string?,
             @NotNullWhen(true) out target SymbolicDelegateTarget?
@@ -4696,8 +4738,15 @@ internal partial class ExpressionBinder {
                             !object.ReferenceEquals(previousTarget.FunctionType, candidate) &&
                                 !previousTarget.FunctionType.Equals(candidate)
                         ) {
-                        target = nil
-                        return false
+                        // `Lazy[D](() -> d)` with a delegate D: only one of the slots `T` and `Func<T>` takes the literal.
+                        let previousFits = previousTarget.FunctionType.Arity == lambdaArity
+                        if previousFits == (candidate.Arity == lambdaArity) {
+                            target = nil
+                            return false
+                        }
+                        if !previousFits {
+                            target = SymbolicDelegateTarget(mappedDelegate, candidate)
+                        }
                     }
                 }
             }

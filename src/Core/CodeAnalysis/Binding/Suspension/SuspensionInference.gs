@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Binding.Suspension
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -354,7 +355,22 @@ internal shared class SuspensionInference {
     /// @param function The function.
     /// @param body Its bound body.
     /// @returns `true` when the function keeps its declared coloring whatever its body does.
-    internal func IsBoundary(function FunctionSymbol, body BoundBlockStatement) bool {
+    internal func IsBoundary(function FunctionSymbol, body BoundBlockStatement) bool ->
+    IsSignatureBoundary(function) || IteratorDetection.ContainsYield(body) || BodyFacts.ContainsFixed(body)
+
+    internal func DirectArgumentInfersSuspension(function FunctionSymbol, argument BoundExpression) bool {
+        // A direct suspension point suffices. Do not predict a later call-graph result.
+        return function.Declaration is {} declaration &&
+            function.Name != "Main" &&
+            !IsSignatureBoundary(function) &&
+            !function.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None) &&
+            SuspensionPointCollector.Collect(argument).HasDirectPoint &&
+            !declaration
+                .DescendantNodes()
+                .Any((node SyntaxNode) -> node is YieldStatementSyntax or FixedStatementSyntax)
+    }
+
+    private func IsSignatureBoundary(function FunctionSymbol) bool {
         if function.IsTopLevelEntryPoint ||
             function.Declaration == nil ||
             function.IsOpen ||
@@ -390,7 +406,7 @@ internal shared class SuspensionInference {
         if function.ReceiverType is StructSymbol owner && ImplementsInterfaceMember(owner, function) {
             return true
         }
-        return IteratorDetection.ContainsYield(body) || BodyFacts.ContainsFixed(body)
+        return false
     }
 
     private func RewriteStaticInitializerStatements(

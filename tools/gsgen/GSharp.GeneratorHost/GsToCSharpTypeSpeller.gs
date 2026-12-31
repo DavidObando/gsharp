@@ -83,8 +83,7 @@ class GsToCSharpTypeSpeller {
                 return SpellCore(array.ElementType, eraseReferenceNullability, recordFallback) + "[]"
             }
             case slice is SliceTypeSymbol {
-                // ADR-0145 §B: G#-only shapes project onto their documented CLR shape.
-                return "global::System.Span<${SpellCore(slice.ElementType, eraseReferenceNullability, recordFallback)}>"
+                return SpellCore(slice.ElementType, eraseReferenceNullability, recordFallback) + "[]"
             }
             case channel is ChannelTypeSymbol {
                 return "global::System.Threading.Channels.Channel<${SpellCore(channel.ElementType, eraseReferenceNullability, recordFallback)}>"

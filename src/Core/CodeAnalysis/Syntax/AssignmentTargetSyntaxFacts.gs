@@ -103,6 +103,19 @@ internal shared class AssignmentTargetSyntaxFacts {
         default: false
     }
 
+    /// A call or an increment expression can be a statement that discards its value.
+    /// Other assignments already bind to void in a block.
+    func IsDiscardableBlockTail(expression ExpressionSyntax) bool ->
+    IsCallResult(expression) ||
+        (
+            switch UnwrapParentheses(expression) {
+                case _ is EventSubscriptionExpressionSyntax{IsIncrementDecrement: true}: true
+                case _ is CompoundIndexAssignmentExpressionSyntax{IsIncrementDecrement: true}: true
+                case _ is IndirectCompoundAssignmentExpressionSyntax{IsIncrementDecrement: true}: true
+                default: false
+            }
+        )
+
     /// Canonicalizes an expression whose rightmost primary is an index access.
     func TryLiftTrailingIndexer(
         expression ExpressionSyntax,

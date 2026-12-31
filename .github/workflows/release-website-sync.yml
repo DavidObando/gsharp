@@ -2,8 +2,7 @@ name: Sync website for release
 
 # Runs automatically after a tagged `build` workflow finishes publishing a
 # stable release, and can also be triggered manually for any published tag.
-# Generates editorial highlights (via GitHub Models with deterministic fallback),
-# prepends them to the GitHub Release, bumps the website/downloads/docs snapshot,
+# Reuses reviewed highlights or generates them, bumps the website/downloads/docs snapshot,
 # verifies the site against nuget.org, opens a PR, and enables squash auto-merge.
 
 on:
@@ -21,11 +20,15 @@ on:
         required: false
         default: false
         type: boolean
+      regenerate_highlights:
+        description: "Replace existing editorial highlights with newly generated text"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
   pull-requests: write
-  models: read
 
 concurrency:
   group: release-website-sync
@@ -68,26 +71,17 @@ jobs:
           elif [ "$EVENT_NAME" = "workflow_run" ] && [ -n "$RUN_TAG" ]; then
             TAG="$RUN_TAG"
           else
-            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
+            TAG=""
           fi
 
-          # Confirm a published, non-prerelease GitHub Release exists for TAG.
-          INFO=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
-            --jq '{draft, prerelease, published_at, tag_name}' 2>/dev/null || true)
-          if [ -z "$INFO" ]; then
-            echo "No GitHub Release found for $TAG; skipping."
+          INFO=$(python3 build/resolve-website-release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG")
+          if [ "$INFO" = "null" ]; then
+            echo "No stable published GitHub Release found for ${TAG:-latest}; skipping."
             echo "should_sync=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          IS_DRAFT=$(echo "$INFO" | jq -r '.draft')
-          IS_PRE=$(echo "$INFO" | jq -r '.prerelease')
-          PUBLISHED_AT=$(echo "$INFO" | jq -r '.published_at')
-
-          if [ "$IS_DRAFT" = "true" ] || [ "$IS_PRE" = "true" ]; then
-            echo "Skipping $TAG (draft=$IS_DRAFT, prerelease=$IS_PRE)."
-            echo "should_sync=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          TAG=$(jq -r '.tag_name' <<< "$INFO")
+          PUBLISHED_AT=$(jq -r '.published_at' <<< "$INFO")
 
           CURRENT_TAG=$(jq -r '.tag' website/src/data/release.json)
           CHECK_ARGS=(--check-upgrade --tag "$TAG")
@@ -142,17 +136,22 @@ jobs:
         if: steps.target.outputs.should_sync == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_MODELS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_MODELS_URL: ${{ vars.RELEASE_MODELS_URL }}
+          RELEASE_MODELS_TOKEN: ${{ secrets.RELEASE_MODELS_TOKEN }}
+          RELEASE_MODELS_MODEL: ${{ vars.RELEASE_MODELS_MODEL }}
           TAG: ${{ steps.target.outputs.tag }}
           PREV_TAG: ${{ steps.target.outputs.prev_tag }}
           SKIP_RELEASE_EDIT: ${{ inputs.skip_release_edit || false }}
+          REGENERATE_HIGHLIGHTS: ${{ inputs.regenerate_highlights || false }}
         run: |
           args=(--tag "$TAG" --prev-tag "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/highlights.md")
           if [ "$SKIP_RELEASE_EDIT" != "true" ]; then
             args+=(--update-release)
           fi
+          if [ "$REGENERATE_HIGHLIGHTS" = "true" ]; then
+            args+=(--regenerate)
+          fi
           python3 build/generate-release-highlights.py "${args[@]}"
-          cat "$RUNNER_TEMP/highlights.md"
 
       - name: Bump website release metadata, downloads, snapshot, and concurrency evidence
         if: steps.target.outputs.should_sync == 'true'
