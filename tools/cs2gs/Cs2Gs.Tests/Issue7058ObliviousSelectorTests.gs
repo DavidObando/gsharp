@@ -224,6 +224,55 @@ static class Program {
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "2 2 True")
     }
 
+    @Theory
+    @InlineData("var a = new[] { q.ToList() }; Console.WriteLine(a[0][0] == null);")
+    @InlineData("Func<List<string>> f = () => q.ToList(); Console.WriteLine(f()[0] == null);")
+    func LocalListResultKeepsNullableElements(use string) {
+        let printed = Render(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+static class Program {
+    static string Pick(string x) => x == "missing" ? null : x;
+    static void Main() {
+        var q = new[] { "missing" }.Select(s => Pick(s));
+        USE
+    }
+}
+`.Replace("USE", use))
+        Assert.Contains("List[string?]", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "True")
+    }
+
+    @Fact
+    func FixedLocalListResultWarnsAtTheCheckedSelector() {
+        const source = `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+static class Program {
+    static string Pick(string x) => x == "missing" ? null : x;
+    public static bool Run() {
+        var q = new[] { "missing" }.Select(s => Pick(s));
+        List<string>[] a = new[] { q.ToList() };
+        return a[0][0] == null;
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let warning = Assert.Single(
+            context.Diagnostics,
+            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-FIXED-SELECTOR-NULL"
+        )
+        Assert.Equal(TranslationSeverity.Warning, warning.Severity)
+        Assert.Equal(source.IndexOf("Pick(s)"), warning.Location?.SourceSpan.Start ?? -1)
+        Assert.Contains("Pick(s)!!", printed)
+    }
+
     shared {
         private func Render(source string, options NullableContextOptions = NullableContextOptions.Disable) string {
             let project = CSharpProjectLoader.LoadInMemory(

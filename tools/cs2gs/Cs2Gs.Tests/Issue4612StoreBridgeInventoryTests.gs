@@ -235,7 +235,7 @@ open class Issue4612StoreBridgeInventoryTests {
                 2,
                 "cached and local intermediate receivers after extended-property pattern guards"
             ),
-            ["TranslateIdentifierName"] = (1, "recursive local function reference"),
+            ["TranslateIdentifierName"] = (2, "recursive local function reference and a guarded quoted query binding"),
             ["TranslateInvocationCore"] = (2, "call receiver"),
             ["TranslateLambda"] = (
                 1,
