@@ -930,8 +930,50 @@ both are removable per project as that project's C# source migrates, exactly as
 ADR-0155's per-file `#nullable enable` directives were migration noise deleted at
 the moment their project flipped.
 
-This is the **only** new language surface this ADR introduces, and it is the
-decision most worth a reviewer's attention (see Open questions).
+### 9a. Declare oblivious metadata without an oblivious source type
+
+`@ObliviousMetadata` is a compiler-intrinsic, argumentless annotation on a
+property or indexer with a by-value, statically non-null reference type. The
+annotation also applies to a data class's primary-constructor parameter when
+that parameter creates a positional property. It does not annotate the
+constructor parameter. If the positional member uses an existing property,
+annotate the property declaration instead.
+
+In the declaring compilation, `@ObliviousMetadata prop Name string` still has
+type `string`. Binding, inference, flow analysis, overload resolution, and
+runtime checks stay the same. The annotation does not permit a nil write or
+return. A type parameter needs a non-null class constraint or an equivalent
+proof that it is a non-null reference type. GS9313 rejects other targets,
+arguments, target specifiers, repetitions, and types that do not meet the rule.
+
+Emit an explicit `System.Runtime.CompilerServices.NullableAttribute` with
+flag byte `0` at the outer reference position. Preserve existing nested flags.
+Use the existing scalar and array encodings: `string` uses `[0]`, and
+`List[string?]` uses `[0, 2]`. Their custom-attribute blobs are `01 00 00 00 00`
+and `01 00 02 00 00 00 00 02 00 00`, including the prolog and zero named arguments.
+Write the value contract on the Property row, the getter return, and the setter
+value parameter, where present. Do not change index parameters, backing fields,
+or surrounding `NullableContextAttribute` values. No `ObliviousMetadataAttribute`
+type is emitted.
+
+The annotation applies to each declaration, including interface and abstract
+properties. An implementation or override must repeat it to emit oblivious
+metadata for its own declaration. It does not inherit the annotation. If a
+property is inherited without an override, its existing metadata stays in use.
+
+`@Oblivious` still controls lexical typing and produces platform types in
+source. `@ObliviousMetadata` does not create an oblivious scope. The compiler
+rejects both on the same declaration. In an oblivious scope,
+`@NullabilityEnabled` can make a property's source type eligible.
+
+Implementation and reference assemblies emit the same flags in the same CLR
+locations. Existing CLR readers interpret flag `0` as oblivious. Reflection
+reports `Unknown`, and a separate G# compilation imports `T!` in platform-types
+mode. There is no reader exception for the source annotation. Existing flow
+attributes keep their reader precedence.
+
+The translator must not write the annotation until the released compiler that
+supports it becomes the repository's pinned SDK.
 
 ### 10. cs2gs under the new model
 
