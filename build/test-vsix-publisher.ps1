@@ -6,10 +6,10 @@ $publisher = . $resolver -Destination $destination
 $directory = Split-Path $publisher
 
 # The credential exchange, with the network replaced: a real exchange needs a tag run.
-$script:requests = @()
+$requests = New-Object System.Collections.ArrayList
 function Invoke-RestMethod {
     param($Method, $Uri, $Headers, $ContentType, $Body)
-    $script:requests += @{ Method = $Method; Uri = $Uri; Headers = $Headers; Body = $Body }
+    [void]$requests.Add(@{ Method = $Method; Uri = $Uri; Headers = $Headers; Body = $Body })
     if ($Method -eq "Get") { return @{ value = "fake-oidc" } }
     return @{ credential = "fake-credential" }
 }
@@ -24,11 +24,11 @@ try {
     $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = $savedToken
     Remove-Item Function:\Invoke-RestMethod
 }
-if ($credential -ne "fake-credential" -or $script:requests.Count -ne 2 -or
-    $script:requests[0].Uri -ne "https://example.invalid/token?x=1&audience=marketplace.visualstudio.com" -or
-    $script:requests[1].Uri -ne "https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1" -or
-    $script:requests[1].Headers.Authorization -ne "FederatedToken fake-oidc" -or
-    $script:requests[1].Body -ne '{"publisherName":"fake-publisher"}') {
+if ($credential -ne "fake-credential" -or $requests.Count -ne 2 -or
+    $requests[0].Uri -ne "https://example.invalid/token?x=1&audience=marketplace.visualstudio.com" -or
+    $requests[1].Uri -ne "https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1" -or
+    $requests[1].Headers.Authorization -ne "FederatedToken fake-oidc" -or
+    $requests[1].Body -ne '{"publisherName":"fake-publisher"}') {
     throw "The Marketplace credential exchange did not match the expected requests."
 }
 
