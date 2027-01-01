@@ -339,7 +339,7 @@ An initializer-less `var` binds the named type's **zero value**: `0`/`false` for
 
 A property or indexer setter cannot write through a temporary known to be a struct (`GS0499`). This applies to simple and compound assignment. A constructor result of a CLR readonly struct is allowed. A store through a writable `ref` result is a write to the referenced storage, not a setter call.
 
-A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
+A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. An indexed write through a `let` field, and a compound indexed write through a `let` local or pattern variable, already work on a copy. A change to the struct itself is lost there; a change through a reference that the struct holds remains. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, members of the built-in `slice` and readonly slice types, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
 
 ### Discard
 
@@ -826,6 +826,10 @@ Structs use primary constructors and struct literals.
 Plain structs and data structs also support explicit `init(...)` constructors.
 Data structs also accept the existing `func init(...)` spelling and convenience constructors.
 Inline structs retain their primary-constructor-only form.
+Narrowing a nullable struct with a nil check gives a value, not writable storage
+inside the nullable slot. Assigning to a field, property, or indexer through that
+value reports `GS0499` rather than modifying a copy. To update the slot, copy its
+value into a `var`, modify that variable, and assign it back.
 An explicit constructor cannot duplicate its primary constructor's parameter signature (`GS0284`), including an empty data-struct primary list.
 
 Malformed base clauses, such as `class C : Base, (`, report syntax errors at the missing or unexpected tokens.
@@ -1229,7 +1233,9 @@ InterfaceMethodDecl = "func" identifier "(" Parameters? ")" TypeClause? Function
 ```
 
 A field initializer or a base-constructor argument can be a block expression.
-Base-constructor arguments are evaluated in order before the call.
+Base-constructor arguments may name the selected constructor's parameters.
+Arguments are evaluated in source order before the call, even when named
+arguments appear in a different order from their parameters.
 
 An explicit interface implementation places its interface type immediately
 after the member keyword:

@@ -52,8 +52,10 @@ Nullable setter values and dictionary initializers keep `nil`.
 
 LINQ query syntax uses anonymous scope objects when the selected operator
 quotes its selectors. A `let` reference member can infer its nullable type
-from the emitted expression. Operators that take delegates keep the tuple
-lowering even if the query is inside an expression tree.
+from the emitted expression. In nullable-disabled code, a `Queryable.Where`
+null comparison can narrow a `let` member in later clauses of the same query
+body. Query continuations keep their existing type handling. Operators that
+take delegates keep the tuple lowering even inside an expression tree.
 
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
@@ -99,6 +101,16 @@ An inferred oblivious selector can pass null through when its consumers
 accept nullable results. A sequence passed to a parameter with a fixed
 non-null element type keeps the selector's existing assertion when G# cannot
 pass the sequence without checking its elements.
+
+For an inferred single-element array of lists or a local `Func<List<T>>`,
+cs2gs can keep nullable elements from an inferred LINQ `Select` without a
+cast or copy when all reads test the list elements for null in the same
+method. An inferred sequence local must feed only that materializer.
+A typed null or default can use an explicit nullable selector result.
+If any result cannot use the nullable type, both the selector and the list
+retain their original types.
+A fixed local result that keeps an assertion on a selector proved nullable reports
+`CS2GS-FIXED-SELECTOR-NULL` at the selector.
 
 The remaining cases include `foreach` bodies that check their element for
 null, explicit scalar locals such as `string v = q.First()`, reads through a
