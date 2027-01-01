@@ -631,7 +631,7 @@ partial class CSharpToGSharpTranslator {
                         default(INamedTypeSymbol?)
                     }
                     let eraseStorage = sourceDelegate && atomicBridge == nil
-                    let fieldName = if eraseStorage { "__" + backingName } else { backingName }
+                    let fieldName = if eraseStorage { this.UnusedEventName(symbol!!, "Storage") } else { backingName }
                     let storageType = if eraseStorage { nullableDelegate } else { typedStorage }
                     var value = this.TranslateExpression(initializer.Value)
                     if value is LambdaExpression{BlockBody: {Statements: {Count: 0}}} empty {
@@ -715,6 +715,7 @@ partial class CSharpToGSharpTranslator {
                         nullableDelegate,
                         atomicBridge,
                         "Combine",
+                        this.UnusedEventName(symbol!!, "Previous"),
                         location
                     )
                     removeBody = this.InitializedEventAccessor(
@@ -723,6 +724,7 @@ partial class CSharpToGSharpTranslator {
                         nullableDelegate,
                         atomicBridge,
                         "Remove",
+                        this.UnusedEventName(symbol!!, "Previous"),
                         location
                     )
                 }
@@ -751,6 +753,9 @@ partial class CSharpToGSharpTranslator {
             ),
             event_
         )
+
+        private let eventOwnerNames Dictionary[INamedTypeSymbol, HashSet[string]] =
+        Dictionary[INamedTypeSymbol, HashSet[string]](SymbolEqualityComparer.Default)
 
         private let initializedEventBackingNames Dictionary[IEventSymbol, string?] =
         Dictionary[IEventSymbol, string?](SymbolEqualityComparer.Default)
@@ -814,13 +819,22 @@ partial class CSharpToGSharpTranslator {
             if constant.HasValue && constant.Value == nil && conversion.Exists && !conversion.IsUserDefined {
                 return nil
             }
-            // Choose one unused prefix for the type, regardless of partial declaration or use order.
-            var prefix = "__cs2gs_event_"
-            let type = event_.ContainingType
-            let names = type
-                .GetMembers()
-                .Select((member ISymbol) -> member.Name)
-                .Concat(
+            return this.UnusedEventName(event_, "Handlers")
+        }
+
+        // The name comes from the event. It is unused by the type, its bases, and every identifier in its parts.
+        // Each suffix is used one time for each event, so two events cannot get the same name.
+        private func UnusedEventName(event_ IEventSymbol, suffix string) string {
+            let type = event_.ContainingType.OriginalDefinition
+            var names HashSet[string]? = nil
+            if !this.eventOwnerNames.TryGetValue(type, out names) {
+                names = HashSet[string](StringComparer.Ordinal)
+                var owner INamedTypeSymbol? = type
+                while owner != nil {
+                    names.UnionWith(owner.GetMembers().Select((member ISymbol) -> member.Name))
+                    owner = owner.BaseType
+                }
+                names.UnionWith(
                     type.DeclaringSyntaxReferences.SelectMany(
                         (reference SyntaxReference) -> reference
                             .GetSyntax()
@@ -829,14 +843,14 @@ partial class CSharpToGSharpTranslator {
                             .Select((token SyntaxToken) -> token.ValueText)
                     )
                 )
-                .ToArray()
-            while names.Any(
-                (name string) -> name.StartsWith(prefix, StringComparison.Ordinal) ||
-                    name.StartsWith("__" + prefix, StringComparison.Ordinal)
-            ) {
-                prefix += "_"
+                this.eventOwnerNames[type] = names
             }
-            return prefix + event_.Name
+            let stem = if suffix == "Previous" { "previous" + event_.Name } else { event_.Name + suffix }
+            var candidate = stem
+            for var ordinal = 2; names!!.Contains(candidate); ordinal++ {
+                candidate = "${stem}_$ordinal"
+            }
+            return candidate
         }
 
         private func EventValueBackingName(expression ExpressionSyntax, symbol IEventSymbol) string? {
@@ -1052,11 +1066,11 @@ partial class CSharpToGSharpTranslator {
             nullableDelegate GTypeReference,
             atomicBridge INamedTypeSymbol?,
             operation string,
+            previousName string,
             location Location
         ) BlockStatement {
-            let previous = IdentifierExpression("__previous")
+            let previous = IdentifierExpression(previousName)
             let delegateType = this.context.Compilation.GetSpecialType(SpecialType.System_Delegate)
-            let exchanged = IdentifierExpression("__exchanged")
             let previousDelegate = ConversionExpression(nullableDelegate, previous, isCheckedReferenceCast: true)
             let next = InvocationExpression(
                 MemberAccessExpression(this.StaticQualifierReceiver(delegateType, location), operation),
@@ -1095,10 +1109,7 @@ partial class CSharpToGSharpTranslator {
             )
             let succeeded = InvocationExpression(
                 MemberAccessExpression(TypeExpression(NamedTypeReference("object")), "ReferenceEquals"),
-                []GExpression{
-                    exchanged,
-                    ConversionExpression(NamedTypeReference("object"){IsNullable = true}, previous)
-                }
+                []GExpression{exchange, ConversionExpression(NamedTypeReference("object"){IsNullable = true}, previous)}
             )
             return BlockStatement(
                 []GStatement{
@@ -1107,7 +1118,6 @@ partial class CSharpToGSharpTranslator {
                         BlockStatement(
                             []GStatement{
                                 LocalDeclarationStatement(BindingKind.Let, previous.Name, initializer: backing),
-                                LocalDeclarationStatement(BindingKind.Let, exchanged.Name, initializer: exchange),
                                 IfStatement(succeeded, BlockStatement([]GStatement{ReturnStatement()}))
                             }
                         )

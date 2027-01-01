@@ -291,16 +291,37 @@ more:
   A less permissive row is acceptable when it closes a soundness hole or
   when its cost on Core, Core.Tests, gsc and Oahu is measured and listed
   before it ships.
-- Binding stays single-pass. Section 1 of ADR-0208: the narrowed type is
-  the type, so a body is bound once and nothing re-walks a bound tree to
-  recover what the binder knew.
+- Binding stays single-pass except for the typed loop-capture discovery
+  below. The committed body uses its narrowed types.
 - Every rule is derived from the invariant of ADR-0208 section 6 ("a fact
   is in the state at a point only if it holds on every edge that reaches
   that point") and approximates toward fewer facts.
 
 ## Decision
 
-### 6. The model: one bind under a region lower bound, no fixed point
+### 6. The model: a committed bind under a region lower bound
+
+#### Typed loop-capture effects (#6997)
+
+A loop that contains a lambda or function literal with a candidate compound write uses a
+separate binding probe to identify the captured slots that can receive
+nil. The probe reads the compound assignment's stored value after
+conversion. A store that preserves the non-nil fact does not contribute.
+The effect applies after each call in the loop, including calls written
+before the literal and calls in another literal in the loop body.
+Accessors and other operations count as calls when the existing narrowing
+rules say they can run user code.
+A later write can establish a new fact.
+
+The probe does not publish its bound tree, diagnostics, or local flow
+state. The compiler repeats discovery only when it finds another slot
+that can receive nil, because a new kill can change overload resolution.
+The committed bind uses the resulting set for the entry lower bound
+and for call transfers. Other loops and backward-jump spans still use
+the single-bind rule below. A backward `goto` can still read nil after
+a late compound capture store ([#7280](https://github.com/DavidObando/gsharp/issues/7280)).
+The import rule for nullable-oblivious
+operator results does not change.
 
 A loop and a backward-jump region are the two constructs whose entry state
 depends on code the binder has not bound yet. ADR-0208 section 6 already

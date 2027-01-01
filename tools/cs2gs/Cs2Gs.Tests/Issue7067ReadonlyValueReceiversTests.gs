@@ -89,16 +89,18 @@ public static class Demo {
 }
 `, expectedOutput: "ABCSDEFIIXI:Changed", nullableContext: Microsoft.CodeAnalysis.NullableContextOptions.Disable)
         Assert.Contains("Interlocked.CompareExchange", printed)
-        Assert.DoesNotContain("__cs2gs_event_Empty", printed)
+        Assert.DoesNotContain("__", printed)
     }
 
     @Fact
     func InitializedEventSubscriptionsBindInsideClosures() {
-        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using System;
 using System.Threading.Tasks;
 public class Owner {
     protected string trace = "";
+    public int AHandlers;
+    public int previousA;
     public event Action A = delegate { };
     public static event Action S = delegate { };
     public void Add() {
@@ -128,6 +130,9 @@ public static class Demo {
     public static string Run() => new Derived().Run();
 }
 `, expectedOutput: "ltds", strictIl: true)
+        Assert.Contains("AHandlers_2", printed)
+        Assert.Contains("previousA_2", printed)
+        Assert.DoesNotContain("__", printed)
     }
 
     @Fact
