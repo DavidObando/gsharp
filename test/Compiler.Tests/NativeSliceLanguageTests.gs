@@ -25,6 +25,47 @@ import Xunit.Sdk
 /// Real-driver, verifier and runtime witnesses for native buffer semantics.
 class NativeSliceLanguageTests {
     @Fact
+    func NativeSliceMembersDoNotWarnThatTheyChangeTheReceiver() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, log) = fixture.TryCompile(`import System
+struct Counter {
+    var Count int32
+    func ToArray() int32 {
+        Count++
+        return Count
+    }
+}
+let values = slice[int32]{1, 2}
+let array = values.ToArray()
+let window = values.Subslice(0, 1)
+let longer = values.Append(3)
+let merged = values.AppendRange(window)
+let copied = values.CopyTo(longer)
+let view = values.AsReadOnly()
+let viewCopy = view.ToArray()
+let viewWindow = view.Subslice(1, 2)
+values.AsSpan()[0] = 7
+var sum = 0
+var cursor = values.GetEnumerator()
+while cursor.MoveNext() {
+    sum += cursor.Current
+}
+values[1] = 5
+values.Clear()
+Console.WriteLine(array.Length + window.Length + longer.Length + merged.Length)
+Console.WriteLine(copied + viewCopy.Length + viewWindow.Length + sum)
+let counter = Counter{}
+Console.WriteLine(counter.ToArray())
+`, "native-slice-members", true, fixture.ReferencePackArguments(true))
+        Assert.True(code == 0, log)
+        Assert.Contains("warning GS0707: Member 'ToArray' changes", log)
+        Assert.Equal(1, log.Split("warning GS0707:", StringSplitOptions.None).Length - 1)
+        let dll = Path.Combine(fixture.Directory, "native-slice-members.dll")
+        IlVerifier.Verify(dll)
+        Assert.Equal("9\n14\n1\n", fixture.Run(dll))
+    }
+
+    @Fact
     func CloneOnlyExemptsTheNativeSliceReceiver() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, log) = fixture.TryCompile(`import System

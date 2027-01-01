@@ -2773,7 +2773,7 @@ internal shared class DiagnosticDescriptors {
     internal let MutationOfLetReceiver DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0707",
         DiagnosticSeverity.Warning,
-        "Member '{0}' {1} its receiver. This call may update the 'let' storage today, but will work on a copy in a later version. Use 'var' to keep changes."
+        "Member '{0}' {1} its receiver. {2} Use 'var' to keep changes."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",

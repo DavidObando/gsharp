@@ -4048,13 +4048,6 @@ internal partial class ExpressionBinder {
         if assignment is BoundErrorExpression {
             return assignment
         }
-        // A staged copy of a local does not write back to that local.
-        if capturedRefReceiver == nil &&
-            boundReceiver is BoundVariableExpression &&
-            UsesIndexerSetter(assignment) &&
-            ReportTemporaryStructSetter(boundReceiver, diagnosticLocation, "this[]", receiverWasCopied: true) {
-            return BoundErrorExpression.WithFailedOperands(boundReceiver, assignment)
-        }
         return FinishPostfixCompoundAssignment(outerSyntax, statements, previousDeclaration, previousValue, assignment)
     }
 

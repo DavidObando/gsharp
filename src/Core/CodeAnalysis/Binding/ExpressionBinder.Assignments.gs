@@ -651,12 +651,7 @@ internal partial class ExpressionBinder {
     private func IsWritableRefReturningReceiver(receiver BoundExpression) bool ->
     RefCapabilities.IsRefReturningAccess(receiver) && !RefCapabilities.IsReadOnlyReference(receiver)
 
-    private func ReportTemporaryStructSetter(
-        receiver BoundExpression,
-        location TextLocation,
-        member string,
-        receiverWasCopied bool = false
-    ) bool {
+    private func ReportTemporaryStructSetter(receiver BoundExpression, location TextLocation, member string) bool {
         if receiver.Type == TypeSymbol.Error ||
             ReceiverExpressionIsThis(receiver) ||
             !Binder.IsNonNullableValueTypeForConstraint(receiver.Type.StripTopLevelPlatform()) ||
@@ -665,10 +660,7 @@ internal partial class ExpressionBinder {
                     BoundConstructorCallExpression &&
                     RefCapabilities.IsReadOnlyType(receiver.Type)
             ) ||
-            (
-                RefCapabilities.ClassifyMemberReceiver(receiver) != MemberReceiverStorage.Temporary &&
-                    (!receiverWasCopied || RefCapabilities.IsReadOnlyType(receiver.Type))
-            ) {
+            RefCapabilities.ClassifyMemberReceiver(receiver) != MemberReceiverStorage.Temporary {
             return false
         }
         Diagnostics.ReportFieldAssignmentThroughStructTemporary(location, member, receiver.Type)

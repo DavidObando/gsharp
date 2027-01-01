@@ -221,7 +221,6 @@ func Checks(box Box) {
         z[0]++
     }
     if let copy = z { copy[0] = 5 }
-    if z is Counter selected { selected[0]++ }
     if box.Item != nil { box.Item[0] = 5 }
 }
 func Constrained[T ICounter struct](z T?) {
@@ -233,11 +232,85 @@ func Constrained[T ICounter struct](z T?) {
     }
 }
 `, "nullable-struct-setter", false, fixture.ReferencePackArguments(true))
-        Assert.Equal(9, Regex.Matches(log, "error GS0499:").Count)
-        for line in[]int32{14, 15, 17, 18, 19, 23, 24, 25, 26} {
+        Assert.Equal(8, Regex.Matches(log, "error GS0499:").Count)
+        for line in[]int32{14, 15, 17, 18, 22, 23, 24, 25} {
             Assert.Matches("nullable-struct-setter.gs\\($line,\\d+,$line,\\d+\\): error GS0499:", log)
         }
         Assert.DoesNotContain("GS9998", log)
+    }
+
+    @Fact
+    func CompoundIndexerOnReadOnlyVariables_KeepsBehaviorAndNamesTheCopy() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, log) = fixture.TryCompile(`import System
+struct Heap {
+    var a []int32
+    prop this[i int32] int32 { get { return a[i] } set { a[i] = value } }
+}
+struct Field {
+    var n int32
+    prop this[i int32] int32 { get { return n } set { n = value } }
+}
+class Holder {
+    let F Field = Field{}
+    let G Heap = Heap{a: []int32{1}}
+    func Run() {
+        this.F[0] += 1
+        this.F[0] = 5
+        this.G[0] += 1
+        this.G[0]++
+        Console.WriteLine(F.n)
+        Console.WriteLine(G.a[0])
+    }
+}
+func Bump(w Heap) {
+    w[0] += 1
+    w[0]++
+}
+func Main() {
+    let w = Heap{a: []int32{1}}
+    w[0] += 1
+    w[0]++
+    Bump(w)
+    let invoke = () -> { w[0] += 1 }
+    invoke()
+    Console.WriteLine(w.a[0])
+    let boxed object = Heap{a: w.a}
+    if boxed is Heap m {
+        m[0] += 1
+    }
+    for x in []Heap{w} {
+        x[0]++
+    }
+    Console.WriteLine(w.a[0])
+    let l = Field{}
+    l[0] += 1
+    l[0]++
+    Console.WriteLine(l.n)
+    l[0] = 3
+    Console.WriteLine(l.n)
+    let other object = Field{}
+    if other is Field p {
+        p[0] += 1
+        Console.WriteLine(p.n)
+    }
+    for item in []Field{Field{}} {
+        item[0] += 1
+        Console.WriteLine(item.n)
+    }
+    Holder().Run()
+}
+`, "let-compound-indexer", true, fixture.ReferencePackArguments(true))
+        Assert.True(code == 0, log)
+        let dll = Path.Combine(fixture.Directory, "let-compound-indexer.dll")
+        IlVerifier.Verify(dll)
+        Assert.Equal("6\n8\n0\n3\n0\n1\n0\n3\n", fixture.Run(dll))
+        // Issue #7003: these writes reach a copy of the 'let' storage.
+        for line in[]int32{14, 15, 43, 44, 50} {
+            Assert.Matches("let-compound-indexer.gs\\($line,\\d+,$line,\\d+\\): warning GS0707: .*works on a copy", log)
+        }
+        Assert.Matches("let-compound-indexer.gs\\(46,\\d+,46,\\d+\\): warning GS0707: .*may update", log)
+        Assert.Equal(6, Regex.Matches(log, "warning GS0707:").Count)
     }
 
     @Fact
