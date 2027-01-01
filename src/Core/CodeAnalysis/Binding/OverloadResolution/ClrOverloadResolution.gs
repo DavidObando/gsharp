@@ -3305,7 +3305,7 @@ internal shared class ClrOverloadResolution {
         } else if baseReceiver is TypeParameterSymbol tp {
             AddCandidate(MemberLookupHandleQueries.GetReflectionTypeOrNull(tp.ClrInterfaceConstraint))
             CollectFromUserInterface(tp.InterfaceConstraint)
-            if tp.ClassConstraint is StructSymbol classStruct {
+            if tp.UnwrappedClassConstraintStruct is {} classStruct {
                 CollectFromStruct(classStruct)
             } else if MemberLookupHandleQueries.TryGetReflectionType(
                 tp.ClassConstraint,
@@ -6857,13 +6857,7 @@ internal shared class ClrOverloadResolution {
             if ClassBoundReachesImportedType(parameter.ClassConstraint, constraint) {
                 return true
             }
-            let unwrappedClass = if parameter.ClassConstraint is {} cc &&
-                cc.TryGetStatedNullableUnderlying(out var nullableClassUnderlying) {
-                nullableClassUnderlying
-            } else {
-                parameter.ClassConstraint
-            }
-            if unwrappedClass is StructSymbol userClass &&
+            if parameter.UnwrappedClassConstraintStruct is {} userClass &&
                 UserReferenceTypeErasedSymbolSatisfiesBaseConstraint(
                     userClass,
                     constraint,
@@ -6957,13 +6951,7 @@ internal shared class ClrOverloadResolution {
             }
             // A same-compilation class bound: its own interface list and
             // imported base chain answer this.
-            let unwrappedClass = if parameter.ClassConstraint is {} cc &&
-                cc.TryGetStatedNullableUnderlying(out var nullableClassUnderlying) {
-                nullableClassUnderlying
-            } else {
-                parameter.ClassConstraint
-            }
-            if unwrappedClass is StructSymbol userClassBound &&
+            if parameter.UnwrappedClassConstraintStruct is {} userClassBound &&
                 ErasedSymbolSatisfiesInterfaceConstraint(
                     userClassBound,
                     constraint,

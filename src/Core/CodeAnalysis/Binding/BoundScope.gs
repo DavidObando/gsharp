@@ -4532,7 +4532,7 @@ partial class BoundScope {
                             }
                         }
                     }
-                    if tp.ClassConstraint is StructSymbol classConstraint &&
+                    if tp.UnwrappedClassConstraintStruct is {} classConstraint &&
                         TypeSymbol.ContainsTypeParameter(classConstraint) &&
                         strippedArg is StructSymbol classArg {
                         for current in classArg.GetHierarchy() {

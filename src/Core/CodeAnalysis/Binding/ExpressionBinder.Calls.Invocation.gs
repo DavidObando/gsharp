@@ -4623,7 +4623,7 @@ internal partial class ExpressionBinder {
             (
                 recvType is TypeParameterSymbol tpRecv &&
                     HasProvenNonNullTypeParameterReceiver(receiver, tpRecv) &&
-                    (tpRecv.InterfaceConstraint != nil || tpRecv.ClassConstraint is StructSymbol)
+                    (tpRecv.InterfaceConstraint != nil || tpRecv.UnwrappedClassConstraintStruct != nil)
             ) {
             var instanceMethods = MemberLookup.CollectSourceInstanceMethods(recvType, methodName)
             if recvType is InterfaceSymbol ifaceRecv && IsInsideSameInterface(ifaceRecv.Definition ?? ifaceRecv) {
@@ -5541,8 +5541,7 @@ internal partial class ExpressionBinder {
             if receiver != nil &&
                 receiver.Type is TypeParameterSymbol tpClassRecv &&
                 HasProvenNonNullTypeParameterReceiver(receiver, tpClassRecv) {
-                let tpClassConstraint StructSymbol? = tpClassRecv.ClassConstraint as StructSymbol
-                if tpClassConstraint != nil {
+                if tpClassRecv.UnwrappedClassConstraintStruct != nil {
                     let tpClassOverloads = MemberLookup.CollectSourceInstanceMethods(tpClassRecv, methodName)
                     if tpClassOverloads.Length > 0 &&
                         TryBindSourceInstanceOverloads(

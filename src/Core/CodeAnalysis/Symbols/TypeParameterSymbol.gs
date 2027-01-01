@@ -94,6 +94,8 @@ class TypeParameterSymbol : TypeSymbol {
         nil
     }
 
+    /// Gets the source class that bounds this type parameter, without a stated `?`. `nil` when there is none.
+    /// Code that needs only the source class reads this property and not `ClassConstraint`.
     internal prop UnwrappedClassConstraintStruct StructSymbol? -> if ClassConstraint is {} classConstraint &&
         classConstraint.TryGetStatedNullableUnderlying(out var nullableClass) {
         nullableClass as StructSymbol
