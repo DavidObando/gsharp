@@ -135,17 +135,17 @@ class Widget {
     }
 
     @Fact
-    func DocCommentBetweenAnnotationAndInit_ProducesGS0227() {
+    func DocCommentBetweenAnnotationAndInit_StaysAttached() {
         let result = Compile(`package Lib
 
 import System
 
 class Widget {
     @Obsolete("x")
-    /// Floating.
+    /// Documented.
     init() {}
 }`)
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0227")
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0227")
     }
 
     shared {
