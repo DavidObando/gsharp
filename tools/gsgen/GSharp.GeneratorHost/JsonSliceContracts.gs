@@ -3,15 +3,16 @@ package GSharp.GeneratorHost
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
+import Microsoft.CodeAnalysis.Operations
 import System.Collections.Generic
 import System.Linq
 
-// System.Text.Json uses one CLR contract for arrays that differ only in reference nullability (#7169).
-// Use the member's element type in metadata. Give the serializer a read-only view of the array.
+// System.Text.Json uses one CLR contract for types that differ only in reference nullability (#7169, #7305).
+// For arrays, use the member's element type in metadata. Give the serializer a read-only view of the array.
+// For other types, cast through object where a member meets the contract. Do not replace types in other places.
 internal class JsonSliceContracts {
     private let edits Dictionary[SyntaxNode, SyntaxNode] = Dictionary[SyntaxNode, SyntaxNode]()
     private let models Dictionary[SyntaxTree, SemanticModel] = Dictionary[SyntaxTree, SemanticModel]()
-    private let nullableGenericExact Dictionary[ITypeSymbol, ITypeSymbol] = Dictionary[ITypeSymbol, ITypeSymbol]()
     private let typeFormat SymbolDisplayFormat = SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(
         SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
     )
@@ -34,25 +35,16 @@ internal class JsonSliceContracts {
                     }
                 }
             }
+            for node in source.SyntaxTree.GetRoot().DescendantNodes() {
+                this.Bridge(model, stub, node)
+            }
         }
     }
 
-    internal func Rewrite(root SyntaxNode) SyntaxNode {
-        if models.TryGetValue(root.SyntaxTree, out var model) {
-            for entry in nullableGenericExact {
-                RewriteNullableGenericOccurrences(model, root, entry.Value)
-            }
-        }
-        let rootEdits = edits.Keys.Where((node SyntaxNode) -> node.SyntaxTree == root.SyntaxTree).ToList()
-        return if rootEdits.Count == 0 {
-            root
-        } else {
-            root.ReplaceNodes[SyntaxNode, SyntaxNode](
-                rootEdits,
-                (original SyntaxNode, _ SyntaxNode) -> edits[original].WithTriviaFrom(original)
-            )
-        }
-    }
+    internal func Rewrite(root SyntaxNode) SyntaxNode -> root.ReplaceNodes[SyntaxNode, SyntaxNode](
+        edits.Keys.Where((node SyntaxNode) -> node.SyntaxTree == root.SyntaxTree),
+        (original SyntaxNode, _ SyntaxNode) -> edits[original].WithTriviaFrom(original)
+    )
 
     private func AdaptMetadata(
         model SemanticModel,
@@ -90,13 +82,6 @@ internal class JsonSliceContracts {
                 edits[callName.TypeArgumentList.Arguments[0]] = argument
                 return
             }
-            if member != nil && NullableGenericTypeArgument(model, stub, member, method.TypeArguments[0]) is {} exact {
-                RememberNullableGenericTypes(method.TypeArguments[0], exact)
-                let argument = SyntaxFactory.ParseTypeName(exact.ToDisplayString(typeFormat))
-                edits[infoName.TypeArgumentList.Arguments[0]] = argument
-                edits[callName.TypeArgumentList.Arguments[0]] = argument
-                return
-            }
         }
     }
 
@@ -112,26 +97,13 @@ internal class JsonSliceContracts {
             method.Parameters[0].Type.ToDisplayString() != "System.Text.Json.Utf8JsonWriter" ||
             method.DeclaringSyntaxReferences.Length != 1 ||
             method.DeclaringSyntaxReferences[0].GetSyntax() is not MethodDeclarationSyntax declaration ||
-            !models.TryGetValue(declaration.SyntaxTree, out var handlerModel) {
-            return
-        }
-        if NullableGenericTypeArgument(
-            model,
-            stub,
-            call.ArgumentList.Arguments[1].Expression,
-            method.Parameters[1].Type
-        ) is {} exact &&
-            declaration.ParameterList.Parameters[1].Type is {} parameterType &&
-            !edits.ContainsKey(parameterType) {
-            RememberNullableGenericTypes(method.Parameters[1].Type, exact)
-            edits[parameterType] = SyntaxFactory.ParseTypeName(exact.ToDisplayString(typeFormat))
-        }
-        if NullableElementSlice(
-            model,
-            stub,
-            call.ArgumentList.Arguments[1].Expression,
-            method.Parameters[1].Type
-        ) is not{} array ||
+            !models.TryGetValue(declaration.SyntaxTree, out var handlerModel) ||
+            NullableElementSlice(
+                model,
+                stub,
+                call.ArgumentList.Arguments[1].Expression,
+                method.Parameters[1].Type
+            ) is not{} array ||
             declaration.ParameterList.Parameters[1].Type is not NullableTypeSyntax parameterType ||
             edits.ContainsKey(parameterType) {
             return
@@ -165,24 +137,88 @@ internal class JsonSliceContracts {
         }
     }
 
-    private func RememberNullableGenericTypes(erased ITypeSymbol, exact ITypeSymbol) {
-        if exact is not INamedTypeSymbol exactNamed ||
-            erased is not INamedTypeSymbol erasedNamed ||
-            !SymbolEqualityComparer.Default.Equals(exactNamed.OriginalDefinition, erasedNamed.OriginalDefinition) ||
-            exactNamed.TypeArguments.Length != erasedNamed.TypeArguments.Length {
+    // One node reads or writes a stub member. Cast the value if the nested nullability differs.
+    private func Bridge(model SemanticModel, stub SyntaxTree, node SyntaxNode) {
+        var value ExpressionSyntax? = nil
+        var target ITypeSymbol? = nil
+        var targetSymbol ISymbol? = nil
+        var nullableResult = false
+        if node is LambdaExpressionSyntax lambda &&
+            lambda.ExpressionBody is {} body &&
+            body is not AssignmentExpressionSyntax &&
+            model.GetTypeInfo(lambda).ConvertedType is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} {
+            value = body
+            target = invoke.ReturnType
+            nullableResult = true
+        } else if node is ArgumentSyntax argument &&
+            argument.RefKindKeyword.RawKind == 0 &&
+            model.GetOperation(argument) is IArgumentOperation{Parameter: {} parameter} {
+            value = argument.Expression
+            target = parameter.Type
+            targetSymbol = parameter
+        } else if node is AssignmentExpressionSyntax assignment {
+            value = assignment.Right
+            target = model.GetTypeInfo(assignment.Left).Type
+            targetSymbol = model.GetSymbolInfo(assignment.Left).Symbol
+        }
+        if value == nil || target == nil {
             return
         }
-        if HasNullableGenericDifference(exact, erased) && !nullableGenericExact.ContainsKey(erased) {
-            nullableGenericExact.Add(erased, exact)
+        let symbol = model.GetSymbolInfo(value).Symbol
+        let type = if symbol is IPropertySymbol property {
+            property.Type
+        } else if symbol is IFieldSymbol field {
+            field.Type
+        } else {
+            model.GetTypeInfo(value).Type
         }
-        var i int32 = 0
-        while i < exactNamed.TypeArguments.Length {
-            RememberNullableGenericTypes(erasedNamed.TypeArguments[i], exactNamed.TypeArguments[i])
-            i++
+        if type == nil ||
+            !(IsDeclaredIn(symbol, stub) || IsDeclaredIn(targetSymbol, stub)) ||
+            !SymbolEqualityComparer.Default.Equals(type, target) ||
+            IsSlicePair(type, target) ||
+            !HasNestedNullabilityDifference(type, target) {
+            return
         }
+        var typeName = target.ToDisplayString(typeFormat)
+        if nullableResult && target.IsReferenceType && !typeName.EndsWith("?") {
+            typeName += "?"
+        }
+        edits[value] = SyntaxFactory.ParseExpression("((${typeName})(object?)(${value}))")
     }
 
     shared {
+        private func IsDeclaredIn(symbol ISymbol?, stub SyntaxTree) bool ->
+        symbol != nil && symbol.Locations.Any((location Location) -> location.SourceTree == stub)
+
+        // NullableElementSlice adapts these array pairs.
+        private func IsSlicePair(left ITypeSymbol, right ITypeSymbol) bool ->
+        left is IArrayTypeSymbol{IsSZArray: true, ElementType: {IsReferenceType: true} element} &&
+            right is IArrayTypeSymbol rightArray &&
+            element is not IArrayTypeSymbol &&
+            element.NullableAnnotation != rightArray.ElementType.NullableAnnotation &&
+            !HasNestedNullabilityDifference(element, rightArray.ElementType)
+
+        // The two types are the same CLR type.
+        private func HasNestedNullabilityDifference(left ITypeSymbol, right ITypeSymbol) bool {
+            if left is IArrayTypeSymbol leftArray && right is IArrayTypeSymbol rightArray {
+                return HasNullabilityDifference(leftArray.ElementType, rightArray.ElementType)
+            }
+            if left is INamedTypeSymbol leftNamed && right is INamedTypeSymbol rightNamed {
+                var i int32 = 0
+                while i < leftNamed.TypeArguments.Length {
+                    if HasNullabilityDifference(leftNamed.TypeArguments[i], rightNamed.TypeArguments[i]) {
+                        return true
+                    }
+                    i++
+                }
+            }
+            return false
+        }
+
+        private func HasNullabilityDifference(left ITypeSymbol, right ITypeSymbol) bool ->
+        !left.IsValueType && (left.NullableAnnotation == NullableAnnotation.Annotated) !=
+        (right.NullableAnnotation == NullableAnnotation.Annotated) || HasNestedNullabilityDifference(left, right)
+
         private func NullableElementSlice(
             model SemanticModel,
             stub SyntaxTree,
@@ -211,118 +247,6 @@ internal class JsonSliceContracts {
                 array
             } else {
                 nil
-            }
-        }
-
-        private func NullableGenericTypeArgument(
-            model SemanticModel,
-            stub SyntaxTree,
-            expression ExpressionSyntax,
-            erased ITypeSymbol
-        ) ITypeSymbol? {
-            let symbol = model.GetSymbolInfo(expression).Symbol
-            let type = if symbol is IPropertySymbol property {
-                property.Type
-            } else if symbol is IFieldSymbol field {
-                field.Type
-            } else {
-                nil
-            }
-            return if symbol != nil &&
-                type is INamedTypeSymbol &&
-                erased is INamedTypeSymbol &&
-                symbol.Locations.Any((location Location) -> location.SourceTree == stub) &&
-                HasNullableGenericDifference(type, erased) {
-                type
-            } else {
-                nil
-            }
-        }
-
-        private func HasNullableGenericDifference(exact ITypeSymbol, erased ITypeSymbol) bool {
-            if exact is INamedTypeSymbol exactNamed &&
-                erased is INamedTypeSymbol erasedNamed &&
-                exactNamed.IsGenericType &&
-                erasedNamed.IsGenericType &&
-                SymbolEqualityComparer.Default.Equals(exactNamed.OriginalDefinition, erasedNamed.OriginalDefinition) &&
-                exactNamed.TypeArguments.Length == erasedNamed.TypeArguments.Length {
-                var i int32 = 0
-                while i < exactNamed.TypeArguments.Length {
-                    let exactArgument = exactNamed.TypeArguments[i]
-                    let erasedArgument = erasedNamed.TypeArguments[i]
-                    if !SymbolEqualityComparer.IncludeNullability.Equals(exactArgument, erasedArgument) &&
-                        (
-                            SymbolEqualityComparer.IncludeNullability.Equals(
-                                exactArgument,
-                                erasedArgument.WithNullableAnnotation(NullableAnnotation.Annotated)
-                            ) ||
-                                HasNullableGenericDifference(exactArgument, erasedArgument)
-                        ) {
-                        return true
-                    }
-                    i++
-                }
-            }
-            return false
-        }
-
-        private func NullableGenericSymbolMatch(exact ITypeSymbol, actual ITypeSymbol) bool ->
-        HasNullableGenericDifference(exact, actual)
-    }
-
-    private func RewriteNullableGenericOccurrences(model SemanticModel, root SyntaxNode, exact ITypeSymbol) {
-        for type in root.DescendantNodesAndSelf().OfType[NameSyntax]() {
-            let actual = if model.GetSymbolInfo(type).Symbol is INamedTypeSymbol named { named } else { nil }
-            if actual != nil &&
-                NullableGenericSymbolMatch(exact, actual) &&
-                type.Parent is not NullableTypeSyntax &&
-                type.Parent is not QualifiedNameSyntax &&
-                type.Parent is not AliasQualifiedNameSyntax &&
-                !type.Ancestors().OfType[TypeOfExpressionSyntax]().Any() &&
-                !edits.ContainsKey(type) {
-                edits[type] = SyntaxFactory.ParseTypeName(
-                    exact.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(typeFormat)
-                )
-            }
-        }
-        for type in root.DescendantNodesAndSelf().OfType[NullableTypeSyntax]() {
-            let actual = model.GetTypeInfo(type).Type
-            if actual != nil &&
-                NullableGenericSymbolMatch(exact, actual) &&
-                !type.Ancestors().OfType[TypeOfExpressionSyntax]().Any() &&
-                !edits.ContainsKey(type) {
-                edits[type] = SyntaxFactory.ParseTypeName(exact.ToDisplayString(typeFormat))
-            }
-        }
-        for call in root.DescendantNodesAndSelf().OfType[InvocationExpressionSyntax]() {
-            if call.Expression is not MemberAccessExpressionSyntax access ||
-                access.Name is not GenericNameSyntax genericName ||
-                model.GetSymbolInfo(call).Symbol is not IMethodSymbol method ||
-                method.ContainingType.ToDisplayString() !=
-            "System.Text.Json.Serialization.Metadata.JsonMetadataServices" ||
-                method.TypeArguments.Length < 2 ||
-                exact is not INamedTypeSymbol exactCollection ||
-                method.TypeArguments[0] is not INamedTypeSymbol actualCollection ||
-                !SymbolEqualityComparer.Default.Equals(
-                    exactCollection.OriginalDefinition,
-                    actualCollection.OriginalDefinition
-                ) ||
-                exactCollection.TypeArguments.Length != method.TypeArguments.Length - 1 ||
-                exactCollection.TypeArguments.Length != genericName.TypeArgumentList.Arguments.Count - 1 ||
-                !NullableGenericSymbolMatch(exact, actualCollection) {
-                continue
-            }
-            var i int32 = 0
-            while i < exactCollection.TypeArguments.Length {
-                let actualArgument = method.TypeArguments[i + 1]
-                let exactArgument = exactCollection.TypeArguments[i]
-                let argumentSyntax = genericName.TypeArgumentList.Arguments[i + 1]
-                if SymbolEqualityComparer.Default.Equals(exactArgument, actualArgument) &&
-                    !SymbolEqualityComparer.IncludeNullability.Equals(exactArgument, actualArgument) &&
-                    !edits.ContainsKey(argumentSyntax) {
-                    edits[argumentSyntax] = SyntaxFactory.ParseTypeName(exactArgument.ToDisplayString(typeFormat))
-                }
-                i++
             }
         }
     }

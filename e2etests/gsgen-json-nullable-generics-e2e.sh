@@ -29,24 +29,48 @@ import System.Collections.Generic
 import System.Text.Json
 import System.Text.Json.Serialization
 
+// Each pair of sibling members shares one JSON contract, and differs only in nullability.
 class Holder {
     prop Values Dictionary[string, object?]? { get; set; }
+    prop Plain Dictionary[string, object]? { get; set; }
+    prop ById Dictionary[int32, object?]? { get; set; }
     prop Nested Dictionary[string, List[string?]]? { get; set; }
+    prop A List[string?]? { get; set; }
+    prop B List[string]? { get; set; }
+    prop Jagged []?List[string?]? { get; set; }
+    prop Arrays Dictionary[string, []string?]? { get; set; }
+}
+
+class Constructed {
+    prop Values Dictionary[string, object?]? { get; }
+    prop A List[string?] { get; }
+    prop B List[string] { get; }
+
+    init(values Dictionary[string, object?]?, a List[string?], b List[string]) {
+        Values = values
+        A = a
+        B = b
+    }
 }
 
 @JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)
 @JsonSerializable(typeof(Holder))
+@JsonSerializable(typeof(Constructed))
 @JsonSerializable(typeof(JsonElement))
 partial class HolderContext : JsonSerializerContext {}
 
 func Main() {
     let typeInfo = HolderContext.Default.Holder
-    let json = "{\"values\":{\"missing\":null,\"text\":\"g\"},\"nested\":{\"sequence\":[\"a\",null]}}"
+    let json = "{\"values\":{\"missing\":null},\"plain\":{\"text\":\"g\"},\"byId\":{\"1\":null},\"nested\":{\"s\":[\"a\",null]},\"a\":[null],\"b\":[\"x\"],\"jagged\":[[null]],\"arrays\":{\"k\":[null]}}"
     let holder = JsonSerializer.Deserialize(json, typeInfo)!!
     Console.WriteLine(JsonSerializer.Serialize(holder, typeInfo))
 
-    let nullHolder = JsonSerializer.Deserialize("{\"values\":null,\"nested\":null}", typeInfo)!!
-    Console.WriteLine(JsonSerializer.Serialize(nullHolder, typeInfo))
+    let nulls = "{\"values\":null,\"plain\":null,\"byId\":null,\"nested\":null,\"a\":null,\"b\":null,\"jagged\":null,\"arrays\":null}"
+    Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize(nulls, typeInfo)!!, typeInfo))
+
+    let constructedInfo = HolderContext.Default.Constructed
+    let constructed = "{\"values\":{\"missing\":null},\"a\":[null],\"b\":[\"x\"]}"
+    Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize(constructed, constructedInfo)!!, constructedInfo))
 }
 SOURCE
 
@@ -57,6 +81,8 @@ if [[ "$build" == *SYSLIB1225* || "$build" == *CS8785* ]]; then
     exit 1
 fi
 output=$(dotnet run --project JsonNullableGenerics.gsproj -c Release --no-build --no-restore)
-expected='{"values":{"missing":null,"text":"g"},"nested":{"sequence":["a",null]}}'
-[[ "$output" == "$expected"$'\n''{"values":null,"nested":null}' ]] || { printf 'Unexpected JSON output:\n%s\n' "$output"; exit 1; }
-echo 'Generated JSON context round-tripped a nullable generic dictionary property and null values.'
+expected='{"values":{"missing":null},"plain":{"text":"g"},"byId":{"1":null},"nested":{"s":["a",null]},"a":[null],"b":["x"],"jagged":[[null]],"arrays":{"k":[null]}}'
+expected+=$'\n''{"values":null,"plain":null,"byId":null,"nested":null,"a":null,"b":null,"jagged":null,"arrays":null}'
+expected+=$'\n''{"values":{"missing":null},"a":[null],"b":["x"]}'
+[[ "$output" == "$expected" ]] || { printf 'Unexpected JSON output:\n%s\n' "$output"; exit 1; }
+echo 'Generated JSON context round-tripped members that differ only in nested nullability.'
