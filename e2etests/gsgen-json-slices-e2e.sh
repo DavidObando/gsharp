@@ -23,6 +23,7 @@ cat > Program.gs <<'SOURCE'
 package App
 
 import System
+import System.Collections.Generic
 import System.Text.Json
 import System.Text.Json.Serialization
 
@@ -35,10 +36,14 @@ class Result {
     prop Items []Item
     prop Nested [][]int32
     prop OptionalValues []int32?
+    prop MaybeItems []?Item
+    prop OptionalElements []Item?
 }
 
 @JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)
 @JsonSerializable(typeof(Result))
+@JsonSerializable(typeof(Dictionary[string, List[int32]]), TypeInfoPropertyName: "NestedDictionary")
+@JsonSerializable(typeof(slice[int32]), TypeInfoPropertyName: "NativeSlice")
 partial class ResultContext : JsonSerializerContext {}
 
 func Main() {
@@ -46,22 +51,29 @@ func Main() {
         Values: []float64{1.5},
         Items: []Item{Item{Label: "i"}},
         Nested: [][]int32{[]int32{2, 3}},
-        OptionalValues: []int32?{nil, 4}
+        OptionalValues: []int32?{nil, 4},
+        MaybeItems: nil,
+        OptionalElements: []Item?{nil, Item{Label: "j"}}
     }
     let typeInfo = ResultContext.Default.Result
     let json = JsonSerializer.Serialize(result, typeInfo)
     Console.WriteLine(json)
     let restored = JsonSerializer.Deserialize(json, typeInfo)!!
     Console.WriteLine(JsonSerializer.Serialize(restored, typeInfo))
+
+    let nestedInfo = ResultContext.Default.NestedDictionary
+    let dictionary = JsonSerializer.Deserialize("{\"x\":[1,2]}", nestedInfo)!!
+    Console.WriteLine(JsonSerializer.Serialize(dictionary, nestedInfo))
+    Console.WriteLine(JsonSerializer.Serialize(slice[int32]{1, 2}, ResultContext.Default.NativeSlice))
 }
 SOURCE
 
 build=$(dotnet build JsonSlices.gsproj -c Release -v:q 2>&1) || { printf '%s\n' "$build"; exit 1; }
-if [[ "$build" == *SYSLIB1225* ]]; then
+if [[ "$build" == *SYSLIB1225* || "$build" == *CS8785* ]]; then
     printf '%s\n' "$build"
     exit 1
 fi
 output=$(dotnet run --project JsonSlices.gsproj -c Release --no-build --no-restore)
-expected='{"values":[1.5],"items":[{"label":"i"}],"nested":[[2,3]],"optionalValues":[null,4]}'
-[[ "$output" == "$expected"$'\n'"$expected" ]] || { printf 'Expected two copies of %s, got:\n%s\n' "$expected" "$output"; exit 1; }
-echo 'Generated JSON context round-tripped slice properties.'
+expected='{"values":[1.5],"items":[{"label":"i"}],"nested":[[2,3]],"optionalValues":[null,4],"maybeItems":null,"optionalElements":[null,{"label":"j"}]}'
+[[ "$output" == "$expected"$'\n'"$expected"$'\n''{"x":[1,2]}'$'\n''[1,2]' ]] || { printf 'Unexpected JSON output:\n%s\n' "$output"; exit 1; }
+echo 'Generated JSON context round-tripped slice properties and a nested generic dictionary, and wrote a native slice.'

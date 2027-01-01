@@ -79,7 +79,11 @@ partial class Binder {
                     existingMethods
                 )
                 if symbol != nil {
-                    binder.declarations.ValidateInteropFunction(symbol, BlittableDetector())
+                    binder.declarations.ValidateInteropFunction(
+                        symbol,
+                        BlittableDetector(),
+                        KnownAttributes.HasDisableRuntimeMarshalling(baseScope.AssemblyAttributes)
+                    )
                 }
                 binder.declarations.BindPendingParameterDefaultValues()
                 binder.declarations.CheckPendingAttributeUsage()
@@ -144,7 +148,11 @@ partial class Binder {
                     }
                 }
                 if declared != nil {
-                    binder.declarations.ValidateInteropFunction(declared, BlittableDetector())
+                    binder.declarations.ValidateInteropFunction(
+                        declared,
+                        BlittableDetector(),
+                        KnownAttributes.HasDisableRuntimeMarshalling(baseScope.AssemblyAttributes)
+                    )
                 }
             } finally {
                 recordedFailedCalls = CallCandidateRecorder.EndBody(failedCallsScope)

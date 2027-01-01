@@ -1217,6 +1217,28 @@ class Lowerer : BoundTreeRewriter {
     }
 
     shared {
+        internal func LowerInitializerExpression(expression BoundExpression) BoundExpression ->
+        Lowerer().RewriteExpression(expression)
+
+        internal func LowerConstructorArguments(arguments ImmutableArray[BoundExpression])(
+            Prelude BoundBlockStatement,
+            Arguments ImmutableArray[BoundExpression]
+        ) {
+            if arguments.IsDefaultOrEmpty {
+                return (
+                    BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
+                    ImmutableArray[BoundExpression].Empty
+                )
+            }
+            let lowerer = Lowerer()
+            let values = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
+            for argument in arguments {
+                values.Add(lowerer.RewriteExpression(argument))
+            }
+            let (prelude, lowered) = SpillSequenceSpiller.RewriteConstructorArguments(values.MoveToImmutable())
+            return (lowerer.RewriteProtectedRegionEntries(prelude), lowered)
+        }
+
         /// Produces a lowered version of the supplied bound statement.
         /// @param statement The bound statement.
         /// @returns A lowered version of the bound statement.

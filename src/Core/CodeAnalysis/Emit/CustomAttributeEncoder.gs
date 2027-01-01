@@ -331,6 +331,17 @@ internal class CustomAttributeEncoder {
             )
     }
 
+    internal func EmitVariadicParameterAttribute(handle ParameterHandle, parameter ParameterSymbol) {
+        if !parameter.IsVariadic {
+            return
+        }
+        if VariadicCarriers.GetCarrierKind(parameter.Type) == VariadicCarriers.CarrierKind.Array {
+            EmitParamArrayAttributeOnParameter(handle)
+        } else {
+            EmitParamCollectionAttributeOnParameter(handle)
+        }
+    }
+
     /// Issue #1354: emits a per-field
     /// `System.Runtime.CompilerServices.NullableAttribute` on a Field row
     /// when [`type`](paramref) has at least one position that deviates from
@@ -393,14 +404,16 @@ internal class CustomAttributeEncoder {
     /// return-parameter row, so the attribute lands on the Property row itself
     /// (mirrors `ClrNullability.GetPropertyTypeSymbol`'s read path).
     /// @param propertyHandle The Property row to attach the attribute to.
-    /// @param type The property's declared type.
-    func EmitNullableAttributeOnProperty(propertyHandle PropertyDefinitionHandle, type TypeSymbol) {
-        let flags = NullableFlagsBuilder.Build(type)
-        if ShouldEmitPerPositionNullable(flags) {
+    /// @param property The property being emitted.
+    func EmitNullableAttributeOnProperty(propertyHandle PropertyDefinitionHandle, property PropertySymbol) {
+        let flags = NullableFlagsBuilder.Build(property.Type)
+        if property.EmitsObliviousMetadata {
+            this.EmitNullableAttributeOnEntity(propertyHandle, flags.SetItem(0, NullableFlagsBuilder.Oblivious))
+        } else if ShouldEmitPerPositionNullable(flags) {
             this.EmitNullableAttributeOnEntity(propertyHandle, flags)
         }
         // ADR-0172 Phase B: see EmitNullableAttributeOnField.
-        this.EmitTupleElementNamesAttribute(propertyHandle, type)
+        this.EmitTupleElementNamesAttribute(propertyHandle, property.Type)
     }
 
     /// ADR-0186 §8: emits a per-event

@@ -23,6 +23,7 @@ internal partial class DeclarationBinder {
         ownerType TypeSymbol? = nil,
         $package PackageSymbol? = nil
     ) ImmutableArray[ParameterSymbol] {
+        ValidateVariadicParameterShape(propSyntax.Parameters)
         let indexerParamBuilder = ImmutableArray.CreateBuilder[ParameterSymbol]()
         let seenIndexParamNames = HashSet[string]()
         for indexParamSyntax in propSyntax.Parameters {
@@ -56,7 +57,12 @@ internal partial class DeclarationBinder {
             }
             let indexerParam = ParameterSymbol(
                 indexParamName,
-                indexParamType,
+                if indexParamSyntax.IsVariadic {
+                    VariadicCarriers.ResolveDeclaredParameterType(indexParamType)
+                } else {
+                    indexParamType
+                },
+                isVariadic: indexParamSyntax.IsVariadic,
                 declaringSyntax: indexParamSyntax.Identifier,
                 isScoped: indexParamSyntax.IsScoped,
                 refKind: indexParamRefKind
@@ -736,7 +742,8 @@ internal partial class DeclarationBinder {
     internal func ValidateInteropDeclarations(
         functions ImmutableArray[FunctionSymbol],
         structs ImmutableArray[StructSymbol],
-        interfaces ImmutableArray[InterfaceSymbol]
+        interfaces ImmutableArray[InterfaceSymbol],
+        runtimeMarshallingDisabled bool
     ) {
         let checkedFields = HashSet[FieldSymbol](ReferenceEqualityComparer.Instance)
         let bindField = (field FieldSymbol?) -> {
@@ -765,7 +772,7 @@ internal partial class DeclarationBinder {
         let checkedFunctions = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
         let validateFunction = (function FunctionSymbol) -> {
             if checkedFunctions.Add(function) {
-                ValidateInteropFunction(function, detector)
+                ValidateInteropFunction(function, detector, runtimeMarshallingDisabled)
             }
         }
         for function in functions {
@@ -787,8 +794,12 @@ internal partial class DeclarationBinder {
         }
     }
 
-    internal func ValidateInteropFunction(function FunctionSymbol, detector BlittableDetector) {
-        PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics)
+    internal func ValidateInteropFunction(
+        function FunctionSymbol,
+        detector BlittableDetector,
+        runtimeMarshallingDisabled bool
+    ) {
+        PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics, runtimeMarshallingDisabled)
         ValidateUnmanagedCallersOnly(function, detector)
     }
 
@@ -2378,6 +2389,26 @@ internal partial class DeclarationBinder {
                 return SubstituteInstanceMethodForOwner(declaring, baseMethod)
             }
             return baseMethod
+        }
+
+        /// Whether a base method is the same overload as a new method of its name (ADR-0063 §1): the number of type
+        /// parameters, and the types and ref-kinds of the parameters, but not the return type. O(p) for p parameters.
+        /// @param baseMethod The base method.
+        /// @param typeParameters The type parameters of the new method.
+        /// @param parameters The parameters of the new method.
+        /// @param substitution The type arguments to read the base method with, if any.
+        /// @returns `true` when the new method cannot be an overload beside the base method.
+        private func IsSameOverload(
+            baseMethod FunctionSymbol,
+            typeParameters ImmutableArray[TypeParameterSymbol],
+            parameters ImmutableArray[ParameterSymbol],
+            substitution IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]?
+        ) bool {
+            let baseArity = if baseMethod.TypeParameters.IsDefault { 0 } else { baseMethod.TypeParameters.Length }
+            let arity = if typeParameters.IsDefault { 0 } else { typeParameters.Length }
+            // Indexers are overloaded by the same rule for their parameters.
+            return baseArity == arity &&
+                HaveSameIndexerSignature(GetCallableParameters(baseMethod), parameters, substitution)
         }
 
         /// Gives each type parameter of an override the bound of the type parameter at the same place of the overridden

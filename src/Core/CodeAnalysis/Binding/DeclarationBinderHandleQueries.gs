@@ -160,7 +160,9 @@ internal shared class DeclarationBinderHandleQueries {
             let def = constructed.Definition
             return !def.IsInterface && !def.Kinds.IsValueType && !def.Kinds.IsSealed
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsClass && !clr.IsSealed
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+            ClrTypeUtilities.SafeIsClass(clr) &&
+            !clr.IsSealed
     }
 
     /// Tells whether [`type`](paramref) is a legal imported reference class constraint.
@@ -173,7 +175,7 @@ internal shared class DeclarationBinderHandleQueries {
             let def = constructed.Definition
             return !def.IsInterface && !def.Kinds.IsValueType
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsClass && !clr.IsValueType
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && ClrTypeUtilities.SafeIsClass(clr)
     }
 
     /// Checks CLR eligibility, C# 15 closed-type metadata, and G# assembly inheritance policy

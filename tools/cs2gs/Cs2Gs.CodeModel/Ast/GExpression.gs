@@ -1242,6 +1242,12 @@ class OutArgumentExpression : GExpression {
     prop Name string {
         get;
     }
+
+    /// Gets the optional explicit type clause of an inline declaration.
+    prop DeclaredType GTypeReference? {
+        get;
+        init;
+    }
 }
 
 /// A `typeof(T)` expression (spec §Primary expressions; ADR-0115 §B). The

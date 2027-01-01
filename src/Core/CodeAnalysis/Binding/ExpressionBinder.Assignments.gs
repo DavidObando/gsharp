@@ -651,6 +651,22 @@ internal partial class ExpressionBinder {
     private func IsWritableRefReturningReceiver(receiver BoundExpression) bool ->
     RefCapabilities.IsRefReturningAccess(receiver) && !RefCapabilities.IsReadOnlyReference(receiver)
 
+    private func ReportTemporaryStructSetter(receiver BoundExpression, location TextLocation, member string) bool {
+        if receiver.Type == TypeSymbol.Error ||
+            ReceiverExpressionIsThis(receiver) ||
+            !Binder.IsNonNullableValueTypeForConstraint(receiver.Type.StripTopLevelPlatform()) ||
+            (
+                receiver is BoundClrConstructorCallExpression or
+                    BoundConstructorCallExpression &&
+                    RefCapabilities.IsReadOnlyType(receiver.Type)
+            ) ||
+            RefCapabilities.ClassifyMemberReceiver(receiver) != MemberReceiverStorage.Temporary {
+            return false
+        }
+        Diagnostics.ReportFieldAssignmentThroughStructTemporary(location, member, receiver.Type)
+        return true
+    }
+
     private func IsWritableStructFieldReceiver(receiver BoundExpression) bool {
         if receiver is BoundBlockExpression block {
             return IsWritableStructFieldReceiver(block.Expression)
@@ -766,6 +782,32 @@ internal partial class ExpressionBinder {
         initSyntax
     )
 
+    private func BindImportedRefFieldAssignment(
+        member SyntaxToken,
+        receiver BoundExpression,
+        field FieldInfo,
+        valueSyntax ExpressionSyntax
+    ) BoundExpression {
+        let target = BindImportedRefField(member, receiver, field)
+        if target is not BoundDereferenceExpression dereference {
+            return target
+        }
+        if RefCapabilities.IsReadOnlyStorage(target) {
+            Diagnostics.ReportCannotAssign(member.Location, field.Name)
+            return BoundErrorExpression(member)
+        }
+        let value = BindAssignmentRhs(valueSyntax, target.Type)
+        if AsyncBoundTreeQueries.HasAwait(value) {
+            Diagnostics.ReportManagedReference(
+                valueSyntax.Location,
+                "ref field '${field.Name}' cannot survive suspension"
+            )
+            return BoundErrorExpression(member)
+        }
+        let converted = conversions.BindConversion(valueSyntax.Location, value, target.Type)
+        return BoundIndirectAssignmentExpression(nil, dereference.Operand, converted)
+    }
+
     private func BindInitializerMemberAssignment(
         receiverLocal LocalVariableSymbol,
         receiverType TypeSymbol,
@@ -880,6 +922,14 @@ internal partial class ExpressionBinder {
                 )
                 let _ = BindExpression(valueSyntax)
                 return nil
+            }
+            if instanceMember is FieldInfo refField && refField.FieldType.IsByRef {
+                return BindImportedRefFieldAssignment(
+                    memberIdentifier,
+                    BoundVariableExpression(anchor, receiverLocal),
+                    refField,
+                    valueSyntax
+                )
             }
             if !TryGetWritableClrMember(instanceMember, receiverType, out _, out var instTargetSymbol, out _) {
                 Diagnostics.ReportCannotAssign(separator.Location, propertyName)
@@ -1525,6 +1575,14 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(nil)
             }
+            if instanceMember is FieldInfo refField && refField.FieldType.IsByRef {
+                return BindImportedRefFieldAssignment(
+                    syntax.FieldIdentifier,
+                    assignmentReceiver,
+                    refField,
+                    syntax.Value
+                )
+            }
             if !TryGetWritableClrMember(
                 instanceMember,
                 assignmentReceiverType,
@@ -1552,6 +1610,9 @@ internal partial class ExpressionBinder {
                 syntax.FieldIdentifier.Location,
                 instanceMember
             )
+            if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, fieldName) {
+                return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(instTargetSymbol))
+            }
             let instConverted = conversions.BindConversion(
                 syntax.Value.Location,
                 BindValue(instTargetSymbol),
@@ -1831,6 +1892,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let tpIfacePropType = effectiveInterface.SubstituteMemberType(tpIfaceProp.Type)
+                if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, tpIfaceProp.Name) {
+                    return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(tpIfacePropType))
+                }
                 let tpIfaceConverted = conversions.BindConversion(
                     syntax.Value.Location,
                     BindValue(tpIfacePropType),
@@ -1870,6 +1934,9 @@ internal partial class ExpressionBinder {
                         return BoundErrorExpression(nil)
                     }
                     let propertyType = MemberLookup.GetClrPropertyTypeSymbol(tpImportedConstraint, clrProperty)
+                    if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, clrProperty.Name) {
+                        return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(propertyType))
+                    }
                     let declaringConstraint = MemberLookup.GetClrMemberDeclaringTypeSymbol(
                         tpImportedConstraint,
                         clrProperty
@@ -2332,15 +2399,23 @@ internal partial class ExpressionBinder {
         // through `D : GB[string]`) takes an `EventHandler[string]` handler
         // (issue #4391) and a private base event is reported rather than
         // subscribed to (issue #4394).
-        if isEventOperator &&
-            function?.ThisParameter != nil &&
-            function!!.ReceiverType is StructSymbol receiverStruct &&
+        let ownThis = function?.ThisParameter
+        let eventReceiver = if !isEventOperator {
+            default(ParameterSymbol?)
+        } else if ownThis != nil {
+            ownThis
+        } else if $scope.TryLookupSymbol(name) is LocalVariableSymbol or ParameterSymbol {
+            nil
+        } else {
+            GetEffectiveThisParameter()
+        }
+        if eventReceiver?.Type is StructSymbol receiverStruct &&
             !SourceValueMemberPrecedesInheritedEvent(receiverStruct, name) &&
             TypeMemberModel.TryGetEvent(receiverStruct, name, out var ev, out var eventOwner) {
             if ReportInaccessibleSourceEvent(ev, eventOwner, bareName, syntax.Value) {
                 return BoundErrorExpression(nil)
             }
-            let receiver = BoundVariableExpression(nil, function!!.ThisParameter!!)
+            let receiver = BoundVariableExpression(nil, eventReceiver)
             let eventType = eventOwner.SubstituteMemberType(ev.Type) ?? ev.Type
             let handler = BindEventSubscriptionHandler(syntax.Value, eventType)
             return BoundEventSubscriptionExpression(nil, receiver, eventOwner, ev, handler, isAdd, eventType)
@@ -3143,6 +3218,9 @@ internal partial class ExpressionBinder {
                 out var importedReceiverType
             )
             if importedProperty != nil {
+                if ReportTemporaryStructSetter(receiver, syntax.OperatorToken.Location, memberName) {
+                    return BoundErrorExpression.WithFailedOperands(receiver, BindExpression(syntax.Value))
+                }
                 EnforceImportedInitOnlyAssignment(importedProperty, receiver, syntax.OperatorToken.Location)
                 let importedReceiver = conversions.BindConversion(
                     memberNameSyntax.Location,
@@ -3175,6 +3253,9 @@ internal partial class ExpressionBinder {
                 )
             }
             return BindRefGetterCompoundAssignment(syntax)
+        }
+        if property.HasSetter && ReportTemporaryStructSetter(receiver, syntax.OperatorToken.Location, memberName) {
+            return BoundErrorExpression.WithFailedOperands(receiver, BindExpression(syntax.Value))
         }
         if TrySaveNativeElementReceiver(receiver, out var savedReceiver, out var prefix) {
             let assignment BoundExpression? = TryBindInterfaceCompoundAssignment(
@@ -3676,7 +3757,8 @@ internal partial class ExpressionBinder {
     }
 
     private func BindRefGetterCompoundAssignment(
-        syntax EventSubscriptionExpressionSyntax
+        syntax EventSubscriptionExpressionSyntax,
+        storage BoundExpression? = nil
     ) BoundExpression -> BindIndirectCompoundAssignmentExpression(
         IndirectCompoundAssignmentExpressionSyntax(
             syntax.SyntaxTree,
@@ -3685,7 +3767,8 @@ internal partial class ExpressionBinder {
             syntax.Value,
             syntax.ReturnsPreviousValue,
             syntax.IsIncrementDecrement
-        )
+        ),
+        storage
     )
 
     internal func BindTupleElementAssignment(
@@ -3974,6 +4057,12 @@ internal partial class ExpressionBinder {
             let _ = BindExpression(syntax.Value)
             return BoundErrorExpression(nil)
         }
+        if instanceMember is FieldInfo refField && refField.FieldType.IsByRef {
+            return BindRefGetterCompoundAssignment(
+                syntax,
+                BindImportedRefField(memberNameSyntax, boundReceiver, refField)
+            )
+        }
         if (
             instanceMember is PropertyInfo compoundProperty &&
                 GetVisibleGetter(compoundProperty, includeInherited) == nil
@@ -4001,6 +4090,9 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Location
         ) {
             return BoundErrorExpression(syntax)
+        }
+        if ReportTemporaryStructSetter(boundReceiver, syntax.OperatorToken.Location, memberName) {
+            return BoundErrorExpression.WithFailedOperands(boundReceiver, BindExpression(syntax.Value))
         }
         var leftRead BoundExpression = BoundClrPropertyAccessExpression(
             nil,
@@ -4391,25 +4483,27 @@ internal partial class ExpressionBinder {
     /// variable) is hoisted into a synthesized read-only temp local so it is
     /// evaluated exactly once, then desugared to `*tmp = *tmp op value`.
     private func BindIndirectCompoundAssignmentExpression(
-        syntax IndirectCompoundAssignmentExpressionSyntax
+        syntax IndirectCompoundAssignmentExpressionSyntax,
+        storage BoundExpression? = nil
     ) BoundExpression {
         let tracked = binderCtx.TrackCompoundRhsEntrySnapshot(syntax.Value)
         try {
-            return BindIndirectCompoundAssignmentExpressionCore(syntax)
+            return BindIndirectCompoundAssignmentExpressionCore(syntax, storage)
         } finally {
             binderCtx.UntrackCompoundRhsEntrySnapshot(syntax.Value, tracked)
         }
     }
 
     private func BindIndirectCompoundAssignmentExpressionCore(
-        syntax IndirectCompoundAssignmentExpressionSyntax
+        syntax IndirectCompoundAssignmentExpressionSyntax,
+        storage BoundExpression?
     ) BoundExpression {
         let incrementOperatorText string? = if syntax.IsIncrementDecrement {
             (if syntax.OperatorToken.Kind == SyntaxKind.PlusEqualsToken { "++" } else { "--" })
         } else {
             default(string?)
         }
-        let pointer = BindIndirectAssignmentPointer(syntax.Target, out var pointeeType, incrementOperatorText)
+        let pointer = BindIndirectAssignmentPointer(syntax.Target, out var pointeeType, incrementOperatorText, storage)
         if pointer is BoundErrorExpression {
             return pointer
         }
@@ -4531,7 +4625,8 @@ internal partial class ExpressionBinder {
     private func BindIndirectAssignmentPointer(
         target ExpressionSyntax,
         out pointeeType TypeSymbol,
-        incrementOperatorText string? = nil
+        incrementOperatorText string? = nil,
+        boundStorage BoundExpression? = nil
     ) BoundExpression {
         pointeeType = TypeSymbol.Error
         let unwrappedTarget = AssignmentTargetSyntaxFacts.UnwrapParentheses(target)
@@ -4570,7 +4665,7 @@ internal partial class ExpressionBinder {
             }
             return pointer
         }
-        let storage = BindExpression(target)
+        let storage = boundStorage ?? BindExpression(target)
         if storage is BoundErrorExpression {
             return storage
         }
@@ -4885,18 +4980,18 @@ internal partial class ExpressionBinder {
                 syntax.TargetIdentifier.Location
             )
         }
-        if (
-            variable is ImplicitFieldVariableSymbol or
-                ImplicitStaticFieldVariableSymbol &&
-                (
-                    variable.Type.StripTopLevelPlatform() is TypeParameterSymbol ||
-                        ReflectionMetadataEmitter.IsValueTypeSymbol(variable.Type)
-                ) &&
-                !(variable is ImplicitFieldVariableSymbol{Field: {IsFixedBuffer: true}})
-        ) ||
-            variable is ImplicitPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} or
-            ImplicitStaticPropertyVariableSymbol{Property: {ReturnRefKind: RefKind.Ref or RefKind.RefReadOnly}} {
-            // Bind value receivers through their field storage, not a copy of the field.
+        if variable is ImplicitPropertyVariableSymbol or
+            ImplicitStaticPropertyVariableSymbol ||
+            (
+                variable is ImplicitFieldVariableSymbol or
+                    ImplicitStaticFieldVariableSymbol &&
+                    (
+                        variable.Type.StripTopLevelPlatform() is TypeParameterSymbol ||
+                            ReflectionMetadataEmitter.IsValueTypeSymbol(variable.Type)
+                    ) &&
+                    !(variable is ImplicitFieldVariableSymbol{Field: {IsFixedBuffer: true}})
+            ) {
+            // Keep the original member access so indexer binding can distinguish a getter result from storage.
             return BindIndexedWriteThroughChain(
                 chainBase: nil,
                 remainingChain: NameExpressionSyntax(syntax.SyntaxTree, syntax.TargetIdentifier),
@@ -4956,41 +5051,6 @@ internal partial class ExpressionBinder {
             }
             $scope.TryDeclareVariable(tempVar)
             let declaration = BoundVariableDeclaration(syntax, tempVar, fieldAccess)
-            let assignment = BindIndexedAssignmentToVariable(
-                tempVar,
-                syntax.Index,
-                syntax.Value,
-                syntax.TargetIdentifier.Location
-            )
-            if assignment is BoundErrorExpression {
-                return assignment
-            }
-            return BoundBlockExpression(syntax, ImmutableArray.Create[BoundStatement](declaration), assignment)
-        }
-        // Issue #1446: the property counterpart of the implicit-field case
-        // above. A bare instance auto-property name resolves to an
-        // ImplicitPropertyVariableSymbol, which likewise has no local slot.
-        // Initialise a temp local from the property getter (for an array
-        // property this is the array reference, so the subsequent stelem
-        // mutates the underlying array), then do the indexed write to that
-        // real local. Mirrors the read-side property rebinding from #1339.
-        if variable is ImplicitPropertyVariableSymbol implicitProp {
-            if !implicitProp.Property.HasGetter {
-                Diagnostics.ReportCannotAssign(syntax.TargetIdentifier.Location, implicitProp.Property.Name)
-                return BoundErrorExpression(nil)
-            }
-            let propertyAccess = ApplyMemberNarrowing(
-                BoundPropertyAccessExpression(
-                    nil,
-                    BoundVariableExpression(nil, implicitProp.Receiver),
-                    implicitProp.StructType,
-                    implicitProp.Property
-                )
-            )
-            let tempName = "<idxAsn${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
-            let tempVar = LocalVariableSymbol(tempName, isReadOnly: true, propertyAccess.Type)
-            $scope.TryDeclareVariable(tempVar)
-            let declaration = BoundVariableDeclaration(syntax, tempVar, propertyAccess)
             let assignment = BindIndexedAssignmentToVariable(
                 tempVar,
                 syntax.Index,
@@ -5839,6 +5899,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let propertyType = effectiveInterface.SubstituteMemberType(tpIfaceProp.Type)
+                if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, tpIfaceProp.Name) {
+                    return BoundErrorExpression.WithFailedOperands(receiver, BindValue(propertyType))
+                }
                 let tpIfaceConverted = conversions.BindConversion(
                     syntax.Value.Location,
                     BindValue(propertyType),
@@ -5878,6 +5941,9 @@ internal partial class ExpressionBinder {
                         return BoundErrorExpression(nil)
                     }
                     let propertyType = MemberLookup.GetClrPropertyTypeSymbol(tpImportedConstraint, clrProperty)
+                    if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, clrProperty.Name) {
+                        return BoundErrorExpression.WithFailedOperands(receiver, BindValue(propertyType))
+                    }
                     let declaringConstraint = MemberLookup.GetClrMemberDeclaringTypeSymbol(
                         tpImportedConstraint,
                         clrProperty
@@ -5966,6 +6032,9 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(nil)
             }
+            if instanceMember is FieldInfo refField && refField.FieldType.IsByRef {
+                return BindImportedRefFieldAssignment(syntax.FieldIdentifier, receiver, refField, syntax.Value)
+            }
             if !TryGetWritableClrMember(
                 instanceMember,
                 receiverType,
@@ -5994,6 +6063,9 @@ internal partial class ExpressionBinder {
                 instanceMember,
                 syntax.Receiver.Location
             )
+            if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, fieldName) {
+                return BoundErrorExpression.WithFailedOperands(receiver, BindValue(instTargetSymbol))
+            }
             // ADR-0156 Phase 2 (issue #3185): a chained write through a
             // prior-cell submission global (`a.B.C = v`) enforces the
             // read-only root and addressable-chain rules; non-submission

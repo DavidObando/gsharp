@@ -120,6 +120,7 @@ yields the element type's zero value — with no exception on the way.
 
 ```mermaid
 stateDiagram-v2
+    accTitle: States of a channel, which are open, closed and draining, and closed and empty
     direction LR
     [*] --> Open : chan#91;T#93;() or chan#91;T#93;(capacity)
     Open --> Open : send, receive
@@ -194,6 +195,7 @@ guarantee.
 
 ```mermaid
 classDiagram
+    accTitle: The channel type and its receive-only and send-only views
     direction LR
     class Channel~T~ {
         <<chan[T]>>

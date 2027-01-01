@@ -532,18 +532,20 @@ class PublishJobTests(unittest.TestCase):
             writes = "contents: write" in block
             self.assertEqual(writes, name in {"publish-github-release", "publish-finalize"}, name)
             self.assertNotIn("environment:", block)
-        for secret, owner in (("NUGET_API_KEY", set()),
-                              ("VSCE_PAT", {"publish-vscode-marketplace", "publish-visual-studio-marketplace"})):
-            self.assertEqual({n for n in self.JOBS if f"secrets.{secret}" in job(self.text, n)}, owner)
+        for secret in ("secrets.NUGET_API_KEY", "VSCE_PAT", "VS_MARKETPLACE_PAT"):
+            self.assertNotIn(secret, self.text)
         self.assertIn("runs-on: windows-latest", job(self.text, "publish-visual-studio-marketplace"))
 
     def test_the_nuget_jobs_use_trusted_publishing(self):
-        # #5535: nuget.org trusted publishing. Only the two NuGet jobs get id-token: write, and no job reads the
-        # long-lived secret. Each job requests its own short-lived key right before its push.
-        self.assertNotIn("secrets.NUGET_API_KEY", self.text)
-        oidc = {n for n in self.JOBS if re.search(r"(?m)^    permissions:\n(?:\s+#.*\n)*(?:      [\w-]+: \w+\n)*"
-                                                   r"      id-token: write$", job(self.text, n))}
-        self.assertEqual(oidc, {"publish-nuget-compiler", "publish-nuget-sdk"})
+        # #5535 and #7198: only feed and Marketplace publishers can mint an OIDC token.
+        names = re.findall(r"(?m)^  ([\w-]+):\s*$", self.text.split("\njobs:\n", 1)[1])
+        oidc = {n for n in names if re.search(r"(?m)^    permissions:\n(?:[ \t]+#.*\n)*(?:      [\w-]+: \w+\n)*"
+                                             r"      id-token: write$", job(self.text, n))}
+        self.assertEqual(oidc, {"publish-nuget-compiler", "publish-nuget-sdk",
+                                "publish-vscode-marketplace", "publish-visual-studio-marketplace"})
+        self.assertEqual(len(re.findall(r"(?m)^\s+id-token:\s*write\s*$", self.text)), 4)
+        for name in oidc:
+            self.assertRegex(job(self.text, name), r"(?m)^      contents: read$")
         for name, group, after in (("publish-nuget-compiler", "compiler", "--wait-minutes 30"),
                                    ("publish-nuget-sdk", "sdk", "--wait-minutes 30 --require-sdk")):
             with self.subTest(job=name):
@@ -569,10 +571,15 @@ class PublishJobTests(unittest.TestCase):
         self.assertLess(sdk.index("check-rid-packages.py --packages ./nupkgs\n"), sdk.index("nuget-push --group sdk"))
         self.assertIn("--wait-minutes 30 --require-sdk", sdk)
         vscode = job(self.text, "publish-vscode-marketplace")
-        self.assertIn("@vscode/vsce@3.9.2 publish", vscode)
-        self.assertIn("--skip-duplicate", vscode)
-        self.assertNotRegex(vscode, r"vsce@[\d.]+ publish[^\n]*--pre-release")
-        self.assertRegex(self.text, r"@vscode/vsce@\d+\.\d+\.\d+")
+        self.assertRegex(self.text, r"(?m)^  MARKETPLACE_VSCE: '@vscode/vsce@4\.\d+\.\d+'$")
+        self.assertIn('npx --yes --ignore-scripts "$MARKETPLACE_VSCE" publish --packagePath', vscode)
+        self.assertIn("--skip-duplicate --oidc", vscode)
+        self.assertNotRegex(vscode, r'"\$MARKETPLACE_VSCE" publish[^\n]*--pre-release')
+        self.assertIn('npx --yes --ignore-scripts "$MARKETPLACE_VSCE" publish --help', job(self.text, "vsix"))
+        studio = job(self.text, "publish-visual-studio-marketplace")
+        self.assertRegex(studio, r"(?m)^\s+-oidc$")
+        self.assertNotIn("-personalAccessToken", studio)
+        self.assertIn("run: ./build/test-vsix-publisher.ps1", job(self.text, "visual-studio-extension"))
         self.assertNotRegex(self.text, r"vsce publish --packagePath \./vsix/vscode-gsharp\.vsix\n")
         release = job(self.text, "publish-github-release")
         self.assertIn("--draft", release)
@@ -587,7 +594,7 @@ class PublishJobTests(unittest.TestCase):
         vscode = job(self.text, "publish-vscode-marketplace")
         self.assertIn("if query; then exit 0; else rc=$?; fi", vscode)
         self.assertEqual(vscode.count("--wait-minutes"), 1)
-        self.assertRegex(vscode, r"vsce@[\d.]+ publish [^\n]*\\\n\s*\|\| echo ")
+        self.assertRegex(vscode, r'"\$MARKETPLACE_VSCE" publish [^\n]*\\\n\s*\|\| echo ')
         self.assertTrue(vscode.rstrip().endswith("query --wait-minutes 10"))
         studio = job(self.text, "publish-visual-studio-marketplace")
         after = studio[studio.index("& $publisher publish"):]

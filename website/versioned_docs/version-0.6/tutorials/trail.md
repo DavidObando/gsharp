@@ -8,11 +8,11 @@ sidebar_position: 2
 
 Trail scans local project files, computes SHA-256 hashes, and writes a sorted JSON report. This walkthrough connects language concepts to one complete program instead of a collection of unrelated fragments.
 
-**Verified example:** G# SDK 0.6.174 and .NET 10. The project is original code; Oahu's task-oriented workflows and goo's concrete G# examples informed the presentation, not its implementation.
+**Verified example:** G# SDK 0.6.385 and .NET 10. The project is original code; Oahu's task-oriented workflows and goo's concrete G# examples informed the presentation, not its implementation.
 
 ## 1. Run the complete project
 
-Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), download [Trail for SDK 0.6.174](/downloads/trail-0.6.174.zip), and unzip it. From the extracted `Trail` directory:
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), download [Trail for SDK 0.6.385](/downloads/trail-0.6.385.zip), and unzip it. From the extracted `Trail` directory:
 
 ```bash
 dotnet run -- demo
@@ -130,5 +130,5 @@ The check builds the downloadable project, compares its hashes with an independe
 ## Where next?
 
 - Compare familiar concepts in [G# for Kotlin developers](../bridges/gsharp-for-kotlin-developers.md), [for C# developers](../bridges/gsharp-for-csharp-developers.md), or [for Go developers](../bridges/gsharp-for-go-developers.md).
-- Explore [scope and cancellation](../guide/concurrency.md) and [channel operations](../extensions/go-concurrency.md).
+- Explore [scope, cancellation, and channel operations](../guide/concurrency.md).
 - Read [CLR interop](../ref/clr-interop.md) when integrating another .NET library.

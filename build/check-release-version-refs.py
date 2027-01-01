@@ -61,10 +61,15 @@ RELEASE_JSON = "website/src/data/release.json"
 VERSIONS_JSON = "website/versions.json"
 VERSION_JSON = "version.json"
 DOWNLOADS = "website/static/downloads/"
+DOWNLOAD_HASHES = "website/src/data/historical-download-hashes.json"
 
 # Original assets and independently verified prior-cut bundles retain their provenance.
 # JSON is hashed with canonical LF, just as Git stores it.
 HISTORICAL_FILES = {
+    DOWNLOADS + "trail-0.6.174.zip":
+        "7f3dd6954b49b0de28a4e2ba8281a8f27fc88c46673ffdedcbdfaff12129b88a",
+    DOWNLOADS + "concurrency-patterns-0.6.174.zip":
+        "09b550c1a9d330e396967d24e5b4a3d62e20ad409aa70e0336468ac508a8591b",
     DOWNLOADS + "trail-0.6.85.zip":
         "252281f4326aeb2db8c2716f90f9bd23eee9577e066bf148d41b5b917bf2f2e6",
     DOWNLOADS + "concurrency-patterns-0.6.85.zip":
@@ -209,7 +214,7 @@ ALLOWED: tuple[Allowed, ...] = (
     Allowed("samples/HotReload/global.json", frozenset({"0.3.356"}),
             "placeholder: e2etests/hot-reload-e2e.sh rewrites it to the locally built "
             "SDK and restores it on exit"),
-    Allowed("global.json", frozenset({"0.6.174"}),
+    Allowed("global.json", frozenset({"0.6.385"}),
             "the bootstrap pin: the repository's G# source is compiled by a published SDK "
             "(CONTRIBUTING.md, N-1 rule), independently of the website's release"),
     Allowed("test/InternalAnalyzers.Tests/InternalAnalyzers.Tests.gsproj", frozenset({"0.5.460-g21e3f30fa3"}),
@@ -420,15 +425,30 @@ def check(tree: Tree) -> list[str]:
 
     # 4. current downloads and immutable historical evidence
     zip_pattern = re.compile(r"(trail|concurrency-patterns)-(" + VER + r")\.zip")
+    historical = HISTORICAL_FILES.copy()
+    try:
+        hashes = json.loads(tree.read(DOWNLOAD_HASHES) or "null")
+        if not isinstance(hashes, dict) or not all(
+            zip_pattern.fullmatch(name) and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+            for name, digest in hashes.items()
+        ):
+            raise ValueError("expected ZIP filenames and SHA-256 digests")
+        for name, digest in hashes.items():
+            path = DOWNLOADS + name
+            if path in historical and historical[path] != digest:
+                raise ValueError(f"{name} cannot replace the original digest")
+            historical[path] = digest
+    except ValueError as exc:
+        problems.append(f"{DOWNLOAD_HASHES}: {exc}")
     downloads = {p[len(DOWNLOADS):] for p in paths if p.startswith(DOWNLOADS)}
     expected = {f"trail-{version}.zip", f"concurrency-patterns-{version}.zip"}
-    expected.update(p[len(DOWNLOADS):] for p in HISTORICAL_FILES if p.startswith(DOWNLOADS))
+    expected.update(p[len(DOWNLOADS):] for p in historical if p.startswith(DOWNLOADS))
     for name in sorted(expected - downloads):
         problems.append(f"{DOWNLOADS}{name}: missing (website/scripts/prepare-showcase.py writes it)")
     for name in sorted(downloads - expected):
         if zip_pattern.fullmatch(name):
             problems.append(f"{DOWNLOADS}{name}: download for a release other than {version}; delete it")
-    for path, expected_hash in HISTORICAL_FILES.items():
+    for path, expected_hash in historical.items():
         data = tree.read_bytes(path)
         if data is None:
             problems.append(f"{path}: missing historical evidence")
