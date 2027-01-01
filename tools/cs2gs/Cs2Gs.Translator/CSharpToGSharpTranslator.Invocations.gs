@@ -198,12 +198,18 @@ partial class CSharpToGSharpTranslator {
                     invocation.Expression is MemberAccessExpressionSyntax nullableEnum &&
                     !this.IsWithinExpressionTreeLambda(invocation) &&
                     !this.IsWithinQuotedQueryClause(invocation) {
-                    let name = this.NewSpillName()
-                    return IfLetExpression(
-                        []IfLetBinding{IfLetBinding(name, this.TranslateExpression(nullableEnum.Expression))},
-                        nil,
-                        InvocationExpression(MemberAccessExpression(IdentifierExpression(name), "ToString")),
-                        LiteralExpression.String("")
+                    // A missing value gives the empty string. No local is necessary.
+                    return ParenthesizedExpression(
+                        BinaryExpression(
+                            ConditionalAccessExpression(
+                                this.TranslateExpression(nullableEnum.Expression)!!,
+                                InvocationExpression(
+                                    MemberAccessExpression(ConditionalReceiverExpression(), "ToString")
+                                )
+                            ),
+                            "??",
+                            LiteralExpression.String("")
+                        )
                     )
                 }
                 if invokedMethod.IsConditional {
@@ -5814,7 +5820,7 @@ partial class CSharpToGSharpTranslator {
                 (
                     (conversion.IsUserDefined || conversion.IsUnboxing || conversion.IsIdentity || unwrapsTarget) &&
                         targetSymbol is INamedTypeSymbol named &&
-                        (named.OriginalDefinition.SpecialType == SpecialType.None || conversion.IsUserDefined) &&
+                        named.OriginalDefinition.SpecialType == SpecialType.None &&
                         named.InstanceConstructors.Any(
                             (constructor IMethodSymbol) -> constructor.Parameters.Length > 0 &&
                                 constructor

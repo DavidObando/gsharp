@@ -730,7 +730,14 @@ partial class CSharpToGSharpTranslator {
                 ) {
                 translated
             } else {
-                cast[GExpression](ConversionExpression(MakeNullable(mapped), translated, isCheckedReferenceCast: true))
+                // Only a type parameter needs `cast[T?]`. Other types keep the conversion spelling.
+                cast[GExpression](
+                    ConversionExpression(
+                        MakeNullable(mapped),
+                        translated,
+                        isCheckedReferenceCast: declared.TypeKind == TypeKind.TypeParameter
+                    )
+                )
             }
             return ConversionExpression(mapped, operand, isCheckedReferenceCast: true)
         }

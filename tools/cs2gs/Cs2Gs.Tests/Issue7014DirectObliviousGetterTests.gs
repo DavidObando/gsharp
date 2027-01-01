@@ -152,13 +152,17 @@ public class B : IBox {
 public class C : IListBox {
     public List<int?> L => null;
 }
+public class D<T> : IValue<T> where T : class {
+    public T V => null;
+}
 public static class Demo {
     static void Seed(string unused) { }
     public static string Run() {
         Seed(null);
         IBox a = new A(), b = new B(123), c = new B("ok");
         IListBox d = new C();
-        return $"{object.ReferenceEquals(a.P, null)}:{object.ReferenceEquals(b.P, null)}:{c.P}:{object.ReferenceEquals(d.L, null)}";
+        IValue<string> e = new D<string>();
+        return $"{object.ReferenceEquals(a.P, null)}:{object.ReferenceEquals(b.P, null)}:{c.P}:{object.ReferenceEquals(d.L, null)}:{object.ReferenceEquals(e.V, null)}";
     }
 }
 `, library: `
@@ -166,8 +170,9 @@ using System.Collections.Generic;
 namespace External {
     public interface IBox { string P { get; } }
     public interface IListBox { List<int?> L { get; } }
+    public interface IValue<T> where T : class { T V { get; } }
 }
-`, expectedOutput: "True:True:ok:True", nullableContext: NullableContextOptions.Disable, strictIl: true)
+`, expectedOutput: "True:True:ok:True:True", nullableContext: NullableContextOptions.Disable, strictIl: true)
         Assert.DoesNotContain("prop P string?", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("prop L List[int32?]?", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("@Oblivious", printed, StringComparison.Ordinal)
