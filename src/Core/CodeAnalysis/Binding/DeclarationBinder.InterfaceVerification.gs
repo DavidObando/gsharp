@@ -7399,7 +7399,7 @@ internal partial class DeclarationBinder {
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(candidate, out var candClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(required, out var reqClr) &&
-                reqClr.IsClass {
+                ClrTypeUtilities.SafeIsClass(reqClr) {
                 var walk = candClr.BaseType
                 while walk != nil {
                     if ConstraintTypesEquivalent(

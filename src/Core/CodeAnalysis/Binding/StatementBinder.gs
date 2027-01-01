@@ -206,7 +206,11 @@ internal partial class StatementBinder {
         CompilerEventSource.Log.Count("binder.statements")
         // ADR-0169: guarantee the dispatch-level anchor so semantic-model and
         // analyzer queries can resolve this statement by its syntax.
-        let result = BindStatementCore(syntax)
+        let result = if DiscoverLoopCaptures(syntax) is {} facts {
+            BindLoopWithCaptureFacts(syntax, facts)
+        } else {
+            BindStatementCore(syntax)
+        }
         result?.AnchorSyntax(syntax)
         return result
     }

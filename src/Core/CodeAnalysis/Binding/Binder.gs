@@ -119,6 +119,54 @@ partial class Binder {
 
     private var function FunctionSymbol?
 
+    private func ProbeLoopCaptureBody(syntax StatementSyntax, facts StatementBinder.LoopNilCaptures) BoundStatement? {
+        // Reuse declarations, not the live binder's scopes, caches or diagnostic bag.
+        let parent = $scope.CreateBodyPassBoundaryScope()
+        parent.SetCurrentReferencingSyntaxTree(syntax.SyntaxTree)
+        parent.SetCurrentDeclaringPackage($scope.GetCurrentDeclaringPackageName())
+        let services = binderCtx.Services
+        let probeServices = parent.GetBindingServices()
+        probeServices.AttributeUseSiteOptions = services.AttributeUseSiteOptions
+        probeServices.AttributeUseSiteInterceptors = services.AttributeUseSiteInterceptors
+        probeServices.InterceptorIndex = services.InterceptorIndex
+        probeServices.InterceptorsInitialized = services.InterceptorsInitialized
+        probeServices.AttributeUseSiteContexts = services.AttributeUseSiteContexts
+        probeServices.AttributeUseSiteAssemblyAttributes = services.AttributeUseSiteAssemblyAttributes
+        probeServices.AttributeUseSiteModuleAttributes = services.AttributeUseSiteModuleAttributes
+        probeServices.SpeculativeBodies = services.SpeculativeBodies
+        using let recording = CallCandidateRecorder.Enter(false)
+        let probe = Binder(parent, function: nil)
+        probe.function = function
+        probe.statements.ProbeLoopCaptures = nil
+        probe.statements.SetLoopCaptureFacts(facts)
+        probe.binderCtx.CurrentTypeParameters = binderCtx.CurrentTypeParameters
+        probe.binderCtx.EnclosingMemberDeclaration = binderCtx.EnclosingMemberDeclaration
+        probe.binderCtx.EnclosingMemberInUnsafeType = binderCtx.EnclosingMemberInUnsafeType
+        probe.binderCtx.FunctionContainsUserGotoOrLabel = binderCtx.FunctionContainsUserGotoOrLabel
+        probe.binderCtx.UnsafeDepth = binderCtx.UnsafeDepth
+        using let arithmetic = probe.binderCtx.PushCheckedContextState(
+            binderCtx.IsCheckedContext,
+            binderCtx.IsUncheckedContext
+        )
+        let snapshot = statements.CaptureNarrowingBindSnapshot()
+        probe.statements.RestoreNarrowingBindSnapshot(
+            StatementBinder.NarrowingBindSnapshot(nil, snapshot.Aliases, nil, NonNullByRef: snapshot.NonNullByRef)
+        )
+        // A frame snapshot can only roll back the frame that made it.
+        if snapshot.Frames is {} frames {
+            for frame in frames {
+                probe.binderCtx.PushNarrowingFrame(
+                    if frame == nil {
+                        Dictionary[AccessPath, TypeSymbol]()
+                    } else {
+                        Dictionary[AccessPath, TypeSymbol](frame.GetMap())
+                    }
+                )
+            }
+        }
+        return probe.statements.BindStatement(syntax)
+    }
+
     /// Initializes a new instance of the (cref:Binder) class.
     /// @param parent The parent scope.
     /// @param function The function to bind.
@@ -773,6 +821,7 @@ partial class Binder {
         )
         statements.Overloads = overloads
         statements.Expressions = expressions
+        statements.ProbeLoopCaptures = ProbeLoopCaptureBody
         this.function = function
         if function != nil {
             // Pre-compute parameter names once so both instance-member and
@@ -10399,6 +10448,7 @@ partial class Binder {
                 // `func Main()` keeps its own body and the (empty) statement block.
                 statement = inferredEntryBody
             }
+            ReadonlyReceiverDiagnostics.Analyze(functionBodies, statement, diagnostics)
             let refStructPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
                 ReferenceEqualityComparer.Instance
             )
