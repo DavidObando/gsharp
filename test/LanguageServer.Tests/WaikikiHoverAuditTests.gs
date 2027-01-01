@@ -1739,6 +1739,7 @@ open class WaikikiHoverAuditTests {
                     }
                     var version = 3
                     for edited in bodyEdits {
+                        let before = project.GetCompilation()
                         await NotifyRpcWithDeadlineAsync(
                             clientRpc,
                             "textDocument/didChange",
@@ -1764,7 +1765,12 @@ open class WaikikiHoverAuditTests {
                             indexedArrayPropName,
                             expectedIndexedArrayPropHover
                         )
-                        Assert.Same(initialScope, project.GetCompilation().GlobalScope)
+                        // Issue #7333: name the server's reason when the scope is not the same instance.
+                        let current = project.GetCompilation()
+                        Assert.True(
+                            object.ReferenceEquals(initialScope, current.GlobalScope),
+                            DescribeLostScope(before, current, version - 1, activeUri, targetFilePath)
+                        )
                     }
 
                     // Full-rebind diagnostic control after body-only edit checks pass.
@@ -1818,6 +1824,28 @@ open class WaikikiHoverAuditTests {
                 }
             }
             Assert.Equal(originalSource, File.ReadAllText(targetFilePath))
+        }
+
+        private func DescribeLostScope(
+            before Compilation,
+            after Compilation,
+            version int32,
+            uri DocumentUri,
+            targetFilePath string
+        ) string {
+            let changed = after.SyntaxTrees
+                .Where((tree SyntaxTree) -> !before.SyntaxTrees.Contains(tree))
+                .Select((tree SyntaxTree) -> tree.Text.FileName)
+            let reason = if after.IncrementalReuse is {} report {
+                report.Kind.ToString() + "/" + report.MissReason.ToString() + " " + (report.MissDetail ?? "")
+            } else {
+                "the compilation is not a successor"
+            }
+            return "GlobalScope was not reused after edit " + version.ToString() + " of " + uri.ToString() +
+                " (file " + targetFilePath + "): " + reason +
+                "; same compilation: " + object.ReferenceEquals(before, after).ToString() +
+                "; same references: " + object.ReferenceEquals(before.References, after.References).ToString() +
+                "; changed trees: [" + string.Join(", ", changed) + "]"
         }
 
         private async func AssertLifecycleTargetsOverRpcAsync(
