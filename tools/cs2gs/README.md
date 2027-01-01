@@ -111,6 +111,11 @@ task cases still include `ConditionalWeakTable.GetValue` and `Task.WhenAll`.
 Reading `Task.Run(...).Result` into an explicitly typed oblivious local can
 also retain the lambda assertion.
 
+In a `#nullable disable` file of an enabled project, an inferred local can
+keep a nullable call result. cs2gs checks it at an unguarded dereference,
+not when it stores the value. Extension receivers stay nullable unless an
+emitted non-null receiver parameter requires a check.
+
 A single `CanWiden` decision requires complete source-scope discovery and a
 compatible consumer for every read. Scalar and element keys use the same full
 run traversal and parameter/contract aliases, including setter `value` reads.

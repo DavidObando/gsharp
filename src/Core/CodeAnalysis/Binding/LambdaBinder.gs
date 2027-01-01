@@ -4536,7 +4536,7 @@ internal class LambdaBinder {
     // BoundTreeWalker base already treats BoundNodeKind.FunctionLiteralExpression
     // as opaque, so nested lambdas' inner returns do not leak into the
     // outer lambda's candidate set.
-    private class ReturnTypeCollector : BoundTreeWalker {
+    internal class ReturnTypeCollector : BoundTreeWalker {
         init() {
             ReturnTypes = List[TypeSymbol]()
             ReturnExpressions = List[BoundExpression]()
