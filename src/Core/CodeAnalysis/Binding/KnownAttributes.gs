@@ -856,6 +856,28 @@ internal shared class KnownAttributes {
     /// @returns `true` when the attribute is `[DllImport]`.
     func IsDllImport(attribute BoundAttribute?) bool -> IsDllImportType(attribute?.AttributeType)
 
+    internal func HasDisableRuntimeMarshalling(attributes ImmutableArray[BoundAttribute]) bool {
+        if !attributes.IsDefaultOrEmpty {
+            for attribute in attributes {
+                if DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+                    attribute.AttributeType,
+                    typeof(DisableRuntimeMarshallingAttribute),
+                    requireRuntimeIdentity: true
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    internal func IsLcidConversion(attribute BoundAttribute) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attribute.AttributeType,
+        typeof(LCIDConversionAttribute),
+        requireRuntimeIdentity: true
+    )
+
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.NotNullWhenAttribute).
     /// ADR-0047 §6 / issue #178: recognised on imported metadata and on

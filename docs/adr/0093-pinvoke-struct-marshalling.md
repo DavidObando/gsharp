@@ -6,6 +6,8 @@
 - **Supersedes (partially)**: ADR-0086 §2 (struct types listed as "not yet supported" in v1 — every blittable struct is now supported).
 - **Related**: ADR-0086 (`@DllImport` P/Invoke), ADR-0092 (`@LibraryImport` source-generator-shaped P/Invoke), ADR-0047 (Kotlin-style annotations), ADR-0027 (bespoke `System.Reflection.Metadata` emitter), issue #759, parent #706, sibling P/Invoke follow-ups #760 (`ref` / `out` primitive parameters), #761 (function-pointer marshalling), #762 (`@MarshalAs` custom marshallers), prior PR #727 (ADR-0086) and PR #758 (ADR-0092).
 
+> [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md) defines the formatted-aggregate marshalling rules, and [ADR-0244](0244-explicit-auto-struct-layout.md) defines explicit Auto layout and its interop restrictions.
+
 ## Context
 
 ADR-0086 §2 listed the v1 supported P/Invoke marshalling set as primitives (`bool`, `char`, the sized integers and floats), `nint` / `nuint`, `string`, `*T` for primitive `T`, and slices of primitives. Struct and class types were explicitly excluded — the "Not yet supported in v1" bullet pointed at this issue (#759, formerly #730) as the follow-up.

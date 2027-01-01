@@ -463,6 +463,18 @@ partial class CSharpToGSharpTranslator {
                                     type = PromoteNestedPositions(type, declaredType, nestedPositions, "")
                                 }
                             }
+                            if declaredType != nil &&
+                                Unparenthesize(declarator.Initializer?.Value) is LambdaExpressionSyntax{
+                                    Body: InvocationExpressionSyntax materializer
+                                } &&
+                                this.IsWidenedLocalListMaterialization(materializer, arraySink: false) {
+                                type = PromoteNestedPositions(
+                                    type,
+                                    declaredType,
+                                    HashSet[string](StringComparer.Ordinal){"0.0"},
+                                    ""
+                                )
+                            }
                         }
                         // Issue #1072: a non-nullable reference/array local that is
                         // null-checked or null-assigned in its scope is really nullable.
