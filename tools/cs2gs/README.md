@@ -87,6 +87,9 @@ Lifted enum increments and decrements keep an absent value absent. Calling
 `ToString()` on an absent nullable enum produces the empty string.
 Lifted updates of `uint`, `long`, or `ulong` enums report
 `CS2GS-WIDE-ENUM-UPDATE` when the result can exceed G#'s enum storage.
+Numeric casts from `uint`-backed enums reinterpret the stored bits before
+converting. Enum constants without a bit-preserving `int32` representation block
+migration with `CS2GS-WIDE-ENUM-VALUE`.
 
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep
