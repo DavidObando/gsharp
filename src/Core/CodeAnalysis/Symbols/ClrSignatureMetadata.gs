@@ -365,11 +365,8 @@ internal shared class ClrSignatureMetadata {
             ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) {
             return normalized
         }
-        const flags = BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.DeclaredOnly
+        const flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic |
+        BindingFlags.DeclaredOnly
         let openDeclaringType = declaringType.GetGenericTypeDefinition()
         return ClrTypeUtilities.FindMetadataDefinition(
             openDeclaringType,
@@ -504,11 +501,8 @@ internal shared class ClrSignatureMetadata {
         typeMatcher SignatureMatcher,
         candidateTypes []Type
     ) MethodInfo? {
-        const flags = BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.DeclaredOnly
+        const flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic |
+        BindingFlags.DeclaredOnly
         switch handle.Kind {
             case HandleKind.MethodDefinition {
                 let targetToken = MetadataTokens.GetToken(handle)
@@ -886,8 +880,9 @@ internal shared class ClrSignatureMetadata {
             !ClrTypeUtilities.IsUnfinishedEmitType(right) &&
             !ClrTypeUtilities.IsTypeBuilderInstantiation(left) &&
             !ClrTypeUtilities.IsTypeBuilderInstantiation(right) {
-            if ClrTypeUtilities.IsMetadataLoadContextMember(left) ==
-                ClrTypeUtilities.IsMetadataLoadContextMember(right) {
+            if ClrTypeUtilities.IsMetadataLoadContextMember(left) == ClrTypeUtilities.IsMetadataLoadContextMember(
+                right
+            ) {
                 return left.MetadataToken == right.MetadataToken && object.ReferenceEquals(left.Module, right.Module)
             }
         }
@@ -1228,8 +1223,10 @@ internal shared class ClrSignatureMetadata {
                 (reader MetadataReader) -> {
                     for handle in reader.ExportedTypes {
                         let exported = reader.GetExportedType(handle)
-                        if QualifiedName(reader.GetString(exported.Namespace), reader.GetString(exported.Name)) !=
-                            forwardedFullName ||
+                        if QualifiedName(
+                            reader.GetString(exported.Namespace),
+                            reader.GetString(exported.Name)
+                        ) != forwardedFullName ||
                             !exported.IsForwarder ||
                             exported.Implementation.Kind != HandleKind.AssemblyReference {
                             continue
@@ -1423,7 +1420,8 @@ internal shared class ClrSignatureMetadata {
 
         func GetPrimitiveType(code PrimitiveTypeCode) Func[Type, bool] ->
         Plain(
-            (actual Type) -> actual.UnderlyingSystemType.FullName == "System." + code.ToString() &&
+            (actual Type) -> actual.UnderlyingSystemType.FullName == "System." +
+                code.ToString() &&
                 IsCoreLibraryType(actual.UnderlyingSystemType)
         )
 

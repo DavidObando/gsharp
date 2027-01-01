@@ -1478,7 +1478,10 @@ internal shared class UnionTypeOperations {
             return openMethod
         }
         try {
-            let flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
+            let flags = BindingFlags.Public |
+            BindingFlags.Instance |
+            BindingFlags.Static |
+            BindingFlags.DeclaredOnly
             for candidate in closedType.GetMethods(flags) {
                 if candidate.MetadataToken == openMethod.MetadataToken {
                     return candidate

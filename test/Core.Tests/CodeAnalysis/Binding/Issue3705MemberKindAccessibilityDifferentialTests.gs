@@ -158,10 +158,7 @@ class Derived : Surface {
     func InheritedInternalVisibility_Uses_The_DeclaringAssembly() {
         let directory = CreateOutputDirectory()
         try {
-            let friendAncestor = EmitCSharpLibrary(
-                directory,
-                "Issue3705.FriendAncestor",
-                `using System.Runtime.CompilerServices;
+            let friendAncestor = EmitCSharpLibrary(directory, "Issue3705.FriendAncestor", `using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Issue3705.Friend")]
 namespace Issue3705.FriendAncestor;
 public class Ancestor
@@ -173,8 +170,7 @@ public class Ancestor
 public record AncestorRecord(int A)
 {
     protected internal int ProtInternalRecordProp { get; set; } = 5;
-}`
-            )
+}`)
             let neutralMiddle = EmitCSharpLibrary(
                 directory,
                 "Issue3705.NeutralMiddle",
@@ -202,10 +198,7 @@ func UnrelatedFriend(m Middle, r MiddleRecord) int32 {
 import Issue3705.FriendMiddleOverFriendAncestor
 func UnrelatedFriend(m Middle) int32 -> m.ProtInternalMethod()`, FriendAssemblyName, friendAncestor, friendMiddleOverFriendAncestor)
             Assert.True(bothFriendsVisible.Success, Describe(bothFriendsVisible))
-            let noFriendAncestor = EmitCSharpLibrary(
-                directory,
-                "Issue3705.NoFriendAncestor",
-                `namespace Issue3705.NoFriendAncestor;
+            let noFriendAncestor = EmitCSharpLibrary(directory, "Issue3705.NoFriendAncestor", `namespace Issue3705.NoFriendAncestor;
 public class Ancestor
 {
     internal int ValueField = 1;
@@ -219,21 +212,15 @@ public record AncestorRecord(int A)
 {
     protected internal int ProtInternalRecordProp { get; set; } = 5;
     protected internal int ProtInternalRecordMethod() => 6;
-}`
-            )
-            let friendlyMiddle = EmitCSharpLibrary(
-                directory,
-                "Issue3705.FriendlyMiddle",
-                `using System.Runtime.CompilerServices;
+}`)
+            let friendlyMiddle = EmitCSharpLibrary(directory, "Issue3705.FriendlyMiddle", `using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Issue3705.Friend")]
 namespace Issue3705.FriendlyMiddle;
 public class Middle : Issue3705.NoFriendAncestor.Ancestor
 {
     protected new event System.Action? ShadowedEvent;
 }
-public record MiddleRecord(int A) : Issue3705.NoFriendAncestor.AncestorRecord(A);`,
-                noFriendAncestor
-            )
+public record MiddleRecord(int A) : Issue3705.NoFriendAncestor.AncestorRecord(A);`, noFriendAncestor)
             let publicAncestorEventVisible = CompileGSharp(`package Issue3705.Friend
 import Issue3705.FriendlyMiddle
 func SubscribePublicAncestorEvent(m Middle) {

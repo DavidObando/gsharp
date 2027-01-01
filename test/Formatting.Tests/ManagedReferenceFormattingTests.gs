@@ -11,11 +11,9 @@ import Xunit
 class ManagedReferenceFormattingTests {
     @Fact
     func HandlesKeepPermissionsNullabilityAndOrdinaryEscapes() {
-        let result = GSharpFormatter.Format(
-            SourceText.From(`func use(p managed[string?]?,q readonly managed[int32]){let r=readonly managed(*q)}
+        let result = GSharpFormatter.Format(SourceText.From(`func use(p managed[string?]?,q readonly managed[int32]){let r=readonly managed(*q)}
 class $managed[T]{}
-`)
-        )
+`))
         Assert.Empty(result.Diagnostics)
         Assert.NotNull(result.Text)
         let text = result.Text!!.ToString()

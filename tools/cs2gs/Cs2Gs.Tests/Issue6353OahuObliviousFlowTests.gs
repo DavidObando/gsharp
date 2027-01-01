@@ -1972,8 +1972,10 @@ namespace Corpus.Issue6353NestedDelegateArray
         Assert.Contains(
             nestedArrayDiags,
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
-                d.Message?.Contains("mixed fixed non-null and nullable delegate elements", StringComparison.Ordinal) ==
-                    true
+                d.Message?.Contains(
+                    "mixed fixed non-null and nullable delegate elements",
+                    StringComparison.Ordinal
+                ) == true
         )
 
         // 2. Conditional expression `Run(flag ? boxA : boxB)` whose whole result undergoes an enabled

@@ -19,9 +19,7 @@ class Issue5070ImportedMetadataDriverTests {
         let originalError = Console.Error
         try {
             let library = Path.Combine(directory, "Contract.dll")
-            let contract = CSharpCompilation.Create(
-                "Contract",
-                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+            let contract = CSharpCompilation.Create("Contract", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 namespace Contracts {
     public class Box<T> {
         public T Value;
@@ -29,12 +27,11 @@ namespace Contracts {
         public T Echo(T value) => value;
         public string? Maybe(string value) => null;
     }
-}`)},
-                ReferenceResolver
-                    .HostTrustedPlatformAssemblyPaths()
-                    .Select((path string) -> MetadataReference.CreateFromFile(path)),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-            )
+}`)}, ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select(
+                    (path string) -> MetadataReference.CreateFromFile(path)
+                ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             {
                 using let stream = File.Create(library)
                 let result = contract.Emit(stream)
@@ -67,8 +64,9 @@ func Value(box Box[string], value string) string {
                 Assert.Equal(0, Program.Main(args))
                 Assert.True(measurements.GetCounter("metadata.definition-scans") > 0)
                 Assert.True(
-                    measurements.GetCounter("metadata.definition-requests") >
-                        measurements.GetCounter("metadata.definition-scans"),
+                    measurements.GetCounter("metadata.definition-requests") > measurements.GetCounter(
+                        "metadata.definition-scans"
+                    ),
                     "repeated imported call sites must reuse their open declaration"
                 )
             }

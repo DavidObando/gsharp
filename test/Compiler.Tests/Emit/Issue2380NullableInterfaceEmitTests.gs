@@ -421,9 +421,7 @@ Console.WriteLine(cr.Find() == Color.Green)`
             let csDir = Path.Combine(tempDir, "csref")
             Directory.CreateDirectory(csDir)
             File.WriteAllText(Path.Combine(csDir, "Lib.cs"), csSource)
-            DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
-                Path.Combine(csDir, "Lib.csproj"),
-                (`<Project Sdk="Microsoft.NET.Sdk">
+            DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "Lib.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -431,8 +429,7 @@ Console.WriteLine(cr.Find() == Color.Green)`
     <AssemblyName>` + "$siblingName" + `</AssemblyName>
     <RootNamespace>` + "$siblingName" + `</RootNamespace>
   </PropertyGroup>
-</Project>`)
-            )
+</Project>`))
             let siblingDll = BuildCsProject(csDir, siblingName)
             let srcPath = Path.Combine(tempDir, "test.gs")
             let outPath = Path.Combine(tempDir, "test.dll")
@@ -476,9 +473,7 @@ stderr:
                 let csDir = Path.Combine(tempDir, "csref")
                 Directory.CreateDirectory(csDir)
                 File.WriteAllText(Path.Combine(csDir, "Lib.cs"), csSource)
-                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
-                    Path.Combine(csDir, "Lib.csproj"),
-                    (`<Project Sdk="Microsoft.NET.Sdk">
+                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "Lib.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -486,8 +481,7 @@ stderr:
     <AssemblyName>` + "$siblingName" + `</AssemblyName>
     <RootNamespace>` + "$siblingName" + `</RootNamespace>
   </PropertyGroup>
-</Project>`)
-                )
+</Project>`))
                 let siblingDll = BuildCsProject(csDir, siblingName)
                 let srcPath = Path.Combine(tempDir, "test.gs")
                 let outPath = Path.Combine(tempDir, "test.dll")

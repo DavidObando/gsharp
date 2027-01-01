@@ -17,7 +17,7 @@ import System.Reflection
 internal shared class TrimBindingFlagsIntrinsic {
     private let BindingFlagsFullName string = "System.Reflection.BindingFlags"
     private let ConstructorMembers int32 = cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors) |
-        cast[int32](DynamicallyAccessedMemberTypes.NonPublicConstructors)
+    cast[int32](DynamicallyAccessedMemberTypes.NonPublicConstructors)
     private let PublicConstructors int32 = cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors)
     private let PublicParameterlessConstructor int32 = cast[int32](
         DynamicallyAccessedMemberTypes.PublicParameterlessConstructor
@@ -25,23 +25,23 @@ internal shared class TrimBindingFlagsIntrinsic {
     private let PublicFlag int64 = cast[int64](BindingFlags.Public)
     private let NonPublicFlag int64 = cast[int64](BindingFlags.NonPublic)
     private let DefaultFlags int64 = cast[int64](BindingFlags.Public) |
-        cast[int64](BindingFlags.Instance) |
-        cast[int64](BindingFlags.Static)
+    cast[int64](BindingFlags.Instance) |
+    cast[int64](BindingFlags.Static)
     private let DefaultInstanceFlags int64 = cast[int64](BindingFlags.Public) | cast[int64](BindingFlags.Instance)
     // ILLink's understood flags and the flags that do not affect binding outside InvokeMember.
     private let SupportedFlags int64 = cast[int64](BindingFlags.DeclaredOnly) |
-        cast[int64](BindingFlags.Instance) |
-        cast[int64](BindingFlags.Static) |
-        cast[int64](BindingFlags.Public) |
-        cast[int64](BindingFlags.NonPublic) |
-        cast[int64](BindingFlags.FlattenHierarchy) |
-        cast[int64](BindingFlags.ExactBinding) |
-        cast[int64](BindingFlags.InvokeMethod) |
-        cast[int64](BindingFlags.CreateInstance) |
-        cast[int64](BindingFlags.GetField) |
-        cast[int64](BindingFlags.SetField) |
-        cast[int64](BindingFlags.GetProperty) |
-        cast[int64](BindingFlags.SetProperty)
+    cast[int64](BindingFlags.Instance) |
+    cast[int64](BindingFlags.Static) |
+    cast[int64](BindingFlags.Public) |
+    cast[int64](BindingFlags.NonPublic) |
+    cast[int64](BindingFlags.FlattenHierarchy) |
+    cast[int64](BindingFlags.ExactBinding) |
+    cast[int64](BindingFlags.InvokeMethod) |
+    cast[int64](BindingFlags.CreateInstance) |
+    cast[int64](BindingFlags.GetField) |
+    cast[int64](BindingFlags.SetField) |
+    cast[int64](BindingFlags.GetProperty) |
+    cast[int64](BindingFlags.SetProperty)
 
     /// Gets the `this` requirement of a call to a `System.Type` `BindingFlags` intrinsic.
     /// @param method The called method.
@@ -205,36 +205,36 @@ internal shared class TrimBindingFlagsIntrinsic {
     }
 
     private func PublicHalf(members int32) int32 -> members &
-        (
-            cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors) |
-                cast[int32](DynamicallyAccessedMemberTypes.PublicMethods) |
-                cast[int32](DynamicallyAccessedMemberTypes.PublicFields) |
-                cast[int32](DynamicallyAccessedMemberTypes.PublicNestedTypes) |
-                cast[int32](DynamicallyAccessedMemberTypes.PublicProperties) |
-                cast[int32](DynamicallyAccessedMemberTypes.PublicEvents)
-        )
+    (
+        cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors) |
+        cast[int32](DynamicallyAccessedMemberTypes.PublicMethods) |
+        cast[int32](DynamicallyAccessedMemberTypes.PublicFields) |
+        cast[int32](DynamicallyAccessedMemberTypes.PublicNestedTypes) |
+        cast[int32](DynamicallyAccessedMemberTypes.PublicProperties) |
+        cast[int32](DynamicallyAccessedMemberTypes.PublicEvents)
+    )
 
     private func MethodMembers() int32 -> cast[int32](DynamicallyAccessedMemberTypes.PublicMethods) |
-        cast[int32](DynamicallyAccessedMemberTypes.NonPublicMethods)
+    cast[int32](DynamicallyAccessedMemberTypes.NonPublicMethods)
 
     private func FieldMembers() int32 -> cast[int32](DynamicallyAccessedMemberTypes.PublicFields) |
-        cast[int32](DynamicallyAccessedMemberTypes.NonPublicFields)
+    cast[int32](DynamicallyAccessedMemberTypes.NonPublicFields)
 
     private func PropertyMembers() int32 -> cast[int32](DynamicallyAccessedMemberTypes.PublicProperties) |
-        cast[int32](DynamicallyAccessedMemberTypes.NonPublicProperties)
+    cast[int32](DynamicallyAccessedMemberTypes.NonPublicProperties)
 
     private func EventMembers() int32 -> cast[int32](DynamicallyAccessedMemberTypes.PublicEvents) |
-        cast[int32](DynamicallyAccessedMemberTypes.NonPublicEvents)
+    cast[int32](DynamicallyAccessedMemberTypes.NonPublicEvents)
 
     private func NestedTypeMembers() int32 -> cast[int32](DynamicallyAccessedMemberTypes.PublicNestedTypes) |
-        cast[int32](DynamicallyAccessedMemberTypes.NonPublicNestedTypes)
+    cast[int32](DynamicallyAccessedMemberTypes.NonPublicNestedTypes)
 
     private func AllMembers() int32 -> ConstructorMembers |
-        MethodMembers() |
-        FieldMembers() |
-        PropertyMembers() |
-        EventMembers() |
-        NestedTypeMembers()
+    MethodMembers() |
+    FieldMembers() |
+    PropertyMembers() |
+    EventMembers() |
+    NestedTypeMembers()
 
     // Returns whether an array is empty for certain: an array that the method creates with no elements and no
     // length or a zero length, `Type.EmptyTypes`, or `Array.Empty[T]()`. Every other array keeps the larger

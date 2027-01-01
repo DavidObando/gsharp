@@ -361,8 +361,7 @@ internal partial class MethodBodyEmitter {
                 // left on the evaluation stack and the code after is
                 // unreachable. The surrounding `??` / conditional merge point is
                 // verifiable because this branch never reaches it.
-                this.EmitExpression(throwExpr.Expression)
-                this.il.OpCode(ILOpCode.Throw)
+                this.EmitThrow(throwExpr.Expression)
             }
             case deref is BoundDereferenceExpression {
                 this.EmitDereference(deref)
@@ -2165,14 +2164,13 @@ internal partial class MethodBodyEmitter {
             )
         }
         switch node.Operand {
-            case {} wrapped
-                when SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
-                    wrapped,
-                    out var unwrapped,
-                    out var platformTp,
-                    out var requiresNilCheck,
-                    out var platformCheckMessage
-                ) {
+            case {} wrapped when SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
+                wrapped,
+                out var unwrapped,
+                out var platformTp,
+                out var requiresNilCheck,
+                out var platformCheckMessage
+            ) {
                 this.EmitAddressOf(node.Update(unwrapped))
                 if requiresNilCheck {
                     this.EmitPlatformCheckedAddressNotNull(platformTp, platformCheckMessage)
@@ -2259,8 +2257,10 @@ internal partial class MethodBodyEmitter {
             case propAcc is BoundPropertyAccessExpression {
                 this.EmitPropertyAccess(propAcc, addressOnly: true)
             }
-            case BoundClrPropertyAccessExpression{Member: PropertyInfo clrProp} clrAccess
-                when clrProp.GetMethod?.ReturnType.IsByRef == true {
+            case BoundClrPropertyAccessExpression{Member: PropertyInfo clrProp} clrAccess when clrProp
+                .GetMethod
+                ?.ReturnType
+                .IsByRef == true {
                 this.EmitClrPropertyAccess(clrAccess)
             }
             case clrIdx is BoundClrIndexExpression when clrIdx.Indexer.GetMethod?.ReturnType.IsByRef == true {

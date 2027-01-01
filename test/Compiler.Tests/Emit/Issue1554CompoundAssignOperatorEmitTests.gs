@@ -652,11 +652,8 @@ func Main() {
 }`
         let (exit, output) = CompileOnly(source)
         Assert.NotEqual(0, exit)
-        Assert.True(
-            output.Contains("GS0129") || output.Contains("GS0156"),
-            (`expected a compound-assignment rejection diagnostic, got:
-` + "$output")
-        )
+        Assert.True(output.Contains("GS0129") || output.Contains("GS0156"), (`expected a compound-assignment rejection diagnostic, got:
+` + "$output"))
     }
 
     shared {

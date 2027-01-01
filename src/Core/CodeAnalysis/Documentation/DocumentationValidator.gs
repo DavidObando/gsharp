@@ -323,7 +323,8 @@ shared class DocumentationValidator {
                 next++
             }
             if next < tree.Text.Length &&
-                tree.Text.GetLineIndex(next) == block.LastLine + 1 &&
+                tree.Text.GetLineIndex(next) == block.LastLine +
+                1 &&
                 !activeCode.IsActiveAt(tree, next) {
                 continue
             }

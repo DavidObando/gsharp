@@ -23,10 +23,10 @@ import System.Reflection.Metadata.Ecma335
 /// All scratch rows write into isolated `MetadataBuilder`s so compilation PE bytes stay untouched.
 internal shared class MetadataSymbolEmitComparison {
     private let AllDeclared BindingFlags = BindingFlags.DeclaredOnly |
-        BindingFlags.Instance |
-        BindingFlags.Static |
-        BindingFlags.Public |
-        BindingFlags.NonPublic
+    BindingFlags.Instance |
+    BindingFlags.Static |
+    BindingFlags.Public |
+    BindingFlags.NonPublic
 
     /// Compares handle-backed emission against reflection emission across all searched modules.
     internal func Compare(resolver ReferenceResolver, set ReferenceImageSet?) List[ModelDisagreement] -> Compare(

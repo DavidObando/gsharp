@@ -329,11 +329,7 @@ shared class DocumentationIdProvider {
         } catch (InvalidOperationException) {
             return nil
         }
-        const AllDeclared = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Static |
-            BindingFlags.Instance |
-            BindingFlags.DeclaredOnly
+        const AllDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
         for candidate in openType.GetMembers(AllDeclared) {
             if candidate is T typed &&
                 candidate.MetadataToken == member.MetadataToken &&

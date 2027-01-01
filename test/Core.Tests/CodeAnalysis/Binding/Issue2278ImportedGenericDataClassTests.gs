@@ -221,7 +221,7 @@ data class Pair[K, V](Key K, Value V)`
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

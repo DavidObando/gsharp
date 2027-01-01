@@ -304,8 +304,9 @@ partial class CSharpToGSharpTranslator {
                     .GetReturnTypeAttributes()
                     .Any(
                         (attribute AttributeData) ->
-                        attribute.AttributeClass?.ToDisplayString() ==
-                            "System.Diagnostics.CodeAnalysis.NotNullAttribute"
+                        attribute
+                            .AttributeClass
+                            ?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.NotNullAttribute"
                     )
         }
 
@@ -622,16 +623,18 @@ partial class CSharpToGSharpTranslator {
                 case argument is ArgumentSyntax when argument.Parent is BaseArgumentListSyntax {
                     return (this.GetArgumentParameter(argument), nil)
                 }
-                case initializer is InitializerExpressionSyntax
-                    when initializer.IsKind(SyntaxKind.ArrayInitializerExpression) {
+                case initializer is InitializerExpressionSyntax when initializer.IsKind(
+                    SyntaxKind.ArrayInitializerExpression
+                ) {
                     return (this.ArrayTypeOfInitializer(initializer), nil)
                 }
-                case initializer is InitializerExpressionSyntax
-                    when initializer.IsKind(SyntaxKind.CollectionInitializerExpression) ||
-                        (
-                            initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression) &&
-                                initializer.Parent.IsKind(SyntaxKind.CollectionInitializerExpression)
-                        ) {
+                case initializer is InitializerExpressionSyntax when initializer.IsKind(
+                    SyntaxKind.CollectionInitializerExpression
+                ) ||
+                    (
+                        initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression) &&
+                            initializer.Parent.IsKind(SyntaxKind.CollectionInitializerExpression)
+                    ) {
                     {
                         let complex = initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression)
                         let element ExpressionSyntax? = if complex {
@@ -821,8 +824,9 @@ partial class CSharpToGSharpTranslator {
                                 RawRoslynTypeReason.CSharpConversionClassification
                             ) is INamedTypeSymbol openEnumerable &&
                             openEnumerable.TypeArguments.Length == 1 &&
-                            openEnumerable.OriginalDefinition.ToDisplayString() ==
-                                "System.Collections.Generic.IEnumerable<T>" &&
+                            openEnumerable
+                                .OriginalDefinition
+                                .ToDisplayString() == "System.Collections.Generic.IEnumerable<T>" &&
                             openEnumerable.TypeArguments[0] is ITypeParameterSymbol enumerableTp &&
                             TranslationContext.GetRawCSharpParameterType(
                                 parameter,
@@ -846,11 +850,10 @@ partial class CSharpToGSharpTranslator {
                         return nil
                     }
                 }
-                case property is IPropertySymbol
-                    when TranslationContext.GetRawCSharpPropertyType(
-                        property.OriginalDefinition,
-                        RawRoslynTypeReason.CSharpConversionClassification
-                    ) is ITypeParameterSymbol {
+                case property is IPropertySymbol when TranslationContext.GetRawCSharpPropertyType(
+                    property.OriginalDefinition,
+                    RawRoslynTypeReason.CSharpConversionClassification
+                ) is ITypeParameterSymbol {
                     slotType = GetBridgedSlotType(
                         value,
                         TranslationContext.GetRawCSharpPropertyType(
@@ -860,11 +863,10 @@ partial class CSharpToGSharpTranslator {
                     )
                     return "constructed-generic-member"
                 }
-                case field is IFieldSymbol
-                    when TranslationContext.GetRawCSharpFieldType(
-                        field.OriginalDefinition,
-                        RawRoslynTypeReason.CSharpConversionClassification
-                    ) is ITypeParameterSymbol {
+                case field is IFieldSymbol when TranslationContext.GetRawCSharpFieldType(
+                    field.OriginalDefinition,
+                    RawRoslynTypeReason.CSharpConversionClassification
+                ) is ITypeParameterSymbol {
                     slotType = GetBridgedSlotType(
                         value,
                         TranslationContext.GetRawCSharpFieldType(
@@ -886,11 +888,10 @@ partial class CSharpToGSharpTranslator {
                             this.ClassifyTupleStoreSlot(value, invoke, out slotType, out resultDependsOnSlot)
                     }
                 }
-                case local is ILocalSymbol
-                    when TranslationContext.GetRawCSharpLocalType(
-                        local,
-                        RawRoslynTypeReason.CSharpConversionClassification
-                    ) is ITypeParameterSymbol {
+                case local is ILocalSymbol when TranslationContext.GetRawCSharpLocalType(
+                    local,
+                    RawRoslynTypeReason.CSharpConversionClassification
+                ) is ITypeParameterSymbol {
                     // A local declared as an in-scope type parameter (`T copy`).
                     slotType = TranslationContext.GetRawCSharpLocalType(
                         local,
@@ -898,21 +899,21 @@ partial class CSharpToGSharpTranslator {
                     )
                     return "type-parameter-local"
                 }
-                case iterator is IMethodSymbol
-                    when OutermostTransparentNode(value)!!.Parent is YieldStatementSyntax yielded {
+                case iterator is IMethodSymbol when OutermostTransparentNode(
+                    value
+                )!!.Parent is YieldStatementSyntax yielded {
                     slotType = knownSlotType ?? this.GetIteratorStoreSlot(value, iterator)
                     return "iterator-element"
                 }
-                case returning is IMethodSymbol
-                    when returning.MethodKind != MethodKind.AnonymousFunction &&
-                        returning.MethodKind != MethodKind.DelegateInvoke &&
-                        GetEffectiveReturnType(
-                            TranslationContext.GetRawCSharpReturnType(
-                                returning,
-                                RawRoslynTypeReason.CSharpConversionClassification
-                            ),
-                            returning.IsAsync
-                        ) is ITypeParameterSymbol {
+                case returning is IMethodSymbol when returning.MethodKind != MethodKind.AnonymousFunction &&
+                    returning.MethodKind != MethodKind.DelegateInvoke &&
+                    GetEffectiveReturnType(
+                        TranslationContext.GetRawCSharpReturnType(
+                            returning,
+                            RawRoslynTypeReason.CSharpConversionClassification
+                        ),
+                        returning.IsAsync
+                    ) is ITypeParameterSymbol {
                     // A method's result declared as a type parameter (`return
                     // maybe;` in `T M<T>(...)`, or the `T` of an async Task<T>).
                     slotType = GetEffectiveReturnType(
@@ -1085,7 +1086,8 @@ partial class CSharpToGSharpTranslator {
                 TranslationContext.GetRawCSharpReturnType(
                     iterator,
                     RawRoslynTypeReason.CSharpConversionClassification
-                ) is INamedTypeSymbol and {Name: "IEnumerable"}
+                ) is INamedTypeSymbol and
+                    {Name: "IEnumerable"}
             ) &&
                 this.AwaitedReturnIsTainted(slotType, iterator) {
                 slotType = NullabilityImportAdapter.WithDeclaredNullable(slotType!!)
@@ -1225,21 +1227,20 @@ partial class CSharpToGSharpTranslator {
                         case ConditionalAccessExpressionSyntax {
                             node = parent
                         }
-                        case forgiving is PostfixUnaryExpressionSyntax
-                            when forgiving.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+                        case forgiving is PostfixUnaryExpressionSyntax when forgiving.IsKind(
+                            SyntaxKind.SuppressNullableWarningExpression
+                        ) {
                             node = parent
                         }
-                        case binary is BinaryExpressionSyntax
-                            when binary.IsKind(SyntaxKind.CoalesceExpression) ||
-                                (binary.IsKind(SyntaxKind.AsExpression) && binary.Left == node) {
+                        case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.CoalesceExpression) ||
+                            (binary.IsKind(SyntaxKind.AsExpression) && binary.Left == node) {
                             node = parent
                         }
-                        case assignment is AssignmentExpressionSyntax
-                            when assignment.Right == node &&
-                                (
-                                    assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
-                                        assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression)
-                                ) {
+                        case assignment is AssignmentExpressionSyntax when assignment.Right == node &&
+                            (
+                                assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                                    assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression)
+                            ) {
                             if stopAtAssignment {
                                 return node
                             }

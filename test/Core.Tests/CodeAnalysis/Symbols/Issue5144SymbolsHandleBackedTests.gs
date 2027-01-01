@@ -2388,10 +2388,7 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
         )
         // Forged local System.Reflection.AssemblyMetadataAttribute (MethodDef #1)
         let forgedAsmMetaCtor = mb.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             mb.GetOrAddString(".ctor"),
             mb.GetOrAddBlob(asmMetaSig),
@@ -2408,10 +2405,7 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
         )
         // Forged local System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute (MethodDef #2)
         let forgedCfrCtor = mb.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             mb.GetOrAddString(".ctor"),
             mb.GetOrAddBlob(cfrSig),

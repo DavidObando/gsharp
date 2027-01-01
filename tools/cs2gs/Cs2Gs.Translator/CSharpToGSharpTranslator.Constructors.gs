@@ -1097,15 +1097,17 @@ partial class CSharpToGSharpTranslator {
             // Win32 BOOL. G# intentionally requires that ABI to be explicit for
             // byref bool, so materialize C#'s effective default during migration.
             if symbol.RefKind != RefKind.None &&
-                TranslationContext.GetRawCSharpParameterType(symbol, RawRoslynTypeReason.SyntaxDispatch).SpecialType ==
-                    SpecialType.System_Boolean &&
+                TranslationContext
+                    .GetRawCSharpParameterType(symbol, RawRoslynTypeReason.SyntaxDispatch)
+                    .SpecialType == SpecialType.System_Boolean &&
                 symbol.ContainingSymbol is IMethodSymbol method &&
                 method.GetDllImportData() != nil &&
                 !symbol
                     .GetAttributes()
                     .Any(
-                        (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() ==
-                            "System.Runtime.InteropServices.MarshalAsAttribute"
+                        (attribute AttributeData) -> attribute
+                            .AttributeClass
+                            ?.ToDisplayString() == "System.Runtime.InteropServices.MarshalAsAttribute"
                     ) {
                 attributes ??= List[AttributeUse]()
                 attributes.Add(
@@ -2146,7 +2148,8 @@ partial class CSharpToGSharpTranslator {
                         attributeType?.ContainingType == nil
                 ) &&
                 attributeType != nil &&
-                attributeType.Name == sourceName + "Attribute" &&
+                attributeType.Name == sourceName +
+                "Attribute" &&
                 !GSharpSyntaxFacts.IsReservedIdentifier(sourceName, GSharpIdentifierNameContext.Type) {
                 return sourceName
             }
@@ -3330,7 +3333,8 @@ partial class CSharpToGSharpTranslator {
                     symbol is IFieldSymbol ||
                         symbol is IPropertySymbol ||
                         symbol is IEventSymbol ||
-                        symbol is IMethodSymbol && symbol.IsExtensionMethod == false
+                        symbol is IMethodSymbol &&
+                        symbol.IsExtensionMethod == false
                 ) &&
                     symbol.ContainingType != nil &&
                     !IsTypeRelatedToLiftedHelperOwners(symbol.ContainingType, owners)
@@ -3575,8 +3579,11 @@ partial class CSharpToGSharpTranslator {
                         return this.WrapExpressionBody(accessor.ExpressionBody!!.Expression, isVoid: !isGetter)
                     }
                 }
-                case property is Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax
-                    when property.ExpressionBody != nil {
+                case property is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .PropertyDeclarationSyntax when property.ExpressionBody != nil {
                     // An expression-bodied property is a get-only computed property.
                     return this.WrapExpressionBody(property.ExpressionBody!!.Expression, isVoid: false)
                 }
@@ -3842,8 +3849,10 @@ partial class CSharpToGSharpTranslator {
                     .Any(
                         (instance IInstanceReferenceOperation) -> !IsInsideNameOf(instance) &&
                             instance.ReferenceKind == InstanceReferenceKind.ContainingTypeInstance &&
-                            TranslationContext.GetRawCSharpOpType(instance, RawRoslynTypeReason.SyntaxDispatch) !=
-                                nil &&
+                            TranslationContext.GetRawCSharpOpType(
+                                instance,
+                                RawRoslynTypeReason.SyntaxDispatch
+                            ) != nil &&
                             enclosingTypeParameters.Any(
                                 (enclosing ITypeParameterSymbol) -> TypeContainsTypeParameter(
                                     TranslationContext.GetRawCSharpOpType(instance, RawRoslynTypeReason.SyntaxDispatch),
@@ -4152,7 +4161,8 @@ partial class CSharpToGSharpTranslator {
                     )
                     .OfType[IdentifierNameSyntax]() {
                     let symbol ISymbol? = this.context.GetSymbolInfo(identifier).Symbol
-                    if !(symbol is ILocalSymbol) && !(symbol is IParameterSymbol) ||
+                    if !(symbol is ILocalSymbol) &&
+                        !(symbol is IParameterSymbol) ||
                         symbol!!.DeclaringSyntaxReferences.Any(
                             (reference SyntaxReference) -> candidate.Syntax.Span.Contains(reference.Span)
                         ) {
@@ -6292,8 +6302,9 @@ partial class CSharpToGSharpTranslator {
 
             private func CanSnapshotIteratorRefLoopBody(operation IOperation?) bool {
                 // Exclude calls, indirect stores and user-defined operators.
-                if TranslationContext.GetRawCSharpOpType(operation, RawRoslynTypeReason.SyntaxDispatch)?.TypeKind ==
-                    TypeKind.Dynamic {
+                if TranslationContext
+                    .GetRawCSharpOpType(operation, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.TypeKind == TypeKind.Dynamic {
                     return false
                 }
                 switch operation {
@@ -6302,16 +6313,14 @@ partial class CSharpToGSharpTranslator {
                     ILocalReferenceOperation,
                     IParameterReferenceOperation,
                     ILiteralOperation { }
-                    case assignment is ICompoundAssignmentOperation
-                        when assignment.OperatorMethod == nil &&
-                            assignment.InConversion.MethodSymbol == nil &&
-                            assignment.OutConversion.MethodSymbol == nil &&
-                            assignment.Target is ILocalReferenceOperation target &&
-                            target.Local.RefKind == RefKind.None { }
-                    case assignment is ISimpleAssignmentOperation
-                        when !assignment.IsRef &&
-                            assignment.Target is ILocalReferenceOperation target &&
-                            target.Local.RefKind == RefKind.None { }
+                    case assignment is ICompoundAssignmentOperation when assignment.OperatorMethod == nil &&
+                        assignment.InConversion.MethodSymbol == nil &&
+                        assignment.OutConversion.MethodSymbol == nil &&
+                        assignment.Target is ILocalReferenceOperation target &&
+                        target.Local.RefKind == RefKind.None { }
+                    case assignment is ISimpleAssignmentOperation when !assignment.IsRef &&
+                        assignment.Target is ILocalReferenceOperation target &&
+                        target.Local.RefKind == RefKind.None { }
                     case binary is IBinaryOperation when binary.OperatorMethod == nil { }
                     case unary is IUnaryOperation when unary.OperatorMethod == nil { }
                     case conversion is IConversionOperation when conversion.Conversion.MethodSymbol == nil { }
@@ -6695,5 +6704,6 @@ partial class CSharpToGSharpTranslator {
         /// Identifies a non-fatal warning that a `#pragma warning disable GSA####`
         /// directive did not cover a whole declaration or statement range and was dropped.
         const PragmaSuppressionDroppedDiagnosticId string = "CS2GS-PRAGMA-DROPPED"
+        const FixedSelectorNullDiagnosticId string = "CS2GS-FIXED-SELECTOR-NULL"
     }
 }

@@ -99,17 +99,14 @@ func Run() int32 {
 
     @Fact
     func Imported_CSharpRecordClass_FromStaticProperty_With_Compiles() {
-        let libraryPath = EmitCSharpLibrary(
-            "Imported_CSharpRecordClass_FromStaticProperty_With_Compiles",
-            `#nullable enable
+        let libraryPath = EmitCSharpLibrary("Imported_CSharpRecordClass_FromStaticProperty_With_Compiles", `#nullable enable
 namespace Records
 {
     public record Person(string Name, int Age)
     {
         public static Person Default => new("Ada", 30);
     }
-}`
-        )
+}`)
         using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
         resolver.CurrentAssemblyName = "Consumer"
         let consumer = GsCompilation(resolver, GsSyntaxTree.Parse(SourceText.From(`package Consumer
@@ -127,18 +124,14 @@ func Run() int32 {
 
     @Fact
     func Imported_SealedCSharpRecord_QualifiedTypeClause_With_Runs() {
-        let referencePath = EmitCSharpReferenceLibrary(
-            "Imported_SealedCSharpRecord_QualifiedTypeClause_With_Runs",
-            `namespace Records
+        let referencePath = EmitCSharpReferenceLibrary("Imported_SealedCSharpRecord_QualifiedTypeClause_With_Runs", `namespace Records
 {
     public sealed record Settings
     {
         public string Label { get; init; } = "ready";
         public int Retries { get; init; } = 3;
     }
-}`,
-            out var libraryPath
-        )
+}`, out var libraryPath)
         using let resolver = ReferenceResolver.WithReferences([]string{referencePath})
         resolver.CurrentAssemblyName = "Consumer"
         Assert.True(resolver.TryResolveType("Records.Settings", out var reflected))

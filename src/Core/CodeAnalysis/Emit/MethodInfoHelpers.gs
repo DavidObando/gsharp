@@ -935,7 +935,7 @@ internal shared class MethodInfoHelpers {
             }
             if sourceMethod.Type == TypeSymbol.Void &&
                 MetadataSymbolEmitter.GetHandleBackedFullName(effectiveSlotReturn.UnwrapAnyNullability()) ==
-                    "System.Threading.Tasks.Task" {
+            "System.Threading.Tasks.Task" {
                 return true
             }
         }

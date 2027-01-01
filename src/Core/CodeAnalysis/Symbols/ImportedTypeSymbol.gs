@@ -98,7 +98,8 @@ class ImportedTypeSymbol : TypeSymbol {
                         nested.OpenDefinition != nil &&
                         !nested.TypeArguments.IsDefaultOrEmpty
                 ) ||
-                a is TupleTypeSymbol && a.HasNames == true
+                a is TupleTypeSymbol &&
+                a.HasNames == true
         )
 
     /// Gets the type arguments this instantiation was constructed with,
@@ -589,7 +590,7 @@ class ImportedTypeSymbol : TypeSymbol {
                             property.GetMethod is {} getter &&
                                 IsVisible(getter, GrantsInternalAccess(getter.DeclaringType, consumerAssemblyName)) ||
                                 property.SetMethod is {} setter &&
-                                    IsVisible(setter, GrantsInternalAccess(setter.DeclaringType, consumerAssemblyName))
+                                IsVisible(setter, GrantsInternalAccess(setter.DeclaringType, consumerAssemblyName))
                         )
                     default: false
                 }

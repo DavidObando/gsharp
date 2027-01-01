@@ -94,7 +94,7 @@ open class Issue6823SilentBuildFailureTests {
             Assert.Contains("second crash", log, StringComparison.Ordinal)
             Assert.True(
                 log.IndexOf("first crash", StringComparison.Ordinal) <
-                    log.IndexOf("second crash", StringComparison.Ordinal),
+                log.IndexOf("second crash", StringComparison.Ordinal),
                 log
             )
         } finally {

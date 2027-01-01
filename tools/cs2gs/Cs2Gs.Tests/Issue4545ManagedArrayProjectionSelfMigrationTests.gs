@@ -80,8 +80,9 @@ class Issue4545ManagedArrayProjectionSelfMigrationTests {
         )
         let bridges = diagnostics
             .Where(
-                (d TranslationDiagnostic) -> d.DiagnosticId ==
-                    CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
             )
             .ToList()
         if SelfMigratedCompilerSource.IsGSharp {

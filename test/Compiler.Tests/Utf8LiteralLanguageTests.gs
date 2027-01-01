@@ -181,7 +181,8 @@ DECLARATION
 `.Replace("DECLARATION", declaration.Replace("LAMBDA", lambda))
         let expectedLine = source
             .Substring(0, source.IndexOf("return Consume", StringComparison.Ordinal))
-            .Count((character char) -> character == '\n') + 1
+            .Count((character char) -> character == '\n') +
+            1
         let (code, output) = fixture.TryCompile(source, "Utf8InitializerRoots", executable: true)
         Assert.NotEqual(0, code)
         let diagnostic = Assert.Single(
@@ -1520,8 +1521,7 @@ func Bad() ref readonly byte {
     var local byte = 65
     return ref Pick(u8"A", in local)[0]
 }`, "GS0254", 8)
-    @InlineData(
-        `func PickScopedRef(safe readonly span[byte], scoped ref other readonly span[byte]) readonly span[byte] {
+    @InlineData(`func PickScopedRef(safe readonly span[byte], scoped ref other readonly span[byte]) readonly span[byte] {
     let _ = other.Length
     return safe
 }
@@ -1529,10 +1529,7 @@ func Bad() ref readonly byte {
     var stack span[byte] = stackalloc [1]byte
     var local readonly span[byte] = stack
     return ref PickScopedRef(u8"A", ref local)[0]
-}`,
-        "GS0254",
-        9
-    )
+}`, "GS0254", 9)
     @InlineData(`func PickScopedIn(safe readonly span[byte], scoped in other readonly span[byte]) readonly span[byte] {
     let _ = other.Length
     return safe
@@ -1780,6 +1777,15 @@ ref struct UnscopedView {
 func Bad(ref holder UnscopedView) ref readonly byte {
     return ref holder.View()[0]
 }`, "GS0254", 9)
+    @InlineData(`import System.Diagnostics.CodeAnalysis
+ref struct UnscopedView {
+    var Data readonly span[byte]
+    @UnscopedRef
+    func View() readonly span[byte] -> this.Data
+}
+func Bad(ref holder UnscopedView) {
+    let _ = holder.View()
+}`, "GS0219", 9)
     @InlineData(`import System
 import System.Diagnostics.CodeAnalysis
 ref struct UnscopedSetterHolder {
@@ -2248,8 +2254,7 @@ namespace Utf8ImportContracts {
         let legacyParse = CSharpParseOptions(LanguageVersion.CSharp11).WithFeatures(
             []KeyValuePair[string, string]{KeyValuePair[string, string]("noRefSafetyRulesAttribute", "true")}
         )
-        let legacyEmit = CSharpCompilation
-            .Create("Utf8LegacyContracts", []SyntaxTree{CSharpSyntaxTree.ParseText(`using System;
+        let legacyEmit = CSharpCompilation.Create("Utf8LegacyContracts", []SyntaxTree{CSharpSyntaxTree.ParseText(`using System;
 namespace Utf8Legacy {
     public static class Legacy {
         public static ReadOnlySpan<byte> SliceTail(ReadOnlySpan<byte> value) => value.Slice(1);
@@ -2260,8 +2265,7 @@ namespace Utf8Legacy {
         public LegacyMutator(ReadOnlySpan<byte> data) => Data = data;
         public void Store(ReadOnlySpan<byte> next) { Data = next; }
     }
-}`, legacyParse)}, legacyReferences, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .Emit(legacyPath)
+}`, legacyParse)}, legacyReferences, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)).Emit(legacyPath)
         Assert.True(legacyEmit.Success, string.Join(Environment.NewLine, legacyEmit.Diagnostics))
         return (updated, legacyPath)
     }
@@ -2389,10 +2393,7 @@ public class Uses {
         for var index = 0; index < fields.Length; index++ {
             let field = reader.GetFieldDefinition(fields[index])
             Assert.Equal(
-                FieldAttributes.Private |
-                    FieldAttributes.Static |
-                    FieldAttributes.InitOnly |
-                    FieldAttributes.HasFieldRVA,
+                FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly | FieldAttributes.HasFieldRVA,
                 field.Attributes
             )
             Assert.Equal("__Utf8_" + index.ToString(), reader.GetString(field.Name))

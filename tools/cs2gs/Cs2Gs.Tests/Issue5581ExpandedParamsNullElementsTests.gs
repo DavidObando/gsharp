@@ -35,9 +35,20 @@ public static class P {
         Console.Write((values[0] == null) + "|" + values.Count);
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "True|2")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "True|2"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "True|2")
     }
 
@@ -65,9 +76,20 @@ public static class P {
     static int Run(bool flag) => Count(null!, "x") + Count(` + input + `);
     public static void Main() => Console.Write(Run(true) + Run(false));
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "4")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "4"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "4")
     }
 
@@ -87,10 +109,24 @@ public static class P {
     }
     public static void Main() { Create(true); Create(false); Console.Write("ok"); }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "ok")
-            Assert.Contains("List[string?]?", printed)
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "ok"
+            )
+            Assert.Contains(
+                "List[string?]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "ok")
     }
 
@@ -104,9 +140,20 @@ public static class P {
     static int Count(List<string> values) => values.Count;
     public static void Main() => Console.Write(Count(new List<string> { null! }));
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "1")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "1")
     }
 
@@ -121,8 +168,16 @@ public class Holder {
     public void Clear() { Stored = null!; }
 }
 public static class P { public static void Main() { new Holder().Clear(); Console.Write("ok"); } }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "ok")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "ok"
+            )
             let loaded = CSharpProjectLoader
                 .LoadProjectAsync(Path.Combine(directory, "native", "Probe.csproj"), configuration: "Release")
                 .GetAwaiter()
@@ -136,8 +191,14 @@ public static class P { public static void Main() { new Holder().Clear(); Consol
             Assert.True(
                 ObliviousNullabilityAnalyzer.IsNullArgumentTarget(compilation, stored, []CSharpCompilation{compilation})
             )
-            Assert.Contains("Stored Node?", printed)
-            Assert.DoesNotContain("!!", printed)
+            Assert.Contains(
+                "Stored Node?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "ok")
     }
 
@@ -151,9 +212,20 @@ public class Holder {
     public Holder(string value) { Stored = value; }
 }
 public static class P { public static void Main() { new Holder(null!); Console.Write("ok"); } }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "ok")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "ok"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "ok")
     }
 
@@ -176,9 +248,20 @@ public static class P {
     static int Run(bool flag) => Count(null!, "x") + Relay(flag, null!, "y");
     public static void Main() => Console.Write(Run(true) + Run(false));
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "8")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "8"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "8")
     }
 
@@ -201,10 +284,24 @@ public static class P {
     static int Run(bool flag) => Count(` + input + `);
     public static void Main() => Console.Write(Run(true) + "|" + Run(false));
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.Contains("values List[string?]", printed)
-            AssertSuccessfulTarget(directory, compiled, "1|0")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "values List[string?]",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|0"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "1|0")
     }
 
@@ -230,14 +327,31 @@ public static class P {
     }
     public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
             // Issue #6702: the C# return has no `!`, so no assertion is inserted.
-            Assert.DoesNotContain("!!", printed)
-            Assert.DoesNotContain("List[string?]", printed)
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
             // Issue #6746: the pinned `null!` element lowers to a typed default, so the
             // translation compiles and stores null as C# does.
-            Assert.Contains("List[string]{default(string)}", printed)
-            AssertSuccessfulTarget(directory, compiled, "1|1")
+            Assert.Contains(
+                "List[string]{default(string)}",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|1"
+            )
         }, "1|1")
     }
 
@@ -253,9 +367,20 @@ public static class P {
     static List<string> Create() => default(List<string>) ?? new List<string> { null! };
     public static void Main() => Console.Write(Create().Count);
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("default(List[string])", printed)
-            AssertSuccessfulTarget(directory, compiled, "1")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1"
+            )
         }, "1")
     }
 
@@ -272,9 +397,20 @@ public static class P {
     static List<string> Empty() => new List<string>();
     public static void Main() => Console.Write(Count(null!, "x") + "|" + Count(default(List<string>) ?? Empty()));
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("default(List[string])", printed)
-            AssertSuccessfulTarget(directory, compiled, "2|0")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2|0"
+            )
         }, "2|0")
     }
 
@@ -300,10 +436,24 @@ public static class P {
         Console.Write(c.Count(null!, "x") + "|" + c.Count(default(` + carrier + `) ?? Empty()));
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("default(List[string])", printed)
-            Assert.DoesNotContain("default(IEnumerable[string])", printed)
-            AssertSuccessfulTarget(directory, compiled, "2|0")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "default(IEnumerable[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2|0"
+            )
         }, "2|0")
     }
 
@@ -323,12 +473,28 @@ public static class P {
         Console.Write(c.Count(null!, "x") + "|" + c.Count(default(IList<string>) ?? Empty()));
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("string?", printed)
-            Assert.Contains("default(IList[string]) ?? Empty()", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "string?",
+                printed
+            )
+            Assert.Contains(
+                "default(IList[string]) ?? Empty()",
+                printed
+            )
             // The pinned contract keeps C#'s authored `null!` element as an explicit error (#6746).
-            Assert.NotEqual(0, compiled.ExitCode)
-            Assert.DoesNotContain("GS0155", compiled.Output)
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
+            Assert.DoesNotContain(
+                "GS0155",
+                compiled.Output
+            )
         }, "2|0")
     }
 
@@ -349,14 +515,33 @@ public static class P {
         Console.Write(seeded + "|" + Count(default(List<string>) ?? Empty()) + "|" + Count(7));
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.Contains("Count(xs ...List[string])", printed)
-            Assert.DoesNotContain("List[string?]", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "Count(xs ...List[string])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
             // The pinned contract keeps C#'s authored `null!` element as an explicit error (#6746);
             // the typed default and its fallback share the pinned element type, so `??` resolves.
-            Assert.NotEqual(0, compiled.ExitCode)
-            Assert.Contains("default(List[string]) ?? Empty()", printed)
-            Assert.DoesNotContain("GS0267", compiled.Output)
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
+            Assert.Contains(
+                "default(List[string]) ?? Empty()",
+                printed
+            )
+            Assert.DoesNotContain(
+                "GS0267",
+                compiled.Output
+            )
             Assert
                 .Contains(
                     "error GS0154: Parameter 'xs' requires a value of type 'string' but was given a value of type 'nil'",
@@ -381,9 +566,20 @@ public static class P {
         outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>();
     public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "1|0")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|0"
+            )
         }, "1|0")
     }
 
@@ -410,11 +606,28 @@ public static class P {
         Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("List[string?]", printed)
-            Assert.Contains("List[string]{default(string)}", printed)
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "1|1")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
+            Assert.Contains(
+                "List[string]{default(string)}",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|1"
+            )
         }, "1|1")
     }
 
@@ -454,10 +667,24 @@ public static class P {
         Console.Write(Create(true, true).Count + "|" + Create(false, true).Count + "|" + (Create(false, true)[0] == null));
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.Contains(expected, printed)
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "1|1|True")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                expected,
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1|1|True"
+            )
         }, "1|1|True")
     }
 
@@ -500,10 +727,24 @@ public static class P {
         Console.Write(key + "|" + (valued["a"] == null) + "|" + pairs + "|" + groups);
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("!!", printed)
-            Assert.Equal(4, printed.Split("default(string)").Length - 1)
-            AssertSuccessfulTarget(directory, compiled, "ANE|True|1:null|2:x,2:null")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            Assert.Equal(
+                4,
+                printed.Split("default(string)").Length - 1
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "ANE|True|1:null|2:x,2:null"
+            )
         }, "ANE|True|1:null|2:x,2:null")
     }
 
@@ -580,10 +821,24 @@ public static class P {
         Console.Write(nested.Count + "|" + (nested[0] == null) + "|" + nested[1].Count);
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.Contains("default(List[int32])", printed)
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "2|True|1")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "default(List[int32])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2|True|1"
+            )
         }, "2|True|1")
     }
 
@@ -600,10 +855,24 @@ public static class P {
     }
     public static void Main() { Create(true); Create(false); Console.Write("True|1"); }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.Contains("List[string?]?", printed)
-            Assert.DoesNotContain("default(List[string])", printed)
-            AssertSuccessfulTarget(directory, compiled, "True|1")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "List[string?]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "default(List[string])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "True|1"
+            )
         }, "True|1")
     }
 
@@ -622,9 +891,20 @@ public static class P {
     }
     public static void Main() { Create(true); Create(false); Console.Write("ok"); }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "ok")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "ok"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "ok")
     }
 
@@ -643,9 +923,20 @@ public static class P {
     }
     public static void Main() { Create(true); Create(false); Console.Write("ok"); }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "ok")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "ok"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "ok")
     }
 
@@ -664,9 +955,20 @@ public static class P {
         Console.Write("ok");
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "ok")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "ok"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "ok")
     }
 
@@ -686,9 +988,20 @@ public static class P {
         Console.Write(empty.Items.Count + filled.Items.Count);
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "1")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "1")
     }
 
@@ -710,9 +1023,20 @@ public static class P {
         Console.Write(present is null ? "null" : "value");
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "nullvalue")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "nullvalue"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "nullvalue")
     }
 
@@ -731,9 +1055,19 @@ public static class P {
         Console.Write(Count(new List<string> { null! }));
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("List[string?]", printed)
-            Assert.Contains("default(Strings)", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
+            Assert.Contains(
+                "default(Strings)",
+                printed
+            )
         })
     }
 
@@ -762,9 +1096,20 @@ public static class P {
         Console.Write(classDefault is null ? "null" : "value");
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "value|null")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "value|null"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "value|null")
     }
 
@@ -779,10 +1124,24 @@ public static class P {
     static int Run() => Count(null!, new List<string>()) + Count(new List<string>?[] { new List<string> { "x" } });
     public static void Main() => Console.Write(Run());
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("List[string?]", printed)
-            AssertSuccessfulTarget(directory, compiled, "3")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "3"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "3")
     }
 
@@ -806,11 +1165,28 @@ public static class P {
     static int Count(List<string> values) => values.Count;
     static int Run(bool flag) => Count(Nulls()) + Count(` + input + `);
     public static void Main() => Console.Write(Run(true) + Run(false));
-}`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.True(printed.Contains("Empty() List[string?]"), printed)
-            Assert.Contains("values List[string?]", printed)
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "2")
+}`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.True(
+                printed.Contains("Empty() List[string?]"),
+                printed
+            )
+            Assert.Contains(
+                "values List[string?]",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "2"
+            )
         }, "2")
     }
 
@@ -828,10 +1204,24 @@ public static class P {
     static int Count(List<string> values) => values.Count;
     static int Run(bool flag) => Count(Nulls()) + Count(` + input + `) + new Sink().Take(Empty()[0]).Length;
     public static void Main() => Console.Write(Run(true) + Run(false));
-}`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.DoesNotContain("List[string?]", printed)
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "14")
+}`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.DoesNotContain(
+                "List[string?]",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "14"
+            )
         }, "14")
     }
 
@@ -845,10 +1235,24 @@ public class Holder {
     public List<string> this[int index] => new List<string> { null! };
 }
 public static class P { public static void Main() => Console.Write(new Holder()[0].Count); }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.Contains("List[string?]", printed)
-            Assert.DoesNotContain("!!", printed)
-            AssertSuccessfulTarget(directory, compiled, "1")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "List[string?]",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1"
+            )
         }, "1")
     }
 
@@ -863,10 +1267,24 @@ public static class P {
     static List<Node> Create(Node value) => new List<Node> { ((value!)) };
     public static void Main() => Console.Write(Create(null!).Count);
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "1")
-            Assert.Contains("Create(value Node?) List[Node?]", printed)
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1"
+            )
+            Assert.Contains(
+                "Create(value Node?) List[Node?]",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "1")
     }
 
@@ -884,10 +1302,24 @@ public static class P {
         catch (NullReferenceException) { Console.Write("nre"); }
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "nre")
-            Assert.Contains("Create(value Node?) List[Node?]?", printed)
-            Assert.Contains("[0]!!.Read()", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "nre"
+            )
+            Assert.Contains(
+                "Create(value Node?) List[Node?]?",
+                printed
+            )
+            Assert.Contains(
+                "[0]!!.Read()",
+                printed
+            )
         }, "nre")
     }
 
@@ -905,10 +1337,24 @@ public static class P {
         catch (NullReferenceException) { Console.Write("nre"); }
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "nre")
-            Assert.Contains("Create() List[Node?]", printed)
-            Assert.Contains("[0]!!.Read()", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "nre"
+            )
+            Assert.Contains(
+                "Create() List[Node?]",
+                printed
+            )
+            Assert.Contains(
+                "[0]!!.Read()",
+                printed
+            )
         }, "nre")
     }
 
@@ -1018,13 +1464,36 @@ namespace Demo {
         public static void Main() => System.Console.Write(Run());
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "1 1")
-            Assert.Contains("items ...List[string?]", printed)
-            Assert.Contains("items ...IEnumerable[string?]", printed)
-            Assert.Contains("Forward(value string?)", printed)
-            Assert.Contains("ForwardE(value string?)", printed)
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1 1"
+            )
+            Assert.Contains(
+                "items ...List[string?]",
+                printed
+            )
+            Assert.Contains(
+                "items ...IEnumerable[string?]",
+                printed
+            )
+            Assert.Contains(
+                "Forward(value string?)",
+                printed
+            )
+            Assert.Contains(
+                "ForwardE(value string?)",
+                printed
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "1 1")
     }
 
@@ -1066,14 +1535,40 @@ public static class P {
         Console.Write("|" + trace);
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "0 2 3 1 1 1 1 1 2 1 3 2 1 1 0|1234")
-            Assert.Contains("CountA(items ...string?)", printed)
-            Assert.Contains("Relay(items ...List[string?])", printed)
-            Assert.Contains("Recursive(depth int32, items ...IEnumerable[string?])", printed)
-            Assert.Contains("Normal(items ...List[string])", printed)
-            Assert.Contains("Nonnull(items ...List[string])", printed)
-            Assert.DoesNotContain("Pick(2)!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "0 2 3 1 1 1 1 1 2 1 3 2 1 1 0|1234"
+            )
+            Assert.Contains(
+                "CountA(items ...string?)",
+                printed
+            )
+            Assert.Contains(
+                "Relay(items ...List[string?])",
+                printed
+            )
+            Assert.Contains(
+                "Recursive(depth int32, items ...IEnumerable[string?])",
+                printed
+            )
+            Assert.Contains(
+                "Normal(items ...List[string])",
+                printed
+            )
+            Assert.Contains(
+                "Nonnull(items ...List[string])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Pick(2)!!",
+                printed
+            )
         }, "0 2 3 1 1 1 1 1 2 1 3 2 1 1 0|1234")
     }
 
@@ -1087,10 +1582,24 @@ public static class P {
     static object Make(object?[] args) => Activator.CreateInstance(typeof(Node), args)!;
     public static void Main() => Console.Write(((Node)Make(null!)).Value);
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "7")
-            Assert.Contains("Make(nil)", printed)
-            Assert.DoesNotContain("args!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "7"
+            )
+            Assert.Contains(
+                "Make(nil)",
+                printed
+            )
+            Assert.DoesNotContain(
+                "args!!",
+                printed
+            )
         }, "7")
     }
 
@@ -1138,10 +1647,22 @@ public static class P {
     }
 }
 public class Bag<T> : List<string> { }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.False(compiled.TimedOut, compiled.Output)
-            Assert.NotEqual(0, compiled.ExitCode)
-            Assert.False(File.Exists(Path.Combine(directory, "Target.dll")))
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.False(
+                compiled.TimedOut,
+                compiled.Output
+            )
+            Assert.NotEqual(
+                0,
+                compiled.ExitCode
+            )
+            Assert.False(
+                File.Exists(Path.Combine(directory, "Target.dll"))
+            )
             let diagnostics = Regex
                 .Matches(compiled.Output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
                 .Select(
@@ -1164,11 +1685,25 @@ public class Bag<T> : List<string> { }
             }
                 .Select((method string) -> NilRange(printed, method))
                 .ToArray()
-            Assert.NotEmpty(diagnostics)
-            Assert.Equal(expected, diagnostics)
-            Assert.Contains("Open(items ...List[string?])", printed)
-            Assert.Contains("Read(items ...List[string])", printed)
-            Assert.Contains("Mixed(items ...List[string])", printed)
+            Assert.NotEmpty(
+                diagnostics
+            )
+            Assert.Equal(
+                expected,
+                diagnostics
+            )
+            Assert.Contains(
+                "Open(items ...List[string?])",
+                printed
+            )
+            Assert.Contains(
+                "Read(items ...List[string])",
+                printed
+            )
+            Assert.Contains(
+                "Mixed(items ...List[string])",
+                printed
+            )
         })
     }
 
@@ -1183,11 +1718,28 @@ public static class P {
     static int Forward(string value) => Count(Create(value));
     public static void Main() => System.Console.Write(Forward(null!));
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.Contains("Create(value string?) List[string?]", printed)
-            Assert.Contains("Count(items ...List[string?])", printed)
-            AssertSuccessfulTarget(directory, compiled, "1")
-            Assert.DoesNotContain("!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "Create(value string?) List[string?]",
+                printed
+            )
+            Assert.Contains(
+                "Count(items ...List[string?])",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1"
+            )
+            Assert.DoesNotContain(
+                "!!",
+                printed
+            )
         }, "1")
     }
 
@@ -1207,11 +1759,28 @@ public static class P {
             Object.ReferenceEquals(items, Pick(items)));
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            Assert.Contains("Pick(items List[string?]) List[string?]", printed)
-            Assert.Contains("Count(items ...List[string?])", printed)
-            Assert.DoesNotContain("Pick(List[string]", printed)
-            AssertSuccessfulTarget(directory, compiled, "1 1 True")
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            Assert.Contains(
+                "Pick(items List[string?]) List[string?]",
+                printed
+            )
+            Assert.Contains(
+                "Count(items ...List[string?])",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Pick(List[string]",
+                printed
+            )
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "1 1 True"
+            )
         }, "1 1 True")
     }
 
@@ -1232,11 +1801,28 @@ public static class P {
         catch (System.NullReferenceException) { System.Console.Write("nre"); }
     }
 }
-`, (directory string, printed string, compiled ProcessRunResult) -> {
-            AssertSuccessfulTarget(directory, compiled, "True|nil|0|nre")
-            Assert.Contains("Entry(Item Node?", printed)
-            Assert.Contains("Entry(nil, 0)", printed)
-            Assert.DoesNotContain("Item!!", printed)
+`, (
+            directory string,
+            printed string,
+            compiled ProcessRunResult
+        ) -> {
+            AssertSuccessfulTarget(
+                directory,
+                compiled,
+                "True|nil|0|nre"
+            )
+            Assert.Contains(
+                "Entry(Item Node?",
+                printed
+            )
+            Assert.Contains(
+                "Entry(nil, 0)",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Item!!",
+                printed
+            )
         }, "True|nil|0|nre")
     }
 

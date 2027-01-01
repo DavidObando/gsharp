@@ -469,6 +469,16 @@ class StructSymbol : TypeSymbol {
     /// ```
     override prop BaseType TypeSymbol? -> BaseClass ?? ImportedBaseType
 
+    /// Gets or sets whether the base clause has an error and gave this class no base class.
+    internal prop HasInvalidBaseClause bool
+
+    /// Gets whether the base classes of this class are not all known, because the base clause of the class or
+    /// of an ancestor has an error. A check that would read this as "no such base" stays silent then.
+    /// O(d) for d ancestors.
+    internal prop HasUnknownBase bool -> GetHierarchy().Any(
+        (ancestor StructSymbol) -> (ancestor.Definition ?? ancestor).HasInvalidBaseClause
+    )
+
     /// Gets the interfaces this type implements (Phase 3.B.4). Populated by the binder after the symbol is
     /// constructed; defaults to empty.
     prop Interfaces ImmutableArray[InterfaceSymbol] {
@@ -1329,15 +1339,15 @@ class StructSymbol : TypeSymbol {
                 } else {
                     HasExplicitParameterlessLiteralConstructor ||
                         !InstanceFieldInitializers.IsEmpty &&
-                            (
-                                IsGenericDefinition ||
-                                    HasPrimaryConstructor ||
-                                    !CollectEnclosingTypeParameters(this).IsDefaultOrEmpty ||
-                                    InstanceFieldInitializers.Keys.Any(
-                                        (member FieldSymbol) -> member.Accessibility != Accessibility.Public ||
-                                            member.IsReadOnly
-                                    )
-                            )
+                        (
+                            IsGenericDefinition ||
+                                HasPrimaryConstructor ||
+                                !CollectEnclosingTypeParameters(this).IsDefaultOrEmpty ||
+                                InstanceFieldInitializers.Keys.Any(
+                                    (member FieldSymbol) -> member.Accessibility != Accessibility.Public ||
+                                        member.IsReadOnly
+                                )
+                        )
                 }
             )
     }
@@ -1400,7 +1410,8 @@ class StructSymbol : TypeSymbol {
                     } else {
                         ExplicitConstructors.Max((constructor ConstructorSymbol) -> constructor.Parameters.Length)
                     }
-                ) + 1
+                ) +
+                    1
             } else {
                 0
             }

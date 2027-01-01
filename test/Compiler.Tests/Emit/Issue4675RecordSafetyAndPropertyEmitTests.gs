@@ -1669,11 +1669,7 @@ func Main() {
     Console.WriteLine(item.Length())
 }`.Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
 
-        private func PrivateClosedZeroSource(
-            privateCollection bool,
-            fieldType string,
-            construction string
-        ) string -> `package PrivateClosedZero
+        private func PrivateClosedZeroSource(privateCollection bool, fieldType string, construction string) string -> `package PrivateClosedZero
 import System
 class Counter {
     shared {
@@ -1730,11 +1726,7 @@ func Main() {
                 StringComparison.Ordinal
             )
 
-        private func OrdinaryGenericArraySource(
-            length int32,
-            nested bool,
-            construction string
-        ) string -> `package OrdinaryGenericArray
+        private func OrdinaryGenericArraySource(length int32, nested bool, construction string) string -> `package OrdinaryGenericArray
 import System
 struct Holder[T] {
     private var Handles [LENGTH]T
@@ -1769,11 +1761,7 @@ func Main() {
                 StringComparison.Ordinal
             )
 
-        private func PrivateFixedHandleArraySource(
-            length int32,
-            construction string,
-            nested bool
-        ) string -> `package PrivateFixedHandleArray
+        private func PrivateFixedHandleArraySource(length int32, construction string, nested bool) string -> `package PrivateFixedHandleArray
 import System
 class Counter {
     shared {
@@ -1886,11 +1874,7 @@ func Main() {
             .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
             .Replace("DEREFERENCE", dereference, StringComparison.Ordinal)
 
-        private func NestedExplicitLiteralSource(
-            storage string,
-            initializer string,
-            construction string
-        ) string -> `package NestedExplicitLiteral
+        private func NestedExplicitLiteralSource(storage string, initializer string, construction string) string -> `package NestedExplicitLiteral
 import System
 class Provider[T] {
     shared {
@@ -1928,11 +1912,7 @@ func Main() {
             .Replace("INITIALIZER", initializer, StringComparison.Ordinal)
             .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
 
-        private func InitializerFunctionSource(
-            value string,
-            construction string,
-            reads string
-        ) string -> `package InitializerFunctionCache
+        private func InitializerFunctionSource(value string, construction string, reads string) string -> `package InitializerFunctionCache
 import System
 class Provider[T] {
     shared {
@@ -1958,12 +1938,7 @@ func Main() {
             .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
             .Replace("READS", reads, StringComparison.Ordinal)
 
-        private func OverwrittenScalarSource(
-            kind string,
-            argument string,
-            handle bool,
-            construction string
-        ) string -> `package OverwrittenScalar
+        private func OverwrittenScalarSource(kind string, argument string, handle bool, construction string) string -> `package OverwrittenScalar
 import System
 class Provider[T] {
     shared {
@@ -2049,11 +2024,7 @@ func Main() {
             )
             .Replace("CONSTRUCTION", construction, StringComparison.Ordinal)
 
-        private func RecursiveInitializerSource(
-            value string,
-            construction string,
-            reads string
-        ) string -> `package RecursiveOwners
+        private func RecursiveInitializerSource(value string, construction string, reads string) string -> `package RecursiveOwners
 import System
 class Provider[T] {
     shared {

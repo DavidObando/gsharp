@@ -70,17 +70,9 @@ open class EmitDeterminismRegressionTests {
             let distinct = hashes.Distinct().ToArray()
             Assert.True(
                 distinct.Length == 1,
-                (
-                    `Non-deterministic IL detected for '` +
-                        "$relativePath" +
-                        `': ` +
-                        "${distinct.Length}" +
-                        ` distinct hashes across 5 emissions.
-`
-                ) +
-                    (`  hashes: ` + "${string.Join(", ", hashes)}" + `
-`) +
-                    "This indicates a dictionary-iteration-order regression in the emit pipeline (issue #598)."
+                (`Non-deterministic IL detected for '` + "$relativePath" + `': ` + "${distinct.Length}" + ` distinct hashes across 5 emissions.
+`) + (`  hashes: ` + "${string.Join(", ", hashes)}" + `
+`) + "This indicates a dictionary-iteration-order regression in the emit pipeline (issue #598)."
             )
         }
     }

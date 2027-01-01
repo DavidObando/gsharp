@@ -79,7 +79,8 @@ internal shared class IlVerifyStaticInterfaceRule {
             if callIndex < 1 ||
                 instructions[callIndex].OpCode != OpCodes.Call ||
                 instructions[callIndex - 1].OpCode != OpCodes.Constrained ||
-                instructions[callIndex - 1].Offset + 6 != offset {
+                instructions[callIndex - 1].Offset +
+                6 != offset {
                 return false
             }
             let target = MetadataTokens.EntityHandle(instructions[callIndex].MetadataToken ?? 0)

@@ -1476,8 +1476,9 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (
+                    diagnostic TranslationDiagnostic
+                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         if genericParameter {
@@ -1528,8 +1529,9 @@ public static class Obj {
         Assert.DoesNotContain("Text!!", printed)
         Assert.DoesNotContain(
             context.Diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            (
+                diagnostic TranslationDiagnostic
+            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
         )
     }
 
@@ -1570,8 +1572,9 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (
+                    diagnostic TranslationDiagnostic
+                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         Assert.Equal(2, sites.Length)
@@ -1788,8 +1791,10 @@ public static class Obj {
         )
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),
-            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity ==
-                Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+            (diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Severity == Microsoft
+                .CodeAnalysis
+                .DiagnosticSeverity
+                .Error
         )
         let document = Assert.Single(project.Documents)
         let model = compilation.GetSemanticModel(document.SyntaxTree)
@@ -2507,8 +2512,9 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (
+                    diagnostic TranslationDiagnostic
+                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         if strictInput {
@@ -3046,17 +3052,14 @@ public static class Obj {
         strictImplementation bool
     ) {
         let strict = strictDefinition || strictImplementation
-        let project = CSharpProjectLoader.LoadInMemory(
-            [](string, string){("Rows.cs", (`public sealed partial class Rows {
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Rows.cs", (`public sealed partial class Rows {
     #nullable ` + "${(if strictDefinition { "enable" } else { "disable" })}" + `
     public partial int this[(string Required, string? Optional, int Code) row] { get; }
     #nullable ` + "${(if strictImplementation { "enable" } else { "disable" })}" + `
     public partial int this[(string Required, string? Optional, int Code) row] {
         get { return row.Code; }
     }
-}`))},
-            CSharpProjectLoader.RuntimeReferences()
-        )
+}`))}, CSharpProjectLoader.RuntimeReferences())
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         let analyzer = Assert.IsAssignableFrom[Type](
             typeof(CSharpTypeMapper).Assembly.GetType("Cs2Gs.Translator.ObliviousNullabilityAnalyzer")
@@ -3599,8 +3602,9 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (
+                    diagnostic TranslationDiagnostic
+                ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         if strictInput {
@@ -3817,7 +3821,7 @@ public static class Obj {
         let output = Assert.IsAssignableFrom[IMethodSymbol](
             remapper!!.Invoke(
                 nil,
-                []object?{(if targetSource { source.Compilation } else { consumer.Compilation }), input}
+                []object? {(if targetSource { source.Compilation } else { consumer.Compilation }), input}
             )
         )
         Assert.Equal(source.Compilation.Assembly.Identity, output.ContainingAssembly.Identity)
@@ -3895,8 +3899,9 @@ public static class Obj {
         let sites = context
             .Diagnostics
             .Where(
-                (site TranslationDiagnostic) -> site.DiagnosticId ==
-                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (
+                    site TranslationDiagnostic
+                ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             .ToArray()
         if strictInput {
@@ -3939,14 +3944,16 @@ public static class Obj {
         if !unboxing {
             Assert.DoesNotContain(
                 context.Diagnostics,
-                (site TranslationDiagnostic) -> site.DiagnosticId ==
-                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (
+                    site TranslationDiagnostic
+                ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
         } else {
             let resultSite = Assert.Single(
                 context.Diagnostics,
-                (site TranslationDiagnostic) -> site.DiagnosticId ==
-                    CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                (
+                    site TranslationDiagnostic
+                ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
             )
             Assert.Equal(
                 "\"miss\"",
@@ -4027,7 +4034,7 @@ public sealed class Consumer { public Rows<` + "$argument" + `> Value; }`))}, CS
             BindingFlags.NonPublic | BindingFlags.Static
         )
         let output = Assert.IsAssignableFrom[INamedTypeSymbol](
-            remapper!!.Invoke(nil, []object?{target.Compilation, input})
+            remapper!!.Invoke(nil, []object? {target.Compilation, input})
         )
         AssertAnnotations(input, output)
     }
@@ -4110,7 +4117,7 @@ public sealed class Consumer { public Outer<string?>.Rows<object?> Value; }`)}, 
             BindingFlags.NonPublic | BindingFlags.Static
         )
         let output = Assert.IsAssignableFrom[IMethodSymbol](
-            remapper!!.Invoke(nil, []object?{target.Compilation, input})
+            remapper!!.Invoke(nil, []object? {target.Compilation, input})
         )
         AssertAnnotations(input.ContainingType, output.ContainingType)
         AssertAnnotations(input.ReturnType, output.ReturnType)
@@ -4604,8 +4611,7 @@ public static class Obj {
         ](() -> CSharpProjectLoader.RuntimeReferences().Append(CachedFixtureReference.Value).ToArray())
 
         private func CompileFixtureBytes() []uint8 {
-            let fixture = CSharpProjectLoader.LoadInMemory(
-                [](string, string){("Fixture.cs", `namespace Issue4719Fixture {
+            let fixture = CSharpProjectLoader.LoadInMemory([](string, string){("Fixture.cs", `namespace Issue4719Fixture {
     public sealed class Box {
         public static explicit operator Box(string text) => new Box();
         public static implicit operator Box(int? value) { Probe.Calls++; return new Box(); }
@@ -4845,8 +4851,7 @@ public static class Obj {
         public static string Text(bool missing) { Calls++; return missing ? null : "x"; }
         public static int? Number(bool present) { Calls++; return present ? 7 : null; }
     }
-}`)}
-            )
+}`)})
             Assert.True(fixture.BoundWithoutErrors, string.Join(Environment.NewLine, fixture.ErrorDiagnostics))
             using let stream = MemoryStream()
             let emitted = fixture

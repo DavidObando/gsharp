@@ -140,7 +140,7 @@ class UnconstrainedRaiser[T any] {
         let instance = Activator.CreateInstance(closedRaiser)!!
         Assert.Equal(
             1,
-            closedRaiser.GetMethod("Run")!!.Invoke(instance, []object?{Activator.CreateInstance(localArgs)})
+            closedRaiser.GetMethod("Run")!!.Invoke(instance, []object? {Activator.CreateInstance(localArgs)})
         )
     }
 
@@ -270,7 +270,7 @@ class GenericRaiser[T EventArgs] {
         let inner = Activator.CreateInstance(innerType, "inner")!!
         let wrapper = Activator.CreateInstance(
             loaded.Contract.GetType("Oahu.Core.PerJobDownloadSettings")!!,
-            []object?{inner, nil}
+            []object? {inner, nil}
         )!!
         var hits = 0
         let handler EventHandler = (_ object?, _ EventArgs) -> hits++
@@ -289,7 +289,7 @@ class GenericRaiser[T EventArgs] {
         let inner = Activator.CreateInstance(innerType, "inner")!!
         let wrapper = Activator.CreateInstance(
             loaded.Consumer.GetType("App.PerJobDownloadSettings")!!,
-            []object?{inner, nil}
+            []object? {inner, nil}
         )!!
         var hits = 0
         let handler EventHandler = (_ object?, _ EventArgs) -> hits++

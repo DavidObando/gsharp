@@ -537,7 +537,8 @@ internal class ReflectionMetadataEmitter {
         let reifiedOffset = receiverDef?.ReifiedTypeParameterOrdinalOffset ?? 0
         if !reifiedFrom.IsDefaultOrEmpty &&
             reifiedOffset >= 0 &&
-            reifiedOffset + reifiedFrom.Length <= classTPs.Length {
+            reifiedOffset +
+            reifiedFrom.Length <= classTPs.Length {
             for var i = 0; i < reifiedFrom.Length; i++ {
                 remap[reifiedFrom[i]] = reifiedOffset + i
             }
@@ -2024,9 +2025,9 @@ internal class ReflectionMetadataEmitter {
                 }
                 this.cache.MethodHandles[c.DataClassCloneMethod] = this.cache.DataClassCloneHandles[c]
                 var synthesizedRows = 10 +
-                    (if c.DataEqualsBase != nil { 1 } else { 0 }) -
-                    (if DataStructSynthesizer.HasZeroDeconstructionMembers(c) { 1 } else { 0 }) -
-                    (if DataStructSynthesizer.HasUserToStringOverride(c) { 1 } else { 0 })
+                    (if c.DataEqualsBase != nil { 1 } else { 0 }) - (
+                        if DataStructSynthesizer.HasZeroDeconstructionMembers(c) { 1 } else { 0 }
+                    ) - (if DataStructSynthesizer.HasUserToStringOverride(c) { 1 } else { 0 })
                 if !DataStructSynthesizer.HasZeroDeconstructionMembers(c) {
                     this.cache.MethodHandles[c.DataDeconstruct] = MetadataTokens.MethodDefinitionHandle(
                         methodRow + synthesizedRows - 1
@@ -2185,9 +2186,9 @@ internal class ReflectionMetadataEmitter {
                 // compatible hand-written ToString — see the matching
                 // class-side comment in PlanClassMethods above. The two
                 // skips compose independently.
-                var structSynthesizedRows = 7 -
-                    (if DataStructSynthesizer.HasZeroDeconstructionMembers(s) { 1 } else { 0 }) -
-                    (if DataStructSynthesizer.HasUserToStringOverride(s) { 1 } else { 0 })
+                var structSynthesizedRows = 7 - (
+                    if DataStructSynthesizer.HasZeroDeconstructionMembers(s) { 1 } else { 0 }
+                ) - (if DataStructSynthesizer.HasUserToStringOverride(s) { 1 } else { 0 })
                 if !DataStructSynthesizer.HasZeroDeconstructionMembers(s) {
                     this.cache.MethodHandles[s.DataDeconstruct] = MetadataTokens.MethodDefinitionHandle(
                         methodRow + structSynthesizedRows - 1
@@ -3119,17 +3120,11 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddTypeDefinition(
-                    attributes: TypeAttributes.Class |
-                        ProgramHostAccessibility(
-                            globalsHostPkg,
-                            this.emitCtx.Program.EntryPoint != nil,
-                            packageMethods
-                        ) |
-                        TypeAttributes.AutoLayout |
-                        TypeAttributes.AnsiClass |
-                        TypeAttributes.BeforeFieldInit |
-                        TypeAttributes.Sealed |
-                        TypeAttributes.Abstract,
+                    attributes: TypeAttributes.Class | ProgramHostAccessibility(
+                        globalsHostPkg,
+                        this.emitCtx.Program.EntryPoint != nil,
+                        packageMethods
+                    ) | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | TypeAttributes.Sealed | TypeAttributes.Abstract,
                     namespace: this.emitCtx.Metadata.GetOrAddString(globalsHostPkg.Name),
                     name: this.emitCtx.Metadata.GetOrAddString("<Program>"),
                     baseType: this.wellKnown.ObjectTypeRef,
@@ -3151,13 +3146,11 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddTypeDefinition(
-                    attributes: TypeAttributes.Class |
-                        ProgramHostAccessibility(pkg, this.emitCtx.Program.EntryPoint != nil, packageMethods) |
-                        TypeAttributes.AutoLayout |
-                        TypeAttributes.AnsiClass |
-                        TypeAttributes.BeforeFieldInit |
-                        TypeAttributes.Sealed |
-                        TypeAttributes.Abstract,
+                    attributes: TypeAttributes.Class | ProgramHostAccessibility(
+                        pkg,
+                        this.emitCtx.Program.EntryPoint != nil,
+                        packageMethods
+                    ) | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | TypeAttributes.Sealed | TypeAttributes.Abstract,
                     namespace: this.emitCtx.Metadata.GetOrAddString(pkg.Name),
                     name: this.emitCtx.Metadata.GetOrAddString("<Program>"),
                     baseType: this.wellKnown.ObjectTypeRef,
@@ -3958,11 +3951,7 @@ internal class ReflectionMetadataEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                attributes: MethodAttributes.Private |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName |
-                    MethodAttributes.Static,
+                attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(signature),
@@ -5842,11 +5831,7 @@ internal class ReflectionMetadataEmitter {
         )
         let paramList = MetadataTokens.ParameterHandle(metadata.GetRowCount(TableIndex.Param) + 1)
         let emittedCtor = metadata.AddMethodDefinition(
-            MethodAttributes.Private |
-                MethodAttributes.Static |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL | MethodImplAttributes.Managed,
             metadata.GetOrAddString(".cctor"),
             metadata.GetOrAddBlob(cctorSig),
@@ -6268,10 +6253,7 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .Metadata
                 .AddMethodDefinition(
-                    attributes: MethodAttributes.Assembly |
-                        MethodAttributes.HideBySig |
-                        MethodAttributes.SpecialName |
-                        MethodAttributes.RTSpecialName,
+                    attributes: MethodAttributes.Assembly | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
                     implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                     name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
                     signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
@@ -7019,15 +7001,14 @@ internal class ReflectionMetadataEmitter {
         receiver BoundExpression,
         canLoadVariableAddress(VariableSymbol) -> bool
     ) bool -> switch receiver {
-        case {} wrapped
-            when SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
-                wrapped,
-                out var unwrapped,
-                out _,
-                out _,
-                out _
-            ): !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unwrapped) &&
-                this.IsAddressableReceiverStorage(unwrapped, canLoadVariableAddress)
+        case {} wrapped when SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
+            wrapped,
+            out var unwrapped,
+            out _,
+            out _,
+            out _
+        ): !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unwrapped) &&
+            this.IsAddressableReceiverStorage(unwrapped, canLoadVariableAddress)
         case variable is BoundVariableExpression: (
             !BinderContext.NarrowedReadChangesRuntimeType(variable.Variable.Type, variable.NarrowedType) ||
                 (variable.Type is not TypeParameterSymbol && IsValueTypeSymbol(variable.Type))
@@ -7052,10 +7033,10 @@ internal class ReflectionMetadataEmitter {
             (
                 field.IsStatic ||
                     owner != nil &&
-                        (
-                            Binder.IsReferenceTypeForConstraint(owner.Type) ||
-                                this.IsAddressableReceiverStorage(owner, canLoadVariableAddress)
-                        )
+                    (
+                        Binder.IsReferenceTypeForConstraint(owner.Type) ||
+                            this.IsAddressableReceiverStorage(owner, canLoadVariableAddress)
+                    )
             )
         case tuple is BoundTupleElementAccessExpression: this.IsAddressableReceiverStorage(
             tuple.Receiver,

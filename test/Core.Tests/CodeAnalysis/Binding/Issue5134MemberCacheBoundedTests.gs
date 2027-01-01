@@ -142,7 +142,7 @@ open class Issue5134MemberCacheBoundedTests {
             Assert.NotNull(field)
             let table = field!!.GetValue(nil)!!
             let tryGet = table.GetType().GetMethod("TryGetValue")!!
-            let args = []object?{type, nil}
+            let args = []object? {type, nil}
             return cast[bool](tryGet.Invoke(table, args)!!)
         }
 

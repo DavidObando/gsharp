@@ -61,8 +61,12 @@ open class Issue1482NumericWideningLatticeTests {
                 }
                 let latticeWidens = NumericWideningLattice.IsWidening(source.ClrName, target.ClrName)
                 let conversionImplicit = Conversion.Classify(source.Symbol, target.Symbol).IsImplicit
-                let overloadWidens = ClrOverloadResolution.ClassifyImplicit(target.ClrType, source.ClrType) ==
-                    ClrOverloadResolution.ImplicitConversionKind.NumericWidening
+                let overloadWidens = ClrOverloadResolution.ClassifyImplicit(
+                    target.ClrType,
+                    source.ClrType
+                ) == ClrOverloadResolution
+                    .ImplicitConversionKind
+                    .NumericWidening
                 if latticeWidens != conversionImplicit || latticeWidens != overloadWidens {
                     mismatches.Add(
                         "${source.ClrName} -> ${target.ClrName}: lattice=$latticeWidens, " +
@@ -87,8 +91,12 @@ open class Issue1482NumericWideningLatticeTests {
         let source = Issue1482NumericWideningLatticeTests.Lookup(fromClr)
         let target = Issue1482NumericWideningLatticeTests.Lookup(toClr)
         Assert.Equal(expectedWidens, Conversion.Classify(source.Symbol, target.Symbol).IsImplicit)
-        let overloadWidens = ClrOverloadResolution.ClassifyImplicit(target.ClrType, source.ClrType) ==
-            ClrOverloadResolution.ImplicitConversionKind.NumericWidening
+        let overloadWidens = ClrOverloadResolution.ClassifyImplicit(
+            target.ClrType,
+            source.ClrType
+        ) == ClrOverloadResolution
+            .ImplicitConversionKind
+            .NumericWidening
         Assert.Equal(expectedWidens, overloadWidens)
     }
 

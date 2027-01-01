@@ -39,12 +39,29 @@ func K[T](a List[List[T]]) string -> "k-listlistT"
 func K(a object) string -> "k-object"
 func M[T](a Dictionary[string, List[T]]) string -> "m-generic"
 func M(a object) string -> "m-object"
-`, (mode MetadataModelMode, appPath string, log string) -> {
-            Assert.True(File.Exists(appPath), "$mode must compile. Log:\n$log")
-            IlVerifier.Verify(appPath)
-            let (exit, output) = RunDotnet(appPath)
-            Assert.True(exit == 0, "$mode must run. Exit $exit:\n$output")
-            Assert.Equal("k-listlistT\nm-generic", output.Replace("\r\n", "\n").Trim())
+`, (
+            mode MetadataModelMode,
+            appPath string,
+            log string
+        ) -> {
+            Assert.True(
+                File.Exists(appPath),
+                "$mode must compile. Log:\n$log"
+            )
+            IlVerifier.Verify(
+                appPath
+            )
+            let (exit, output) = RunDotnet(
+                appPath
+            )
+            Assert.True(
+                exit == 0,
+                "$mode must run. Exit $exit:\n$output"
+            )
+            Assert.Equal(
+                "k-listlistT\nm-generic",
+                output.Replace("\r\n", "\n").Trim()
+            )
         })
     }
 
@@ -69,13 +86,34 @@ let d = Dictionary[string, List[map[string, int32]]]()
 d["x"] = lm
 let ch = Channel.CreateUnbounded[map[string, int32]]()
 Console.WriteLine(string.Join(" ", F(lm), F(lc), F(ls), G(d), H(lc), ls.SelectMany((s []int32) -> s).Count(), ch.Writer.TryWrite(lm[0])))
-`, (mode MetadataModelMode, appPath string, log string) -> {
-            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
-            Assert.True(File.Exists(appPath), "$mode must compile. Log:\n$log")
-            IlVerifier.Verify(appPath)
-            let (exit, output) = RunDotnet(appPath)
-            Assert.True(exit == 0, "$mode must run. Exit $exit:\n$output")
-            Assert.Equal("1 1 1 1 1 2 True", output.Trim())
+`, (
+            mode MetadataModelMode,
+            appPath string,
+            log string
+        ) -> {
+            Assert.DoesNotContain(
+                "GS9998",
+                log,
+                StringComparison.Ordinal
+            )
+            Assert.True(
+                File.Exists(appPath),
+                "$mode must compile. Log:\n$log"
+            )
+            IlVerifier.Verify(
+                appPath
+            )
+            let (exit, output) = RunDotnet(
+                appPath
+            )
+            Assert.True(
+                exit == 0,
+                "$mode must run. Exit $exit:\n$output"
+            )
+            Assert.Equal(
+                "1 1 1 1 1 2 True",
+                output.Trim()
+            )
         })
     }
 
@@ -87,10 +125,25 @@ import System.Collections.Generic
 Console.WriteLine(A(List[List[int32]](), List[int32]()))
 func A[T, U](a List[T]?, b List[U]) string -> "a1"
 func A[T, U](a List[List[T]]?, b U) string -> "a2"
-`, (mode MetadataModelMode, appPath string, log string) -> {
-            Assert.False(File.Exists(appPath), "$mode must not compile. Log:\n$log")
-            Assert.Contains("App.gs(3,", log, StringComparison.Ordinal)
-            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+`, (
+            mode MetadataModelMode,
+            appPath string,
+            log string
+        ) -> {
+            Assert.False(
+                File.Exists(appPath),
+                "$mode must not compile. Log:\n$log"
+            )
+            Assert.Contains(
+                "App.gs(3,",
+                log,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "GS0160",
+                log,
+                StringComparison.Ordinal
+            )
         })
     }
 

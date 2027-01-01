@@ -1644,29 +1644,33 @@ public struct GenericLegacy<T> { public readonly T Value; }`
             collectionToken = MetadataTokens.GetToken(
                 Assert.Single(
                     reader.TypeDefinitions,
-                    (handle TypeDefinitionHandle) -> reader.GetString(reader.GetTypeDefinition(handle).Name) ==
-                        "Collection"
+                    (handle TypeDefinitionHandle) -> reader.GetString(
+                        reader.GetTypeDefinition(handle).Name
+                    ) == "Collection"
                 )
             )
             nullableCollectionToken = MetadataTokens.GetToken(
                 Assert.Single(
                     reader.TypeDefinitions,
-                    (handle TypeDefinitionHandle) -> reader.GetString(reader.GetTypeDefinition(handle).Name) ==
-                        "NullableCollection"
+                    (handle TypeDefinitionHandle) -> reader.GetString(
+                        reader.GetTypeDefinition(handle).Name
+                    ) == "NullableCollection"
                 )
             )
             genericCollectionToken = MetadataTokens.GetToken(
                 Assert.Single(
                     reader.TypeDefinitions,
-                    (handle TypeDefinitionHandle) -> reader.GetString(reader.GetTypeDefinition(handle).Name) ==
-                        "GenericCollection`1"
+                    (handle TypeDefinitionHandle) -> reader.GetString(
+                        reader.GetTypeDefinition(handle).Name
+                    ) == "GenericCollection`1"
                 )
             )
             genericLegacyToken = MetadataTokens.GetToken(
                 Assert.Single(
                     reader.TypeDefinitions,
-                    (handle TypeDefinitionHandle) -> reader.GetString(reader.GetTypeDefinition(handle).Name) ==
-                        "GenericLegacy`1"
+                    (handle TypeDefinitionHandle) -> reader.GetString(
+                        reader.GetTypeDefinition(handle).Name
+                    ) == "GenericLegacy`1"
                 )
             )
         }

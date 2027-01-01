@@ -102,26 +102,30 @@ open class Issue4664NativeMetadataFixtureTests {
         let parent = Assert.IsAssignableFrom[Type](sample.DeclaringType)
         let context = Assert.Single(
             parent.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.NullableContextAttribute"
+            (attribute CustomAttributeData) -> attribute
+                .AttributeType
+                .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
         )
         Assert.Equal(uint8(1), context.ConstructorArguments[0].Value)
         Assert.DoesNotContain(
             sample.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.NullableContextAttribute"
+            (attribute CustomAttributeData) -> attribute
+                .AttributeType
+                .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
         )
         let surface = Assert.IsAssignableFrom[Type](parent.GetNestedType("GenericSurface`1"))
         Assert.DoesNotContain(
             surface.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.NullableContextAttribute"
+            (attribute CustomAttributeData) -> attribute
+                .AttributeType
+                .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
         )
         let valueContainer = Assert.IsAssignableFrom[Type](parent.GetNestedType("ValueContainer`1"))
         let obliviousContext = Assert.Single(
             valueContainer.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.NullableContextAttribute"
+            (attribute CustomAttributeData) -> attribute
+                .AttributeType
+                .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
         )
         Assert.Equal(uint8(0), obliviousContext.ConstructorArguments[0].Value)
         let annotated = Assert.IsAssignableFrom[MethodInfo](sample.GetMethod("AnnotatedReturn"))
@@ -130,8 +134,9 @@ open class Issue4664NativeMetadataFixtureTests {
         let list = Assert.IsAssignableFrom[MethodInfo](sample.GetMethod("GetList"))
         let nullableContext = Assert.Single(
             annotated.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.NullableContextAttribute"
+            (attribute CustomAttributeData) -> attribute
+                .AttributeType
+                .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
         )
         Assert.Equal(uint8(2), nullableContext.ConstructorArguments[0].Value)
         Assert.Empty(annotated.ReturnParameter.GetCustomAttributesData())
@@ -169,8 +174,9 @@ open class Issue4664NativeMetadataFixtureTests {
         Assert.Null(optional.RawDefaultValue)
         Assert.DoesNotContain(
             methods.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.NullableContextAttribute"
+            (attribute CustomAttributeData) -> attribute
+                .AttributeType
+                .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
         )
         Assert.True(
             references.TryResolveType(
@@ -207,8 +213,7 @@ open class Issue4664NativeMetadataFixtureTests {
             classParameter.GenericParameterAttributes & GenericParameterAttributes.SpecialConstraintMask
         )
         Assert.Equal(
-            GenericParameterAttributes.NotNullableValueTypeConstraint |
-                GenericParameterAttributes.DefaultConstructorConstraint,
+            GenericParameterAttributes.NotNullableValueTypeConstraint | GenericParameterAttributes.DefaultConstructorConstraint,
             structParameter.GenericParameterAttributes & GenericParameterAttributes.SpecialConstraintMask
         )
         Assert.Equal("System.ValueType", Assert.Single(structParameter.GetGenericParameterConstraints()).FullName)
@@ -251,8 +256,9 @@ open class Issue4664NativeMetadataFixtureTests {
             let argument = Assert
                 .Single(
                     parameter.GetCustomAttributesData(),
-                    (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                        "System.Runtime.CompilerServices.NullableAttribute"
+                    (attribute CustomAttributeData) -> attribute
+                        .AttributeType
+                        .FullName == "System.Runtime.CompilerServices.NullableAttribute"
                 )
                 .ConstructorArguments[0]
             return if argument.Value is uint8 single {

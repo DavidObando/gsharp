@@ -177,8 +177,10 @@ namespace Demo
     }
 }`)
         Assert.True(
-            printed.IndexOf("case nil:", StringComparison.Ordinal) <
-                printed.IndexOf("case _ is int32:", StringComparison.Ordinal),
+            printed.IndexOf("case nil:", StringComparison.Ordinal) < printed.IndexOf(
+                "case _ is int32:",
+                StringComparison.Ordinal
+            ),
             "the `null` arm must precede the type arm in emit order:\n" + printed
         )
         Assert.Equal("int", CompileAndRun(printed, "C.Describe(5)").Trim())

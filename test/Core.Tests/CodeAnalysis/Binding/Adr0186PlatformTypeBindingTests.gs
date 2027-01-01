@@ -429,6 +429,10 @@ partial class Adr0186PlatformTypeBindingTests {
     @InlineData("    Ob.NilNest().Prop = \"x\"", "a property-write receiver")
     @InlineData("    let alias List[string?] = Ob.NilStrings()", "a container whose OUTER type is platform-wrapped")
     @InlineData("    throw Ob.NilException()", "a 'throw' operand")
+    @InlineData(
+        "    let text string? = nil\n    Console.WriteLine(text ?? throw Ob.NilException())",
+        "the operand of a 'throw' expression"
+    )
     @InlineData(`    lock Ob.NilLockTarget() {
         Console.WriteLine(1)
     }`, "a 'lock' subject")
@@ -1755,7 +1759,7 @@ func G(s string?, tag string = "") string {
                         if entry.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } catch (invocation TargetInvocationException) when invocation.InnerException != nil {

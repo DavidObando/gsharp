@@ -101,13 +101,15 @@ func Observe(state State) {
 }`)))
         Assert.Contains(
             consumer.BoundProgram.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Message ==
-                "Switch expression on enum 'Models.State' is not exhaustive: missing 'Done'."
+            (
+                diagnostic Diagnostic
+            ) -> diagnostic.Message == "Switch expression on enum 'Models.State' is not exhaustive: missing 'Done'."
         )
         Assert.Contains(
             consumer.BoundProgram.Diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Message ==
-                "Switch statement on enum 'Models.State' is not exhaustive: missing 'Done'."
+            (
+                diagnostic Diagnostic
+            ) -> diagnostic.Message == "Switch statement on enum 'Models.State' is not exhaustive: missing 'Done'."
         )
     }
 

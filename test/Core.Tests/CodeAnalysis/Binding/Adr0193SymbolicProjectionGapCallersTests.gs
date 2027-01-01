@@ -24,11 +24,7 @@ import Xunit
 class Adr0193SymbolicProjectionGapCallersTests {
     @Fact
     func SymbolicProjectionGapMemberIsRemovedAndNoNullabilityAnalyzerSuppressionsRemain() {
-        const All = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.DeclaredOnly
+        const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
         Assert.Empty(typeof(MemberLookup).GetMember("MapOpenSignatureWithoutDeclarationMerge", All))
 
         let sourceFiles = TestSource.SourceFiles(SearchOption.AllDirectories, "src/Core/CodeAnalysis").ToArray()

@@ -926,8 +926,9 @@ public static class Runner
             )
             try {
                 let library = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
-                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name ==
-                    library.GetName().Name {
+                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == library
+                    .GetName()
+                    .Name {
                     library
                 } else {
                     default(Assembly?)
@@ -1055,7 +1056,8 @@ func Main() {
                     .SectionHeaders
                     .Single(
                         (header SectionHeader) -> method.RelativeVirtualAddress >= header.VirtualAddress &&
-                            method.RelativeVirtualAddress < header.VirtualAddress + header.VirtualSize
+                            method.RelativeVirtualAddress < header.VirtualAddress +
+                            header.VirtualSize
                     )
                 let bodyOffset = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let header = bytes[bodyOffset]
@@ -1324,8 +1326,9 @@ public sealed class DelegateBox<T>
             let loadContext = AssemblyLoadContext("Issue2918_" + Guid.NewGuid().ToString("N"), isCollectible: true)
             try {
                 let contracts = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(contractsPath)))
-                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name ==
-                    contracts.GetName().Name {
+                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == contracts
+                    .GetName()
+                    .Name {
                     contracts
                 } else {
                     default(Assembly?)
@@ -1338,10 +1341,7 @@ public sealed class DelegateBox<T>
                     .SelectMany(
                         func(type Type) IEnumerable[MethodInfo] {
                             return type.GetMethods(
-                                BindingFlags.Public |
-                                    BindingFlags.NonPublic |
-                                    BindingFlags.Static |
-                                    BindingFlags.Instance
+                                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
                             )
                         }
                     )
@@ -1475,10 +1475,8 @@ stderr:
                     Assert.NotEmpty(EmittedFixture.Load(contractsPath).GetTypes())
                     Assert.NotEmpty(EmittedFixture.Load(assemblyPath).GetTypes())
                     let runtimeOutput = Run(assemblyPath, directory)
-                    throw XunitException(
-                        "Expected ambiguous delegate overloads to be rejected, " + (`but the program ran with output:
-` + "$runtimeOutput")
-                    )
+                    throw XunitException("Expected ambiguous delegate overloads to be rejected, " + (`but the program ran with output:
+` + "$runtimeOutput"))
                 }
                 return output
             } finally {

@@ -279,7 +279,7 @@ internal shared class PartialTypeMerger {
         // a `shared` part (a part carrying both is the parser's).
         if parts.Any((part StructDeclarationSyntax) -> part.SharedModifier != nil) {
             for part in parts.Where((part StructDeclarationSyntax) -> part.SharedModifier == nil) {
-                for conflicting in[]SyntaxToken?{
+                for conflicting in[]SyntaxToken? {
                     part.OpenModifier,
                     part.SealedKeyword,
                     part.AbstractModifier,
@@ -297,8 +297,9 @@ internal shared class PartialTypeMerger {
         for part in parts
             .Skip(1)
             .Where(
-                (p StructDeclarationSyntax) -> PartialMethodMerger.TokenSignature(p.TypeParameterList) !=
-                    primaryTypeParams
+                (p StructDeclarationSyntax) -> PartialMethodMerger.TokenSignature(
+                    p.TypeParameterList
+                ) != primaryTypeParams
             ) {
             typeParametersMatch = false
             diagnostics.ReportPartialTypeParameterMismatch(part.Identifier?.Location ?? default(TextLocation), name)
@@ -511,8 +512,9 @@ internal shared class PartialTypeMerger {
         for part in parts
             .Skip(1)
             .Where(
-                (p InterfaceDeclarationSyntax) -> PartialMethodMerger.TokenSignature(p.TypeParameterList) !=
-                    primaryTypeParams
+                (p InterfaceDeclarationSyntax) -> PartialMethodMerger.TokenSignature(
+                    p.TypeParameterList
+                ) != primaryTypeParams
             ) {
             typeParametersMatch = false
             diagnostics.ReportPartialTypeParameterMismatch(part.Identifier?.Location ?? default(TextLocation), name)

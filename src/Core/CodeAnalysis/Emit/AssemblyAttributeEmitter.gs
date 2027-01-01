@@ -31,7 +31,8 @@ import System.Text
 /// - `ParseAssemblyVersion` — parses (cref:EmitContext.AssemblyVersionOverride) into the four-part
 /// (cref:Version) for the Assembly row.
 /// - `EmitAssemblyInteropAttributes` — the cross-language-interop orchestrator (informational version,
-/// type-semantics metadata, friend assemblies, assembly-level nullable context).
+/// exception wrapping, type-semantics metadata, friend assemblies, assembly-level nullable context).
+/// - `EmitRuntimeCompatibilityAttribute` — `RuntimeCompatibilityAttribute(WrapNonExceptionThrows = true)`.
 /// - `EmitUserAssemblyAttributes` — emits every user-declared `@assembly:` annotation (issue #2237).
 /// - `EmitFriendAssemblyAttributes` — one `InternalsVisibleToAttribute` row per declared friend (issues
 /// #1929/#1953).
@@ -83,6 +84,41 @@ internal class AssemblyAttributeEmitter {
             )
             default(Type)
         }
+        // Empty fixed/named argument blob: prolog 0x0001 + 0 named args.
+        let valueBlob = BlobBuilder()
+        valueBlob.WriteUInt16(0x0001)
+        valueBlob.WriteUInt16(0)
+        this.AddParameterlessConstructorAttribute(assemblyHandle, attrType, valueBlob)
+    }
+
+    /// Emits `RuntimeCompatibilityAttribute(WrapNonExceptionThrows = true)`, as the C# compiler does.
+    /// The runtime then delivers a thrown object that is not an exception to the handlers of this
+    /// assembly as a `RuntimeWrappedException`, so that `catch (e Exception)` receives it.
+    private func EmitRuntimeCompatibilityAttribute(assemblyHandle AssemblyDefinitionHandle) {
+        if !this.emitCtx.TryResolvePublishedEmbeddableAttribute(
+            "System.Runtime.CompilerServices.RuntimeCompatibilityAttribute",
+            out var attrType
+        ) {
+            // The target framework does not publish the attribute.
+            return
+        }
+        let valueBlob = BlobBuilder()
+        valueBlob.WriteUInt16(0x0001) // Prolog
+        valueBlob.WriteUInt16(1) // NumNamed
+        valueBlob.WriteByte(uint8(CustomAttributeNamedArgumentKind.Property))
+        valueBlob.WriteByte(uint8(SerializationTypeCode.Boolean))
+        valueBlob.WriteSerializedString("WrapNonExceptionThrows")
+        valueBlob.WriteBoolean(true)
+        this.AddParameterlessConstructorAttribute(assemblyHandle, attrType, valueBlob)
+    }
+
+    /// Adds an attribute row that calls the parameterless constructor of [`attrType`](paramref);
+    /// [`valueBlob`](paramref) holds the prolog and the named arguments.
+    private func AddParameterlessConstructorAttribute(
+        assemblyHandle AssemblyDefinitionHandle,
+        attrType Type,
+        valueBlob BlobBuilder
+    ) {
         let attrTypeRef = this.getTypeReference(attrType)
         let ctorSig = BlobBuilder()
         BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
@@ -98,10 +134,6 @@ internal class AssemblyAttributeEmitter {
                 this.emitCtx.Metadata.GetOrAddString(".ctor"),
                 this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
             )
-        // Empty fixed/named argument blob: prolog 0x0001 + 0 named args.
-        let valueBlob = BlobBuilder()
-        valueBlob.WriteUInt16(0x0001)
-        valueBlob.WriteUInt16(0)
         this
             .emitCtx
             .Metadata
@@ -124,7 +156,7 @@ internal class AssemblyAttributeEmitter {
             .AssemblyAttributes
             .FirstOrDefault(
                 (attribute BoundAttribute) -> GetAttributeFullName(attribute.AttributeType) ==
-                    "System.Reflection.AssemblyVersionAttribute"
+                "System.Reflection.AssemblyVersionAttribute"
             )
         let declaredVersion string? = versionAttribute?.GetConstructorArgument(0, "version")?.Value as string
         var versionStr = declaredVersion ?? this.emitCtx.AssemblyVersionOverride
@@ -150,6 +182,7 @@ internal class AssemblyAttributeEmitter {
 
     /// Emits assembly-level attributes required for cross-language interop (C#/F#
     /// consumability): `AssemblyInformationalVersionAttribute`,
+    /// `RuntimeCompatibilityAttribute(WrapNonExceptionThrows = true)`,
     /// `AssemblyMetadataAttribute("RepositoryUrl", ...)`, and
     /// `NullableContextAttribute(1)`.
     func EmitAssemblyInteropAttributes(assemblyHandle AssemblyDefinitionHandle) {
@@ -180,6 +213,9 @@ internal class AssemblyAttributeEmitter {
                 typeof(TargetFrameworkAttribute),
                 this.emitCtx.TargetFrameworkMoniker!!
             )
+        }
+        if !userDeclaredAttributeTypeNames.Contains("System.Runtime.CompilerServices.RuntimeCompatibilityAttribute") {
+            this.EmitRuntimeCompatibilityAttribute(assemblyHandle)
         }
         this.EmitGSharpTypeSemantics(assemblyHandle)
         this.EmitNativeProtocolDeclarations(assemblyHandle)

@@ -97,8 +97,14 @@ public static class P
         Console.Write($"{a}|{b}|{c}|{d}|{e}|{f}|{g}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("Unsafe.As[[]object?](messageArguments)", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Unsafe.As[[]object?](messageArguments)",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL)
     }
 
@@ -187,8 +193,14 @@ public static class P
         Console.Write($"{h1?.Text ?? "nil"}|{h2?.Text ?? "nil"}|{l1?.Text ?? "nil"}|{l2?.Text ?? "nil"}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("Task[HoverResult?]", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Task[HoverResult?]",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -215,8 +227,14 @@ public static class P
         return (2, new Dictionary<string, object?> { ["msg"] = "hello", ["empty"] = null });
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("KeyValuePair[string, object?]", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "KeyValuePair[string, object?]",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -340,7 +358,9 @@ public static class P
         Console.Write($"{Read(false)}|{Read(true)}");
     }
 }
-`, verifyTranslation: (printed string) -> {
+`, verifyTranslation: (
+            printed string
+        ) -> {
             Assert
                 .True(
                     printed.Contains("IEnumerable[Type?]", StringComparison.Ordinal) ||

@@ -63,34 +63,29 @@ internal shared class GeneratorWitnessDemand {
     // DescendantNodes walk inspects. An audited identity is necessary even with no matches.
     private func AuditedReferences(assembly string, token string, type string) int32 {
         return switch assembly {
-            case "Microsoft.AspNetCore.App.SourceGenerators"
-                when token == MicrosoftExtensions &&
-                    type == "Microsoft.AspNetCore.SourceGenerators.PublicProgramSourceGenerator": 0
-            case "Microsoft.Extensions.Logging.Generators"
-                when token == MicrosoftExtensions &&
-                    type == "Microsoft.Extensions.Logging.Generators.LoggerMessageGenerator": 0
-            case "Microsoft.Extensions.Options.SourceGeneration"
-                when token == MicrosoftExtensions &&
-                    type == "Microsoft.Extensions.Options.Generators.OptionsValidatorGenerator": 0
-            case "System.Text.Json.SourceGeneration"
-                when token == MicrosoftCore && type == "System.Text.Json.SourceGeneration.JsonSourceGenerator": 0
-            case "System.Text.RegularExpressions.Generator"
-                when token == MicrosoftFramework && type == "System.Text.RegularExpressions.Generator.RegexGenerator":
+            case "Microsoft.AspNetCore.App.SourceGenerators" when token == MicrosoftExtensions &&
+                type == "Microsoft.AspNetCore.SourceGenerators.PublicProgramSourceGenerator": 0
+            case "Microsoft.Extensions.Logging.Generators" when token == MicrosoftExtensions &&
+                type == "Microsoft.Extensions.Logging.Generators.LoggerMessageGenerator": 0
+            case "Microsoft.Extensions.Options.SourceGeneration" when token == MicrosoftExtensions &&
+                type == "Microsoft.Extensions.Options.Generators.OptionsValidatorGenerator": 0
+            case "System.Text.Json.SourceGeneration" when token == MicrosoftCore &&
+                type == "System.Text.Json.SourceGeneration.JsonSourceGenerator": 0
+            case "System.Text.RegularExpressions.Generator" when token == MicrosoftFramework &&
+                type == "System.Text.RegularExpressions.Generator.RegexGenerator":
             InvocationSyntax | InvocationOperation | OperationLookup
-            case "Microsoft.Interop.JavaScript.JSImportGenerator"
-                when token == MicrosoftFramework &&
-                    (
-                        type is "Microsoft.Interop.JavaScript.JSImportGenerator" or
-                            "Microsoft.Interop.JavaScript.JSExportGenerator"
-                    ):
+            case "Microsoft.Interop.JavaScript.JSImportGenerator" when token == MicrosoftFramework &&
+                (
+                    type is "Microsoft.Interop.JavaScript.JSImportGenerator" or
+                        "Microsoft.Interop.JavaScript.JSExportGenerator"
+                ):
             InvocationSyntax
-            case "Microsoft.Interop.ComInterfaceGenerator"
-                when token == MicrosoftFramework &&
-                    (
-                        type is "Microsoft.Interop.ComClassGenerator" or
-                            "Microsoft.Interop.ComInterfaceGenerator" or
-                            "Microsoft.Interop.VtableIndexStubGenerator"
-                    ):
+            case "Microsoft.Interop.ComInterfaceGenerator" when token == MicrosoftFramework &&
+                (
+                    type is "Microsoft.Interop.ComClassGenerator" or
+                        "Microsoft.Interop.ComInterfaceGenerator" or
+                        "Microsoft.Interop.VtableIndexStubGenerator"
+                ):
             InvocationSyntax | InvocationOperation
             default: -1
         }

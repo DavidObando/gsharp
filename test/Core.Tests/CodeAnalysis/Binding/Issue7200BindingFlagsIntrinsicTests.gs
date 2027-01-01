@@ -67,8 +67,7 @@ import System.Reflection
 
         private func Lines(diagnostics ImmutableArray[Diagnostic]) []int32 -> diagnostics
             .Select((d Diagnostic) -> d.Location.GetLineRange().StartLine) // 0-based
-            .OrderBy((line int32) -> line)
-            .ToArray()
+            .OrderBy((line int32) -> line).ToArray()
 
         // The 0-based lines that end with `// warn`.
         private func Marked(source string) []int32 {
@@ -183,8 +182,7 @@ func FromVarArray(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Pub
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
     func ReorderedNamedArguments_UseTheFlagsValue(mode MetadataModelMode) {
-        let source = Header +
-            `func Method(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type, flags BindingFlags) {
+        let source = Header + `func Method(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods) t Type, flags BindingFlags) {
     let _ = t.GetMethod(bindingAttr: BindingFlags.NonPublic, name: "M") // warn
     let _ = t.GetMethod(bindingAttr: BindingFlags.Public, name: "M")
     let _ = t.GetMethod(bindingAttr: flags, name: "M") // warn
@@ -193,9 +191,7 @@ func Field(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFiel
     let _ = t.GetField(bindingAttr: BindingFlags.NonPublic, name: "F") // warn
     let _ = t.GetField(bindingAttr: BindingFlags.Public, name: "F")
 }
-func Member(@DynamicallyAccessedMembers(` +
-            AllPublic +
-            `) t Type) {
+func Member(@DynamicallyAccessedMembers(` + AllPublic + `) t Type) {
     let _ = t.GetMember(bindingAttr: BindingFlags.NonPublic, type: MemberTypes.All, name: "M") // warn
     let _ = t.GetMember(bindingAttr: BindingFlags.Public, type: MemberTypes.All, name: "M")
 }
@@ -211,8 +207,7 @@ func Constructor(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Publ
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
     func GetConstructor_RequiresOnlyTheParameterlessConstructorForAnEmptyArray(mode MetadataModelMode) {
-        let source = Header +
-            `func Empty(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor([]Type{}) }
+        let source = Header + `func Empty(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor([]Type{}) }
 func EmptyWithFlags(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor(BindingFlags.Public | BindingFlags.Instance, []Type{}) }
 func EmptyTypes(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor(Type.EmptyTypes) }
 func ArrayEmpty(@DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor) t Type) { let _ = t.GetConstructor(Array.Empty[Type]()) }

@@ -4,7 +4,12 @@
 
 package GSharp.GeneratorHost.Tests
 
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Text
+import GSharp.GeneratorHost
 import GSharp.GeneratorHost.Tests.StubTestSupport
+import GsCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GsSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import System.Collections.Generic
@@ -19,6 +24,50 @@ import Xunit
 /// enum value as a cast to its enum type instead — exact for every value,
 /// including flag combinations and values with no named member.
 open class GsStubAttributeArgumentTests {
+    @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func NullableTypeOfAttributeStubMatchesCSharp(stringMode string) {
+        using let mode = MetadataModel.Override(MetadataModel.Parse(stringMode))
+        let paths = GsgenCliTests.RefPackReferencePaths()
+        Assert.NotEmpty(paths)
+        using let references = ReferenceResolver.WithReferences(paths)
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(`
+package App
+import System
+class RegisterAttribute(value Type) : Attribute {}
+class Holder {
+    @Register(typeof(int32?))
+    func NullableValue() {}
+    @Register(typeof(int32))
+    func PlainValue() {}
+    @Register(typeof(string?))
+    func ReferenceValue() {}
+}
+`, "User.gs")))
+        let stub = GsToCSharpProjection.ProjectToCSharp(compilation)
+        const oracle = `
+using System;
+namespace App {
+    class RegisterAttribute(Type value) : Attribute {}
+    class Holder {
+        [Register(typeof(int?))] public void NullableValue() {}
+        [Register(typeof(int))] public void PlainValue() {}
+        [Register(typeof(string))] public void ReferenceValue() {}
+    }
+}
+`
+        for name in[]string{"NullableValue", "PlainValue", "ReferenceValue"} {
+            let expected = Assert.IsAssignableFrom[ITypeSymbol](
+                SingleAttribute(oracle, name).ConstructorArguments.Single().Value
+            )
+            let actual = Assert.IsAssignableFrom[ITypeSymbol](
+                SingleAttribute(stub, name).ConstructorArguments.Single().Value
+            )
+            Assert.Equal(expected.ToDisplayString(), actual.ToDisplayString())
+        }
+    }
+
     @Fact
     func FlagsEnumArgument_RendersAsCastToEnumType_AndBindsTheEnumOverload() {
         let stub = StubTestSupport.Project(`
@@ -160,6 +209,54 @@ class Local {
         AssertParses(stub)
         Assert.Contains("new global::System.Type[] { typeof(global::App.Local) }", stub)
         Assert.Contains("new global::System.Object[] { \"control\" }", stub)
+    }
+
+    @Theory
+    @InlineData("List[List[int32]]", "System.Collections.Generic.List<System.Collections.Generic.List<int>>")
+    @InlineData(
+        "Dictionary[string, List[int32?]]",
+        "System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int?>>"
+    )
+    @InlineData("List[[]int32]", "System.Collections.Generic.List<int[]>")
+    @InlineData(
+        "Dictionary[string, slice[Local?]]",
+        "System.Collections.Generic.Dictionary<string, Gsharp.Values.Slice<App.Local?>>"
+    )
+    @InlineData("List[Local?]", "System.Collections.Generic.List<App.Local?>")
+    @InlineData("Box[string?]", "App.Box<string?>")
+    @InlineData(
+        "Dictionary[string, List[Local?]]",
+        "System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<App.Local?>>"
+    )
+    @InlineData("Box[List[Local?]]", "App.Box<System.Collections.Generic.List<App.Local?>>")
+    @InlineData("Local?", "App.Local")
+    @InlineData("List[_]", "System.Collections.Generic.List<>")
+    @InlineData("[][,]int32", "int[][*,*]")
+    func TypeOfArgumentBindsToTheConstructedRuntimeType(operand string, expected string) {
+        let stub = StubTestSupport.Project(`
+package App
+import System
+import System.Collections.Generic
+
+class RegisterAttribute(value Type) : Attribute {}
+class Local {}
+class Box[T] {}
+class Holder {
+    @Register(typeof(OPERAND))
+    func Target() {}
+}
+`.Replace("OPERAND", operand))
+        let attribute = SingleAttribute(stub, "Target")
+        let value = Assert.IsAssignableFrom[ITypeSymbol](attribute.ConstructorArguments.Single().Value)
+        let format = SymbolDisplayFormat.CSharpErrorMessageFormat
+        Assert.Equal(
+            expected,
+            value.ToDisplayString(
+                format.WithMiscellaneousOptions(
+                    format.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier
+                )
+            )
+        )
     }
 
     @Fact

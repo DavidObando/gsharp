@@ -2217,10 +2217,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                     (parms ParametersEncoder) -> parms.AddParameter().Type().Type(dateTimeRef, isValueType: true)
                 )
             let badCtor = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(badCtorSig),
@@ -2315,11 +2313,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                     (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Int32()
                 )
             let touchMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Abstract |
+                MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Touch"),
                 mb.GetOrAddBlob(touchSig),
@@ -2343,12 +2338,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 (_ ParametersEncoder) -> { }
             )
             let getMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("get_Value"),
                 mb.GetOrAddBlob(getSig),
@@ -2384,12 +2375,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                     (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Int32()
                 )
             let makeMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Static |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig |
+                MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Make"),
                 mb.GetOrAddBlob(makeSig),
@@ -2458,10 +2445,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 (_ ParametersEncoder) -> { }
             )
             let spoofCtor = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(ctorSig),
@@ -2485,11 +2470,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 (_ ParametersEncoder) -> { }
             )
             let runMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Abstract |
+                MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Run"),
                 mb.GetOrAddBlob(runSig),
@@ -2554,12 +2536,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             let createSigHandle = mb.GetOrAddBlob(createSig)
 
             let baseCreate = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Static |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Abstract |
+                MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Create"),
                 createSigHandle,
@@ -2576,11 +2554,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             )
 
             let derivedCreate = mb.AddMethodDefinition(
-                MethodAttributes.Private |
-                    MethodAttributes.Static |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("N5144.IStaticBase.Create"),
                 createSigHandle,
@@ -2670,10 +2645,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             // Overload 1 (declared FIRST): .ctor(string s) with [CompilerFeatureRequired("UnsupportedStringFeature")].
             let sParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("s"), 1)
             let ctorStr = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 strCtorSigHandle,
@@ -2683,10 +2656,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             // Overload 2 (declared SECOND): .ctor(int32 n) — supported.
             let nParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("n"), 1)
             let _ = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(intCtorSig),
@@ -2868,10 +2839,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 }
             )
             let optCtor = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(ctorSig),
@@ -2958,10 +2927,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 }
             )
             let ctor = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(twoIntSig),
@@ -3044,10 +3011,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 }
             )
             let nullableCtor = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(nullableSig),
@@ -3066,10 +3031,8 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                     (p ParametersEncoder) -> p.AddParameter().Type().Object()
                 )
             let _ = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString(".ctor"),
                 mb.GetOrAddBlob(objSig),

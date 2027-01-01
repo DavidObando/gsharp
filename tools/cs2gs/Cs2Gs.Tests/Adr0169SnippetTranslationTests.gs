@@ -94,12 +94,9 @@ class Holder
     private func RunTranslatedGsa0001(gsSource string?) ImmutableArray[Diagnostic] {
         let analyzerDll = Adr0169TranslatedAnalyzerHarness.CompileTranslatedGsa0001(workDirectory.FullName)
         let tree = SyntaxTree.Parse(SourceText.From(gsSource!!, "snippet.gs"))
-        Assert.True(
-            tree.Diagnostics.IsEmpty,
-            string.Join("\n", tree.Diagnostics.Select((d Diagnostic) -> d.Message)) + `
+        Assert.True(tree.Diagnostics.IsEmpty, string.Join("\n", tree.Diagnostics.Select((d Diagnostic) -> d.Message)) + `
 ---
-` + gsSource
-        )
+` + gsSource)
         using let resolver = ReferenceResolver.WithRuntimeReferences(Array.Empty[string]())
         let compilation = Compilation(resolver, tree){IsLibrary = true}
         let errors = compilation

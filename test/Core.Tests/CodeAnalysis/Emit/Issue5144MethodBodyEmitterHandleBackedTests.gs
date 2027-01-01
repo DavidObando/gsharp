@@ -506,13 +506,13 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             peBytes,
             "ConvSuite5144",
             (host Type) -> {
-                Assert.Equal(object(sampleDate), host.GetMethod("BoxDateTime")!!.Invoke(nil, []object?{sampleDate}))
-                Assert.Equal(object(sampleKvp), host.GetMethod("BoxAnnotatedKvp")!!.Invoke(nil, []object?{sampleKvp}))
-                Assert.Equal(sampleDate, host.GetMethod("UnboxDateTime")!!.Invoke(nil, []object?{object(sampleDate)}))
-                Assert.Equal(sampleDate, host.GetMethod("LiftDateTime")!!.Invoke(nil, []object?{sampleDate}))
-                Assert.Equal(int64(3), host.GetMethod("EnumToInt64")!!.Invoke(nil, []object?{DayOfWeek.Wednesday}))
-                Assert.Equal("ok", host.GetMethod("CharsToHandleString")!!.Invoke(nil, []object?{[]char{'o', 'k'}}))
-                Assert.Equal("ok", host.GetMethod("CharsToBuiltInString")!!.Invoke(nil, []object?{[]char{'o', 'k'}}))
+                Assert.Equal(object(sampleDate), host.GetMethod("BoxDateTime")!!.Invoke(nil, []object? {sampleDate}))
+                Assert.Equal(object(sampleKvp), host.GetMethod("BoxAnnotatedKvp")!!.Invoke(nil, []object? {sampleKvp}))
+                Assert.Equal(sampleDate, host.GetMethod("UnboxDateTime")!!.Invoke(nil, []object? {object(sampleDate)}))
+                Assert.Equal(sampleDate, host.GetMethod("LiftDateTime")!!.Invoke(nil, []object? {sampleDate}))
+                Assert.Equal(int64(3), host.GetMethod("EnumToInt64")!!.Invoke(nil, []object? {DayOfWeek.Wednesday}))
+                Assert.Equal("ok", host.GetMethod("CharsToHandleString")!!.Invoke(nil, []object? {[]char{'o', 'k'}}))
+                Assert.Equal("ok", host.GetMethod("CharsToBuiltInString")!!.Invoke(nil, []object? {[]char{'o', 'k'}}))
             }
         )
     }
@@ -732,14 +732,14 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                 Assert.Equal(4, (cast[[]DateTime](host.GetMethod("NewDateTimeArr")!!.Invoke(nil, nil)!!)).Length)
                 Assert.Equal(
                     2,
-                    host.GetMethod("LenVec")!!.Invoke(nil, []object?{[]DateTime{default(DateTime), sampleDate}})
+                    host.GetMethod("LenVec")!!.Invoke(nil, []object? {[]DateTime{default(DateTime), sampleDate}})
                 )
-                Assert.Equal(sampleDate, host.GetMethod("UnwrapNullableDateTime")!!.Invoke(nil, []object?{sampleDate}))
+                Assert.Equal(sampleDate, host.GetMethod("UnwrapNullableDateTime")!!.Invoke(nil, []object? {sampleDate}))
                 Assert.Equal(
                     object(sampleDate),
-                    host.GetMethod("CoalesceNullableDateTime")!!.Invoke(nil, []object?{sampleDate})
+                    host.GetMethod("CoalesceNullableDateTime")!!.Invoke(nil, []object? {sampleDate})
                 )
-                Assert.Null(host.GetMethod("CoalesceNullableDateTime")!!.Invoke(nil, []object?{nil}))
+                Assert.Null(host.GetMethod("CoalesceNullableDateTime")!!.Invoke(nil, []object? {nil}))
             }
         )
     }
@@ -959,17 +959,17 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             peBytes,
             "DelSuite5144",
             (host Type) -> {
-                Assert.Equal(42, host.GetMethod("CreateAndInvokeDtToInt")!!.Invoke(nil, []object?{sampleDate}))
+                Assert.Equal(42, host.GetMethod("CreateAndInvokeDtToInt")!!.Invoke(nil, []object? {sampleDate}))
                 Assert.Equal(default(DateTime), host.GetMethod("CreateAndInvokeRetDt")!!.Invoke(nil, nil))
-                let reusedToFunc = host.GetMethod("ReuseArrowToHandleFunc")!!.Invoke(nil, []object?{originalFunc})
+                let reusedToFunc = host.GetMethod("ReuseArrowToHandleFunc")!!.Invoke(nil, []object? {originalFunc})
                 Assert.Same(originalFunc, reusedToFunc)
-                let reusedToBase = host.GetMethod("ReuseArrowToHandleDelegate")!!.Invoke(nil, []object?{originalFunc})
+                let reusedToBase = host.GetMethod("ReuseArrowToHandleDelegate")!!.Invoke(nil, []object? {originalFunc})
                 Assert.Same(originalFunc, reusedToBase)
-                let reusedFromFunc = host.GetMethod("ReuseHandleFuncToArrow")!!.Invoke(nil, []object?{originalFunc})
+                let reusedFromFunc = host.GetMethod("ReuseHandleFuncToArrow")!!.Invoke(nil, []object? {originalFunc})
                 Assert.Same(originalFunc, reusedFromFunc)
                 let reusedAction = host
                     .GetMethod("ReuseHandleActionToVoidArrow")!!
-                    .Invoke(nil, []object?{originalAction})
+                    .Invoke(nil, []object? {originalAction})
                 Assert.Same(originalAction, reusedAction)
             }
         )
@@ -1454,17 +1454,17 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             peBytes,
             "VarDelSuite5144",
             (host Type) -> {
-                let asObjFunc = host.GetMethod("CovariantArrowToHandleFunc")!!.Invoke(nil, []object?{originalStrFunc})
+                let asObjFunc = host.GetMethod("CovariantArrowToHandleFunc")!!.Invoke(nil, []object? {originalStrFunc})
                 Assert.Same(originalStrFunc, asObjFunc)
                 let roundTripped = Assert.IsType[Func[string]](asObjFunc)
                 Assert.Equal("covariant-ok", roundTripped())
 
                 let asStrAction = host
                     .GetMethod("ContravariantArrowToHandleAction")!!
-                    .Invoke(nil, []object?{originalObjAction})
+                    .Invoke(nil, []object? {originalObjAction})
                 Assert.Same(originalObjAction, asStrAction)
 
-                let revObjFunc = host.GetMethod("CovariantHandleFuncToArrow")!!.Invoke(nil, []object?{originalStrFunc})
+                let revObjFunc = host.GetMethod("CovariantHandleFuncToArrow")!!.Invoke(nil, []object? {originalStrFunc})
                 Assert.Same(originalStrFunc, revObjFunc)
             }
         )
@@ -1518,8 +1518,8 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             "NullFnPtrSuite5144",
             (host Type) -> {
                 let method = host.GetMethod("UnwrapNullableMdFnPtr")!!
-                Assert.Equal(nint(1234), method.Invoke(nil, []object?{nint(1234)}))
-                let ex = Assert.Throws[TargetInvocationException](() -> method.Invoke(nil, []object?{nil}))
+                Assert.Equal(nint(1234), method.Invoke(nil, []object? {nint(1234)}))
+                let ex = Assert.Throws[TargetInvocationException](() -> method.Invoke(nil, []object? {nil}))
                 Assert.IsType[InvalidOperationException](ex.InnerException)
             }
         )
@@ -1715,7 +1715,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             peBytes,
             "NullFnPtrLift5144",
             (host Type) -> {
-                Assert.Equal(nint(5678), host.GetMethod("LiftMdFnPtr")!!.Invoke(nil, []object?{nint(5678)}))
+                Assert.Equal(nint(5678), host.GetMethod("LiftMdFnPtr")!!.Invoke(nil, []object? {nint(5678)}))
                 Assert.Null(host.GetMethod("DefaultNullableMdFnPtr")!!.Invoke(nil, nil))
             }
         )
@@ -1777,9 +1777,9 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             peBytes,
             "FnPtrNum5144",
             (host Type) -> {
-                Assert.Equal(int64(42), host.GetMethod("FnPtrToInt64")!!.Invoke(nil, []object?{nint(42)}))
-                Assert.Equal(nint(99), host.GetMethod("Int32ToFnPtr")!!.Invoke(nil, []object?{99}))
-                Assert.Equal(77, host.GetMethod("FnPtrToInt32")!!.Invoke(nil, []object?{nint(77)}))
+                Assert.Equal(int64(42), host.GetMethod("FnPtrToInt64")!!.Invoke(nil, []object? {nint(42)}))
+                Assert.Equal(nint(99), host.GetMethod("Int32ToFnPtr")!!.Invoke(nil, []object? {99}))
+                Assert.Equal(77, host.GetMethod("FnPtrToInt32")!!.Invoke(nil, []object? {nint(77)}))
             }
         )
     }
@@ -2008,11 +2008,11 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             peBytes,
             "MixedVar5144",
             (host Type) -> {
-                let covRes = host.GetMethod("LegacySbArrowToHandleFuncObj")!!.Invoke(nil, []object?{originalSbFunc})
+                let covRes = host.GetMethod("LegacySbArrowToHandleFuncObj")!!.Invoke(nil, []object? {originalSbFunc})
                 Assert.Same(originalSbFunc, covRes)
                 let contraRes = host
                     .GetMethod("HandleActionObjToLegacySbArrow")!!
-                    .Invoke(nil, []object?{originalObjAction})
+                    .Invoke(nil, []object? {originalObjAction})
                 Assert.Same(originalObjAction, contraRes)
             }
         )
@@ -2048,11 +2048,11 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             (host Type) -> {
                 let openMethod = host.GetMethod("Downcast")!!
                 let strMethod = openMethod.MakeGenericMethod([]Type{typeof(string)})
-                let ex = Assert.Throws[TargetInvocationException](() -> strMethod.Invoke(nil, []object?{objSeqFunc}))
+                let ex = Assert.Throws[TargetInvocationException](() -> strMethod.Invoke(nil, []object? {objSeqFunc}))
                 Assert.IsType[InvalidCastException](ex.InnerException)
 
                 let objMethod = openMethod.MakeGenericMethod([]Type{typeof(object)})
-                let same = objMethod.Invoke(nil, []object?{objSeqFunc})
+                let same = objMethod.Invoke(nil, []object? {objSeqFunc})
                 Assert.Same(objSeqFunc, same)
             }
         )
@@ -2144,7 +2144,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             (host Type) -> {
                 let res = host
                     .GetMethod("ConstructAndInvokeMixedDelegate")!!
-                    .Invoke(nil, []object?{sampleDate, sampleSb})
+                    .Invoke(nil, []object? {sampleDate, sampleSb})
                 Assert.Same(sampleSb, res)
             }
         )
@@ -2249,7 +2249,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             (host Type) -> {
                 let taskObj = host
                     .GetMethod("ConstructAndInvokeAsyncHandleParamLambda")!!
-                    .Invoke(nil, []object?{sampleDate})
+                    .Invoke(nil, []object? {sampleDate})
                 let task = Assert.IsAssignableFrom[Task[int32]](taskObj)
                 Assert.Equal(42, task.GetAwaiter().GetResult())
             }
@@ -2434,7 +2434,8 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                     .First(
                         (t Type) -> t
                             .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                            .Length > 0
+                            .Length >
+                        0
                     )
                 Assert.NotNull(packageName)
                 run(hostType)
@@ -2927,10 +2928,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             let convSigBlob = mb.GetOrAddBlob(convSig)
 
             let explicitMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Static |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("op_Explicit"),
                 convSigBlob,
@@ -2938,10 +2936,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                 MetadataTokens.ParameterHandle(1)
             )
             let implicitMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Static |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("op_Implicit"),
                 convSigBlob,

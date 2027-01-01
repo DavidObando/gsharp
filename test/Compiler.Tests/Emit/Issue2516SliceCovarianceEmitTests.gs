@@ -380,17 +380,14 @@ public static class Consumer
                 let csDirectory = Path.Combine(directory, "csref")
                 Directory.CreateDirectory(csDirectory)
                 File.WriteAllText(Path.Combine(csDirectory, "Lib.cs"), csSource)
-                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
-                    Path.Combine(csDirectory, "Lib.csproj"),
-                    (`<Project Sdk="Microsoft.NET.Sdk">
+                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDirectory, "Lib.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>` + "$siblingName" + `</AssemblyName>
   </PropertyGroup>
-</Project>`)
-                )
+</Project>`))
                 RunDotnet(csDirectory, "restore")
                 RunDotnet(csDirectory, "build", "-c", "Release", "--nologo", "--no-restore")
                 let siblingPath = Path.Combine(csDirectory, "bin", "Release", "net10.0", siblingName + ".dll")

@@ -238,10 +238,7 @@ public func RunAll() string {
                     .GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
                     .SelectMany(
                         (nested Type) -> nested.GetMethods(
-                            BindingFlags.Public |
-                                BindingFlags.NonPublic |
-                                BindingFlags.Instance |
-                                BindingFlags.DeclaredOnly
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
                         )
                     )
                     .Single(

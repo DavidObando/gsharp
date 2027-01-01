@@ -666,11 +666,15 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             let ns string? = current.ContainingNamespace
             let shortName = GetShortElementTypeName(name, ns)
             if (shortName == NullableAnnotationTypeName && ns == RoslynNamespace) ||
-                name == RoslynNamespace + "." + NullableAnnotationTypeName {
+                name == RoslynNamespace +
+                "." +
+                NullableAnnotationTypeName {
                 return NullableAnnotationTypeName
             }
             if (shortName == ClrNullabilityStateTypeName && ns == CoreSymbolsNamespace) ||
-                name == CoreSymbolsNamespace + "." + ClrNullabilityStateTypeName {
+                name == CoreSymbolsNamespace +
+                "." +
+                ClrNullabilityStateTypeName {
                 return ClrNullabilityStateTypeName
             }
             var seen = visited
@@ -796,7 +800,7 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
 
         private func GetWrappedTypes(type TypeSymbol) IEnumerable[
             TypeSymbol
-        ]? -> TypeSymbolGetWrappedTypesMethod?.Invoke(nil, []object?{type}) as IEnumerable[TypeSymbol]
+        ]? -> TypeSymbolGetWrappedTypesMethod?.Invoke(nil, []object? {type}) as IEnumerable[TypeSymbol]
 
         private func GetShortElementTypeName(name string, ns string?) string {
             var trimmed = name
@@ -824,7 +828,8 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 break
             }
             if ns != nil &&
-                trimmed.Length > ns.Length + 1 &&
+                trimmed.Length > ns.Length +
+                1 &&
                 trimmed.StartsWith(ns, StringComparison.Ordinal) &&
                 trimmed[ns.Length] == '.' {
                 trimmed = trimmed.Substring(ns.Length + 1)

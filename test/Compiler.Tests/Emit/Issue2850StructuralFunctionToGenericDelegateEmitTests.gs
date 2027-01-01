@@ -231,11 +231,8 @@ stderr:
                     Console.SetError(prevErr)
                 }
                 let diagnostics = stdoutWriter.ToString() + stderrWriter.ToString()
-                Assert.True(
-                    compileExit != 0,
-                    (`expected gsc to reject nullable structural function to non-nullable delegate:
-` + "$diagnostics")
-                )
+                Assert.True(compileExit != 0, (`expected gsc to reject nullable structural function to non-nullable delegate:
+` + "$diagnostics"))
                 return diagnostics
             } finally {
                 try {

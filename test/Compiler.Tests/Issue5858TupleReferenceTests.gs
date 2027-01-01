@@ -490,22 +490,12 @@ func Main() {
                 "var owner = Owner[string]()\n"
             }
         }
-        let dll = fixture.Compile(
-            "package Tuple5862\nimport System\n" +
-                declaration +
-                "\nfunc Main() {\n" +
-                instance +
-                `var row (Value string, Code int32) = ("x", 1)
-    var ref result = ` +
-                call +
-                `(ref row)
+        let dll = fixture.Compile("package Tuple5862\nimport System\n" + declaration + "\nfunc Main() {\n" + instance + `var row (Value string, Code int32) = ("x", 1)
+    var ref result = ` + call + `(ref row)
     result = ("keep", 42)
     Console.WriteLine(row.Value)
     Console.WriteLine(row.Code)
-}`,
-            "Tuple5862",
-            executable: true
-        )
+}`, "Tuple5862", executable: true)
         let borrowed = EmittedFixture
             .Load(dll)
             .GetType(if owner == "function" { "Tuple5862.<Program>" } else { "Tuple5862.Owner`1" })!!

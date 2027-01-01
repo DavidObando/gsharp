@@ -77,7 +77,7 @@ class Store {
         let all = assembly.GetTypes().Single((t Type) -> t.Name == "Store").GetMethod("All")!!
         // The List itself contributes no entries; the tuple argument
         // contributes its two logical positions, null where unnamed.
-        Assert.Equal([]string?{"line", nil}, ReadNames(all.ReturnParameter))
+        Assert.Equal([]string? {"line", nil}, ReadNames(all.ReturnParameter))
     }
 
     @Fact
@@ -440,8 +440,9 @@ Console.WriteLine(Consumer[string].ReadDeconstructed(RowData(("d1", 1), 5), Inli
                 default: throw InvalidOperationException("unexpected provider")
             }
             return attrs.FirstOrDefault(
-                (d CustomAttributeData) -> d.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.TupleElementNamesAttribute"
+                (d CustomAttributeData) -> d
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
             )
         }
 

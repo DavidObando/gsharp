@@ -261,7 +261,11 @@ for f in Issue1481FuncRun.FuncRunEntries[int32]([]int32{1, 2, 3}) {
             )
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
+                if entry!!.GetParameters().Length == 0 {
+                    default([]?object?)
+                } else {
+                    []object? {Array.Empty[string]()}
+                }
             )
             return assembly
         }

@@ -390,9 +390,7 @@ let entries = map[Derived, Derived]{}
 Console.WriteLine(Probes.TakeMap[ImportedBase, Derived](entries))`, "GS0159"}
             // RED BEFORE: the `map` spelling of the same mistake, identical
             // StackUnexpected on the Dictionary shape.
-            yield []object{
-                "an-explicit-base-of-the-real-value-does-not-satisfy-an-invariant-dictionary-slot",
-                `package P
+            yield []object{"an-explicit-base-of-the-real-value-does-not-satisfy-an-invariant-dictionary-slot", `package P
 import System
 import System.Collections.Generic
 import Interop
@@ -401,9 +399,7 @@ class Derived : ImportedBase {
 }
 
 let entries = map[string, Derived]{}
-Console.WriteLine(Probes.CountAnyMap[string, ImportedBase](entries))`,
-                "GS0159"
-            }
+Console.WriteLine(Probes.CountAnyMap[string, ImportedBase](entries))`, "GS0159"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {

@@ -1358,10 +1358,7 @@ open class Issue5144MemberLookupTests {
             let clrHolder = resolver.FindTypeForComparison("DerivedAliasHolder5144", "DerivedAliasNs5144.DerivedExt")!!
 
             // Verify reflection's exact scope names match our alias assertions.
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionScope = ClrTypeUtilities
                 .SafeGetProperties(clrHolder, allMembers)
                 .Select((p PropertyInfo) -> p.Name)
@@ -1495,10 +1492,7 @@ open class Issue5144MemberLookupTests {
             let holder = TypeOf(module, "PartialScopeNs5144.PartialExt")
             let clrHolder = resolver.FindTypeForComparison("PartialScopeHolder5144", "PartialScopeNs5144.PartialExt")!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionFields = ClrTypeUtilities
                 .SafeGetFields(clrHolder, allMembers)
                 .Select((f FieldInfo) -> f.Name)
@@ -1556,10 +1550,7 @@ open class Issue5144MemberLookupTests {
             let holder = TypeOf(module, "HideDerivedNs5144.HideExt")
             let clrHolder = resolver.FindTypeForComparison("HideDerivedHolder5144", "HideDerivedNs5144.HideExt")!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionScope = ClrTypeUtilities
                 .SafeGetProperties(clrHolder, allMembers)
                 .Select((p PropertyInfo) -> p.Name)
@@ -1657,10 +1648,7 @@ open class Issue5144MemberLookupTests {
             let holder = TypeOf(module, "Ev3HolderNs5144.EvExt")
             let clrHolder = resolver.FindTypeForComparison("Ev3Holder5144", "Ev3HolderNs5144.EvExt")!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionEvents = ClrTypeUtilities
                 .SafeGetEvents(clrHolder, allMembers)
                 .Select((e EventInfo) -> e.Name)
@@ -1706,10 +1694,7 @@ open class Issue5144MemberLookupTests {
             let holder = TypeOf(module, "MixedEvHolderNs5144.MixedEvExt")
             let clrHolder = resolver.FindTypeForComparison("MixedEvHolder5144", "MixedEvHolderNs5144.MixedEvExt")!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionEvents = ClrTypeUtilities
                 .SafeGetEvents(clrHolder, allMembers)
                 .Select((e EventInfo) -> e.Name)
@@ -1752,10 +1737,7 @@ open class Issue5144MemberLookupTests {
             let holder = TypeOf(module, "NoHbsHolderNs5144.NoHbsExt")
             let clrHolder = resolver.FindTypeForComparison("NoHbsHolder5144", "NoHbsHolderNs5144.NoHbsExt")!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionMethods = ClrTypeUtilities
                 .SafeGetMethods(clrHolder, allMembers)
                 .Select((m MethodInfo) -> m.Name)
@@ -1798,10 +1780,7 @@ open class Issue5144MemberLookupTests {
             let holder = TypeOf(module, "OvRetHolderNs5144.OvRetExt")
             let clrHolder = resolver.FindTypeForComparison("OvRetHolder5144", "OvRetHolderNs5144.OvRetExt")!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionMethods = ClrTypeUtilities
                 .SafeGetMethods(clrHolder, allMembers)
                 .Select((m MethodInfo) -> m.Name)
@@ -1878,10 +1857,7 @@ open class Issue5144MemberLookupTests {
             let holder = TypeOf(module, "ArityOvHolderNs5144.ArityOvExt")
             let clrHolder = resolver.FindTypeForComparison("ArityOvHolder5144", "ArityOvHolderNs5144.ArityOvExt")!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionMethods = ClrTypeUtilities
                 .SafeGetMethods(clrHolder, allMembers)
                 .Select((m MethodInfo) -> m.Name)
@@ -1919,10 +1895,10 @@ open class Issue5144MemberLookupTests {
             Assert.Single(holder.StaticConstructors)
             Assert.Single(holder.GetMethods(".cctor"))
             const declared = BindingFlags.DeclaredOnly |
-                BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Static |
+            BindingFlags.Instance
             Assert.Equal([]string{"Ping"}, clrHolder.GetMethods(declared).Select((m MethodInfo) -> m.Name).ToArray())
 
             let entry = Assert.Single(set.ExtensionHolders.GetEntries("CctorExtNs5144"))
@@ -1971,10 +1947,7 @@ open class Issue5144MemberLookupTests {
                 "BaseStatPropHolderNs5144.BaseStatPropExt"
             )!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionProps = ClrTypeUtilities
                 .SafeGetProperties(clrHolder, allMembers)
                 .Select((p PropertyInfo) -> p.Name)
@@ -2032,10 +2005,7 @@ open class Issue5144MemberLookupTests {
             using let resolver = HandleResolver([]string{baseLib.AssemblyPath, holderPath})
             let set = resolver.ImageSet!!
             let module = set.FindModule("PropAccHolder5144")!!
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
 
             for holderName in[]string{
                 "PropAccHolderNs5144.GetOverSetExt",
@@ -2157,10 +2127,10 @@ open class Issue5144MemberLookupTests {
             let clrHost = resolver.FindTypeForComparison("UnflaggedCtor5144", "UnflaggedCtorNs5144.Host")!!
 
             const declared = BindingFlags.DeclaredOnly |
-                BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Static |
+            BindingFlags.Instance
             let reflectionCtors = clrHost.GetConstructors(declared)
             Assert.Single(reflectionCtors)
             Assert.Equal(".ctor", reflectionCtors[0].Name)
@@ -2347,10 +2317,7 @@ open class Issue5144MemberLookupTests {
 
             // Raw Q6 index retains the property, while SafeGetProperties excludes it via GetIndexParameters().
             Assert.Single(holder.GetProperties("if_"))
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionProps = ClrTypeUtilities
                 .SafeGetProperties(clrHolder, allMembers)
                 .Select((p PropertyInfo) -> p.Name)
@@ -2393,10 +2360,7 @@ open class Issue5144MemberLookupTests {
             let clrEnum = resolver.FindTypeForComparison("TypeSpecBase5144", "TypeSpecBaseNs5144.TypeSpecEnum")!!
 
             // MLC resolves TypeSpec bases for inherited fields and ValueType/Enum classification.
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             Assert.Contains(
                 "if_",
                 ClrTypeUtilities.SafeGetFields(clrDerived, allMembers).Select((f FieldInfo) -> f.Name).ToArray()
@@ -2479,10 +2443,7 @@ open class Issue5144MemberLookupTests {
                 "MixedPropHolderNs5144.MixedPropExt"
             )!!
 
-            const allMembers = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
             let reflectionProps = ClrTypeUtilities
                 .SafeGetProperties(clrHolder, allMembers)
                 .Select((p PropertyInfo) -> p.Name)
@@ -3033,11 +2994,7 @@ open class Issue5144MemberLookupTests {
             skeletonPing
         )
         let markerType = metadata.AddTypeDefinition(
-            TypeAttributes.NestedPublic |
-                TypeAttributes.Class |
-                TypeAttributes.Abstract |
-                TypeAttributes.Sealed |
-                TypeAttributes.SpecialName,
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
             default(StringHandle),
             metadata.GetOrAddString("<M>$0"),
             objectRef,
@@ -3493,11 +3450,7 @@ open class Issue5144MemberLookupTests {
             skeletonMake
         )
         let markerType = metadata.AddTypeDefinition(
-            TypeAttributes.NestedPublic |
-                TypeAttributes.Class |
-                TypeAttributes.Abstract |
-                TypeAttributes.Sealed |
-                TypeAttributes.SpecialName,
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
             default(StringHandle),
             metadata.GetOrAddString("<M>$0"),
             objectRef,
@@ -3715,11 +3668,7 @@ open class Issue5144MemberLookupTests {
             badSkeleton
         )
         let markerType = metadata.AddTypeDefinition(
-            TypeAttributes.NestedPublic |
-                TypeAttributes.Class |
-                TypeAttributes.Abstract |
-                TypeAttributes.Sealed |
-                TypeAttributes.SpecialName,
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
             default(StringHandle),
             metadata.GetOrAddString("<M>$0"),
             objectRef,
@@ -4209,11 +4158,7 @@ open class Issue5144MemberLookupTests {
             skeletonPing
         )
         let markerType = metadata.AddTypeDefinition(
-            TypeAttributes.NestedPublic |
-                TypeAttributes.Class |
-                TypeAttributes.Abstract |
-                TypeAttributes.Sealed |
-                TypeAttributes.SpecialName,
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
             default(StringHandle),
             metadata.GetOrAddString("<M>$0"),
             objectRef,
@@ -4650,11 +4595,7 @@ open class Issue5144MemberLookupTests {
             skeletonPing
         )
         let markerType = metadata.AddTypeDefinition(
-            TypeAttributes.NestedPublic |
-                TypeAttributes.Class |
-                TypeAttributes.Abstract |
-                TypeAttributes.Sealed |
-                TypeAttributes.SpecialName,
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
             default(StringHandle),
             metadata.GetOrAddString("<M>$0"),
             objectRef,
@@ -5193,11 +5134,7 @@ open class Issue5144MemberLookupTests {
             skeletonPing
         )
         let markerType = metadata.AddTypeDefinition(
-            TypeAttributes.NestedPublic |
-                TypeAttributes.Class |
-                TypeAttributes.Abstract |
-                TypeAttributes.Sealed |
-                TypeAttributes.SpecialName,
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
             default(StringHandle),
             metadata.GetOrAddString("<M>$0"),
             objectRef,
@@ -5382,11 +5319,7 @@ open class Issue5144MemberLookupTests {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let cctor = metadata.AddMethodDefinition(
-            MethodAttributes.Private |
-                MethodAttributes.Static |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".cctor"),
             metadata.GetOrAddBlob([]uint8{0x00, 0x00, 0x01}),
@@ -6050,10 +5983,7 @@ open class Issue5144MemberLookupTests {
         )
         // Real constructor (SpecialName | RTSpecialName).
         let realCtor = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01}),
@@ -6362,11 +6292,7 @@ open class Issue5144MemberLookupTests {
             skeletonBlockOp
         )
         let marker = metadata.AddTypeDefinition(
-            TypeAttributes.NestedPublic |
-                TypeAttributes.Class |
-                TypeAttributes.Abstract |
-                TypeAttributes.Sealed |
-                TypeAttributes.SpecialName,
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
             default(StringHandle),
             metadata.GetOrAddString("<M>$0"),
             objectRef,
@@ -6551,10 +6477,7 @@ open class Issue5144MemberLookupTests {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let getIf = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.Static |
-                MethodAttributes.SpecialName |
-                MethodAttributes.HideBySig,
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
             MethodImplAttributes.IL,
             metadata.GetOrAddString("get_if_"),
             metadata.GetOrAddBlob(getterSig),

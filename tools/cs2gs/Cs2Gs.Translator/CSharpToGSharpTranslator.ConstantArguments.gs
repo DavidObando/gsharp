@@ -118,8 +118,10 @@ partial class CSharpToGSharpTranslator {
         ) bool -> UnwrapTranslatedValue(value) is BinaryExpression &&
             target != nil &&
             IsIntegerArgumentType(UnwrapNullable(target)) &&
-            this.context.GetRawCSharpExpressionType(source, RawRoslynTypeReason.OverloadResolution)?.SpecialType ==
-                SpecialType.System_Int32 &&
+            this
+                .context
+                .GetRawCSharpExpressionType(source, RawRoslynTypeReason.OverloadResolution)
+                ?.SpecialType == SpecialType.System_Int32 &&
             !IsGSharpImplicitNumericWidening(
                 SpecialType.System_Int32,
                 UnwrapNullable(target)?.SpecialType ?? SpecialType.None
@@ -129,7 +131,9 @@ partial class CSharpToGSharpTranslator {
 
         private func IsProbeableWideArgument(source ExpressionSyntax) bool {
             let expression = UnwrapParenthesesAndSuppressions(source) ?? source
-            return expression is IdentifierNameSyntax or MemberAccessExpressionSyntax or CastExpressionSyntax ||
+            return expression is IdentifierNameSyntax or
+                MemberAccessExpressionSyntax or
+                CastExpressionSyntax ||
                 IsFoldableIntegerLiteral(expression)
         }
 
@@ -178,8 +182,7 @@ partial class CSharpToGSharpTranslator {
         private func LookupConstantArgumentIndexers(call SyntaxNode, fallback INamedTypeSymbol?) IEnumerable[ISymbol] {
             let receiver = switch call {
                 case access is ElementAccessExpressionSyntax: access.Expression
-                case binding is ElementBindingExpressionSyntax
-                    when binding.Parent is ConditionalAccessExpressionSyntax access:
+                case binding is ElementBindingExpressionSyntax when binding.Parent is ConditionalAccessExpressionSyntax access:
                 access.Expression
                 default: default(ExpressionSyntax?)
             }
@@ -318,7 +321,7 @@ partial class CSharpToGSharpTranslator {
                             target == nil ||
                                 target.SpecialType == SpecialType.System_Int32 ||
                                 !IsIntegerArgumentType(UnwrapNullable(target)) &&
-                                    !(target.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(target))
+                                !(target.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(target))
                         )
                 ) ||
                 this
@@ -483,25 +486,19 @@ partial class CSharpToGSharpTranslator {
                         let competesWithLift = IsIntegerArgumentType(nullableTarget) &&
                             IsIntegerArgumentType(nullableAlternative) &&
                             (
-                                targetIsLifted && !alternativeIsLifted && (implicitInCSharp || adapts) ||
+                                targetIsLifted &&
+                                    !alternativeIsLifted &&
+                                    (implicitInCSharp || adapts) ||
                                     alternativeIsLifted &&
-                                        !targetIsLifted &&
-                                        implicitInCSharp &&
-                                        !exactTarget &&
-                                        (
-                                            !IsGSharpImplicitNumericWidening(
-                                                sourceType.SpecialType,
-                                                target.SpecialType
-                                            ) ||
-                                                !imported &&
-                                                    IsGSharpImplicitNumericWidening(sourceType.SpecialType, scalar) &&
-                                                    this.WideConstantPrefersAlternative(
-                                                        destination,
-                                                        scalar,
-                                                        target,
-                                                        imported
-                                                    )
-                                        )
+                                    !targetIsLifted &&
+                                    implicitInCSharp &&
+                                    !exactTarget &&
+                                    (
+                                        !IsGSharpImplicitNumericWidening(sourceType.SpecialType, target.SpecialType) ||
+                                            !imported &&
+                                            IsGSharpImplicitNumericWidening(sourceType.SpecialType, scalar) &&
+                                            this.WideConstantPrefersAlternative(destination, scalar, target, imported)
+                                    )
                             )
                         let variadicBoxing = parameter.IsParams &&
                             target.IsReferenceType &&
@@ -599,15 +596,17 @@ partial class CSharpToGSharpTranslator {
             if IsFoldableIntegerLiteral(expression) {
                 return true
             }
-            return expression is IdentifierNameSyntax or MemberAccessExpressionSyntax or PrefixUnaryExpressionSyntax &&
+            return expression is IdentifierNameSyntax or
+                MemberAccessExpressionSyntax or
+                PrefixUnaryExpressionSyntax &&
                 this.context.SemanticModel.GetConstantValue(expression).Value is int8 or
-                    uint8 or
-                    int16 or
-                    uint16 or
-                    int32 or
-                    uint32 or
-                    int64 or
-                    uint64
+                uint8 or
+                int16 or
+                uint16 or
+                int32 or
+                uint32 or
+                int64 or
+                uint64
         }
 
         private func WideConstantPrefersAlternative(
@@ -621,8 +620,8 @@ partial class CSharpToGSharpTranslator {
                 let underlying = UnwrapNullable(alternativeType)
                 return !imported ||
                     underlying != nil &&
-                        !SymbolEqualityComparer.Default.Equals(alternativeType, underlying) &&
-                        this.context.Compilation.ClassifyConversion(underlying, target).IsImplicit
+                    !SymbolEqualityComparer.Default.Equals(alternativeType, underlying) &&
+                    this.context.Compilation.ClassifyConversion(underlying, target).IsImplicit
             }
             let selected = UnwrapNullable(target)?.SpecialType ?? SpecialType.None
             if (!TryGetNumericKind(target, out _) && !IsIntegerArgumentType(UnwrapNullable(target))) ||

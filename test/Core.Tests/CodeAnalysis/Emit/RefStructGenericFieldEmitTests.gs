@@ -77,7 +77,11 @@ open class RefStructGenericFieldEmitTests {
         try {
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
+                if entry!!.GetParameters().Length == 0 {
+                    default([]?object?)
+                } else {
+                    []object? {Array.Empty[string]()}
+                }
             )
         } finally {
             Console.SetOut(stdout)

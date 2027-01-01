@@ -36,10 +36,7 @@ shared class NuGetAuditAdvisoryPolicy {
     // keeps working if a caller ever passes the inner message directly.
     private let WorkspaceWrapperPrefix Regex = Regex(
         "^Msbuild\\ failed\\ when\\ processing\\ the\\ file\\ '[^']*'\\ with\\ message:\\s*",
-        RegexOptions.IgnoreCase |
-            RegexOptions.Compiled |
-            RegexOptions.CultureInvariant |
-            RegexOptions.IgnorePatternWhitespace
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace
     )
 
     // When the SDK's audit warnings are elevated by <TreatWarningsAsErrors>,
@@ -48,10 +45,7 @@ shared class NuGetAuditAdvisoryPolicy {
     // is stripped before the advisory-shape check.
     private let WarningAsErrorPrefix Regex = Regex(
         "^Warning\\ As\\ Error:\\s*",
-        RegexOptions.IgnoreCase |
-            RegexOptions.Compiled |
-            RegexOptions.CultureInvariant |
-            RegexOptions.IgnorePatternWhitespace
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace
     )
 
     // The stable NU1901-NU1904 advisory shape: "Package '<id>' <version> has a
@@ -62,10 +56,7 @@ shared class NuGetAuditAdvisoryPolicy {
     // returned bad data), not be treated as a benign advisory.
     private let AdvisoryCoreShape Regex = Regex(
         "^Package\\ '[^']+'\\ \\S+\\ has\\ a\\ known\\ (?:low|moderate|high|critical)\\ severity\\ vulnerability,\\ https?://\\S+$$",
-        RegexOptions.IgnoreCase |
-            RegexOptions.Compiled |
-            RegexOptions.CultureInvariant |
-            RegexOptions.IgnorePatternWhitespace
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace
     )
 
     /// Determines whether a (cref:Microsoft.CodeAnalysis.WorkspaceDiagnostic)

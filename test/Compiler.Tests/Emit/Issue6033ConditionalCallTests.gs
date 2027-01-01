@@ -221,7 +221,7 @@ Consumer.Run()`
                 consumer.GetMethod("Run")!!.ReturnType
             )
             let entry = assembly.EntryPoint!!
-            entry.Invoke(nil, if entry.GetParameters().Length == 0 { nil } else { []object?{Array.Empty[string]()} })
+            entry.Invoke(nil, if entry.GetParameters().Length == 0 { nil } else { []object? {Array.Empty[string]()} })
             Assert.Equal(if enabled { 7 } else { 0 }, cast[int32](consumer.GetMethod("ReadResult")!!.Invoke(nil, nil)))
         }
     }
@@ -302,11 +302,8 @@ Consumer.Run()`
                 .GetTypes()
                 .SelectMany(
                     (t Type) -> t.GetMethods(
-                        BindingFlags.Public |
-                            BindingFlags.NonPublic |
-                            BindingFlags.Instance |
-                            BindingFlags.Static |
-                            BindingFlags.DeclaredOnly
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+                        BindingFlags.Static | BindingFlags.DeclaredOnly
                     )
                 )
                 .Select(

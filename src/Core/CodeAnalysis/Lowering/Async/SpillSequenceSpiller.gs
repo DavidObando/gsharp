@@ -1522,6 +1522,9 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillNullCoalesce(binary BoundBinaryExpression) BoundSpillSequenceExpression {
+            if binary.Left is BoundLiteralExpression{Type: var leftType} && leftType == TypeSymbol.Null {
+                return SpillExpression(binary.Right)
+            }
             let locals = ImmutableArray.CreateBuilder[LocalVariableSymbol]()
             let sideEffects = ImmutableArray.CreateBuilder[BoundStatement]()
             let spilledLeft = SpillExpression(binary.Left)
@@ -2665,8 +2668,8 @@ shared class SpillSequenceSpiller {
                         )
                         return
                     }
-                    if BoundConstantPattern.ClassifyTest(cp.Type, cp.Value) ==
-                        ConstantPatternTestKind.BoxedFloatEquals {
+                    if BoundConstantPattern.ClassifyTest(cp.Type, cp.Value) == ConstantPatternTestKind
+                        .BoxedFloatEquals {
                         let patternValue = BoundConstantPattern.UnwrapInputConversion(cp.Type, cp.Value)
                         let floatGuardVar = LocalVariableSymbol(
                             "<boxed-float-pattern-value>",
@@ -4152,22 +4155,20 @@ shared class SpillSequenceSpiller {
                 tuple.TupleType,
                 tuple.Index
             )
-            case field is BoundFieldAccessExpression
-                when field.Receiver != nil &&
-                    !Binder.IsReferenceTypeForConstraint(field.Receiver.Type): BoundFieldAccessExpression(
-                        field.Syntax,
-                        PreserveStorageReceiver(field.Receiver),
-                        BoundNodeForm.DeclaringType(field),
-                        field.Field,
-                        field.SubstitutedType,
-                        field.NarrowedType
-                    )
-            case clrField is BoundClrPropertyAccessExpression
-                when clrField.Member is FieldInfo &&
-                    clrField.Receiver != nil &&
-                    !Binder.IsReferenceTypeForConstraint(clrField.Receiver.Type): clrField.WithReceiver(
-                        PreserveStorageReceiver(clrField.Receiver)
-                    )
+            case field is BoundFieldAccessExpression when field.Receiver != nil &&
+                !Binder.IsReferenceTypeForConstraint(field.Receiver.Type): BoundFieldAccessExpression(
+                    field.Syntax,
+                    PreserveStorageReceiver(field.Receiver),
+                    BoundNodeForm.DeclaringType(field),
+                    field.Field,
+                    field.SubstitutedType,
+                    field.NarrowedType
+                )
+            case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo &&
+                clrField.Receiver != nil &&
+                !Binder.IsReferenceTypeForConstraint(clrField.Receiver.Type): clrField.WithReceiver(
+                    PreserveStorageReceiver(clrField.Receiver)
+                )
             default: receiver
         }
 

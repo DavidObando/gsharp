@@ -44,16 +44,22 @@ class Issue2517ConstructedBaseOrderingPipelineTests {
         )
         Assert.True(project.IndexOf("0Early.gs", StringComparison.Ordinal) >= 0)
         Assert.True(
-            project.IndexOf("0Early.gs", StringComparison.Ordinal) <
-                project.IndexOf("ADerived.gs", StringComparison.Ordinal)
+            project.IndexOf("0Early.gs", StringComparison.Ordinal) < project.IndexOf(
+                "ADerived.gs",
+                StringComparison.Ordinal
+            )
         )
         Assert.True(
-            project.IndexOf("ADerived.gs", StringComparison.Ordinal) <
-                project.IndexOf("YMiddle.gs", StringComparison.Ordinal)
+            project.IndexOf("ADerived.gs", StringComparison.Ordinal) < project.IndexOf(
+                "YMiddle.gs",
+                StringComparison.Ordinal
+            )
         )
         Assert.True(
-            project.IndexOf("YMiddle.gs", StringComparison.Ordinal) <
-                project.IndexOf("ZBase.gs", StringComparison.Ordinal)
+            project.IndexOf("YMiddle.gs", StringComparison.Ordinal) < project.IndexOf(
+                "ZBase.gs",
+                StringComparison.Ordinal
+            )
         )
         Assert.True(
             appResult.Succeeded,

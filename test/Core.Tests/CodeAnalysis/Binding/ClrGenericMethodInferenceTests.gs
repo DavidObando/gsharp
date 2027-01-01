@@ -108,11 +108,11 @@ let found = Enumerable.Contains(s, 2)
         Assert.Equal(2, definition.GetInterfaces().Length)
         let infer = typeof(InferenceFixture).GetMethod("Infer")
         Assert.NotNull(infer)
-        Assert.False(ClrOverloadResolution.TryInferTypeArguments(infer!!, []Type?{argument}, out _))
+        Assert.False(ClrOverloadResolution.TryInferTypeArguments(infer!!, []Type? {argument}, out _))
         let select_ = typeof(InferenceFixture).GetMethod("Select")
         Assert.NotNull(select_)
         Assert.True(
-            ClrOverloadResolution.TryInferTypeArguments(select_!!, []Type?{argument, typeof(string)}, out var inferred)
+            ClrOverloadResolution.TryInferTypeArguments(select_!!, []Type? {argument, typeof(string)}, out var inferred)
         )
         Assert.Equal([]Type{typeof(string)}, inferred)
     }
@@ -129,7 +129,7 @@ let found = Enumerable.Contains(s, 2)
         )
         let infer = typeof(InferenceFixture).GetMethod("Infer")
         Assert.NotNull(infer)
-        Assert.True(ClrOverloadResolution.TryInferTypeArguments(infer!!, []Type?{argument}, out var inferred))
+        Assert.True(ClrOverloadResolution.TryInferTypeArguments(infer!!, []Type? {argument}, out var inferred))
         Assert.Equal([]Type{marker}, inferred)
     }
 

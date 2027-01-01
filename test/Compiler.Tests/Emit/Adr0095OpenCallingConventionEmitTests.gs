@@ -181,10 +181,9 @@ func suppress(cb unmanaged[SuppressGCTransition] (int32) -> int32) void;`
                 return ((int32(first) & 0x3F) << 8) | int32(blob[offset + 1])
             }
             length = 4
-            return ((int32(first) & 0x1F) << 24) |
-                (int32(blob[offset + 1]) << 16) |
-                (int32(blob[offset + 2]) << 8) |
-                int32(blob[offset + 3])
+            return ((int32(first) & 0x1F) << 24) | (int32(blob[offset + 1]) << 16) | (
+                int32(blob[offset + 2]) << 8
+            ) | int32(blob[offset + 3])
         }
 
         private func UncompressTypeDefOrRef(coded int32) EntityHandle {

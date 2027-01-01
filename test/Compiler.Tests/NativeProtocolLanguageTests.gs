@@ -108,9 +108,12 @@ public struct Payload {}
 public func Make() P -> Payload{}
 public class API {
 ` + if instance {
-            methods + "\n}"
+            methods +
+                "\n}"
         } else {
-            "shared {\n" + methods + "\n} }"
+            "shared {\n" +
+                methods +
+                "\n} }"
         }, "OptionalNative", executable: false, "/refout:" + reference)
         let receiver = if instance { "API()" } else { "API" }
         for image in[]string{implementation, reference} {
@@ -992,8 +995,7 @@ public CompilerFeatureRequiredAttribute MarkerType => null!;
                 let member = reader.GetMemberReference(handle)
                 return member.Parent.Kind == HandleKind.TypeReference &&
                     reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
-                        "ObsoleteAttribute" &&
-                    reader.GetString(member.Name) == ".ctor"
+                "ObsoleteAttribute" && reader.GetString(member.Name) == ".ctor"
             }
         )
         let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
@@ -1006,8 +1008,7 @@ public CompilerFeatureRequiredAttribute MarkerType => null!;
         let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
         Assert.Equal(6, rowSize)
         let offset = section.PointerToRawData +
-            rva -
-            section.VirtualAddress +
+            rva - section.VirtualAddress +
             reader.GetTableMetadataOffset(TableIndex.MemberRef) +
             (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
         let parent = (MetadataTokens.GetRowNumber(feature) << 3) | 1

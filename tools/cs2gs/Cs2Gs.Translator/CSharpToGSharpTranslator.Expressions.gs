@@ -115,8 +115,13 @@ partial class CSharpToGSharpTranslator {
             if this.state.QueryScopeBindings.Count > 0 &&
                 this.context.GetSymbolInfo(identifier).Symbol is IRangeVariableSymbol rangeVariable &&
                 this.state.QueryScopeBindings.TryGetValue(rangeVariable, out var queryBinding) {
-                return queryBinding
+                return if this.QuotedBindingReadIsNarrowed(identifier, rangeVariable) {
+                    EnsureNonNullAssertion(queryBinding)
+                } else {
+                    queryBinding
+                }
             }
+
             if identifier.Identifier.ValueText == "Deconstruct" &&
                 this.context.GetSymbolInfo(identifier).Symbol is IMethodSymbol{MethodKind: MethodKind.Ordinary} method {
                 let emitted = this.EmittedName(method, method.Name)
@@ -234,6 +239,15 @@ partial class CSharpToGSharpTranslator {
             }
             return IdentifierExpression(this.EmittedName(identifier, identifier.Identifier))
         }
+
+        private func QuotedBindingReadIsNarrowed(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            rangeVariable IRangeVariableSymbol
+        ) bool ->
+        this.effectiveTypes.TryGetProjectedQueryBindingType(rangeVariable, out var type) &&
+            type?.IsReferenceType == true &&
+            NullabilityImportAdapter.IsDeclaredNullable(type) &&
+            CSharpTypeMapper.QuotedLetReadIsGuarded(Unparenthesize(expression), this.context.SemanticModel)
 
         private func WritableSymbolStorage(symbol ISymbol) GExpression {
             if this.state.SharedCaptureCells.TryGetValue(symbol, out var captureCell) {
@@ -531,11 +545,10 @@ partial class CSharpToGSharpTranslator {
         ) GExpression? {
             let property = switch this.context.GetSymbolInfo(source).Symbol {
                 case p is IPropertySymbol: p
-                case p is IParameterSymbol
-                    when p.ContainingSymbol is IMethodSymbol{
-                        MethodKind: MethodKind.PropertySet,
-                        AssociatedSymbol: IPropertySymbol setter
-                    }: setter
+                case p is IParameterSymbol when p.ContainingSymbol is IMethodSymbol{
+                    MethodKind: MethodKind.PropertySet,
+                    AssociatedSymbol: IPropertySymbol setter
+                }: setter
                 default: default(IPropertySymbol?)
             }
             if translated == nil ||
@@ -712,13 +725,12 @@ partial class CSharpToGSharpTranslator {
             }
             let property = switch target {
                 case IMethodSymbol{MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol p}: p
-                case p is IPropertySymbol
-                    when source
-                        .Ancestors()
-                        .Any(
-                            (node Microsoft.CodeAnalysis.SyntaxNode) -> node is ArrowExpressionClauseSyntax arrow &&
-                                SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(arrow.Parent), p)
-                        ): p
+                case p is IPropertySymbol when source
+                    .Ancestors()
+                    .Any(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is ArrowExpressionClauseSyntax arrow &&
+                            SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(arrow.Parent), p)
+                    ): p
                 default: default(IPropertySymbol?)
             }
             if property == nil || !this.IsPinnedObliviousProperty(property, requireLiteralWrite: false) {
@@ -770,11 +782,10 @@ partial class CSharpToGSharpTranslator {
                 property.OriginalDefinition,
                 RawRoslynTypeReason.SyntaxDispatch
             )
-            case method is IMethodSymbol
-                when method.MethodKind != MethodKind.Constructor: TranslationContext.GetRawCSharpReturnType(
-                    method.OriginalDefinition,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
+            case method is IMethodSymbol when method.MethodKind != MethodKind.Constructor: TranslationContext.GetRawCSharpReturnType(
+                method.OriginalDefinition,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             default: default(ITypeSymbol?)
         }
 
@@ -1029,9 +1040,8 @@ partial class CSharpToGSharpTranslator {
             }
             let effectiveProperty IPropertySymbol? = switch targetSymbol {
                 case property is IPropertySymbol: property
-                case method is IMethodSymbol
-                    when method.MethodKind == MethodKind.PropertyGet &&
-                        method.AssociatedSymbol is IPropertySymbol associatedProp: associatedProp
+                case method is IMethodSymbol when method.MethodKind == MethodKind.PropertyGet &&
+                    method.AssociatedSymbol is IPropertySymbol associatedProp: associatedProp
                 default: default(IPropertySymbol?)
             }
             if effectiveProperty != nil &&
@@ -1320,8 +1330,12 @@ partial class CSharpToGSharpTranslator {
                             true
                         )
                     }
-                    case lambda is Microsoft.CodeAnalysis.CSharp.Syntax.AnonymousFunctionExpressionSyntax
-                        when lambda.Body == returnNode {
+                    case lambda is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .AnonymousFunctionExpressionSyntax when lambda.Body ==
+                    returnNode {
                         let (returnType, returnSymbol) = this.ReturnSlotOf(lambda)
                         return (
                             this.ResolveReturnTupleSlot(returnType, returnSymbol, tupleIndices),
@@ -1362,9 +1376,10 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             switch node.Parent {
-                case Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment
-                    when assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) &&
-                        assignment.Right == node {
+                case Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment when assignment.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression
+                ) &&
+                    assignment.Right == node {
                     let target ISymbol? = this.context.GetSymbolInfo(assignment.Left).Symbol
                     return switch target {
                         case parameter is IParameterSymbol: (
@@ -1398,10 +1413,11 @@ partial class CSharpToGSharpTranslator {
                         default: (nil, nil, isSuppressed, false, false)
                     }
                 }
-                case Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax argument
-                    when argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) &&
-                        argument.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BaseArgumentListSyntax argumentList &&
-                        this.context.GetSymbolInfo(argumentList.Parent).Symbol is IMethodSymbol callee {
+                case Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax argument when argument.RefKindKeyword.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.None
+                ) &&
+                    argument.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BaseArgumentListSyntax argumentList &&
+                    this.context.GetSymbolInfo(argumentList.Parent).Symbol is IMethodSymbol callee {
                     // A named argument binds by name, a positional one by position.
                     var parameter IParameterSymbol? = nil
                     if argument.NameColon is {} nameColon {
@@ -1708,7 +1724,19 @@ partial class CSharpToGSharpTranslator {
             var mappedPropertyTypes = anonymousProperties
                 .Select(
                     (property IPropertySymbol, index int32) -> this.typeMapper.Map(
-                        if index < anonymous.Initializers.Count {
+                        if index < anonymous.Initializers.Count &&
+                            this
+                                .context
+                                .GetSymbolInfo(Unparenthesize(anonymous.Initializers[index].Expression))
+                                .Symbol is IRangeVariableSymbol rangeVariable &&
+                            this.QuotedBindingReadIsNarrowed(anonymous.Initializers[index].Expression, rangeVariable) {
+                            NullabilityImportAdapter.WithDeclaredNonNull(
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    property,
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                )
+                            )
+                        } else if index < anonymous.Initializers.Count {
                             this
                                 .effectiveTypes
                                 .GetExpressionType(anonymous.Initializers[index].Expression)
@@ -2124,8 +2152,8 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             if Unparenthesize(recv) is not InvocationExpressionSyntax invocation ||
                 invocation.Expression is GenericNameSyntax or
-                    (MemberAccessExpressionSyntax and {Name: GenericNameSyntax}) or
-                    (MemberBindingExpressionSyntax and {Name: GenericNameSyntax}) ||
+                (MemberAccessExpressionSyntax and {Name: GenericNameSyntax}) or
+                (MemberBindingExpressionSyntax and {Name: GenericNameSyntax}) ||
                 this.context.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method ||
                 !method.IsGenericMethod ||
                 TranslationContext.GetRawCSharpReturnType(
@@ -3348,8 +3376,9 @@ partial class CSharpToGSharpTranslator {
                     IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
                 ]([]Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax{simple.Parameter})
                 case parenthesized is ParenthesizedLambdaExpressionSyntax: parenthesized.ParameterList.Parameters
-                case anonymous is AnonymousMethodExpressionSyntax
-                    when anonymous.ParameterList != nil: anonymous.ParameterList!!.Parameters
+                case anonymous is AnonymousMethodExpressionSyntax when anonymous.ParameterList != nil: anonymous
+                    .ParameterList!!
+                    .Parameters
                 default: cast[IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]](
                     Array.Empty[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]()
                 )
@@ -3516,7 +3545,7 @@ partial class CSharpToGSharpTranslator {
                             SameTypeDefinition(candidate.ContainingType, memberSymbol!!.ContainingType) &&
                                 candidate.Kind == memberSymbol!!.Kind &&
                                 DocumentationCommentId.CreateDeclarationId(candidate.OriginalDefinition) ==
-                                    DocumentationCommentId.CreateDeclarationId(memberSymbol!!.OriginalDefinition)
+                            DocumentationCommentId.CreateDeclarationId(memberSymbol!!.OriginalDefinition)
                         ) {
                         return candidate
                     }
@@ -3562,9 +3591,11 @@ partial class CSharpToGSharpTranslator {
             let (storage, suppressed, copy, borrow) = this.ClassifyConstrainedReceiver(recv)
             if storage == nil ||
                 copy &&
-                    DependsOnEnclosingConditionalReceiver(storage) &&
-                    this.state.ConditionalReceiverReplacement == nil ||
-                !suppressed && !copy && !borrow {
+                DependsOnEnclosingConditionalReceiver(storage) &&
+                this.state.ConditionalReceiverReplacement == nil ||
+                !suppressed &&
+                !copy &&
+                !borrow {
                 return false
             }
             let value = this.TranslateExpression(storage)
@@ -3640,12 +3671,11 @@ partial class CSharpToGSharpTranslator {
                 if IsWriteTarget(member) {
                     switch symbol {
                         case property is IPropertySymbol: property.SetMethod
-                        case ev is IEventSymbol
-                            when access.Parent is Microsoft
-                                .CodeAnalysis
-                                .CSharp
-                                .Syntax
-                                .AssignmentExpressionSyntax assignment:
+                        case ev is IEventSymbol when access.Parent is Microsoft
+                            .CodeAnalysis
+                            .CSharp
+                            .Syntax
+                            .AssignmentExpressionSyntax assignment:
                         if assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddAssignmentExpression) {
                             ev.AddMethod
                         } else {
@@ -3681,8 +3711,9 @@ partial class CSharpToGSharpTranslator {
             if method.MethodKind == MethodKind.PropertyGet &&
                 operation is IFieldReferenceOperation{Instance: {} owner} &&
                 owner is not IInstanceReferenceOperation &&
-                TranslationContext.GetRawCSharpOpType(owner, RawRoslynTypeReason.SyntaxDispatch)?.IsReferenceType !=
-                    true &&
+                TranslationContext
+                    .GetRawCSharpOpType(owner, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.IsReferenceType != true &&
                 !MayTranslateAsConstrainedStorage(owner) {
                 return (nil, false, false, false)
             }
@@ -3726,7 +3757,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func IsReadOnlyAutoPropertyStorage(property IPropertySymbol) bool ->
-        property.SetMethod is nil or {IsInitOnly: true} &&
+        property.SetMethod is nil or
+            {IsInitOnly: true} &&
             !property.IsAbstract &&
             property.ContainingType?.TypeKind != TypeKind.Interface &&
             property.DeclaringSyntaxReferences.Any(
@@ -3765,9 +3797,10 @@ partial class CSharpToGSharpTranslator {
                 (
                     field.Instance == nil ||
                         TranslationContext.GetRawCSharpOpType(field.Instance, RawRoslynTypeReason.SyntaxDispatch)
-                    is {IsReferenceType: true} or IPointerTypeSymbol ||
+                    is {IsReferenceType: true} or
+                        IPointerTypeSymbol ||
                         !IsByValueForeachReceiver(field.Instance) &&
-                            this.IsWritableConstrainedReceiver(field.Instance, position)
+                        this.IsWritableConstrainedReceiver(field.Instance, position)
                 )
             case instance is IInstanceReferenceOperation:
             this.IsWritableConstrainedThis(position)
@@ -3797,24 +3830,25 @@ partial class CSharpToGSharpTranslator {
             return field.Field.IsStatic &&
                 enclosing != nil &&
                 enclosing.IsStatic &&
-                enclosing is IFieldSymbol or IPropertySymbol &&
+                enclosing is IFieldSymbol or
+                IPropertySymbol &&
                 SymbolEqualityComparer.Default.Equals(enclosing.ContainingType, field.Field.ContainingType)
         }
 
         private func CanWriteReadOnlyReceiverField(field IFieldReferenceOperation, position int32) bool ->
         this.IsStaticFieldInitializerReceiver(field, position) ||
             this.context.SemanticModel.GetEnclosingSymbol(position) is IMethodSymbol method &&
-                SymbolEqualityComparer.Default.Equals(method.ContainingType, field.Field.ContainingType) &&
-                (
-                    if field.Field.IsStatic {
-                        method.MethodKind == MethodKind.StaticConstructor
-                    } else {
-                        (method.MethodKind == MethodKind.Constructor || method.IsInitOnly) &&
-                            field.Instance is IInstanceReferenceOperation{
-                                ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
-                            }
-                    }
-                )
+            SymbolEqualityComparer.Default.Equals(method.ContainingType, field.Field.ContainingType) &&
+            (
+                if field.Field.IsStatic {
+                    method.MethodKind == MethodKind.StaticConstructor
+                } else {
+                    (method.MethodKind == MethodKind.Constructor || method.IsInitOnly) &&
+                        field.Instance is IInstanceReferenceOperation{
+                            ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
+                        }
+                }
+            )
 
         private func ReceiverRequiresNonNullAssertion(recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
             if this.state.NullableSelectorReceivers.Contains(recv) {
@@ -3849,7 +3883,7 @@ partial class CSharpToGSharpTranslator {
                         )
                 ) ||
                 // ADR-0160: `as` produces a nullable G# local even in oblivious C#.
-                (!this.IsWithinExpressionTreeLambda(recv) && this.IsLocalBoundFromAsExpression(recv))
+            (!this.IsWithinExpressionTreeLambda(recv) && this.IsLocalBoundFromAsExpression(recv))
         }
 
         // Issue #4555: a conditional, switch or `??` composition is nilable when
@@ -3883,15 +3917,17 @@ partial class CSharpToGSharpTranslator {
                             arm.Expression
                         )
                     )
-                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression): OperandMayBeNull(
-                        coalesce.Right
-                    )
-                case coalesceAssignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when coalesceAssignment.IsKind(
+                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                ): OperandMayBeNull(coalesce.Right)
+                case coalesceAssignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when coalesceAssignment.IsKind(
                         Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression
                     ): !this.CoalesceAssignmentResultIsStaticallyNonNull(coalesceAssignment) &&
-                        OperandMayBeNull(coalesceAssignment.Right)
+                    OperandMayBeNull(coalesceAssignment.Right)
                 default: false
             }
         }
@@ -3953,8 +3989,10 @@ partial class CSharpToGSharpTranslator {
             // G# iterator lowering needs the local smart-cast made explicit at
             // the foreach source so the generated generic enumerator stays typed.
             return forEach != nil &&
-                body?.DescendantNodes().OfType[Microsoft.CodeAnalysis.CSharp.Syntax.YieldStatementSyntax]().Any() ==
-                    true
+                body
+                    ?.DescendantNodes()
+                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.YieldStatementSyntax]()
+                    .Any() == true
         }
 
         // ADR-0160: true when `recv` names a local whose declaration initializer is a
@@ -4005,8 +4043,9 @@ partial class CSharpToGSharpTranslator {
             let unwrappedRecv = Unparenthesize(recv)
             if unwrappedRecv == nil ||
                 unwrappedRecv is PostfixUnaryExpressionSyntax &&
-                    unwrappedRecv.RawKind ==
-                        int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
+                unwrappedRecv.RawKind == int32(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) ||
                 unwrappedRecv is ThisExpressionSyntax ||
                 unwrappedRecv is BaseExpressionSyntax ||
                 unwrappedRecv is Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax ||
@@ -4058,16 +4097,12 @@ partial class CSharpToGSharpTranslator {
                     field,
                     RawRoslynTypeReason.SyntaxDispatch
                 )
-                case local is ILocalSymbol
-                    when this.IsWithinExpressionTreeLambda(unwrappedRecv): TranslationContext.GetRawCSharpLocalType(
-                        local,
-                        RawRoslynTypeReason.SyntaxDispatch
-                    )
-                case parameter is IParameterSymbol
-                    when this.IsWithinExpressionTreeLambda(unwrappedRecv): TranslationContext.GetRawCSharpParameterType(
-                        parameter,
-                        RawRoslynTypeReason.SyntaxDispatch
-                    )
+                case local is ILocalSymbol when this.IsWithinExpressionTreeLambda(
+                    unwrappedRecv
+                ): TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                case parameter is IParameterSymbol when this.IsWithinExpressionTreeLambda(
+                    unwrappedRecv
+                ): TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
                 default: default(ITypeSymbol?)
             }
             if !(declared != nil && declared.IsReferenceType == true) {
@@ -4338,18 +4373,18 @@ partial class CSharpToGSharpTranslator {
                 case checkedExpression is Microsoft.CodeAnalysis.CSharp.Syntax.CheckedExpressionSyntax {
                     return this.IsGSharpNullableAnalyzerExpression(checkedExpression.Expression)
                 }
-                case suppression is PostfixUnaryExpressionSyntax
-                    when suppression.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                    ) {
+                case suppression is PostfixUnaryExpressionSyntax when suppression.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) {
                     return false
                 }
                 case conditional is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax {
                     return this.IsGSharpNullableAnalyzerExpression(conditional.WhenTrue) ||
                         this.IsGSharpNullableAnalyzerExpression(conditional.WhenFalse)
                 }
-                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                ) {
                     return this.IsGSharpNullableAnalyzerExpression(coalesce.Right)
                 }
                 case switchExpression is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax {
@@ -4360,14 +4395,20 @@ partial class CSharpToGSharpTranslator {
                     }
                     return false
                 }
-                case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) {
+                case assignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when assignment
+                    .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) {
                     return this.IsGSharpNullableAnalyzerExpression(assignment.Right)
                 }
-                case coalesceAssignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when coalesceAssignment.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression
-                    ) {
+                case coalesceAssignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when coalesceAssignment
+                    .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) {
                     return !this.CoalesceAssignmentResultIsStaticallyNonNull(coalesceAssignment) &&
                         this.IsGSharpNullableAnalyzerExpression(coalesceAssignment.Right)
                 }
@@ -4596,8 +4637,13 @@ partial class CSharpToGSharpTranslator {
                 case lambda is AnonymousFunctionExpressionSyntax {
                     return this.LambdaTypeIsInferred(lambda)
                 }
-                case _ is Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax
-                    when node!!.Parent!!.FirstAncestorOrSelf[Microsoft.CodeAnalysis.SyntaxNode](
+                case _ is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ReturnStatementSyntax when node!!
+                    .Parent!!
+                    .FirstAncestorOrSelf[Microsoft.CodeAnalysis.SyntaxNode](
                         (n Microsoft.CodeAnalysis.SyntaxNode) -> n is AnonymousFunctionExpressionSyntax ||
                             n is BaseMethodDeclarationSyntax ||
                             n is LocalFunctionStatementSyntax ||
@@ -4618,8 +4664,7 @@ partial class CSharpToGSharpTranslator {
                 case clause is EqualsValueClauseSyntax when LocalDeclarationOf(clause) != nil {
                     return !this.LocalKeepsNullableTypeClause(clause)
                 }
-                case initializerExpressionSyntax is InitializerExpressionSyntax
-                    when initializerExpressionSyntax.Parent is ImplicitArrayCreationExpressionSyntax {
+                case initializerExpressionSyntax is InitializerExpressionSyntax when initializerExpressionSyntax.Parent is ImplicitArrayCreationExpressionSyntax {
                     return true
                 }
                 case Microsoft.CodeAnalysis.CSharp.Syntax.CollectionElementSyntax {
@@ -5043,12 +5088,18 @@ partial class CSharpToGSharpTranslator {
                         .CheckedExpressionSyntax {
                         node = node.Parent
                     }
-                    case conditional is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
-                        when conditional.Condition != node {
+                    case conditional is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ConditionalExpressionSyntax when conditional.Condition != node {
                         node = conditional
                     }
-                    case arm is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax
-                        when arm.Expression == node {
+                    case arm is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .SwitchExpressionArmSyntax when arm.Expression == node {
                         node = arm.Parent
                     }
                     case castExpr is CastExpressionSyntax {
@@ -6134,8 +6185,7 @@ partial class CSharpToGSharpTranslator {
                 return slotType
             }
             switch slotType {
-                case typeParameter is ITypeParameterSymbol
-                    when typeParameter.TypeParameterKind == TypeParameterKind.Type {
+                case typeParameter is ITypeParameterSymbol when typeParameter.TypeParameterKind == TypeParameterKind.Type {
                     return this.ResolveReceiverTypeArgument(typeParameter, receiverType, allowSequenceUnwrap) ??
                         slotType
                 }
@@ -6402,8 +6452,7 @@ partial class CSharpToGSharpTranslator {
 
         private func CollectMethodTypeParameterOrdinals(type ITypeSymbol?, ordinals HashSet[int32]) {
             switch type {
-                case typeParameter is ITypeParameterSymbol
-                    when typeParameter.TypeParameterKind == TypeParameterKind.Method {
+                case typeParameter is ITypeParameterSymbol when typeParameter.TypeParameterKind == TypeParameterKind.Method {
                     ordinals.Add(typeParameter.Ordinal)
                 }
                 case array is IArrayTypeSymbol {
@@ -8076,22 +8125,28 @@ partial class CSharpToGSharpTranslator {
                         .CheckedExpressionSyntax {
                         node = node.Parent
                     }
-                    case suppress is PostfixUnaryExpressionSyntax
-                        when suppress.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                        ) {
+                    case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                    ) {
                         node = suppress
                     }
-                    case conditional is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
-                        when conditional.Condition != node {
+                    case conditional is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ConditionalExpressionSyntax when conditional.Condition != node {
                         node = conditional
                     }
-                    case arm is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax
-                        when arm.Expression == node {
+                    case arm is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .SwitchExpressionArmSyntax when arm.Expression == node {
                         node = arm.Parent
                     }
-                    case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                        when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                    case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                    ) {
                         node = coalesce
                     }
                     case castExpr is CastExpressionSyntax {
@@ -8484,22 +8539,28 @@ partial class CSharpToGSharpTranslator {
                         .CheckedExpressionSyntax {
                         node = node.Parent
                     }
-                    case suppress is PostfixUnaryExpressionSyntax
-                        when suppress.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                        ) {
+                    case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                    ) {
                         node = suppress
                     }
-                    case conditional is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
-                        when conditional.Condition != node {
+                    case conditional is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ConditionalExpressionSyntax when conditional.Condition != node {
                         node = conditional
                     }
-                    case arm is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax
-                        when arm.Expression == node {
+                    case arm is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .SwitchExpressionArmSyntax when arm.Expression == node {
                         node = arm.Parent
                     }
-                    case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                        when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                    case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                    ) {
                         node = coalesce
                     }
                     case castExpr is CastExpressionSyntax {
@@ -8643,22 +8704,28 @@ partial class CSharpToGSharpTranslator {
                         .CheckedExpressionSyntax {
                         node = node.Parent
                     }
-                    case suppress is PostfixUnaryExpressionSyntax
-                        when suppress.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                        ) {
+                    case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                    ) {
                         node = suppress
                     }
-                    case conditional is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
-                        when conditional.Condition != node {
+                    case conditional is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ConditionalExpressionSyntax when conditional.Condition != node {
                         node = conditional
                     }
-                    case arm is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax
-                        when arm.Expression == node {
+                    case arm is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .SwitchExpressionArmSyntax when arm.Expression == node {
                         node = arm.Parent
                     }
-                    case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                        when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                    case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                    ) {
                         node = coalesce
                     }
                     case castExpr is CastExpressionSyntax {
@@ -8909,25 +8976,31 @@ partial class CSharpToGSharpTranslator {
                     case checkedExpr is Microsoft.CodeAnalysis.CSharp.Syntax.CheckedExpressionSyntax {
                         top = checkedExpr
                     }
-                    case suppress is PostfixUnaryExpressionSyntax
-                        when suppress.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                        ) {
+                    case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                    ) {
                         top = suppress
                     }
-                    case conditional is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
-                        when conditional.Condition != top {
+                    case conditional is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ConditionalExpressionSyntax when conditional.Condition != top {
                         top = conditional
                         climbedComposed = true
                     }
-                    case arm is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax
-                        when arm.Expression == top &&
-                            arm.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpr {
+                    case arm is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .SwitchExpressionArmSyntax when arm.Expression == top &&
+                        arm.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpr {
                         top = switchExpr
                         climbedComposed = true
                     }
-                    case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                        when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                    case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                    ) {
                         top = coalesce
                         climbedComposed = true
                     }
@@ -10594,7 +10667,8 @@ partial class CSharpToGSharpTranslator {
         private func ResultLambda(
             method IMethodSymbol,
             value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
-        ) AnonymousFunctionExpressionSyntax? -> if method.MethodKind == MethodKind.AnonymousFunction {
+        ) AnonymousFunctionExpressionSyntax? -> if method.MethodKind == MethodKind
+            .AnonymousFunction {
             method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as AnonymousFunctionExpressionSyntax
         } else {
             this.FindResultLambda(value)
@@ -10963,8 +11037,9 @@ partial class CSharpToGSharpTranslator {
             }
             let targetElementType ITypeSymbol? = switch targetType {
                 case targetArr is IArrayTypeSymbol{Rank: 1}: targetArr.ElementType
-                case targetNamed is INamedTypeSymbol{TypeArguments: {Length: 1}}
-                    when HasSingleFlattenedTypeArgument(targetNamed): targetNamed.TypeArguments[0]
+                case targetNamed is INamedTypeSymbol{TypeArguments: {Length: 1}} when HasSingleFlattenedTypeArgument(
+                    targetNamed
+                ): targetNamed.TypeArguments[0]
                 default: default(ITypeSymbol?)
             }
             if targetElementType == nil {
@@ -11127,8 +11202,8 @@ partial class CSharpToGSharpTranslator {
                     (
                         UnwrapTranslatedValue(translated) is ArrayLiteralExpression ||
                             unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax or
-                                ImplicitArrayCreationExpressionSyntax or
-                                CollectionExpressionSyntax
+                            ImplicitArrayCreationExpressionSyntax or
+                            CollectionExpressionSyntax
                     ) {
                     return translated
                 }
@@ -11431,9 +11506,12 @@ partial class CSharpToGSharpTranslator {
                         prefix = JoinPosition(prefix, "0")
                     }
                 }
-                case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when assignment.Right == current &&
-                        assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) {
+                case assignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when assignment.Right == current &&
+                    assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) {
                     let left = Unparenthesize(assignment.Left)
                     if left is TupleExpressionSyntax || left is DeclarationExpressionSyntax {
                         // A deconstruction assignment distributes outer tuple steps to
@@ -13284,10 +13362,11 @@ partial class CSharpToGSharpTranslator {
                 resultAcceptsNil ||
                 IsNullOrSuppressedNull(value) ||
                 value is PostfixUnaryExpressionSyntax &&
-                    value.RawKind ==
-                        int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
-                targetSymbol is IFieldSymbol && targetSymbol.IsConst == true ||
-                targetSymbol is ILocalSymbol && targetSymbol.IsConst == true ||
+                value.RawKind == int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
+                targetSymbol is IFieldSymbol &&
+                targetSymbol.IsConst == true ||
+                targetSymbol is ILocalSymbol &&
+                targetSymbol.IsConst == true ||
                 (this.IsWithinExpressionTreeLambda(value) && !emittedNilableValue) ||
                 this.LambdaResultFeedsNullableObservedInvocation(value) ||
                 !this.TargetWillRemainNonNullableReference(targetType, targetSymbol, value) {
@@ -14606,8 +14685,11 @@ partial class CSharpToGSharpTranslator {
                             } parenthesized: parenthesized
                                 .ParameterList
                                 .Parameters[0]
-                            case ParenthesizedLambdaExpressionSyntax{ParameterList: {Parameters: {Count: 2}}} twoParam
-                                when allowsTwoParams: twoParam.ParameterList.Parameters[0]
+                            case ParenthesizedLambdaExpressionSyntax{
+                                ParameterList: {Parameters: {Count: 2}}
+                            } twoParam when allowsTwoParams: twoParam
+                                .ParameterList
+                                .Parameters[0]
                             default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax?)
                         }
                         let parameterSymbol ISymbol? = if parameter == nil {
@@ -14851,7 +14933,7 @@ partial class CSharpToGSharpTranslator {
                         NullabilityImportAdapter.IsDeclaredNullable(parameterType) ||
                             parameterType.OriginalDefinition?.SpecialType == SpecialType.System_Nullable_T ||
                             // Issue #6702: a parameter the translation widens to `T?`.
-                            this.ShouldPromoteToNullableReference(argParam)
+                        this.ShouldPromoteToNullableReference(argParam)
                     )
             )
 
@@ -14872,6 +14954,13 @@ partial class CSharpToGSharpTranslator {
                     read = parenthesized
                 }
                 if nestedOnly {
+                    if read.Parent is MemberAccessExpressionSyntax materializer &&
+                        materializer.Expression == read &&
+                        materializer.Parent is InvocationExpressionSyntax call &&
+                        call.Expression == materializer &&
+                        this.TryGetWidenedLocalListMaterialization(call, out _) {
+                        continue
+                    }
                     if read.Parent is ElementAccessExpressionSyntax element &&
                         element.Expression == read &&
                         this.NullableScalarReadIsObserved(element) {
@@ -14926,7 +15015,7 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                         (IsNullOrSuppressedNull(binary.Left) || IsNullOrSuppressedNull(binary.Right)) ||
                         binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
-                            binary.Left == read
+                        binary.Left == read
                     case pattern is IsPatternExpressionSyntax: pattern.Expression == read
                     case access is ConditionalAccessExpressionSyntax: access.Expression == read
                     default: false
@@ -14938,13 +15027,342 @@ partial class CSharpToGSharpTranslator {
             return true
         }
 
+        private func TryGetLocalListMaterialization(
+            call InvocationExpressionSyntax,
+            out local ILocalSymbol?,
+            out isArray bool
+        ) bool {
+            local = nil
+            isArray = false
+            let model = this.context.SemanticModel
+            if model.GetNullableContext(call.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) ||
+                HasExplicitTypeArgumentList(call) ||
+                this.context.GetSymbolInfo(call).Symbol is not IMethodSymbol{ReducedFrom: not nil} ||
+                model.GetOperation(call) is not IInvocationOperation invocation ||
+                invocation.TargetMethod.Name != "ToList" ||
+                !SymbolEqualityComparer.Default.Equals(
+                    invocation.TargetMethod.ContainingType,
+                    model.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                ) ||
+                invocation.TargetMethod.Arity != 1 ||
+                !invocation.TargetMethod.TypeArguments[0].IsReferenceType ||
+                MentionsTypeParameter(invocation.TargetMethod.TypeArguments[0]) {
+                return false
+            }
+            let value = WalkUpParentheses(call)
+            let initializer = if value.Parent is InitializerExpressionSyntax{
+                Parent: ImplicitArrayCreationExpressionSyntax array,
+                Expressions: {Count: 1}
+            } {
+                isArray = true
+                WalkUpParentheses(array).Parent
+            } else if value.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.LambdaExpressionSyntax lambda &&
+                lambda.Body == value &&
+                this.context.GetRawCSharpConvertedType(lambda, RawRoslynTypeReason.PrePassAnalysis)
+            is INamedTypeSymbol target &&
+                SymbolEqualityComparer.Default.Equals(
+                    target.OriginalDefinition,
+                    model.Compilation.GetTypeByMetadataName("System.Func`1")
+                ) &&
+                SymbolEqualityComparer.Default.Equals(
+                    target.TypeArguments[0],
+                    TranslationContext.GetRawCSharpReturnType(
+                        invocation.TargetMethod,
+                        RawRoslynTypeReason.OverloadResolution
+                    )
+                ) {
+                WalkUpParentheses(lambda).Parent
+            } else {
+                nil
+            }
+            if initializer is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
+                declarator.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .VariableDeclarationSyntax{Parent: LocalDeclarationStatementSyntax} &&
+                model.GetDeclaredSymbol(declarator) is ILocalSymbol symbol {
+                local = symbol
+                return true
+            }
+            return false
+        }
+
+        private func LocalListReadsAcceptNullableElements(local ILocalSymbol?, isArray bool) bool {
+            if local == nil ||
+                isArray &&
+                !IsImplicitlyTypedLocal(local) ||
+                this.GetNullabilityScope(local) is not{} scope_ ||
+                local.ContainingSymbol is not IMethodSymbol owner {
+                return false
+            }
+            for id in scope_.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if id.Identifier.ValueText != local.Name || !this.BindsTo(id, local) {
+                    continue
+                }
+                if !SymbolEqualityComparer.Default.Equals(
+                    this.context.SemanticModel.GetEnclosingSymbol(id.SpanStart),
+                    owner
+                ) {
+                    return false
+                }
+                let read = WalkUpParentheses(id)
+                let list = switch read.Parent {
+                    case access is ElementAccessExpressionSyntax when isArray &&
+                        access.Expression == read &&
+                        access
+                            .ArgumentList
+                            .Arguments
+                            .Count == 1: cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?](access)
+                    case call is InvocationExpressionSyntax when !isArray &&
+                        call.Expression == read &&
+                        call.ArgumentList.Arguments.Count == 0: call
+                    default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                }
+                if list == nil ||
+                    WalkUpParentheses(list).Parent is not ElementAccessExpressionSyntax element ||
+                    Unparenthesize(element.Expression) != list ||
+                    element.ArgumentList.Arguments.Count != 1 {
+                    return false
+                }
+                let value = WalkUpParentheses(element)
+                if value.Parent is IsPatternExpressionSyntax observation && IsNullConstantPattern(observation.Pattern) {
+                    continue
+                }
+                if value.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax comparison &&
+                    comparison.Kind() is (
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression or
+                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
+                    ) &&
+                    IsNullOrSuppressedNull(if comparison.Left == value { comparison.Right } else { comparison.Left }) &&
+                    this.context.SemanticModel.GetOperation(comparison) is IBinaryOperation operation {
+                    let method = operation.OperatorMethod
+                    if method == nil || method.ContainingType.SpecialType == SpecialType.System_String {
+                        continue
+                    }
+                }
+                return false
+            }
+            return true
+        }
+
+        private func IsWidenedLocalListMaterialization(call InvocationExpressionSyntax, arraySink bool) bool ->
+        this.TryGetWidenedLocalListMaterialization(call, out var isArray) && isArray == arraySink
+
+        // The selector and the emitted storage type must use the same widening decision.
+        private func TryGetWidenedLocalListMaterialization(call InvocationExpressionSyntax, out isArray bool) bool ->
+        this.TryGetWidenedLocalListMaterialization(call, out isArray, out _)
+
+        private func TryGetWidenedLocalListMaterialization(
+            call InvocationExpressionSyntax,
+            out isArray bool,
+            out explicitResult GTypeReference?
+        ) bool {
+            explicitResult = nil
+            if !this.TryGetLocalListMaterialization(call, out var local, out isArray) ||
+                !this.LocalListReadsAcceptNullableElements(local, isArray) ||
+                call.Expression is not MemberAccessExpressionSyntax member {
+                return false
+            }
+            var producer = Unparenthesize(member.Expression)
+            if producer is IdentifierNameSyntax read {
+                if this.context.GetSymbolInfo(read).Symbol is not ILocalSymbol sourceLocal ||
+                    !IsImplicitlyTypedLocal(sourceLocal) ||
+                    sourceLocal.RefKind != RefKind.None ||
+                    sourceLocal
+                        .DeclaringSyntaxReferences
+                        .FirstOrDefault()
+                        ?.GetSyntax() is not VariableDeclaratorSyntax declaration ||
+                    this.GetNullabilityScope(sourceLocal) is not{} scope_ ||
+                    scope_
+                        .DescendantNodes()
+                        .OfType[IdentifierNameSyntax]()
+                        .Any(
+                            (use IdentifierNameSyntax) -> use != read &&
+                                use.Identifier.ValueText == sourceLocal.Name &&
+                                this.BindsTo(use, sourceLocal)
+                        ) {
+                    return false
+                }
+                producer = Unparenthesize(declaration.Initializer?.Value)
+            }
+            let model = this.context.SemanticModel
+            if producer is not InvocationExpressionSyntax selectorCall ||
+                HasExplicitTypeArgumentList(selectorCall) ||
+                model.GetOperation(selectorCall) is not IInvocationOperation projection ||
+                projection.TargetMethod.Name != "Select" ||
+                !SymbolEqualityComparer.Default.Equals(
+                    projection.TargetMethod.ContainingType,
+                    model.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                ) {
+                return false
+            }
+            for argument in selectorCall.ArgumentList.Arguments {
+                if Unparenthesize(argument.Expression) is AnonymousFunctionExpressionSyntax lambda &&
+                    this.TryResolveGenericSelectorParameter(argument, lambda, out _) {
+                    let element = projection.TargetMethod.TypeArguments[1]
+                    if !this.LocalListSelectorResultsCanWiden(lambda, element, out var needsResultType) {
+                        return false
+                    }
+                    if needsResultType {
+                        explicitResult = MakeNullable(this.typeMapper.Map(element, this.context, lambda.GetLocation()))
+                        return explicitResult != nil
+                    }
+                    return GetLambdaResultExpressions(lambda).Any(
+                        (result Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) ->
+                        this.ExpressionMayBeNullAtTopLevel(result, model, allowAmbientNullability: false)
+                    )
+                }
+            }
+            return false
+        }
+
+        private func LocalListSelectorResultsCanWiden(
+            lambda AnonymousFunctionExpressionSyntax,
+            element ITypeSymbol,
+            out needsResultType bool
+        ) bool {
+            needsResultType = false
+            for result in GetLambdaResultExpressions(lambda) {
+                if !this.LocalListSelectorResultCanWiden(result, element, ref needsResultType) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func LocalListSelectorResultCanWiden(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            element ITypeSymbol,
+            ref needsResultType bool
+        ) bool {
+            let value = Unparenthesize(expression) ?? expression
+            let model = this.context.SemanticModel
+            if value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) {
+                return true
+            }
+            if model.GetConversion(value).IsUserDefined ||
+                !SymbolEqualityComparer.Default.Equals(
+                    this.context.GetRawCSharpExpressionType(value, RawRoslynTypeReason.PrePassAnalysis) ??
+                        this.context.GetRawCSharpConvertedType(value, RawRoslynTypeReason.PrePassAnalysis),
+                    element
+                ) {
+                return false
+            }
+            if value is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax ||
+                value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.DefaultLiteralExpression) ||
+                value is CastExpressionSyntax &&
+                model.GetConstantValue(value) is {HasValue: true, Value: nil} {
+                needsResultType = true
+                return true
+            }
+            if value is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional {
+                return this.LocalListSelectorResultCanWiden(conditional.WhenTrue, element, ref needsResultType) &&
+                    this.LocalListSelectorResultCanWiden(conditional.WhenFalse, element, ref needsResultType)
+            }
+            if value is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
+                coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                return this.LocalListSelectorResultCanWiden(coalesce.Left, element, ref needsResultType) &&
+                    this.LocalListSelectorResultCanWiden(coalesce.Right, element, ref needsResultType)
+            }
+            // These expressions keep their CLR type in the emitted callback.
+            return value is IdentifierNameSyntax or
+                Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax ||
+                model.GetOperation(value) is IInvocationOperation{
+                    TargetMethod: {MethodKind: MethodKind.Ordinary, IsGenericMethod: false}
+                }
+        }
+
+        private func ExplicitWidenedLocalListSelectorResult(lambda AnonymousFunctionExpressionSyntax) GTypeReference? {
+            if WalkUpParentheses(lambda).Parent is not ArgumentSyntax argument ||
+                argument.Parent?.Parent is not InvocationExpressionSyntax selector ||
+                this.context.SemanticModel.GetOperation(selector) is not IInvocationOperation projection ||
+                projection.TargetMethod.Name != "Select" ||
+                projection.TargetMethod.Arity != 2 ||
+                !this.LocalListSelectorResultsCanWiden(
+                    lambda,
+                    projection.TargetMethod.TypeArguments[1],
+                    out var needsResultType
+                ) ||
+                !needsResultType {
+                return nil
+            }
+            let use = WalkUpParentheses(selector)
+            if ListMaterializerOfProducer(use) is {} inlineCall {
+                return if this.TryGetWidenedLocalListMaterialization(inlineCall, out _, out var result) {
+                    result
+                } else {
+                    nil
+                }
+            }
+            if use.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
+                this.context.GetDeclaredSymbol(declarator) is ILocalSymbol source &&
+                this.GetNullabilityScope(source) is {} scope_ {
+                for read in scope_.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                    if read.Identifier.ValueText == source.Name &&
+                        this.BindsTo(read, source) &&
+                        ListMaterializerOfProducer(WalkUpParentheses(read)) is {} materializer &&
+                        this.TryGetWidenedLocalListMaterialization(materializer, out _, out var aliasResult) {
+                        return aliasResult
+                    }
+                }
+            }
+            return nil
+        }
+
+        private func ListMaterializerOfProducer(
+            producer Microsoft.CodeAnalysis.SyntaxNode
+        ) InvocationExpressionSyntax? ->
+        if producer.Parent is MemberAccessExpressionSyntax{Parent: InvocationExpressionSyntax call} member &&
+            member.Expression == producer {
+            call
+        } else {
+            nil
+        }
+
+        private func ReportFixedLocalListSelector(
+            lambda AnonymousFunctionExpressionSyntax,
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) {
+            if this.IsExpressionTreeLambda(lambda) ||
+                lambda.Parent is not ArgumentSyntax argument ||
+                argument.Parent?.Parent is not InvocationExpressionSyntax selector ||
+                selector.Parent is not EqualsValueClauseSyntax initializer ||
+                initializer.Parent is not VariableDeclaratorSyntax declarator ||
+                this.context.GetDeclaredSymbol(declarator) is not ILocalSymbol sourceLocal ||
+                this.GetNullabilityScope(sourceLocal) is not{} scope_ ||
+                !this.ExpressionMayBeNullAtTopLevel(value, this.context.SemanticModel, allowAmbientNullability: false) {
+                return
+            }
+            for use in scope_.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if use.Identifier.ValueText == sourceLocal.Name &&
+                    this.BindsTo(use, sourceLocal) &&
+                    use.Parent is MemberAccessExpressionSyntax{Parent: InvocationExpressionSyntax materializer} &&
+                    this.TryGetLocalListMaterialization(materializer, out var local, out var isArray) &&
+                    local != nil &&
+                    !IsImplicitlyTypedLocal(local) &&
+                    !this.LocalListReadsAcceptNullableElements(local, isArray) {
+                    this.context.Report(
+                        TranslationDiagnostic(
+                            "selector-result",
+                            "This selector can return null. Its consumer retains a non-null list element type, so the translated selector checks the result.",
+                            value.GetLocation(),
+                            TranslationSeverity.Warning
+                        ){DiagnosticId = FixedSelectorNullDiagnosticId}
+                    )
+                    return
+                }
+            }
+        }
+
         private func ForEachReadAcceptsNullable(loop ForEachStatementSyntax) bool ->
         this.context.GetDeclaredSymbol(loop) is ILocalSymbol item &&
             (
                 NullabilityImportAdapter.IsDeclaredNullable(
                     TranslationContext.GetRawCSharpLocalType(item, RawRoslynTypeReason.SyntaxDispatch)
                 ) ||
-                    loop.Type.IsVar && this.EveryLocalReadAcceptsNullable(item)
+                    loop.Type.IsVar &&
+                    this.EveryLocalReadAcceptsNullable(item)
             )
 
         private func NullableScalarReadIsObserved(
@@ -14970,7 +15388,8 @@ partial class CSharpToGSharpTranslator {
                         binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression)
                 ) &&
                     (IsNullOrSuppressedNull(binary.Left) || IsNullOrSuppressedNull(binary.Right)) ||
-                    binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) && binary.Left == whole
+                    binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                    binary.Left == whole
                 case pattern is IsPatternExpressionSyntax: pattern.Expression == whole
                 case conditional is ConditionalAccessExpressionSyntax: conditional.Expression == whole
                 case argument is ArgumentSyntax:
@@ -14980,7 +15399,8 @@ partial class CSharpToGSharpTranslator {
                 this.context.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
                     (
                         this.ShouldPromoteToNullableReference(local) ||
-                            IsImplicitlyTypedLocal(local) && this.EveryLocalReadAcceptsNullable(local)
+                            IsImplicitlyTypedLocal(local) &&
+                            this.EveryLocalReadAcceptsNullable(local)
                     )
                 default: false
             }
@@ -15147,18 +15567,22 @@ partial class CSharpToGSharpTranslator {
                     .ThrowExpressionSyntax {
                     return true
                 }
-                case suppression is PostfixUnaryExpressionSyntax
-                    when suppression.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                    ) {
+                case suppression is PostfixUnaryExpressionSyntax when suppression.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) {
                     return !IsNullOrSuppressedNull(suppression.Operand)
                 }
-                case concatenation is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when concatenation.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression) &&
-                        this
-                            .context
-                            .GetRawCSharpExpressionType(concatenation, RawRoslynTypeReason.SyntaxDispatch)
-                            ?.SpecialType == SpecialType.System_String {
+                case concatenation is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .BinaryExpressionSyntax when concatenation.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression
+                    ) &&
+                    this
+                        .context
+                        .GetRawCSharpExpressionType(concatenation, RawRoslynTypeReason.SyntaxDispatch)
+                        ?.SpecialType == SpecialType.System_String {
                     return true
                 }
                 case conditional is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax {
@@ -15206,8 +15630,9 @@ partial class CSharpToGSharpTranslator {
                         ) -> this.GSharpExpressionIsStaticallyNonNull(arm.Expression)
                     )
                 }
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                ) {
                     // Option B (#4364, #5955): a platform-typed fallback propagates `T!`, not bare `T`.
                     return if UnwrapTranslatedValue(translated) is BinaryExpression{Operator: "??"} translatedBinary {
                         this.GSharpExpressionIsStaticallyNonNull(binary.Right, translatedBinary.Right)
@@ -15251,19 +15676,22 @@ partial class CSharpToGSharpTranslator {
                         this.GSharpExpressionIsStaticallyNonNull(assignment.Right)
                     }
                 }
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression
+                ) {
                     return false
                 }
                 case ConditionalAccessExpressionSyntax {
                     return false
                 }
-                case arrayElement is ElementAccessExpressionSyntax
-                    when this.context.GetSymbolInfo(arrayElement).Symbol == nil &&
-                        this.context.GetRawCSharpExpressionType(
-                            arrayElement.Expression,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        ) is IArrayTypeSymbol arrayType {
+                case arrayElement is ElementAccessExpressionSyntax when this
+                    .context
+                    .GetSymbolInfo(arrayElement)
+                    .Symbol == nil &&
+                    this.context.GetRawCSharpExpressionType(
+                        arrayElement.Expression,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    ) is IArrayTypeSymbol arrayType {
                     // Issue #3501: a C# array element read may be flow-proven
                     // non-null at this site (`items[i] != null && …items[i]…`),
                     // but G# never narrows an indexed read — only the DECLARED
@@ -15310,11 +15738,10 @@ partial class CSharpToGSharpTranslator {
                     property,
                     RawRoslynTypeReason.SyntaxDispatch
                 )
-                case method is IMethodSymbol
-                    when method.MethodKind != MethodKind.Constructor: TranslationContext.GetRawCSharpReturnType(
-                        method,
-                        RawRoslynTypeReason.SyntaxDispatch
-                    )
+                case method is IMethodSymbol when method.MethodKind != MethodKind.Constructor: TranslationContext.GetRawCSharpReturnType(
+                    method,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 default: this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.SyntaxDispatch)
             }
             return this.DeclaredValueIsStaticallyNonNull(symbol, type)
@@ -15368,17 +15795,20 @@ partial class CSharpToGSharpTranslator {
                         operands.Add(arm.Expression)
                     }
                 }
-                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                ) {
                     operands.Add(coalesce.Right)
                 }
                 case checkedExpression is Microsoft.CodeAnalysis.CSharp.Syntax.CheckedExpressionSyntax {
                     operands.Add(checkedExpression.Expression)
                 }
-                case coalesceAssignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when coalesceAssignment.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression
-                    ) {
+                case coalesceAssignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when coalesceAssignment
+                    .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) {
                     if includeConvertedNonNullCoalesceAssignment ||
                         !this.CoalesceAssignmentResultIsStaticallyNonNull(coalesceAssignment) {
                         operands.Add(coalesceAssignment.Right)
@@ -17520,7 +17950,8 @@ partial class CSharpToGSharpTranslator {
                 positionalClause.Parent is RecursivePatternSyntax recursivePattern &&
                 (
                     !projectedLocal ||
-                        projectedLocalType != nil && this.DeclaredValueIsStaticallyNonNull(nil, projectedLocalType)
+                        projectedLocalType != nil &&
+                        this.DeclaredValueIsStaticallyNonNull(nil, projectedLocalType)
                 ) &&
                 this.context.SemanticModel.GetOperation(recursivePattern) is IRecursivePatternOperation recursiveOp {
                 let index = positionalClause.Subpatterns.IndexOf(positionalSubpattern)
@@ -17566,11 +17997,9 @@ partial class CSharpToGSharpTranslator {
                 .CSharp
                 .Syntax
                 .ParenthesizedPatternSyntax: this.PatternTestsType(parenthesized.Pattern)
-            case conjunction is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryPatternSyntax
-                when conjunction.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AndPattern): this.PatternTestsType(
-                    conjunction.Left
-                ) ||
-                    this.PatternTestsType(conjunction.Right)
+            case conjunction is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryPatternSyntax when conjunction.IsKind(
+                Microsoft.CodeAnalysis.CSharp.SyntaxKind.AndPattern
+            ): this.PatternTestsType(conjunction.Left) || this.PatternTestsType(conjunction.Right)
             case Microsoft.CodeAnalysis.CSharp.Syntax.TypePatternSyntax, DeclarationPatternSyntax: true
             case recursive is RecursivePatternSyntax: recursive.Type != nil
             case constant is Microsoft.CodeAnalysis.CSharp.Syntax.ConstantPatternSyntax: this.IsTypeReferencePattern(
@@ -17586,8 +18015,10 @@ partial class CSharpToGSharpTranslator {
             let body Microsoft.CodeAnalysis.SyntaxNode? = this.state.CurrentBodyScope
             // Iterator lowering preserves the source collection's nullable
             // element annotation, so yield seams handle their own proof here.
-            if body?.DescendantNodes().OfType[Microsoft.CodeAnalysis.CSharp.Syntax.YieldStatementSyntax]().Any() ==
-                true {
+            if body
+                ?.DescendantNodes()
+                .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.YieldStatementSyntax]()
+                .Any() == true {
                 return false
             }
             for reference in local.DeclaringSyntaxReferences {
@@ -18064,8 +18495,10 @@ partial class CSharpToGSharpTranslator {
                     jump.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.GotoCaseStatement) ||
                         jump.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.GotoDefaultStatement)
                 ) &&
-                    jump.Ancestors().OfType[Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax]().First() ==
-                        switchStatement
+                    jump
+                        .Ancestors()
+                        .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax]()
+                        .First() == switchStatement
             )
 
         /// Issue #5626: gsc narrows the switched local in the guard and the body of a switch section or arm, by
@@ -18485,8 +18918,9 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             let condition = StripParentheses(condition)
             switch condition {
-                case prefix is PrefixUnaryExpressionSyntax
-                    when prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalNotExpression) {
+                case prefix is PrefixUnaryExpressionSyntax when prefix.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalNotExpression
+                ) {
                     return this.TryFindProvingGuardLeaf(
                         prefix.Operand,
                         targetIsThisRoot,
@@ -18500,8 +18934,9 @@ partial class CSharpToGSharpTranslator {
                         rootType
                     )
                 }
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalAndExpression) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalAndExpression
+                ) {
                     if wantNonNullWhenTrue {
                         if this.TryFindProvingGuardLeaf(
                             binary.Right,
@@ -18565,8 +19000,9 @@ partial class CSharpToGSharpTranslator {
                             rootType
                         )
                 }
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression
+                ) {
                     if !wantNonNullWhenTrue {
                         if this.TryFindProvingGuardLeaf(
                             binary.Right,
@@ -18919,36 +19355,36 @@ partial class CSharpToGSharpTranslator {
             let condition = StripParentheses(condition)
             operand = nil
             switch condition {
-                case isExpr is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when isExpr.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression) &&
-                        nonNull &&
-                        this.IsTypeReferencePattern(isExpr.Right) &&
-                        this.TypeTestNarrowing(
-                            this.context.GetRawCSharpExpressionType(isExpr.Right, RawRoslynTypeReason.SyntaxDispatch),
-                            this.GetPatternScrutineeUnderlyingType(isExpr.Left)
-                        ) != nil {
+                case isExpr is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when isExpr.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression
+                ) &&
+                    nonNull &&
+                    this.IsTypeReferencePattern(isExpr.Right) &&
+                    this.TypeTestNarrowing(
+                        this.context.GetRawCSharpExpressionType(isExpr.Right, RawRoslynTypeReason.SyntaxDispatch),
+                        this.GetPatternScrutineeUnderlyingType(isExpr.Left)
+                    ) != nil {
                     operand = isExpr.Left
                     return true
                 }
-                case isPattern is IsPatternExpressionSyntax
-                    when IsNativelyExpressiblePattern(isPattern.Pattern, topLevel: true) &&
-                        TryGetPatternNonNullPolarity(isPattern.Pattern, out var whenTrue) &&
-                        whenTrue == nonNull &&
-                        this.GSharpPatternPreservesNonNullNarrowing(isPattern, whenTrue) &&
-                        !(
-                            this.PatternHasWholeValueCapture(isPattern.Pattern) &&
-                                PatternUsesNativeVariableSyntax(isPattern.Pattern) &&
-                                !this.ConditionUsesNativePatternVariables(GetConditionRoot(isPattern))
-                        ) &&
-                        !isPattern
-                            .Pattern
-                            .DescendantNodesAndSelf()
-                            .Any(
-                                (n Microsoft.CodeAnalysis.SyntaxNode) -> this.ExitedIfConditionNodeMayMutate(
-                                    n,
-                                    targetRoot
-                                )
-                            ) {
+                case isPattern is IsPatternExpressionSyntax when IsNativelyExpressiblePattern(
+                    isPattern.Pattern,
+                    topLevel: true
+                ) &&
+                    TryGetPatternNonNullPolarity(isPattern.Pattern, out var whenTrue) &&
+                    whenTrue == nonNull &&
+                    this.GSharpPatternPreservesNonNullNarrowing(isPattern, whenTrue) &&
+                    !(
+                        this.PatternHasWholeValueCapture(isPattern.Pattern) &&
+                            PatternUsesNativeVariableSyntax(isPattern.Pattern) &&
+                            !this.ConditionUsesNativePatternVariables(GetConditionRoot(isPattern))
+                    ) &&
+                    !isPattern
+                        .Pattern
+                        .DescendantNodesAndSelf()
+                        .Any(
+                            (n Microsoft.CodeAnalysis.SyntaxNode) -> this.ExitedIfConditionNodeMayMutate(n, targetRoot)
+                        ) {
                     operand = isPattern.Expression
                     return true
                 }
@@ -19020,8 +19456,9 @@ partial class CSharpToGSharpTranslator {
                     this.IsActiveDefaultSwitchSection(section) &&
                     section.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax switchStatement &&
                     switchStatement.Sections.Any(
-                        (later Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax) -> later.SpanStart >
-                            section.SpanStart &&
+                        (
+                            later Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax
+                        ) -> later.SpanStart > section.SpanStart &&
                             later.Labels.Any(
                                 (label Microsoft.CodeAnalysis.CSharp.Syntax.SwitchLabelSyntax) -> label
                                     .DescendantNodes(OutsideNestedFunctions)
@@ -19178,14 +19615,14 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             let target Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = switch node {
                 case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax: assignment.Left
-                case prefix is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax
-                    when prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
-                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression): prefix.Operand
-                case postfix is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax
-                    when postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) ||
-                        postfix.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression
-                        ): postfix.Operand
+                case prefix is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax when prefix.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression
+                ) ||
+                    prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression): prefix.Operand
+                case postfix is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax when postfix.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression
+                ) ||
+                    postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression): postfix.Operand
                 default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
             }
             if target == nil {
@@ -19242,32 +19679,45 @@ partial class CSharpToGSharpTranslator {
 
         private func IsSeparateStorageWriteNode(node Microsoft.CodeAnalysis.SyntaxNode) bool {
             let target Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = switch node {
-                case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when !this.context.SemanticModel.GetConversion(assignment.Right).IsUserDefined &&
-                        this
-                            .context
-                            .SemanticModel
-                            .GetOperation(assignment) is not ICompoundAssignmentOperation{
-                                OperatorMethod: not nil
-                            }: assignment.Left
-                case prefix is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax
-                    when(
+                case assignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when !this
+                    .context
+                    .SemanticModel
+                    .GetConversion(assignment.Right)
+                    .IsUserDefined &&
+                    this
+                        .context
+                        .SemanticModel
+                        .GetOperation(assignment) is not ICompoundAssignmentOperation{
+                            OperatorMethod: not nil
+                        }: assignment.Left
+                case prefix is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .PrefixUnaryExpressionSyntax when(
                         prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
                             prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression)
                     ) &&
-                        this
-                            .context
-                            .GetSymbolInfo(prefix)
-                            .Symbol is not IMethodSymbol{MethodKind: MethodKind.UserDefinedOperator}: prefix.Operand
-                case postfix is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax
-                    when(
+                    this
+                        .context
+                        .GetSymbolInfo(prefix)
+                        .Symbol is not IMethodSymbol{MethodKind: MethodKind.UserDefinedOperator}: prefix.Operand
+                case postfix is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .PostfixUnaryExpressionSyntax when(
                         postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) ||
                             postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression)
                     ) &&
-                        this
-                            .context
-                            .GetSymbolInfo(postfix)
-                            .Symbol is not IMethodSymbol{MethodKind: MethodKind.UserDefinedOperator}: postfix.Operand
+                    this
+                        .context
+                        .GetSymbolInfo(postfix)
+                        .Symbol is not IMethodSymbol{MethodKind: MethodKind.UserDefinedOperator}: postfix.Operand
                 default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
             }
             return target != nil && this.IsSeparateStorageWriteTarget(target)
@@ -19289,15 +19739,14 @@ partial class CSharpToGSharpTranslator {
             condition = StripParentheses(condition)
             operand = nil
             switch condition {
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(
-                        if nonNull {
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
-                        } else {
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression
-                        }
-                    ) &&
-                        !this.NullComparisonUsesUserOperator(binary) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    if nonNull {
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
+                    } else {
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression
+                    }
+                ) &&
+                    !this.NullComparisonUsesUserOperator(binary) {
                     if IsNullOrSuppressedNull(binary.Right) {
                         operand = binary.Left
                         return true
@@ -19308,9 +19757,8 @@ partial class CSharpToGSharpTranslator {
                     }
                     return false
                 }
-                case isPattern is IsPatternExpressionSyntax
-                    when IsNullConstantPattern(isPattern.Pattern) &&
-                        (isPattern.Pattern is UnaryPatternSyntax) == nonNull {
+                case isPattern is IsPatternExpressionSyntax when IsNullConstantPattern(isPattern.Pattern) &&
+                    (isPattern.Pattern is UnaryPatternSyntax) == nonNull {
                     operand = isPattern.Expression
                     return true
                 }
@@ -19467,10 +19915,9 @@ partial class CSharpToGSharpTranslator {
                         isThisRoot = true
                         return true
                     }
-                    case memberAccess is MemberAccessExpressionSyntax
-                        when memberAccess.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleMemberAccessExpression
-                        ) {
+                    case memberAccess is MemberAccessExpressionSyntax when memberAccess.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleMemberAccessExpression
+                    ) {
                         {
                             let memberSymbol ISymbol? = this.context.GetSymbolInfo(memberAccess).Symbol
                             if !IsStableMemberSymbol(memberSymbol) {
@@ -19900,18 +20347,24 @@ partial class CSharpToGSharpTranslator {
                     ) ||
                         this.WritesThroughStorage(assignment.Left, isArgument: false)
                 }
-                case prefix is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax
-                    when prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
-                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression) {
+                case prefix is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax when prefix.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression
+                ) ||
+                    prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression) {
                     return this.WritesThroughStorage(prefix.Operand, isArgument: false)
                 }
-                case postfix is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax
-                    when postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) ||
-                        postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression) {
+                case postfix is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax when postfix.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression
+                ) ||
+                    postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression) {
                     return this.WritesThroughStorage(postfix.Operand, isArgument: false)
                 }
-                case addressOf is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax
-                    when addressOf.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddressOfExpression) {
+                case addressOf is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .PrefixUnaryExpressionSyntax when addressOf
+                    .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddressOfExpression) {
                     // The address of a member or an element names storage that a later write can change.
                     return this.WritesThroughStorage(addressOf.Operand, isArgument: true)
                 }
@@ -19968,13 +20421,23 @@ partial class CSharpToGSharpTranslator {
                                 this.AccessorRunsUserCode(indexer, operation.InputType)
                         )
                 }
-                case memberAccess is MemberAccessExpressionSyntax
-                    when memberAccess.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.BaseExpressionSyntax {
+                case memberAccess is MemberAccessExpressionSyntax when memberAccess.Expression is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .BaseExpressionSyntax {
                     // A `base.` property or method access is a call node of its own (`VisitBaseClassCallExpression`).
                     return this.context.GetSymbolInfo(memberAccess).Symbol is IPropertySymbol or IMethodSymbol
                 }
-                case elementAccess is Microsoft.CodeAnalysis.CSharp.Syntax.ElementAccessExpressionSyntax
-                    when elementAccess.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.BaseExpressionSyntax {
+                case elementAccess is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ElementAccessExpressionSyntax when elementAccess.Expression is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .BaseExpressionSyntax {
                     return true
                 }
                 case forEach is CommonForEachStatementSyntax {
@@ -19988,10 +20451,12 @@ partial class CSharpToGSharpTranslator {
                     return !this.LoopHeaderIsLiteralFalse(node) &&
                         this.LoopRegionLosesByReferenceNarrowing(node, rootType)
                 }
-                case identifier is IdentifierNameSyntax
-                    when identifier.Parent is MemberAccessExpressionSyntax{Name: var name} && name == identifier ||
-                        identifier.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.MemberBindingExpressionSyntax ||
-                        identifier.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.NameColonSyntax {
+                case identifier is IdentifierNameSyntax when identifier.Parent is MemberAccessExpressionSyntax{
+                    Name: var name
+                } &&
+                    name == identifier ||
+                    identifier.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.MemberBindingExpressionSyntax ||
+                    identifier.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.NameColonSyntax {
                     // The member access, the member binding or the subpattern classifies the read.
                     return false
                 }
@@ -20781,8 +21246,11 @@ partial class CSharpToGSharpTranslator {
             .StatementSyntax? {
             for var current Microsoft.CodeAnalysis.SyntaxNode? = $guard; current != nil; current = current!!.Parent {
                 switch current.Parent {
-                    case whileLoop is Microsoft.CodeAnalysis.CSharp.Syntax.WhileStatementSyntax
-                        when whileLoop.Condition == current {
+                    case whileLoop is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .WhileStatementSyntax when whileLoop.Condition == current {
                         return if use.SpanStart >= whileLoop.Span.End {
                             cast[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax](whileLoop)
                         } else {
@@ -20841,8 +21309,11 @@ partial class CSharpToGSharpTranslator {
             let readStart = readPosition ?? use.SpanStart
             for var current Microsoft.CodeAnalysis.SyntaxNode? = $guard; current != nil; current = current!!.Parent {
                 switch current.Parent {
-                    case ifStatement is Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax
-                        when ifStatement.Condition == current {
+                    case ifStatement is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .IfStatementSyntax when ifStatement.Condition == current {
                         return if readStart >= ifStatement.Span.End {
                             ifStatement
                         } else {
@@ -21071,14 +21542,14 @@ partial class CSharpToGSharpTranslator {
         private func SiblingOperandHasMemberStorageWrite(node Microsoft.CodeAnalysis.SyntaxNode) bool {
             let target Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = switch node {
                 case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax: assignment.Left
-                case prefix is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax
-                    when prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
-                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression): prefix.Operand
-                case postfix is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax
-                    when postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) ||
-                        postfix.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression
-                        ): postfix.Operand
+                case prefix is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax when prefix.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression
+                ) ||
+                    prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression): prefix.Operand
+                case postfix is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax when postfix.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression
+                ) ||
+                    postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression): postfix.Operand
                 default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
             }
             if target == nil || !this.NodeMayWriteReferenceStorage(node) {
@@ -21131,8 +21602,10 @@ partial class CSharpToGSharpTranslator {
             if stripped == nil {
                 return false
             }
-            if this.context.GetRawCSharpExpressionType(stripped, RawRoslynTypeReason.SyntaxDispatch)?.IsReferenceType ==
-                true {
+            if this
+                .context
+                .GetRawCSharpExpressionType(stripped, RawRoslynTypeReason.SyntaxDispatch)
+                ?.IsReferenceType == true {
                 return true
             }
             return switch stripped {
@@ -21176,7 +21649,7 @@ partial class CSharpToGSharpTranslator {
                             (
                                 rootType != nil &&
                                     node is InvocationExpressionSyntax or
-                                        Microsoft.CodeAnalysis.CSharp.Syntax.InterpolatedStringExpressionSyntax &&
+                                    Microsoft.CodeAnalysis.CSharp.Syntax.InterpolatedStringExpressionSyntax &&
                                     this.InvocationStorageMayWriteType(node, rootType)
                             )
                     ) {
@@ -21210,7 +21683,7 @@ partial class CSharpToGSharpTranslator {
                                 (
                                     rootType != nil &&
                                         node is InvocationExpressionSyntax or
-                                            Microsoft.CodeAnalysis.CSharp.Syntax.InterpolatedStringExpressionSyntax &&
+                                        Microsoft.CodeAnalysis.CSharp.Syntax.InterpolatedStringExpressionSyntax &&
                                         this.InvocationStorageMayWriteType(node, rootType)
                                 ) ||
                                 this.NodeHasRegionReadOrNilCompareEffect(node, loop)
@@ -21704,10 +22177,12 @@ partial class CSharpToGSharpTranslator {
                 case nil {
                     return nil
                 }
-                case suppression is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax
-                    when suppression.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                    ) {
+                case suppression is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .PostfixUnaryExpressionSyntax when suppression
+                    .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
                     return this.ResolveExpressionRegionReceiverTypes(
                         suppression.Operand,
                         regionScope,
@@ -21900,9 +22375,10 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 switch node {
-                    case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                        when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression) &&
-                            this.IsTypeReferencePattern(binary.Right) {
+                    case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression
+                    ) &&
+                        this.IsTypeReferencePattern(binary.Right) {
                         if this.ExpressionNamesSymbol(binary.Left, symbol) &&
                             (
                                 insideRegion ||
@@ -22170,9 +22646,10 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 switch node {
-                    case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                        when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression) &&
-                            this.IsTypeReferencePattern(binary.Right) {
+                    case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression
+                    ) &&
+                        this.IsTypeReferencePattern(binary.Right) {
                         if this.ExpressionNamesLocal(binary.Left, local) {
                             return true
                         }
@@ -22277,9 +22754,10 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 switch node {
-                    case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                        when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression) &&
-                            this.IsTypeReferencePattern(binary.Right) {
+                    case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression
+                    ) &&
+                        this.IsTypeReferencePattern(binary.Right) {
                         if !IsPlainIdentifierSubject(binary.Left) {
                             return true
                         }
@@ -22472,21 +22950,20 @@ partial class CSharpToGSharpTranslator {
                                 TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.SyntaxDispatch)
                             )
                         )
-                        case property is IPropertySymbol
-                            when !property.IsIndexer: (
-                                cast[ITypeSymbol?](
-                                    TranslationContext.GetRawCSharpPropertyType(
-                                        property.OriginalDefinition,
-                                        RawRoslynTypeReason.SyntaxDispatch
-                                    )
-                                ),
-                                cast[ITypeSymbol?](
-                                    TranslationContext.GetRawCSharpPropertyType(
-                                        property,
-                                        RawRoslynTypeReason.SyntaxDispatch
-                                    )
+                        case property is IPropertySymbol when !property.IsIndexer: (
+                            cast[ITypeSymbol?](
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    property.OriginalDefinition,
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                )
+                            ),
+                            cast[ITypeSymbol?](
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    property,
+                                    RawRoslynTypeReason.SyntaxDispatch
                                 )
                             )
+                        )
                         case ev is IEventSymbol: (
                             cast[ITypeSymbol?](
                                 TranslationContext.GetRawCSharpEventType(
@@ -22622,23 +23099,25 @@ partial class CSharpToGSharpTranslator {
             if this.IsSourceSymbol(collectionType) || collectionType is not INamedTypeSymbol namedCollection {
                 return false
             }
-            var closedContract INamedTypeSymbol? = if namedCollection.OriginalDefinition.SpecialType ==
-                SpecialType.System_Collections_Generic_IEnumerable_T {
+            var closedContract INamedTypeSymbol? = if namedCollection
+                .OriginalDefinition
+                .SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T {
                 namedCollection
             } else {
                 namedCollection.AllInterfaces.FirstOrDefault(
-                    (contract INamedTypeSymbol) -> contract.OriginalDefinition.SpecialType ==
-                        SpecialType.System_Collections_Generic_IEnumerable_T
+                    (contract INamedTypeSymbol) -> contract
+                        .OriginalDefinition
+                        .SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
                 )
             }
             let openDefinition = namedCollection.OriginalDefinition
-            var openContract INamedTypeSymbol? = if openDefinition.SpecialType ==
-                SpecialType.System_Collections_Generic_IEnumerable_T {
+            var openContract INamedTypeSymbol? = if openDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T {
                 openDefinition
             } else {
                 openDefinition.AllInterfaces.FirstOrDefault(
-                    (contract INamedTypeSymbol) -> contract.OriginalDefinition.SpecialType ==
-                        SpecialType.System_Collections_Generic_IEnumerable_T
+                    (contract INamedTypeSymbol) -> contract
+                        .OriginalDefinition
+                        .SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
                 )
             }
             if closedContract == nil || openContract == nil || closedContract.TypeArguments.Length == 0 {
@@ -22938,11 +23417,10 @@ partial class CSharpToGSharpTranslator {
                     }
                     let operandSymbol = this.context.GetSymbolInfo(operandId).Symbol
                     let operandType ITypeSymbol? = switch operandSymbol {
-                        case local is ILocalSymbol
-                            when !this.IsDeclaredInRegion(local, regionScope): TranslationContext.GetRawCSharpLocalType(
-                                local,
-                                RawRoslynTypeReason.SyntaxDispatch
-                            )
+                        case local is ILocalSymbol when !this.IsDeclaredInRegion(
+                            local,
+                            regionScope
+                        ): TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
                         case parameter is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
                             parameter,
                             RawRoslynTypeReason.SyntaxDispatch
@@ -23491,19 +23969,29 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                         leftKind != rightKind
                 }
-                case equalsValue is Microsoft.CodeAnalysis.CSharp.Syntax.EqualsValueClauseSyntax
-                    when equalsValue.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax {
+                case equalsValue is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .EqualsValueClauseSyntax when equalsValue.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .VariableDeclaratorSyntax {
                     return this.ExpressionEmitsUnsignedConstantOrPointerConversion(equalsValue.Value)
                 }
                 case ret is Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax when ret.Expression != nil {
                     return this.ExpressionEmitsPointerOrCovariantArrayConversion(ret.Expression!!)
                 }
-                case exprElement is Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionElementSyntax
-                    when exprElement.Parent is Microsoft
-                        .CodeAnalysis
-                        .CSharp
-                        .Syntax
-                        .CollectionExpressionSyntax collection {
+                case exprElement is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ExpressionElementSyntax when exprElement.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .CollectionExpressionSyntax collection {
                     let elementInfoType = this.context.GetRawCSharpExpressionType(
                         exprElement.Expression,
                         RawRoslynTypeReason.SyntaxDispatch
@@ -23942,8 +24430,9 @@ partial class CSharpToGSharpTranslator {
                                         .CSharp
                                         .Syntax
                                         .RefExpressionSyntax: reference.Expression
-                                    case argument is ArgumentSyntax
-                                        when argument.RefKindKeyword.RawKind != 0: argument.Expression
+                                    case argument is ArgumentSyntax when argument
+                                        .RefKindKeyword
+                                        .RawKind != 0: argument.Expression
                                     default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
                                 }
                                 if address != nil {
@@ -24574,8 +25063,9 @@ partial class CSharpToGSharpTranslator {
                                                 reader.GetTypeDefinition(handle).GetInterfaceImplementations().Count > 0
                                         } else if type.AllInterfaces.Any(
                                             (contract INamedTypeSymbol) ->
-                                            CoreStorageEffects.GetComparerContractKind(this.EffectTypeName(contract)) !=
-                                                0
+                                            CoreStorageEffects.GetComparerContractKind(
+                                                this.EffectTypeName(contract)
+                                            ) != 0
                                         ) {
                                             result.Add(type)
                                         }
@@ -24749,8 +25239,9 @@ partial class CSharpToGSharpTranslator {
                                         RawRoslynTypeReason.SyntaxDispatch
                                     ) is INamedTypeSymbol result &&
                                         (
-                                            CoreStorageEffects.GetComparerContractKind(this.EffectTypeName(result)) !=
-                                                0 ||
+                                            CoreStorageEffects.GetComparerContractKind(
+                                                this.EffectTypeName(result)
+                                            ) != 0 ||
                                                 result.AllInterfaces.Any(
                                                     (contract INamedTypeSymbol) ->
                                                     CoreStorageEffects.GetComparerContractKind(
@@ -25076,7 +25567,8 @@ partial class CSharpToGSharpTranslator {
                     for argument in invocation.Arguments {
                         if TranslationContext
                             .GetRawCSharpSymbolType(argument.Parameter, RawRoslynTypeReason.SyntaxDispatch)
-                            ?.TypeKind == TypeKind.Delegate {
+                            ?.TypeKind == TypeKind
+                            .Delegate {
                             if argument
                                 .Value
                                 .Syntax is not Microsoft
@@ -25105,11 +25597,12 @@ partial class CSharpToGSharpTranslator {
                         initializer.Parent is BaseObjectCreationExpressionSyntax {
                         continue
                     }
-                    if target is IFieldSymbol or IPropertySymbol ||
+                    if target is IFieldSymbol or
+                        IPropertySymbol ||
                         target is IParameterSymbol{RefKind: not RefKind.None} ||
                         target is ILocalSymbol{IsRef: true} ||
                         assignment.Left is Microsoft.CodeAnalysis.CSharp.Syntax.ElementAccessExpressionSyntax or
-                            Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax {
+                        Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax {
                         if this.StorageTypesMayOverlap(
                             this.EffectStorageType(
                                 TranslationContext.GetRawCSharpExpressionType(
@@ -25136,7 +25629,8 @@ partial class CSharpToGSharpTranslator {
                     ) {
                     let target = model.GetSymbolInfo(writable.Expression).Symbol
                     if (
-                        target is IFieldSymbol or IPropertySymbol ||
+                        target is IFieldSymbol or
+                            IPropertySymbol ||
                             target is IParameterSymbol{RefKind: not RefKind.None} ||
                             target is ILocalSymbol{IsRef: true} ||
                             writable.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.ElementAccessExpressionSyntax
@@ -25171,7 +25665,7 @@ partial class CSharpToGSharpTranslator {
                     return true
                 } else if child is CommonForEachStatementSyntax iteration {
                     let info = model.GetForEachStatementInfo(iteration)
-                    for target in[]IMethodSymbol?{
+                    for target in[]IMethodSymbol? {
                         info.GetEnumeratorMethod,
                         info.MoveNextMethod,
                         info.CurrentProperty?.GetMethod,
@@ -25247,9 +25741,8 @@ partial class CSharpToGSharpTranslator {
             // holds the nested arrays. A typed receiver writes the type when an element type at any nesting
             // level can overlap it; an erased receiver can be any array. `Initialize` runs value-type
             // constructors only.
-            if !method.IsStatic &&
-                method.ContainingType.SpecialType == SpecialType.System_Array &&
-                method.Name == "SetValue" {
+            if !method.IsStatic && method.ContainingType.SpecialType == SpecialType.System_Array && method.Name ==
+            "SetValue" {
                 var level = this.EffectStorageType(receiverType) as IArrayTypeSymbol
                 if level == nil {
                     return true
@@ -25855,9 +26348,10 @@ partial class CSharpToGSharpTranslator {
                         this.ResolveExpressionRegionReceiverTypes(recv, regionScope) is not{} receiverTypes ||
                         !receiverTypes.All(this.CandidateTypeSupportsStableIndexRead)
                 }
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression) ||
-                        binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression
+                ) ||
+                    binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression) {
                     let leftIsNull = IsNullOrSuppressedNull(binary.Left)
                     let rightIsNull = IsNullOrSuppressedNull(binary.Right)
                     if !leftIsNull && !rightIsNull {
@@ -25902,8 +26396,9 @@ partial class CSharpToGSharpTranslator {
                 case parenthesized is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedPatternSyntax {
                     return this.IsPureNullOrNotNullPattern(parenthesized.Pattern)
                 }
-                case unary is UnaryPatternSyntax
-                    when unary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotPattern) {
+                case unary is UnaryPatternSyntax when unary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotPattern
+                ) {
                     return this.IsPureNullOrNotNullPattern(unary.Pattern)
                 }
                 case constant is Microsoft.CodeAnalysis.CSharp.Syntax.ConstantPatternSyntax {
@@ -25959,10 +26454,12 @@ partial class CSharpToGSharpTranslator {
             var current = StripParentheses(receiver)
             while current != nil {
                 switch current {
-                    case suppression is Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax
-                        when suppression.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                        ) {
+                    case suppression is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .PostfixUnaryExpressionSyntax when suppression
+                        .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
                         current = StripParentheses(suppression.Operand)
                     }
                     case member is MemberAccessExpressionSyntax {
@@ -26115,17 +26612,25 @@ partial class CSharpToGSharpTranslator {
                 current = current.Parent!!
             }
             let target ISymbol? = switch current.Parent {
-                case initializer is Microsoft.CodeAnalysis.CSharp.Syntax.EqualsValueClauseSyntax
-                    when initializer.Parent is Microsoft
-                        .CodeAnalysis
-                        .CSharp
-                        .Syntax
-                        .VariableDeclaratorSyntax declarator: this.context.GetDeclaredSymbol(declarator)
-                case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when object.ReferenceEquals(assignment.Right, current): this
-                        .context
-                        .GetSymbolInfo(assignment.Left)
-                        .Symbol
+                case initializer is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .EqualsValueClauseSyntax when initializer.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .VariableDeclaratorSyntax declarator: this
+                    .context
+                    .GetDeclaredSymbol(declarator)
+                case assignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when object.ReferenceEquals(assignment.Right, current): this
+                    .context
+                    .GetSymbolInfo(assignment.Left)
+                    .Symbol
                 default: default(ISymbol?)
             }
             return target is ILocalSymbol local && local.RefKind == RefKind.RefReadOnly
@@ -26174,9 +26679,14 @@ partial class CSharpToGSharpTranslator {
             .Syntax
             .ExpressionSyntax? {
             switch node {
-                case argument is Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax
-                    when argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword) ||
-                        argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword) {
+                case argument is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ArgumentSyntax when argument
+                    .RefKindKeyword
+                    .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword) ||
+                    argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword) {
                     if argument.Parent?.Parent is InvocationExpressionSyntax call &&
                         this.context.GetSymbolInfo(call).Symbol is IMethodSymbol method &&
                         this.TryGetRewrittenSourceExtensionReceiver(call, method, out var receiver) &&
@@ -26185,16 +26695,15 @@ partial class CSharpToGSharpTranslator {
                     }
                     return argument.Expression
                 }
-                case invocation is InvocationExpressionSyntax
-                    when invocation.Expression is MemberAccessExpressionSyntax receiverAccess &&
-                        this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol method &&
-                        method.ReducedFrom != nil &&
-                        method.ReducedFrom!!.Parameters.Length > 0 &&
-                        method.ReducedFrom!!.Parameters[0].RefKind == RefKind.Ref &&
-                        (
-                            method.ReducedFrom!!.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
-                                this.TryGetStaticExtensionHelper(method, out _, out _)
-                        ) {
+                case invocation is InvocationExpressionSyntax when invocation.Expression is MemberAccessExpressionSyntax receiverAccess &&
+                    this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol method &&
+                    method.ReducedFrom != nil &&
+                    method.ReducedFrom!!.Parameters.Length > 0 &&
+                    method.ReducedFrom!!.Parameters[0].RefKind == RefKind.Ref &&
+                    (
+                        method.ReducedFrom!!.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                            this.TryGetStaticExtensionHelper(method, out _, out _)
+                    ) {
                     return receiverAccess.Expression
                 }
                 default {
@@ -26553,8 +27062,9 @@ partial class CSharpToGSharpTranslator {
                     this.IsActiveDefaultSwitchSection(section) &&
                     section.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax switchStatement &&
                     switchStatement.Sections.Any(
-                        (later Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax) -> later.SpanStart >
-                            section.SpanStart &&
+                        (
+                            later Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax
+                        ) -> later.SpanStart > section.SpanStart &&
                             later.Labels.Any(
                                 (label Microsoft.CodeAnalysis.CSharp.Syntax.SwitchLabelSyntax) -> label
                                     .DescendantNodes(OutsideNestedFunctions)
@@ -26816,7 +27326,9 @@ partial class CSharpToGSharpTranslator {
             if node is Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax or
                 Microsoft.CodeAnalysis.CSharp.Syntax.MemberBindingExpressionSyntax {
                 let accessed ISymbol? = this.context.GetSymbolInfo(node).Symbol
-                return accessed is IMethodSymbol or INamespaceSymbol or ITypeSymbol ||
+                return accessed is IMethodSymbol or
+                    INamespaceSymbol or
+                    ITypeSymbol ||
                     accessed is IFieldSymbol{IsConst: true} ||
                     (accessed is IFieldSymbol{IsStatic: false} field && this.IsSourceSymbol(field))
             }
@@ -26851,7 +27363,11 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
                 let symbol ISymbol? = this.context.GetSymbolInfo(node).Symbol
-                return symbol is ILocalSymbol or IParameterSymbol or ITypeSymbol or INamespaceSymbol or IMethodSymbol ||
+                return symbol is ILocalSymbol or
+                    IParameterSymbol or
+                    ITypeSymbol or
+                    INamespaceSymbol or
+                    IMethodSymbol ||
                     symbol is IFieldSymbol{IsConst: true} ||
                     (symbol is IFieldSymbol{IsStatic: false} field && this.IsSourceSymbol(field))
             }
@@ -26868,7 +27384,8 @@ partial class CSharpToGSharpTranslator {
             if node is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment {
                 return this.IsBuiltInPrimitive(assignment.Left) &&
                     this.IsBuiltInPrimitive(assignment.Right) &&
-                    this.context.GetSymbolInfo(assignment.Left).Symbol is ILocalSymbol or IParameterSymbol
+                    this.context.GetSymbolInfo(assignment.Left).Symbol is ILocalSymbol or
+                    IParameterSymbol
             }
             if node is Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax prefix {
                 return this.IsBuiltInPrimitive(prefix.Operand)
@@ -26900,14 +27417,20 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func NodeEmitsConstantValueEquality(node Microsoft.CodeAnalysis.SyntaxNode) bool -> switch node {
-            case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression) &&
-                    !this.IsTypeReferencePattern(binary.Right): this.ConstantPatternUsesValueEquality(
-                        this.context.GetRawCSharpExpressionType(binary.Left, RawRoslynTypeReason.SyntaxDispatch),
-                        binary.Right
-                    )
-            case constant is Microsoft.CodeAnalysis.CSharp.Syntax.ConstantPatternSyntax
-                when this.IsLoweredComparisonPattern(constant): this.ConstantPatternUsesValueEquality(
+            case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                Microsoft.CodeAnalysis.CSharp.SyntaxKind.IsExpression
+            ) &&
+                !this.IsTypeReferencePattern(binary.Right): this.ConstantPatternUsesValueEquality(
+                    this.context.GetRawCSharpExpressionType(binary.Left, RawRoslynTypeReason.SyntaxDispatch),
+                    binary.Right
+                )
+            case constant is Microsoft
+                .CodeAnalysis
+                .CSharp
+                .Syntax
+                .ConstantPatternSyntax when this.IsLoweredComparisonPattern(
+                    constant
+                ): this.ConstantPatternUsesValueEquality(
                     this.GetPatternComparisonReceiverType(constant),
                     constant.Expression
                 )
@@ -27156,8 +27679,7 @@ partial class CSharpToGSharpTranslator {
                     this.GSharpExpressionIsStaticallyNonNull(value, checkNullableForEachBinding: false)
             ) ||
                 value is PostfixUnaryExpressionSyntax &&
-                    value.RawKind ==
-                        int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
+                value.RawKind == int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
                 this.IsWithinExpressionTreeLambda(value) ||
                 this.IsCallableValueExpression(value) {
                 return false
@@ -27246,23 +27768,25 @@ partial class CSharpToGSharpTranslator {
                             respectDeclaredCallResults
                         )
                     )
-                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when coalesce.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
-                    ): this.NullableReferenceValueMayBeNull(
-                        coalesce.Right,
+                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                ): this.NullableReferenceValueMayBeNull(
+                    coalesce.Right,
+                    respectDeclaredAnnotations,
+                    respectDeclaredCallResults
+                )
+                case coalesceAssignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when coalesceAssignment.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression
+                    ): !this.CoalesceAssignmentResultIsStaticallyNonNull(coalesceAssignment) &&
+                    this.NullableReferenceValueMayBeNull(
+                        coalesceAssignment.Right,
                         respectDeclaredAnnotations,
                         respectDeclaredCallResults
                     )
-                case coalesceAssignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when coalesceAssignment.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression
-                    ): !this.CoalesceAssignmentResultIsStaticallyNonNull(coalesceAssignment) &&
-                        this.NullableReferenceValueMayBeNull(
-                            coalesceAssignment.Right,
-                            respectDeclaredAnnotations,
-                            respectDeclaredCallResults
-                        )
                 case assignment is Microsoft
                     .CodeAnalysis
                     .CSharp
@@ -27345,10 +27869,11 @@ partial class CSharpToGSharpTranslator {
                 return !this.FlowsThroughUserDefinedConversion(value) &&
                     this.DeclaredAwaitedResultIsAnnotatedNullable(awaited)
             }
-            if !(call is InvocationExpressionSyntax) || !this.IsAnnotationsContextWithoutFlowAnalysis(call) ||
+            if !(call is InvocationExpressionSyntax) ||
+                !this.IsAnnotationsContextWithoutFlowAnalysis(call) ||
                 // A user-defined conversion has its own input and result contracts, which
-                // the conversion bridge in `ForgiveNullableReferenceValueCore` decides.
-                this.FlowsThroughUserDefinedConversion(value) {
+            // the conversion bridge in `ForgiveNullableReferenceValueCore` decides.
+            this.FlowsThroughUserDefinedConversion(value) {
                 return false
             }
             // G# narrows a guarded argument, and the call then returns it non-null.
@@ -27518,7 +28043,7 @@ partial class CSharpToGSharpTranslator {
                     current!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax or
                         Microsoft.CodeAnalysis.CSharp.Syntax.CheckedExpressionSyntax or
                         PostfixUnaryExpressionSyntax and
-                            {RawKind: int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)}
+                        {RawKind: int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)}
                 ) {
                     // `!` has no runtime meaning: the arm still flows wherever
                     // the suppressed expression flows.
@@ -27569,33 +28094,47 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             return switch current!!.Parent {
-                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression): coalesce.Left ==
-                        current
+                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                ): coalesce.Left == current
                 case conditionalAccess is ConditionalAccessExpressionSyntax: conditionalAccess.Expression == current
-                case equality is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when equality.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression) ||
-                        equality.IsKind(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
-                        ): IsNullOrSuppressedNull(if equality.Left == current { equality.Right } else { equality.Left })
+                case equality is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when equality.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression
+                ) ||
+                    equality.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
+                    ): IsNullOrSuppressedNull(if equality.Left == current { equality.Right } else { equality.Left })
                 case isPattern is IsPatternExpressionSyntax: isPattern.Expression == current &&
                     IsNullConstantPattern(isPattern.Pattern)
                 case interpolation is InterpolationSyntax: interpolation.Expression == current
-                case concatenation is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when concatenation.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression) &&
-                        this
-                            .context
-                            .GetRawCSharpExpressionType(concatenation, RawRoslynTypeReason.SyntaxDispatch)
-                            ?.SpecialType == SpecialType.System_String: true
-                case appendAssignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when appendAssignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddAssignmentExpression) &&
-                        appendAssignment.Right == current &&
-                        this
-                            .context
-                            .GetRawCSharpExpressionType(appendAssignment, RawRoslynTypeReason.SyntaxDispatch)
-                            ?.SpecialType == SpecialType.System_String: true
-                case asExpression is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when asExpression.IsKind(
+                case concatenation is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .BinaryExpressionSyntax when concatenation.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddExpression
+                    ) &&
+                    this
+                        .context
+                        .GetRawCSharpExpressionType(concatenation, RawRoslynTypeReason.SyntaxDispatch)
+                        ?.SpecialType == SpecialType.System_String: true
+                case appendAssignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when appendAssignment.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddAssignmentExpression
+                    ) &&
+                    appendAssignment.Right == current &&
+                    this
+                        .context
+                        .GetRawCSharpExpressionType(appendAssignment, RawRoslynTypeReason.SyntaxDispatch)
+                        ?.SpecialType == SpecialType.System_String: true
+                case asExpression is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .BinaryExpressionSyntax when asExpression.IsKind(
                         Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression
                     ): asExpression.Left == current
                 case switchScrutinee is Microsoft
@@ -27711,10 +28250,9 @@ partial class CSharpToGSharpTranslator {
                     .SemanticModel
                     .GetEnclosingSymbol(value!!.SpanStart)
                 case arrow is ArrowExpressionClauseSyntax: this.context.GetDeclaredSymbol(arrow.Parent)
-                case lambda is AnonymousFunctionExpressionSyntax
-                    when lambda.Body == current: (
-                        this.GetLambdaTargetDelegateType(lambda)?.DelegateInvokeMethod as ISymbol
-                    )
+                case lambda is AnonymousFunctionExpressionSyntax when lambda.Body == current: (
+                    this.GetLambdaTargetDelegateType(lambda)?.DelegateInvokeMethod as ISymbol
+                )
                 default: default(ISymbol?)
             }
             if target == nil &&
@@ -27945,7 +28483,7 @@ partial class CSharpToGSharpTranslator {
                 current!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax or
                     Microsoft.CodeAnalysis.CSharp.Syntax.CheckedExpressionSyntax or
                     PostfixUnaryExpressionSyntax and
-                        {RawKind: int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)}
+                    {RawKind: int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression)}
             ) ||
                 this.IsNullPreservingReferenceCast(current!!.Parent) ||
                 (
@@ -27979,8 +28517,9 @@ partial class CSharpToGSharpTranslator {
             node Microsoft.CodeAnalysis.SyntaxNode?
         ) bool -> node is CastExpressionSyntax cast &&
             this.context.SemanticModel.GetOperation(cast) is IConversionOperation{OperatorMethod: nil} conversion &&
-            TranslationContext.GetRawCSharpOpType(conversion, RawRoslynTypeReason.SyntaxDispatch)?.IsReferenceType ==
-                true &&
+            TranslationContext
+                .GetRawCSharpOpType(conversion, RawRoslynTypeReason.SyntaxDispatch)
+                ?.IsReferenceType == true &&
             TranslationContext
                 .GetRawCSharpOpType(conversion.Operand, RawRoslynTypeReason.SyntaxDispatch)
                 ?.IsReferenceType == true &&
@@ -28024,23 +28563,21 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             return switch sink {
-                case local is ILocalSymbol
-                    when ExplicitLocalTypeIsNullable(local): (
-                        TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),
-                        local
+                case local is ILocalSymbol when ExplicitLocalTypeIsNullable(local): (
+                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),
+                    local
+                )
+                case widenedLocal is ILocalSymbol when !IsImplicitlyTypedLocal(widenedLocal) &&
+                    TranslationContext
+                        .GetRawCSharpLocalType(widenedLocal, RawRoslynTypeReason.SyntaxDispatch)
+                        .IsReferenceType &&
+                    !this.TargetWillRemainNonNullableReference(
+                        TranslationContext.GetRawCSharpLocalType(widenedLocal, RawRoslynTypeReason.SyntaxDispatch),
+                        widenedLocal
+                    ): (
+                        TranslationContext.GetRawCSharpLocalType(widenedLocal, RawRoslynTypeReason.SyntaxDispatch),
+                        widenedLocal
                     )
-                case widenedLocal is ILocalSymbol
-                    when !IsImplicitlyTypedLocal(widenedLocal) &&
-                        TranslationContext
-                            .GetRawCSharpLocalType(widenedLocal, RawRoslynTypeReason.SyntaxDispatch)
-                            .IsReferenceType &&
-                        !this.TargetWillRemainNonNullableReference(
-                            TranslationContext.GetRawCSharpLocalType(widenedLocal, RawRoslynTypeReason.SyntaxDispatch),
-                            widenedLocal
-                        ): (
-                            TranslationContext.GetRawCSharpLocalType(widenedLocal, RawRoslynTypeReason.SyntaxDispatch),
-                            widenedLocal
-                        )
                 case field is IFieldSymbol: (
                     TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.SyntaxDispatch),
                     field
@@ -28276,8 +28813,7 @@ partial class CSharpToGSharpTranslator {
             // ADR-0186 step 6 (PR 0): a `T!` index argument is checked by gsc.
             if IsNullOrSuppressedNull(value) ||
                 value is PostfixUnaryExpressionSyntax &&
-                    value.RawKind ==
-                        int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
+                value.RawKind == int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
                 this.IsWithinExpressionTreeLambda(value) ||
                 this.PlatformTypedImportNeedsNoBridge(value) {
                 return false
@@ -28832,11 +29368,16 @@ partial class CSharpToGSharpTranslator {
                 }
                 case identifier is IdentifierNameSyntax {
                     // Explicit nullable slots use the guard query even when C# has no flow state.
-                    let type = switch this.context.GetSymbolInfo(identifier).Symbol {
-                        case local is ILocalSymbol
-                            when local.DeclaringSyntaxReferences.Any(
-                                (reference SyntaxReference) -> reference.GetSyntax() is VariableDeclaratorSyntax
-                            ): TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                    let symbol = this.context.GetSymbolInfo(identifier).Symbol
+                    if symbol is ILocalSymbol inferred && this.InferredDisabledLocalStorageIsNullable(inferred) {
+                        return this.InferredDisabledLocalRequiresReceiverCheck(identifier) &&
+                            !this.IsGSharpFlowNarrowedLocal(identifier, requireRoslynFlowNotNull: false) &&
+                            !this.IsGSharpFlowNarrowedLocal(identifier)
+                    }
+                    let type = switch symbol {
+                        case local is ILocalSymbol when local.DeclaringSyntaxReferences.Any(
+                            (reference SyntaxReference) -> reference.GetSyntax() is VariableDeclaratorSyntax
+                        ): TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
                         case parameter is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
                             parameter,
                             RawRoslynTypeReason.SyntaxDispatch
@@ -28861,6 +29402,47 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
             }
+        }
+
+        private func InferredDisabledLocalStorageIsNullable(local ILocalSymbol) bool {
+            if !this.IsObliviousCompilation() &&
+                IsImplicitlyTypedLocal(local) &&
+                local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+            is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} &&
+                Unparenthesize(initializer) is InvocationExpressionSyntax invocation &&
+                !this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(invocation.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) {
+                return if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) {
+                    acceptsNil
+                } else {
+                    this.ReceiverValueIsObliviouslyReadAnnotatedResult(invocation)
+                }
+            }
+            return false
+        }
+
+        private func InferredDisabledLocalRequiresReceiverCheck(identifier IdentifierNameSyntax) bool {
+            let receiver = WalkUpParentheses(identifier)
+            if receiver.Parent is not MemberAccessExpressionSyntax member ||
+                member.Expression != receiver ||
+                this.context.GetSymbolInfo(member).Symbol is not IMethodSymbol method {
+                return true
+            }
+            let extension = method.ReducedFrom ?? method
+            if !extension.IsExtensionMethod || extension.Parameters.Length == 0 {
+                return true
+            }
+            // A reduced extension receiver is an argument, not a dereference.
+            // Only a fixed non-null parameter emitted here needs the new check.
+            let parameter = extension.OriginalDefinition.Parameters[0]
+            let type = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+            return this.IsSourceSymbol(extension) &&
+                type is not ITypeParameterSymbol &&
+                !this.MemberBindsToNullableThisExtension(member) &&
+                this.TargetWillRemainNonNullableReference(type, parameter)
         }
 
         private func ReceiverValueIsPromotedNullable(
@@ -28895,27 +29477,28 @@ partial class CSharpToGSharpTranslator {
                         ) -> this.ReceiverValueIsPromotedNullable(arm.Expression)
                     )
                 }
-                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) {
+                case coalesce is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when coalesce.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
+                ) {
                     return this.ReceiverValueIsPromotedNullable(coalesce.Right)
                 }
-                case coalesceAssignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when coalesceAssignment.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression
-                    ) {
+                case coalesceAssignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when coalesceAssignment
+                    .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) {
                     return !this.CoalesceAssignmentResultIsStaticallyNonNull(coalesceAssignment) &&
                         this.ReceiverValueIsPromotedNullable(coalesceAssignment.Right)
                 }
-                case invocation is InvocationExpressionSyntax
-                    when ObliviousNullabilityAnalyzer.TryGetSynchronousAwaiterTarget(
-                        invocation,
-                        this.context.SemanticModel,
-                        out var awaitedTask
-                    ) {
+                case invocation is InvocationExpressionSyntax when ObliviousNullabilityAnalyzer
+                    .TryGetSynchronousAwaiterTarget(invocation, this.context.SemanticModel, out var awaitedTask) {
                     return this.AwaitedReceiverValueIsPromotedNullable(awaitedTask!!)
                 }
-                case invocation is InvocationExpressionSyntax
-                    when this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol method {
+                case invocation is InvocationExpressionSyntax when this
+                    .context
+                    .GetSymbolInfo(invocation)
+                    .Symbol is IMethodSymbol method {
                     return ObliviousNullabilityAnalyzer.ReturnContractIsNullable(this.context.Compilation, method) ||
                         (
                             !IsTaskLikeEnvelope(
@@ -29073,8 +29656,10 @@ partial class CSharpToGSharpTranslator {
             symbol ISymbol?
         ) bool {
             switch statement {
-                case ifStatement is Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax
-                    when this.IsNullCheckOf(ifStatement.Condition, symbol) {
+                case ifStatement is Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax when this.IsNullCheckOf(
+                    ifStatement.Condition,
+                    symbol
+                ) {
                     return this.AssignsSymbolNonNull(ifStatement.Statement, symbol)
                 }
                 case Microsoft
@@ -29083,10 +29668,9 @@ partial class CSharpToGSharpTranslator {
                     .Syntax
                     .ExpressionStatementSyntax{
                         Expression: Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax coalesce
-                    }
-                    when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) &&
-                        this.BindsTo(coalesce.Left, symbol) &&
-                        !IsNullOrSuppressedNull(coalesce.Right) {
+                    } when coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression) &&
+                    this.BindsTo(coalesce.Left, symbol) &&
+                    !IsNullOrSuppressedNull(coalesce.Right) {
                     return true
                 }
                 default {
@@ -29104,8 +29688,9 @@ partial class CSharpToGSharpTranslator {
             var condition = condition
             condition = StripParentheses(condition)
             switch condition {
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression
+                ) {
                     return this.TryGetNullComparisonNonNullPolarity(binary, symbol, out var whenTrue) && !whenTrue
                 }
                 case isPattern is IsPatternExpressionSyntax when this.BindsToGuardSymbol(isPattern.Expression, symbol) {
@@ -29126,8 +29711,9 @@ partial class CSharpToGSharpTranslator {
             var condition = condition
             condition = StripParentheses(condition)
             switch condition {
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
+                ) {
                     return this.TryGetNullComparisonNonNullPolarity(binary, symbol, out var whenTrue) && whenTrue
                 }
                 case isPattern is IsPatternExpressionSyntax when this.BindsToGuardSymbol(isPattern.Expression, symbol) {
@@ -29203,22 +29789,41 @@ partial class CSharpToGSharpTranslator {
             }
             for var node Microsoft.CodeAnalysis.SyntaxNode? = use; node != nil; node = node!!.Parent {
                 switch node.Parent {
-                    case elseClause is Microsoft.CodeAnalysis.CSharp.Syntax.ElseClauseSyntax
-                        when elseClause.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax ifStatement &&
-                            node == elseClause.Statement &&
-                            this.IsNullCheckOf(ifStatement.Condition, symbol) {
+                    case elseClause is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ElseClauseSyntax when elseClause.Parent is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .IfStatementSyntax ifStatement &&
+                        node == elseClause.Statement &&
+                        this.IsNullCheckOf(ifStatement.Condition, symbol) {
                         return true
                     }
-                    case ifStatement is Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax
-                        when node == ifStatement.Statement && this.IsNonNullCheckOf(ifStatement.Condition, symbol) {
+                    case ifStatement is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .IfStatementSyntax when node == ifStatement.Statement &&
+                        this.IsNonNullCheckOf(ifStatement.Condition, symbol) {
                         return true
                     }
-                    case ternary is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
-                        when node == ternary.WhenFalse && this.IsNullCheckOf(ternary.Condition, symbol) {
+                    case ternary is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ConditionalExpressionSyntax when node == ternary.WhenFalse &&
+                        this.IsNullCheckOf(ternary.Condition, symbol) {
                         return true
                     }
-                    case ternary is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
-                        when node == ternary.WhenTrue && this.IsNonNullCheckOf(ternary.Condition, symbol) {
+                    case ternary is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ConditionalExpressionSyntax when node == ternary.WhenTrue &&
+                        this.IsNonNullCheckOf(ternary.Condition, symbol) {
                         return true
                     }
                 }
@@ -29896,12 +30501,10 @@ partial class CSharpToGSharpTranslator {
                 current = current.Parent
             }
             let materializer InvocationExpressionSyntax? = switch current?.Parent {
-                case member is MemberAccessExpressionSyntax
-                    when member.Expression == current &&
-                        member.Parent is InvocationExpressionSyntax invocation: invocation
-                case argument is ArgumentSyntax
-                    when argument.Expression == current &&
-                        argument.Parent?.Parent is InvocationExpressionSyntax invocation: invocation
+                case member is MemberAccessExpressionSyntax when member.Expression == current &&
+                    member.Parent is InvocationExpressionSyntax invocation: invocation
+                case argument is ArgumentSyntax when argument.Expression == current &&
+                    argument.Parent?.Parent is InvocationExpressionSyntax invocation: invocation
                 default: default(InvocationExpressionSyntax?)
             }
             if materializer == nil || !this.IsEnumerableToArray(materializer) {
@@ -30065,12 +30668,7 @@ partial class CSharpToGSharpTranslator {
             this.context.GetRawCSharpConvertedType(lambda, RawRoslynTypeReason.CSharpConversionClassification)
         )
 
-        private func IsExpressionTreeType(type ITypeSymbol?) bool -> type is INamedTypeSymbol converted &&
-            converted.IsGenericType &&
-            converted.OriginalDefinition.MetadataName == "Expression`1" &&
-            converted.ContainingNamespace?.ToDisplayString() == "System.Linq.Expressions" &&
-            converted.TypeArguments.Length == 1 &&
-            converted.TypeArguments[0].TypeKind == TypeKind.Delegate
+        private func IsExpressionTreeType(type ITypeSymbol?) bool -> CSharpTypeMapper.IsExpressionTreeType(type)
 
         private func GetLambdaTargetDelegateType(lambda AnonymousFunctionExpressionSyntax) INamedTypeSymbol? {
             let convertedType = this.GetProjectedMethodGroupDestinationType(lambda) ??
@@ -30160,8 +30758,11 @@ partial class CSharpToGSharpTranslator {
                         .GetDeclaredSymbol(p)
                     case i is IndexerDeclarationSyntax: this.context.GetDeclaredSymbol(i)
                     case m is MethodDeclarationSyntax: this.context.GetDeclaredSymbol(m)
-                    case acc is AccessorDeclarationSyntax
-                        when acc.Parent?.Parent is BasePropertyDeclarationSyntax bp: this.context.GetDeclaredSymbol(bp)
+                    case acc is AccessorDeclarationSyntax when acc
+                        .Parent
+                        ?.Parent is BasePropertyDeclarationSyntax bp: this
+                        .context
+                        .GetDeclaredSymbol(bp)
                     default: default(ISymbol?)
                 }
             } else if node!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax ret {
@@ -30217,9 +30818,10 @@ partial class CSharpToGSharpTranslator {
         ) ISymbol? {
             for var walk Microsoft.CodeAnalysis.SyntaxNode? = ret.Parent; walk != nil; walk = walk!!.Parent {
                 switch walk {
-                    case acc is AccessorDeclarationSyntax
-                        when acc.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration) &&
-                            acc.Parent?.Parent is BasePropertyDeclarationSyntax bp {
+                    case acc is AccessorDeclarationSyntax when acc.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
+                    ) &&
+                        acc.Parent?.Parent is BasePropertyDeclarationSyntax bp {
                         return this.context.GetDeclaredSymbol(bp)
                     }
                     case m is MethodDeclarationSyntax {
@@ -30509,8 +31111,8 @@ partial class CSharpToGSharpTranslator {
                 case _ is NonNullAssertionExpression: true
                 case _ is CollectionInitializerExpression: true
                 case _ is ArrayLiteralExpression: true
-                case conversion is ConversionExpression
-                    when conversion.IsCheckedReferenceCast && !conversion.TargetType.IsNullable: true
+                case conversion is ConversionExpression when conversion.IsCheckedReferenceCast &&
+                    !conversion.TargetType.IsNullable: true
                 case parenthesized is ParenthesizedExpression: TranslatedExpressionIsStaticallyNonNull(
                     parenthesized.Inner
                 )
@@ -30523,8 +31125,9 @@ partial class CSharpToGSharpTranslator {
                     TranslatedExpressionIsStaticallyNonNull(ifLet.ElseExpression)
                 case switchExpression is SwitchExpression: switchExpression.Arms.Count > 0 &&
                     switchExpression.Arms.All((arm SwitchArm) -> TranslatedExpressionIsStaticallyNonNull(arm.Body))
-                case binary is BinaryExpression
-                    when binary.Operator == "??": TranslatedExpressionIsStaticallyNonNull(binary.Right)
+                case binary is BinaryExpression when binary.Operator == "??": TranslatedExpressionIsStaticallyNonNull(
+                    binary.Right
+                )
                 default: false
             }
 
@@ -30607,8 +31210,11 @@ partial class CSharpToGSharpTranslator {
                         .Syntax
                         .ConditionalExpressionSyntax: conditional.WhenTrue == current ||
                         conditional.WhenFalse == current
-                    case arm is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax: arm.Expression ==
-                        current
+                    case arm is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .SwitchExpressionArmSyntax: arm.Expression == current
                     default: false
                 }
             }
@@ -30653,8 +31259,9 @@ partial class CSharpToGSharpTranslator {
                 .DeclaringSyntaxReferences
                 .Any(
                     (leftDeclaration SyntaxReference) -> right!!.DeclaringSyntaxReferences.Any(
-                        (rightDeclaration SyntaxReference) -> leftDeclaration.SyntaxTree ==
-                            rightDeclaration.SyntaxTree &&
+                        (
+                            rightDeclaration SyntaxReference
+                        ) -> leftDeclaration.SyntaxTree == rightDeclaration.SyntaxTree &&
                             leftDeclaration.Span == rightDeclaration.Span
                     )
                 )
@@ -30681,25 +31288,31 @@ partial class CSharpToGSharpTranslator {
                             current = parenthesized
                             continue
                         }
-                        case ternary is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
-                            when current == ternary.WhenTrue || current == ternary.WhenFalse {
+                        case ternary is Microsoft
+                            .CodeAnalysis
+                            .CSharp
+                            .Syntax
+                            .ConditionalExpressionSyntax when current == ternary.WhenTrue ||
+                            current == ternary.WhenFalse {
                             crossedConditional = true
                             current = ternary
                             continue
                         }
-                        case arm is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax
-                            when current == arm.Expression &&
-                                arm.Parent is Microsoft
-                                    .CodeAnalysis
-                                    .CSharp
-                                    .Syntax
-                                    .SwitchExpressionSyntax switchExpression {
+                        case arm is Microsoft
+                            .CodeAnalysis
+                            .CSharp
+                            .Syntax
+                            .SwitchExpressionArmSyntax when current == arm.Expression &&
+                            arm.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression {
                             crossedConditional = true
                             current = switchExpression
                             continue
                         }
-                        case candidate is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                            when current == candidate.Right {
+                        case candidate is Microsoft
+                            .CodeAnalysis
+                            .CSharp
+                            .Syntax
+                            .AssignmentExpressionSyntax when current == candidate.Right {
                             if !crossedConditional {
                                 return false
                             }
@@ -30739,8 +31352,8 @@ partial class CSharpToGSharpTranslator {
                     RawRoslynTypeReason.SyntaxDispatch
                 ) {
                     case array is IArrayTypeSymbol when parameter.IsParams: array.ElementType
-                    case named is INamedTypeSymbol
-                        when parameter.IsParams && IsSupportedParamsCollectionType(named): named.TypeArguments[0]
+                    case named is INamedTypeSymbol when parameter.IsParams &&
+                        IsSupportedParamsCollectionType(named): named.TypeArguments[0]
                     default: TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
                 }
                 if selectorType is not INamedTypeSymbol delegateType ||
@@ -30770,15 +31383,17 @@ partial class CSharpToGSharpTranslator {
                     RawRoslynTypeReason.SyntaxDispatch
                 )
                 if resultType is INamedTypeSymbol namedResult {
-                    var enumerable INamedTypeSymbol? = if namedResult.OriginalDefinition.SpecialType ==
-                        SpecialType.System_Collections_Generic_IEnumerable_T {
+                    var enumerable INamedTypeSymbol? = if namedResult
+                        .OriginalDefinition
+                        .SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T {
                         namedResult
                     } else {
                         default(INamedTypeSymbol?)
                     }
                     for iface in namedResult.AllInterfaces {
-                        if iface.OriginalDefinition.SpecialType !=
-                            SpecialType.System_Collections_Generic_IEnumerable_T {
+                        if iface
+                            .OriginalDefinition
+                            .SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T {
                             continue
                         }
                         if enumerable != nil && !SymbolEqualityComparer.Default.Equals(enumerable, iface) {

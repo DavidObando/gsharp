@@ -271,7 +271,7 @@ func Build() Holder3521WrongType[int32] ->
                 let arguments []?object? = if entryPoint!!.GetParameters().Length == 0 {
                     default([]?object?)
                 } else {
-                    []object?{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
                 return Convert.ToInt32(entryPoint!!.Invoke(nil, arguments))
             } finally {

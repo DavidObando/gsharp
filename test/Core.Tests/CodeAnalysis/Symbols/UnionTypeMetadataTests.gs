@@ -576,11 +576,7 @@ namespace UnionMeta6366 {
 
             // MissingMembersUnion: [Union] struct with neither Value nor single-param ctors.
             let missingMembersType = metadata.AddTypeDefinition(
-                TypeAttributes.Public |
-                    TypeAttributes.Sealed |
-                    TypeAttributes.SequentialLayout |
-                    TypeAttributes.AnsiClass |
-                    TypeAttributes.BeforeFieldInit,
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit,
                 metadata.GetOrAddString(assemblyName),
                 metadata.GetOrAddString("MissingMembersUnion"),
                 valTypeRef,
@@ -594,10 +590,7 @@ namespace UnionMeta6366 {
             il.OpCode(ILOpCode.Ret)
             let bodyOffset = MethodBodyStreamEncoder(ilStream).AddMethodBody(il)
             let ctorHandle = metadata.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 metadata.GetOrAddString(".ctor"),
                 intCtorSigHandle,
@@ -605,11 +598,7 @@ namespace UnionMeta6366 {
                 MetadataTokens.ParameterHandle(1)
             )
             let missingValueType = metadata.AddTypeDefinition(
-                TypeAttributes.Public |
-                    TypeAttributes.Sealed |
-                    TypeAttributes.SequentialLayout |
-                    TypeAttributes.AnsiClass |
-                    TypeAttributes.BeforeFieldInit,
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit,
                 metadata.GetOrAddString(assemblyName),
                 metadata.GetOrAddString("MissingValueUnion"),
                 valTypeRef,

@@ -243,8 +243,8 @@ class CSharpTypeMapper {
             this.TrackShortenedNamespace(attributeType)
         }
         let aliasTarget string? = switch alias?.Target {
-            case ns is INamespaceSymbol
-                when !ns.IsGlobalNamespace: this.nameAllocator?.GetNamespaceName(ns) ?? ns.ToDisplayString()
+            case ns is INamespaceSymbol when !ns.IsGlobalNamespace: this.nameAllocator?.GetNamespaceName(ns) ??
+                ns.ToDisplayString()
             case type is INamedTypeSymbol: this.QualifiedAliasTarget(type)
             default: default(string?)
         }
@@ -988,8 +988,8 @@ class CSharpTypeMapper {
                 }
                 let symbol ISymbol? = semanticModel.GetSymbolInfo(directive.NamespaceOrType).Symbol
                 var targetName = switch symbol {
-                    case ns is INamespaceSymbol
-                        when !ns.IsGlobalNamespace: names.GetNamespaceName(ns) ?? ns.ToDisplayString()
+                    case ns is INamespaceSymbol when !ns.IsGlobalNamespace: names.GetNamespaceName(ns) ??
+                        ns.ToDisplayString()
                     case namedType is INamedTypeSymbol: this.QualifiedAliasTarget(namedType)
                     default: StripGlobalPrefix(directive.NamespaceOrType.ToString())
                 }
@@ -2073,7 +2073,8 @@ class CSharpTypeMapper {
                     .TupleElements
                     .Select(
                         (e IFieldSymbol, i int32) -> if e.IsImplicitlyDeclared ||
-                            e.Name == "Item" + (i + 1).ToString() {
+                            e.Name == "Item" +
+                            (i + 1).ToString() {
                             default(string?)
                         } else if GSharp
                             .Core
@@ -2139,8 +2140,10 @@ class CSharpTypeMapper {
             }
             if named.ContainingType != nil &&
                 named.Name == "Builder" &&
-                named.ContainingType.OriginalDefinition.ToDisplayString() ==
-                    "System.Collections.Immutable.ImmutableArray<T>" {
+                named
+                    .ContainingType
+                    .OriginalDefinition
+                    .ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" {
                 return NamedTypeReference("Builder", containingType: this.Map(named.ContainingType, context, location))
             }
             if HasGenericContainingType(named) {
@@ -4101,8 +4104,9 @@ class CSharpTypeMapper {
             case parenthesized is ParenthesizedLambdaExpressionSyntax: cast[
                 IEnumerable[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
             ](parenthesized.ParameterList.Parameters)
-            case anonymousMethod is AnonymousMethodExpressionSyntax
-                when anonymousMethod.ParameterList != nil: anonymousMethod.ParameterList!!.Parameters
+            case anonymousMethod is AnonymousMethodExpressionSyntax when anonymousMethod.ParameterList != nil: anonymousMethod
+                .ParameterList!!
+                .Parameters
             default: cast[IEnumerable[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]](
                 Array.Empty[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]()
             )
@@ -6499,19 +6503,122 @@ class CSharpTypeMapper {
             )
         }
 
+        internal func IsExpressionTreeType(type ITypeSymbol?) bool -> type is INamedTypeSymbol converted &&
+            converted.IsGenericType &&
+            converted.OriginalDefinition.MetadataName == "Expression`1" &&
+            converted.ContainingNamespace?.ToDisplayString() == "System.Linq.Expressions" &&
+            converted.TypeArguments.Length == 1 &&
+            converted.TypeArguments[0].TypeKind == TypeKind.Delegate
+
+        internal func QueryUsesQuotedScope(body QueryBodySyntax, model Microsoft.CodeAnalysis.SemanticModel) bool {
+            for clause in body.Clauses {
+                if clause is (LetClauseSyntax or FromClauseSyntax or JoinClauseSyntax) &&
+                    model.GetQueryClauseInfo(clause).OperationInfo.Symbol is IMethodSymbol op &&
+                    op.Parameters.Any(
+                        (parameter IParameterSymbol) -> IsExpressionTreeType(
+                            TranslationContext.GetRawCSharpParameterType(
+                                parameter,
+                                RawRoslynTypeReason.OverloadResolution
+                            )
+                        )
+                    ) {
+                    return true
+                }
+            }
+            return body.Continuation is {} continuation && QueryUsesQuotedScope(continuation.Body, model)
+        }
+
+        internal func IsQueryableQueryClause(
+            clause QueryClauseSyntax,
+            model Microsoft.CodeAnalysis.SemanticModel
+        ) bool -> model
+            .GetQueryClauseInfo(clause)
+            .OperationInfo
+            .Symbol is IMethodSymbol method &&
+            SymbolEqualityComparer.Default.Equals(
+                method.ContainingType,
+                model.Compilation.GetTypeByMetadataName("System.Linq.Queryable")
+            )
+
+        internal func QuotedLetReadIsGuarded(
+            read Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            model Microsoft.CodeAnalysis.SemanticModel
+        ) bool {
+            var read = read
+            while read is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parentheses {
+                read = parentheses.Expression
+            }
+            if read is not IdentifierNameSyntax ||
+                model.GetNullableContext(read.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) ||
+                model.GetSymbolInfo(read).Symbol is not IRangeVariableSymbol rangeVariable ||
+                rangeVariable.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not LetClauseSyntax binding ||
+                binding.Parent is not QueryBodySyntax body ||
+                body.Continuation != nil ||
+                binding.Span.End > read.SpanStart ||
+                !body.Span.Contains(read.Span) ||
+                !IsQueryableQueryClause(binding, model) {
+                return false
+            }
+            if QuotedLetReadIsGuarded(binding.Expression, model) {
+                return true
+            }
+            for clause in body.Clauses {
+                if clause is WhereClauseSyntax where &&
+                    binding.Span.End <= where.SpanStart &&
+                    where.Span.End <= read.SpanStart &&
+                    IsQueryableQueryClause(where, model) &&
+                    model.GetOperation(where.Condition) is IBinaryOperation{
+                        OperatorKind: BinaryOperatorKind.NotEquals
+                    } test {
+                    let method = test.OperatorMethod
+                    if (method == nil || method.ContainingType.SpecialType == SpecialType.System_String) &&
+                        (
+                            GuardComparesRangeWithNull(test.LeftOperand, test.RightOperand, rangeVariable) ||
+                                GuardComparesRangeWithNull(test.RightOperand, test.LeftOperand, rangeVariable)
+                        ) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private func GuardComparesRangeWithNull(
+            candidate IOperation,
+            other IOperation,
+            rangeVariable IRangeVariableSymbol
+        ) bool {
+            return other.ConstantValue.HasValue &&
+                other.ConstantValue.Value == nil &&
+                candidate.SemanticModel is {} model &&
+                candidate.Syntax is IdentifierNameSyntax identifier &&
+                SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier).Symbol, rangeVariable)
+        }
+
         private func AnonymousInitializerAcceptsNil(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             model Microsoft.CodeAnalysis.SemanticModel
         ) bool {
             var expression = expression
-            expression = if expression is Microsoft
-                .CodeAnalysis
-                .CSharp
-                .Syntax
-                .ParenthesizedExpressionSyntax parenthesized {
-                parenthesized.Expression
-            } else {
-                expression
+            if QuotedLetReadIsGuarded(expression, model) {
+                return false
+            }
+            while true {
+                if expression is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
+                    expression = parenthesized.Expression
+                } else if expression is IdentifierNameSyntax &&
+                    model.GetSymbolInfo(expression).Symbol is IRangeVariableSymbol rangeVariable &&
+                    rangeVariable.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is LetClauseSyntax binding &&
+                    binding.SyntaxTree == expression.SyntaxTree &&
+                    binding.Span.End <= expression.SpanStart &&
+                    !model.GetNullableContext(expression.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) &&
+                    binding.FirstAncestorOrSelf[QueryExpressionSyntax]() is {} query &&
+                    query.Body.Continuation == nil &&
+                    IsQueryableQueryClause(binding, model) {
+                    expression = binding.Expression
+                } else {
+                    break
+                }
             }
             return ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(expression, model) ||
                 expression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) ||

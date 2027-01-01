@@ -323,8 +323,9 @@ partial class CSharpToGSharpTranslator {
                         .Values
                         .All(
                             (value TypedConstant) -> value.Value is ITypeSymbol type &&
-                                type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ==
-                                    "global::System.Runtime.CompilerServices.CallConvCdecl"
+                                type.ToDisplayString(
+                                    SymbolDisplayFormat.FullyQualifiedFormat
+                                ) == "global::System.Runtime.CompilerServices.CallConvCdecl"
                         )
             )
             if cdeclOnly {
@@ -469,8 +470,9 @@ partial class CSharpToGSharpTranslator {
                 return -1
             }
 
-            private func MapConstructorArgumentConstant(data AttributeData, index int32) GExpression? -> if index <
-                data.ConstructorArguments.Length &&
+            private func MapConstructorArgumentConstant(data AttributeData, index int32) GExpression? -> if index < data
+                .ConstructorArguments
+                .Length &&
                 data.ConstructorArguments[index].Value is string text {
                 LiteralExpression.String(text)
             } else {
@@ -503,7 +505,8 @@ partial class CSharpToGSharpTranslator {
             let attributeClass INamedTypeSymbol? = attribute.AttributeClass
             return attributeClass != nil &&
                 attributeClass.TypeKind != TypeKind.Error &&
-                attributeClass.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::" + metadataName
+                attributeClass.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::" +
+                metadataName
         }
 
         /// Whether [`method`](paramref) is the definition part of a C#
@@ -547,13 +550,16 @@ partial class CSharpToGSharpTranslator {
             for parameter in method!!.Parameters {
                 if TranslationContext
                     .GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
-                    .SpecialType == SpecialType.System_String {
+                    .SpecialType == SpecialType
+                    .System_String {
                     stringAttributes.Add(parameter.GetAttributes())
                     stringPositions.Add("parameter '${parameter.Name}'")
                 }
             }
-            if TranslationContext.GetRawCSharpReturnType(method!!, RawRoslynTypeReason.InteropMetadata).SpecialType ==
-                SpecialType.System_String {
+            if TranslationContext
+                .GetRawCSharpReturnType(method!!, RawRoslynTypeReason.InteropMetadata)
+                .SpecialType == SpecialType
+                .System_String {
                 stringAttributes.Add(method!!.GetReturnTypeAttributes())
                 stringPositions.Add("the return value")
             }

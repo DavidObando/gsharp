@@ -216,7 +216,7 @@ shared class ImportedSymbolQueries {
     /// @returns `true` for a static imported method.
     func IsStaticImportedMethod(symbol Symbol?) bool -> switch symbol {
         case constructed is ConstructedMetadataMethodSymbol: (constructed.Definition.Flags & MethodAttributes.Static) !=
-            0
+        0
         case method is MetadataMethodSymbol: (method.Flags & MethodAttributes.Static) != 0
         case function is ImportedFunctionSymbol: function.Method.IsStatic
         default: false
@@ -227,8 +227,7 @@ shared class ImportedSymbolQueries {
     /// @returns `true` for a source or imported extension method.
     func IsExtensionMember(symbol Symbol?) bool -> switch symbol {
         case constructed is ConstructedMetadataMethodSymbol: (constructed.Definition.Flags & MethodAttributes.Static) !=
-            0 &&
-            constructed.Definition.IsExtension
+        0 && constructed.Definition.IsExtension
         case method is MetadataMethodSymbol: (method.Flags & MethodAttributes.Static) != 0 && method.IsExtension
         case function is ImportedFunctionSymbol: HasExtensionAttribute(function.Method)
         case function is FunctionSymbol: function.IsExtension
@@ -810,40 +809,67 @@ shared class ImportedSymbolQueries {
                 .GetCustomAttributesData()
                 .Any(
                     (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                        "System.Runtime.CompilerServices.ExtensionAttribute"
+                    "System.Runtime.CompilerServices.ExtensionAttribute"
                 )
         } catch (Exception) {
             return false
         }
     }
 
-    private func SpellLegacyClrType(clrType Type, fallbackType string, recordAnonymous(string) -> string) string {
+    internal func SpellLegacyClrType(
+        clrType Type,
+        fallbackType string,
+        recordAnonymous(string) -> string,
+        typeOfOperand bool = false
+    ) string {
         if clrType.FullName is {} fullNameForPrimitive &&
             MetadataTypeKeys.IsCoreLibrary(clrType.Assembly) &&
             CoreLibCSharpKeywords.TryGetValue(fullNameForPrimitive, out var keyword) {
             return keyword
         }
         if clrType.IsArray {
+            if typeOfOperand {
+                var element = clrType
+                let ranks = System.Text.StringBuilder()
+                // In C# the outer array's rank specifier appears first.
+                for element.IsArray {
+                    ranks.Append('[').Append(',', element.GetArrayRank() - 1).Append(']')
+                    element = element.GetElementType() ?? typeof(object)
+                }
+                return SpellLegacyClrType(element, fallbackType, recordAnonymous, typeOfOperand: true) +
+                    ranks.ToString()
+            }
             let element = clrType.GetElementType()
             let rank = clrType.GetArrayRank()
             let suffix = if rank > 1 { "[${String(',', rank - 1)}]" } else { "[]" }
             return (
-                if element != nil { SpellLegacyClrType(element, fallbackType, recordAnonymous) } else { fallbackType }
-            ) + suffix
+                if element != nil {
+                    SpellLegacyClrType(element, fallbackType, recordAnonymous, typeOfOperand)
+                } else {
+                    fallbackType
+                }
+            ) +
+                suffix
         }
         if clrType.IsPointer {
             let element = clrType.GetElementType()
             return (
                 if element != nil { SpellLegacyClrType(element, fallbackType, recordAnonymous) } else { fallbackType }
-            ) + "*"
+            ) +
+                "*"
         }
-        if clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
-            let definition = clrType.GetGenericTypeDefinition()
+        if clrType.IsGenericType && (!clrType.IsGenericTypeDefinition || typeOfOperand) {
+            let isOpen = clrType.IsGenericTypeDefinition
+            let definition = if isOpen { clrType } else { clrType.GetGenericTypeDefinition() }
             let clrArgs = clrType.GetGenericArguments()
             return FormatNestedLegacyClrCSharpGeneric(
                 definition,
                 clrArgs,
-                (a Type) -> SpellLegacyClrType(a, fallbackType, recordAnonymous)
+                (a Type) -> if isOpen {
+                    ""
+                } else {
+                    SpellLegacyClrType(a, fallbackType, recordAnonymous, typeOfOperand)
+                }
             )
         }
         let fullName = clrType.FullName

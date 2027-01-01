@@ -340,8 +340,9 @@ class Service {
                 )
                 Assert.Contains(
                     returnAttributes,
-                    (a CustomAttributeData) -> a.AttributeType.FullName ==
-                        "System.Runtime.CompilerServices.TupleElementNamesAttribute"
+                    (a CustomAttributeData) -> a
+                        .AttributeType
+                        .FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
                 )
                 Assert.Equal([]uint8{1, 0, 2}, NullableBytes(returnAttributes))
                 for name in[]string{"SuspendedMaybe", "ObliviousSuspendedMaybe"} {
@@ -624,8 +625,9 @@ class Holder {
 
         private func NullableBytes(attributes IEnumerable[CustomAttributeData]) []?uint8 {
             let attribute CustomAttributeData? = attributes.FirstOrDefault(
-                (a CustomAttributeData) -> a.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.NullableAttribute"
+                (a CustomAttributeData) -> a
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.NullableAttribute"
             )
             if attribute == nil {
                 return nil
@@ -642,8 +644,9 @@ class Holder {
 
         private func ContextByte(attributes IEnumerable[CustomAttributeData]) uint8? {
             let attribute CustomAttributeData? = attributes.FirstOrDefault(
-                (a CustomAttributeData) -> a.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.NullableContextAttribute"
+                (a CustomAttributeData) -> a
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
             )
             return attribute?.ConstructorArguments[0].Value as uint8?
         }

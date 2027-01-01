@@ -94,8 +94,11 @@ func Sample() {
             let bodyErrors = result
                 .Diagnostics
                 .Where(
-                    (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Severity ==
-                        GSharp.LanguageServer.Protocol.DiagnosticSeverity.Error
+                    (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Severity == GSharp
+                        .LanguageServer
+                        .Protocol
+                        .DiagnosticSeverity
+                        .Error
                 )
                 .Where(
                     (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Message.Contains(

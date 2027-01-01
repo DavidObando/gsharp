@@ -39,11 +39,7 @@ open class Issue4589ExplicitPropertyAccessorEmitTests {
         let type = CompileToAssembly().GetTypes().Single((t Type) -> t.Name == typeName)
         let property = type
             .GetProperties(
-                BindingFlags.Public |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Instance |
-                    BindingFlags.Static |
-                    BindingFlags.DeclaredOnly
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
             )
             .Single((p PropertyInfo) -> p.Name == propertyName)
         // Issue #4628: collect only the accessors that exist. A get-only

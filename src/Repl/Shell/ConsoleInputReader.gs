@@ -102,8 +102,9 @@ internal open class ConsoleInputReader : IInputReader, IDisposable {
                 let state = ke.ControlKeyState
                 let shift = (state & NativeMethods.SHIFT_PRESSED) != uint32(0)
                 let alt = (state & (NativeMethods.LEFT_ALT_PRESSED | NativeMethods.RIGHT_ALT_PRESSED)) != uint32(0)
-                let control = (state & (NativeMethods.LEFT_CTRL_PRESSED | NativeMethods.RIGHT_CTRL_PRESSED)) !=
-                    uint32(0)
+                let control = (state & (NativeMethods.LEFT_CTRL_PRESSED | NativeMethods.RIGHT_CTRL_PRESSED)) != uint32(
+                    0
+                )
                 let info = ConsoleKeyInfo(char(ke.UnicodeChar), ConsoleKey(vk), shift, alt, control)
                 return InputEvent.FromKey(info)
             }
@@ -136,8 +137,9 @@ internal open class ConsoleInputReader : IInputReader, IDisposable {
                 let state = ke.ControlKeyState
                 let shift = (state & NativeMethods.SHIFT_PRESSED) != uint32(0)
                 let alt = (state & (NativeMethods.LEFT_ALT_PRESSED | NativeMethods.RIGHT_ALT_PRESSED)) != uint32(0)
-                let control = (state & (NativeMethods.LEFT_CTRL_PRESSED | NativeMethods.RIGHT_CTRL_PRESSED)) !=
-                    uint32(0)
+                let control = (state & (NativeMethods.LEFT_CTRL_PRESSED | NativeMethods.RIGHT_CTRL_PRESSED)) != uint32(
+                    0
+                )
                 let info = ConsoleKeyInfo(char(ke.UnicodeChar), ConsoleKey(ke.VirtualKeyCode), shift, alt, control)
                 timedOut = false
                 return InputEvent.FromKey(info)

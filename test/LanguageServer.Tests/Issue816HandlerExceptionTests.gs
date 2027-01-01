@@ -38,14 +38,8 @@ open class Issue816HandlerExceptionTests {
         try {
             File.WriteAllText(
                 Path.Combine(projDir, "Oahu.Cli.Tests.Experiment.gsproj"),
-                "<Project Sdk=\"Gsharp.NET.Sdk\">\n" +
-                    `  <PropertyGroup><OutputType>Library</OutputType><TargetFramework>net10.0</TargetFramework><AssemblyName>Oahu.Cli.Tests.Experiment</AssemblyName></PropertyGroup>
-` +
-                    "  <ItemGroup>\n" +
-                    "    <ProjectReference Include=\"..\\..\\src\\Oahu.Cli\\Oahu.Cli.csproj\" />\n" +
-                    "    <ProjectReference Include=\"..\\..\\src\\Oahu.Cli.App.Experiment\\Oahu.Cli.App.Experiment.gsproj\" />\n" +
-                    "  </ItemGroup>\n" +
-                    "</Project>\n"
+                "<Project Sdk=\"Gsharp.NET.Sdk\">\n" + `  <PropertyGroup><OutputType>Library</OutputType><TargetFramework>net10.0</TargetFramework><AssemblyName>Oahu.Cli.Tests.Experiment</AssemblyName></PropertyGroup>
+` + "  <ItemGroup>\n" + "    <ProjectReference Include=\"..\\..\\src\\Oahu.Cli\\Oahu.Cli.csproj\" />\n" + "    <ProjectReference Include=\"..\\..\\src\\Oahu.Cli.App.Experiment\\Oahu.Cli.App.Experiment.gsproj\" />\n" + "  </ItemGroup>\n" + "</Project>\n"
             )
             let gsPath = Path.Combine(tuiDir, "AppShellTests.gs")
             File.WriteAllText(gsPath, PreAdr0078Source)

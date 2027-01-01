@@ -132,16 +132,14 @@ internal partial class ExpressionBinder {
         TypeSymbol
     ]? {
         let (definitionParameters, typeArguments) = switch level {
-            case StructSymbol{Definition: {} definition} constructed
-                when !object.ReferenceEquals(definition, constructed): (
-                    definition.TypeParameters,
-                    constructed.TypeArguments
-                )
-            case InterfaceSymbol{Definition: {} definition} constructed
-                when !object.ReferenceEquals(definition, constructed): (
-                    definition.TypeParameters,
-                    constructed.TypeArguments
-                )
+            case StructSymbol{Definition: {} definition} constructed when !object.ReferenceEquals(
+                definition,
+                constructed
+            ): (definition.TypeParameters, constructed.TypeArguments)
+            case InterfaceSymbol{Definition: {} definition} constructed when !object.ReferenceEquals(
+                definition,
+                constructed
+            ): (definition.TypeParameters, constructed.TypeArguments)
             default: (ImmutableArray[TypeParameterSymbol].Empty, ImmutableArray[TypeSymbol].Empty)
         }
         if definitionParameters.IsDefaultOrEmpty ||
@@ -1038,6 +1036,10 @@ internal partial class ExpressionBinder {
         // finding (#4350): call that getter exactly ONCE and hoist the
         // reference it returns, so a compound assignment reads and writes the
         // same location even when the getter has side effects.
+        if setter != nil && ReportTemporaryStructSetter(target, location, "this[]") {
+            bindValueForRecovery(elementType)
+            return BoundErrorExpression.WithFailedOperands(target)
+        }
         var referenceTemp LocalVariableSymbol? = nil
         if setter == nil {
             let refGetterCall = Invariant.Required(
@@ -1486,6 +1488,10 @@ internal partial class ExpressionBinder {
                 BoundIndirectAssignmentExpression(nil, BoundVariableExpression(nil, referenceTemp), refValue),
                 previousThroughReference
             )
+        }
+        if ReportTemporaryStructSetter(target, location, "this[]") {
+            bindValueForRecovery(elementType)
+            return BoundErrorExpression.WithFailedOperands(target)
         }
         let ReadElement = func() BoundExpression {
             let read = BoundClrIndexExpression(nil, receiver, finalClrIndexer, capturedArguments, elementType)

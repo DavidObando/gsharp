@@ -473,35 +473,22 @@ Console.WriteLine(target.Text(Label{ Text: "ready" }))`, []string{"4.5", "ready"
 let extended = InstanceTarget()
 Console.WriteLine(inherited.Inherited(Celsius{ Degrees: 4.75 }))
 Console.WriteLine(extended.ExtensionValue(Celsius{ Degrees: 5.25 }))`, []string{"4.75", "5.25"}}
-            yield []object{
-                "overload-competition-prefers-the-conversion-target",
-                `Console.WriteLine(ConversionTargets.Prefer(Celsius{ Degrees: 5.5 }))
-Console.WriteLine(ConversionTargets.PreferText(Label{ Text: "value" }))`,
-                []string{"double", "string"}
-            }
-            yield []object{
-                "generic-and-params-calls",
-                `Console.WriteLine(ConversionTargets.Generic[float64](Celsius{ Degrees: 6.5 }))
+            yield []object{"overload-competition-prefers-the-conversion-target", `Console.WriteLine(ConversionTargets.Prefer(Celsius{ Degrees: 5.5 }))
+Console.WriteLine(ConversionTargets.PreferText(Label{ Text: "value" }))`, []string{"double", "string"}}
+            yield []object{"generic-and-params-calls", `Console.WriteLine(ConversionTargets.Generic[float64](Celsius{ Degrees: 6.5 }))
 Console.WriteLine(ConversionTargets.Params(
     Celsius{ Degrees: 1.25 },
-    Celsius{ Degrees: 2.75 }))`,
-                []string{"6.5", "4"}
-            }
+    Celsius{ Degrees: 2.75 }))`, []string{"6.5", "4"}}
             yield []object{"conversion-beside-a-deferred-lambda", `Console.WriteLine(ConversionTargets.WithLambda(
     Celsius{ Degrees: 6.75 },
     x -> x + 1.0))`, []string{"7.75"}}
-            yield []object{
-                "inferred-generic-identity-beats-a-concrete-conversion",
-                `Console.WriteLine(ConversionTargets.GenericRank(Celsius{ Degrees: 7.0 }))
-Console.WriteLine(ConversionTargets.GenericParamsRank(Celsius{ Degrees: 8.0 }))`,
-                []string{"generic", "generic"}
-            }
-            yield []object{
-                "an-implicit-operator-beats-an-explicit-reference-cross-cast",
-                `Console.WriteLine(ConversionTargets.InterfaceValue(CrossCastSource()))
-Console.WriteLine(ConversionTargets.ParamsDisposable(CrossCastSource()))`,
-                []string{"DisposableValue", "DisposableValue"}
-            }
+            yield []object{"inferred-generic-identity-beats-a-concrete-conversion", `Console.WriteLine(ConversionTargets.GenericRank(Celsius{ Degrees: 7.0 }))
+Console.WriteLine(ConversionTargets.GenericParamsRank(Celsius{ Degrees: 8.0 }))`, []string{"generic", "generic"}}
+            yield []object{"an-implicit-operator-beats-an-explicit-reference-cross-cast", `Console.WriteLine(ConversionTargets.InterfaceValue(CrossCastSource()))
+Console.WriteLine(ConversionTargets.ParamsDisposable(CrossCastSource()))`, []string{
+                "DisposableValue",
+                "DisposableValue"
+            }}
             yield []object{
                 "a-user-conversion-survives-the-erased-mismatch-check",
                 "Console.WriteLine(ConversionTargets.GenericTarget(\n    GenericSource{ Text: \"generic-target\" }))",
@@ -512,12 +499,8 @@ Console.WriteLine(ConversionTargets.ParamsDisposable(CrossCastSource()))`,
                 "Console.WriteLine(GenericStatic[Celsius].InterfaceValue(CrossCastSource()))",
                 []string{"DisposableValue"}
             }
-            yield []object{
-                "imported-conversion-control",
-                `Console.WriteLine(ConversionTargets.StaticValue(Fahrenheit(7.5)))
-Console.WriteLine(ConversionTargets.Prefer(Fahrenheit(8.5)))`,
-                []string{"7.5", "double"}
-            }
+            yield []object{"imported-conversion-control", `Console.WriteLine(ConversionTargets.StaticValue(Fahrenheit(7.5)))
+Console.WriteLine(ConversionTargets.Prefer(Fahrenheit(8.5)))`, []string{"7.5", "double"}}
         }
 
         /// Calls that remain ambiguous or inapplicable.
@@ -553,27 +536,19 @@ Console.WriteLine(ConversionTargets.Prefer(Fahrenheit(8.5)))`,
                 "Console.WriteLine(ConversionTargets.StandardRank(ImportedRankSource()))",
                 "GS0160"
             }
-            yield []object{
-                "constrained-instance-ambiguity-is-reported",
-                `func CallAmbiguous[T IConstrainedTarget](target T, value AmbiguousValue) string {
+            yield []object{"constrained-instance-ambiguity-is-reported", `func CallAmbiguous[T IConstrainedTarget](target T, value AmbiguousValue) string {
     return target.ConstrainedAmbiguous(value)
 }
 
 Console.WriteLine(CallAmbiguous(
     ConstrainedTarget(),
-    AmbiguousValue{ Value: 1 }))`,
-                "GS0160"
-            }
-            yield []object{
-                "constrained-static-ambiguity-is-reported",
-                `func CallStaticAmbiguous[T IStaticConstrainedTarget[T]](value AmbiguousValue) string {
+    AmbiguousValue{ Value: 1 }))`, "GS0160"}
+            yield []object{"constrained-static-ambiguity-is-reported", `func CallStaticAmbiguous[T IStaticConstrainedTarget[T]](value AmbiguousValue) string {
     return T.ConstrainedStaticAmbiguous(value)
 }
 
 Console.WriteLine(CallStaticAmbiguous[StaticConstrainedTarget](
-    AmbiguousValue{ Value: 1 }))`,
-                "GS0160"
-            }
+    AmbiguousValue{ Value: 1 }))`, "GS0160"}
         }
 
         private func RunAndExpect(

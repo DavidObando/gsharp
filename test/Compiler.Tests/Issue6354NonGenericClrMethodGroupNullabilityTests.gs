@@ -67,36 +67,26 @@ class Issue6354NonGenericClrMethodGroupNullabilityTests {
                 .WithNullableContextOptions(NullableContextOptions.Enable)
                 .WithSpecificDiagnosticOptions(csErrors)
 
-            let badRetCs = CSharpCompilation.Create(
-                "NativeBadReturn",
-                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+            let badRetCs = CSharpCompilation.Create("NativeBadReturn", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 using System;
 using NonGenericNullabilityControl;
 public static class Probe
 {
     public static Func<string, string> Bad() => Api.NonGenericEcho;
 }
-`)},
-                references,
-                csOptions
-            )
+`)}, references, csOptions)
             let badRetResult = badRetCs.Emit(Path.Combine(tempDir, "NativeBadReturn.dll"))
             Assert.False(badRetResult.Success)
             Assert.Contains(badRetResult.Diagnostics, (d Diagnostic) -> d.Id == "CS8619" || d.Id == "CS8621")
 
-            let badParamCs = CSharpCompilation.Create(
-                "NativeBadParam",
-                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+            let badParamCs = CSharpCompilation.Create("NativeBadParam", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 using System;
 using NonGenericNullabilityControl;
 public static class Probe
 {
     public static Func<string?, string?> Bad() => Api.NonGenericEcho;
 }
-`)},
-                references,
-                csOptions
-            )
+`)}, references, csOptions)
             let badParamResult = badParamCs.Emit(Path.Combine(tempDir, "NativeBadParam.dll"))
             Assert.False(badParamResult.Success)
             Assert.Contains(badParamResult.Diagnostics, (d Diagnostic) -> d.Id == "CS8622")
@@ -2438,18 +2428,13 @@ Console.WriteLine("after:" + (ev.Raise() ?? "none"))
                 .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .Append(cast[MetadataReference](MetadataReference.CreateFromFile(channelsPath)))
                 .ToArray()
-            let chanComp = CSharpCompilation.Create(
-                "ChanInternLib",
-                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable disable
+            let chanComp = CSharpCompilation.Create("ChanInternLib", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable disable
 using System.Threading.Channels;
 namespace ChanInternTest;
 public sealed class ChanHolder
 {
     public Channel<int> MakeChannel(object x) => Channel.CreateUnbounded<int>();
-}`)},
-                tpa,
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-            )
+}`)}, tpa, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             let emitRes = chanComp.Emit(chanLibPath)
             Assert.True(emitRes.Success, string.Join("\n", emitRes.Diagnostics))
             let exePath = Path.Combine(tempDir, "ChanProjectionIntern.dll")

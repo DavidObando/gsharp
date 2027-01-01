@@ -59,7 +59,9 @@ public struct Point : IEqualityOperators<Point, Point, bool> {
 public static class Demo {
     public static string Run() => "ok";
 }
-`, inspect: (context TranslationContext) -> {
+`, inspect: (
+            context TranslationContext
+        ) -> {
             Assert.DoesNotContain(
                 context.Diagnostics,
                 (d TranslationDiagnostic) -> d.DiagnosticId == ExpectedDiagnosticId

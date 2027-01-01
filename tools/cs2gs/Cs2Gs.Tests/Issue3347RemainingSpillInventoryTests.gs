@@ -155,8 +155,7 @@ class Issue3347RemainingSpillInventoryTests {
 </Project>
 `)
             // Emit a stale Debug ref/bin assembly without the `isRefReturn` parameter.
-            let staleProject = CSharpProjectLoader.LoadInMemory(
-                [](string, string){("LambdaExpression.cs", `namespace Cs2Gs.CodeModel.Ast
+            let staleProject = CSharpProjectLoader.LoadInMemory([](string, string){("LambdaExpression.cs", `namespace Cs2Gs.CodeModel.Ast
 {
     public sealed class LambdaExpression
     {
@@ -167,9 +166,7 @@ class Issue3347RemainingSpillInventoryTests {
 
         public bool IsFunctionLiteral { get; }
     }
-}`)},
-                assemblyName: "Cs2Gs.CodeModel"
-            )
+}`)}, assemblyName: "Cs2Gs.CodeModel")
             for relativeDir in[]string{
                 Path.Combine("obj", "Debug", "net10.0", "ref"),
                 Path.Combine("obj", "Debug", "net10.0", "refint"),
@@ -576,8 +573,9 @@ public static class C
             .DescendantNodes()
             .OfType[PostfixUnaryExpressionSyntax]()
             .Count(
-                (postfix PostfixUnaryExpressionSyntax) -> postfix.RawKind ==
-                    int32(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) &&
+                (postfix PostfixUnaryExpressionSyntax) -> postfix.RawKind == int32(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) &&
                     UnwrapCSharpParentheses(postfix.Operand) is Microsoft
                         .CodeAnalysis
                         .CSharp

@@ -160,15 +160,10 @@ open class Issue1750TriageFingerprintStabilityTests {
         // Two otherwise-identical compile errors that only differ by what a
         // string literal happens to contain must dedup to the same
         // fingerprint (the construct kind is a fingerprint component).
-        let emittedOtherLiteral = EmittedGsFile(
-            "/abs/Sample.gs",
-            "corpus_Sample/Sample.gs",
-            "/abs/Sample.cs",
-            `func F() {
+        let emittedOtherLiteral = EmittedGsFile("/abs/Sample.gs", "corpus_Sample/Sample.gs", "/abs/Sample.cs", `func F() {
     let msg = "while you wait"
 }
-`
-        )
+`)
         let otherLiteralArtifact = builder.CompileError(diagnostic, emittedOtherLiteral)
         Assert.Equal(artifact.Fingerprint, otherLiteralArtifact.Fingerprint)
     }
@@ -218,22 +213,12 @@ open class Issue1750TriageFingerprintStabilityTests {
     func CompileError_DifferentModifierPrefixedConstructs_ProduceDifferentFingerprints() {
         let builder = TriageBuilder("run_1", "2026-06-21T20:00:00Z", "0.2.0+abc", "corpus/Sample")
         let diagnostic = GscDiagnostic("GS0313", "unexpected token", "error", "Sample.gs", 1, 5)
-        let emittedSealedClass = EmittedGsFile(
-            "/abs/Sample.gs",
-            "corpus_Sample/Sample.gs",
-            "/abs/Sample.cs",
-            `sealed class Shape {
+        let emittedSealedClass = EmittedGsFile("/abs/Sample.gs", "corpus_Sample/Sample.gs", "/abs/Sample.cs", `sealed class Shape {
 }
-`
-        )
-        let emittedAsyncFunc = EmittedGsFile(
-            "/abs/Sample.gs",
-            "corpus_Sample/Sample.gs",
-            "/abs/Sample.cs",
-            `async func Bump() {
+`)
+        let emittedAsyncFunc = EmittedGsFile("/abs/Sample.gs", "corpus_Sample/Sample.gs", "/abs/Sample.cs", `async func Bump() {
 }
-`
-        )
+`)
         let a = builder.CompileError(diagnostic, emittedSealedClass)
         let b = builder.CompileError(diagnostic, emittedAsyncFunc)
         Assert.NotEqual(a.OffendingCSharpConstruct!!.Kind, b.OffendingCSharpConstruct!!.Kind)
@@ -266,22 +251,12 @@ open class Issue1750TriageFingerprintStabilityTests {
     func CompileError_InlineStruct_MatchesPlainStructButNotFunc() {
         let builder = TriageBuilder("run_1", "2026-06-21T20:00:00Z", "0.2.0+abc", "corpus/Sample")
         let diagnostic = GscDiagnostic("GS0313", "unexpected token", "error", "Sample.gs", 1, 5)
-        let emittedInlineStruct = EmittedGsFile(
-            "/abs/Sample.gs",
-            "corpus_Sample/Sample.gs",
-            "/abs/Sample.cs",
-            `inline struct Foo {
+        let emittedInlineStruct = EmittedGsFile("/abs/Sample.gs", "corpus_Sample/Sample.gs", "/abs/Sample.cs", `inline struct Foo {
 }
-`
-        )
-        let emittedPlainStruct = EmittedGsFile(
-            "/abs/Sample.gs",
-            "corpus_Sample/Sample.gs",
-            "/abs/Sample.cs",
-            `struct Foo {
+`)
+        let emittedPlainStruct = EmittedGsFile("/abs/Sample.gs", "corpus_Sample/Sample.gs", "/abs/Sample.cs", `struct Foo {
 }
-`
-        )
+`)
         let emittedFunc = EmittedGsFile("/abs/Sample.gs", "corpus_Sample/Sample.gs", "/abs/Sample.cs", `func Foo() {
 }
 `)

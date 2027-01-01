@@ -15,9 +15,9 @@ import System.Reflection
 /// Model-agnostic type queries over both handle-backed metadata symbols and legacy reflection symbols (ADR-0209 PR 6c).
 internal shared class MetadataTypeSymbolQueries {
     private const StaticHierarchyFlags BindingFlags = BindingFlags.Public |
-        BindingFlags.NonPublic |
-        BindingFlags.Static |
-        BindingFlags.FlattenHierarchy
+    BindingFlags.NonPublic |
+    BindingFlags.Static |
+    BindingFlags.FlattenHierarchy
     internal const MaxExactProjectionDepth int32 = 512
 
     /// Unwraps custom modifiers, lazy nullability annotations, platform wrappers,
@@ -2276,8 +2276,8 @@ internal shared class MetadataTypeSymbolQueries {
             enqueue(rootClr)
         }
         let bindingFlags = BindingFlags.Public |
-            BindingFlags.DeclaredOnly |
-            (if candidate.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
+        BindingFlags.DeclaredOnly |
+        (if candidate.IsStatic { BindingFlags.Static } else { BindingFlags.Instance })
         while clrInterfaces.Count > 0 {
             let clrIface = clrInterfaces.Dequeue()
             for method in clrIface.GetMethods(bindingFlags) {
@@ -2337,7 +2337,7 @@ internal shared class MetadataTypeSymbolQueries {
                         if !accessorHandle.IsNil &&
                             (
                                 definition.Module.Reader.GetMethodDefinition(accessorHandle).Attributes &
-                                    MethodAttributes.Static
+                                MethodAttributes.Static
                             ) != 0 {
                             return OwnerTypeMatchesReflectionType(current, propInfo.DeclaringType)
                         }

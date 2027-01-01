@@ -120,12 +120,8 @@ run()`).Replace("CC", convention).Replace("LIBRARY", library).Replace("EXPORT", 
         // System.IntPtr, so a `nint` operand always matches, a boxed `nuint`
         // (UIntPtr) never does, and a direct `nuint` operand is rejected at
         // compile time with GS0637.
-        let rejectedDirectNuint = Compilation(
-            SyntaxTree.Parse(
-                `unsafe func asFromNuint(address nuint) bool -> (address as (unmanaged[Cdecl] () -> int32)?) == nil
-asFromNuint(0)`
-            )
-        ).GetDiagnostics()
+        let rejectedDirectNuint = Compilation(SyntaxTree.Parse(`unsafe func asFromNuint(address nuint) bool -> (address as (unmanaged[Cdecl] () -> int32)?) == nil
+asFromNuint(0)`)).GetDiagnostics()
         Assert.Equal("GS0637", Assert.Single(rejectedDirectNuint, (d Diagnostic) -> d.IsError).Id)
         Assert.Equal(
             string.Join(Environment.NewLine, "True", "True", "True", "False", "True", "-2", "True") +

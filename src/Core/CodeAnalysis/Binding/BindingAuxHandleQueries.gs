@@ -381,7 +381,7 @@ internal shared class BindingAuxHandleQueries {
         }
         return bare is ImportedTypeSymbol &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
-            clr.IsClass
+            ClrTypeUtilities.SafeIsClass(clr)
     }
 
     /// Tells whether [`type`](paramref) is an imported non-interface, non-value, non-enum reference class
@@ -1872,7 +1872,8 @@ internal shared class BindingAuxHandleQueries {
             return ClrTypeUtilities.AreSame(targetReflectionType, typeof(object)) ||
                 ClrTypeUtilities.AreSame(targetReflectionType, typeof(Delegate)) ||
                 ClrTypeUtilities.AreSame(targetReflectionType, typeof(MulticastDelegate)) ||
-                targetReflectionType.FullName is "System.ICloneable" or "System.Runtime.Serialization.ISerializable"
+                targetReflectionType.FullName is "System.ICloneable" or
+                "System.Runtime.Serialization.ISerializable"
         }
         if bareSource is TypeParameterSymbol tp {
             if !ConversionMetadataHelpers.IsReferenceTypeForVariance(tp) {

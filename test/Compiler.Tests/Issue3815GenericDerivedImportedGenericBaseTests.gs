@@ -70,15 +70,11 @@ open class Issue3815GenericDerivedImportedGenericBaseTests {
         let tempDir = Directory.CreateTempSubdirectory("gs_3815_neg_").FullName
         try {
             let (exit, stdout, stderr) = Compile(tempDir, name, source)
-            Assert.True(
-                exit != 0,
-                "'$name' must NOT compile — the #3815 projection recovers the base's real " +
-                    (`type arguments, it does not erase them.
+            Assert.True(exit != 0, "'$name' must NOT compile — the #3815 projection recovers the base's real " + (`type arguments, it does not erase them.
 stdout:
 ` + "$stdout" + `
 stderr:
-` + "$stderr")
-            )
+` + "$stderr"))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }

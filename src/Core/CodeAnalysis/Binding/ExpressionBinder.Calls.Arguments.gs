@@ -2064,18 +2064,16 @@ internal partial class ExpressionBinder {
         bothKinds bool = false
     ) List[MethodInfo] {
         let candidates = List[MethodInfo]()
-        let flags = BindingFlags.DeclaredOnly |
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            (
-                if bothKinds {
-                    BindingFlags.Static | BindingFlags.Instance
-                } else if wantStatic {
-                    BindingFlags.Static
-                } else {
-                    BindingFlags.Instance
-                }
-            )
+        let flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
+        (
+            if bothKinds {
+                BindingFlags.Static | BindingFlags.Instance
+            } else if wantStatic {
+                BindingFlags.Static
+            } else {
+                BindingFlags.Instance
+            }
+        )
         for var level Type? = baseType; level != nil; level = ClrTypeUtilities.SafeGetBaseType(level) {
             for method in ClrTypeUtilities.SafeGetMethods(level, flags) {
                 let internals = CanAccessInternalsOf(method.DeclaringType)
@@ -3976,19 +3974,16 @@ internal partial class ExpressionBinder {
                         (
                             treeTarget.ReturnType == TypeSymbol.Void ||
                                 literal.FunctionType is FunctionTypeSymbol natural &&
-                                    natural.Arity == treeTarget.Arity &&
-                                    !NeedsImportedTreeReferenceReturnAdapter(
-                                        natural.ReturnType,
-                                        treeTarget.ReturnType
-                                    ) &&
-                                    Enumerable
-                                        .Range(0, natural.Arity)
-                                        .All(
-                                            (p int32) -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                                natural.ParameterTypes[p],
-                                                treeTarget.ParameterTypes[p]
-                                            )
+                                natural.Arity == treeTarget.Arity &&
+                                !NeedsImportedTreeReferenceReturnAdapter(natural.ReturnType, treeTarget.ReturnType) &&
+                                Enumerable
+                                    .Range(0, natural.Arity)
+                                    .All(
+                                        (p int32) -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                            natural.ParameterTypes[p],
+                                            treeTarget.ParameterTypes[p]
                                         )
+                                    )
                         )
                 ) &&
                 !conversions.TryGetOpenNilLambda(argument, parameterTargetSymbol, out _, out _) &&
@@ -6991,9 +6986,8 @@ internal partial class ExpressionBinder {
             completed BoundExpression
         ) BoundUserInstanceCallExpression? -> switch completed {
             case BoundAwaitExpression{Expression: BoundUserInstanceCallExpression awaited}: awaited
-            case bridge is BoundImportedCallExpression
-                when LockRegions.IsBlockingBridge(bridge) &&
-                    bridge.Arguments[0] is BoundUserInstanceCallExpression bridged: bridged
+            case bridge is BoundImportedCallExpression when LockRegions.IsBlockingBridge(bridge) &&
+                bridge.Arguments[0] is BoundUserInstanceCallExpression bridged: bridged
             default: default(BoundUserInstanceCallExpression?)
         }
 

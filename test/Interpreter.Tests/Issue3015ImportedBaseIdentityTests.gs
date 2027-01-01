@@ -274,7 +274,7 @@ Issue3015.GenericDrivers.Box` + "`" + `1[[Issue3015.GenericDrivers.Box` + "`" + 
                                 if entryPoint.GetParameters().Length == 0 {
                                     default([]?object?)
                                 } else {
-                                    []object?{Array.Empty[string]()}
+                                    []object? {Array.Empty[string]()}
                                 }
                             )
                             return 0

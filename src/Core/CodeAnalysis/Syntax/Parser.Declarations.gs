@@ -246,7 +246,7 @@ open partial class Parser {
                 // (`data`). Checked only for a `class` head: on `struct`, `enum` and
                 // `interface` the modifier itself is the unexpected token.
                 if sharedModifier != nil {
-                    for conflicting in[]SyntaxToken?{openModifier, sealedModifier, abstractModifier, dataKeyword} {
+                    for conflicting in[]SyntaxToken? {openModifier, sealedModifier, abstractModifier, dataKeyword} {
                         if conflicting != nil {
                             Diagnostics.ReportSharedClassModifierConflict(conflicting.Location, conflicting.Text)
                         }

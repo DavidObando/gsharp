@@ -903,7 +903,10 @@ func Conditional(box Box?) string?
     return box?[0]
 }`
         let gsDiagnostics = RunGsAnalyzer(analyzerDll, GsSource)
-        Assert.Equal(roslynIds.Count, gsDiagnostics.Length) // G# also fires exactly once, not twice (the pre-fix over-match).
+        Assert.Equal(
+            roslynIds.Count,
+            gsDiagnostics.Length
+        ) // G# also fires exactly once, not twice (the pre-fix over-match).
     }
 
     /// Regression for the "preserved ordering" concern: none of the tier-1
@@ -985,8 +988,12 @@ public sealed class BaseCallCheckAnalyzer : DiagnosticAnalyzer
             Round3PlainAccessCorpus.Replace("box.Name", "box?.Name"),
             "TESTREV1"
         )
-        Assert.NotEmpty(roslynPlainIds) // Roslyn: plain access fires (both the receiver and name identifiers' Parent is the MemberAccessExpressionSyntax).
-        Assert.Empty(roslynConditionalIds) // Roslyn: null-conditional tail is MemberBindingExpressionSyntax, not MemberAccessExpressionSyntax -- zero.
+        Assert.NotEmpty(
+            roslynPlainIds
+        ) // Roslyn: plain access fires (both the receiver and name identifiers' Parent is the MemberAccessExpressionSyntax).
+        Assert.Empty(
+            roslynConditionalIds
+        ) // Roslyn: null-conditional tail is MemberBindingExpressionSyntax, not MemberAccessExpressionSyntax -- zero.
         let (printed, diagnostics) = TranslateAnalyzerSource(ReviewPositivePlainAccessSource)
         Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
         Assert.Contains("IsNullConditional", printed, StringComparison.Ordinal)
@@ -1114,7 +1121,9 @@ func noFireArg1Conditional(a Box?, b Box?)
 }`)
         Assert.NotEmpty(firesDiagnostics) // G#: must fire when BOTH conditions are satisfied.
         Assert.Empty(noFireArg0PlainDiagnostics) // G#: must NOT fire when arg0 is plain (not CAE).
-        Assert.Empty(noFireArg1ConditionalDiagnostics) // G#: must NOT fire when arg1 is null-conditional (not plain access).
+        Assert.Empty(
+            noFireArg1ConditionalDiagnostics
+        ) // G#: must NOT fire when arg1 is null-conditional (not plain access).
     }
 
     @Fact
@@ -1214,7 +1223,9 @@ func Get(box Box?) string?
     return box?.Name
 }`)
         Assert.Empty(plainDiagnostics) // Must not fire on plain access.
-        Assert.NotEmpty(conditionalDiagnostics) // Must fire on null-conditional access, AND the designator binding used by GetLocation() must not crash/misbehave.
+        Assert.NotEmpty(
+            conditionalDiagnostics
+        ) // Must fire on null-conditional access, AND the designator binding used by GetLocation() must not crash/misbehave.
     }
 
     @Fact
@@ -2548,8 +2559,10 @@ public sealed class ReviewRecursivePatternTernaryDesignatorAnalyzer : Diagnostic
 `) + string.Join(
                 "\n",
                 emitResult.Diagnostics.Where(
-                    (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity ==
-                        Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                    (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                        .CodeAnalysis
+                        .DiagnosticSeverity
+                        .Error
                 )
             ))
             let assembly = Assembly.Load(peStream.ToArray())

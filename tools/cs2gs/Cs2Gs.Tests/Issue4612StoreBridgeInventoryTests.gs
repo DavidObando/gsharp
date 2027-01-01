@@ -110,8 +110,9 @@ open class Issue4612StoreBridgeInventoryTests {
                     .DescendantNodes()
                     .OfType[InvocationExpressionSyntax]()
                     .Where(
-                        (call InvocationExpressionSyntax) -> RightmostName(call.Expression) ==
-                            "ForgiveNullableReferenceValueCore"
+                        (call InvocationExpressionSyntax) -> RightmostName(
+                            call.Expression
+                        ) == "ForgiveNullableReferenceValueCore"
                     ) {
                     coreCalls++
                     Assert.True(
@@ -161,6 +162,7 @@ open class Issue4612StoreBridgeInventoryTests {
             expected["BuildPatternNarrowingReplacement"] = 4
             expected["TranslateConditionalAccessWithLocalAssignmentSeam"] = 1
             expected["TranslateExpression"] = 1
+            expected["TranslateIdentifierName"] = 1
             expected["TranslateReceiverWithNullForgiveness"] = 2
             expected["TranslateRecursivePatternTest"] = 3
             expected["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = 1
@@ -234,7 +236,7 @@ open class Issue4612StoreBridgeInventoryTests {
                 2,
                 "cached and local intermediate receivers after extended-property pattern guards"
             ),
-            ["TranslateIdentifierName"] = (1, "recursive local function reference"),
+            ["TranslateIdentifierName"] = (2, "recursive local function reference and a guarded quoted query binding"),
             ["TranslateInvocationCore"] = (2, "call receiver"),
             ["TranslateLambda"] = (
                 1,
@@ -262,10 +264,12 @@ open class Issue4612StoreBridgeInventoryTests {
         }
 
         private func IsAssertionConstruction(node SyntaxNode) bool -> switch node {
-            case creation is ObjectCreationExpressionSyntax: RightmostName(creation.Type) ==
-                "NonNullAssertionExpression"
-            case invocation is InvocationExpressionSyntax: RightmostName(invocation.Expression) ==
-                "EnsureNonNullAssertion"
+            case creation is ObjectCreationExpressionSyntax: RightmostName(
+                creation.Type
+            ) == "NonNullAssertionExpression"
+            case invocation is InvocationExpressionSyntax: RightmostName(
+                invocation.Expression
+            ) == "EnsureNonNullAssertion"
             default: false
         }
 
@@ -321,7 +325,8 @@ open class Issue4612StoreBridgeInventoryTests {
 
         private func IsGSharpAssertionConstruction(call GSharpCallExpressionSyntax) bool -> call
             .Identifier
-            .Text is "NonNullAssertionExpression" or "EnsureNonNullAssertion"
+            .Text is "NonNullAssertionExpression" or
+            "EnsureNonNullAssertion"
 
         private func IsGSharpReportStoreBridgeArgument(site GSharpCallExpressionSyntax) bool {
             let expression GSharpSyntaxNode = if site.Parent is GSharpAccessorExpressionSyntax accessor &&

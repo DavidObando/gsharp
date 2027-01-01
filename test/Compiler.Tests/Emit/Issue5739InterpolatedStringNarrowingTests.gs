@@ -166,9 +166,7 @@ func RunMember(holder Holder, b Box) int32 {
 }
 var g C? = C{}
 Console.WriteLine(RunGlobal(Box{}) + RunMember(Holder(C{}), Box{}))`, "GS0158@18:22 GS0158@20:18 GS0158@27:33 GS0158@29:29", "reject", ""}
-            yield []object{
-                "interpolation_in_loop_and_backward_jump_span_removes_global_and_member_path_facts",
-                `import System
+            yield []object{"interpolation_in_loop_and_backward_jump_span_removes_global_and_member_path_facts", `import System
 class C {
     var Value int32 = 1
 }
@@ -223,11 +221,7 @@ func InSpanAndAcrossSpanEntry(holder Holder, b Box, flag bool) int32 {
     return i
 }
 var g C? = C{}
-Console.WriteLine(InLoopHeader(Box{}) + InLoopBody(Holder(C{}), Box{}, true) + AcrossLoopEntry(Holder(C{}), Box{}) + InSpanAndAcrossSpanEntry(Holder(C{}), Box{}, true))`,
-                "GS0158@17:18 GS0158@25:22 GS0158@25:43 GS0158@35:19 GS0158@35:40 GS0158@45:15 GS0158@45:36 GS0158@49:19 GS0158@49:40",
-                "reject",
-                ""
-            }
+Console.WriteLine(InLoopHeader(Box{}) + InLoopBody(Holder(C{}), Box{}, true) + AcrossLoopEntry(Holder(C{}), Box{}) + InSpanAndAcrossSpanEntry(Holder(C{}), Box{}, true))`, "GS0158@17:18 GS0158@25:22 GS0158@25:43 GS0158@35:19 GS0158@35:40 GS0158@45:15 GS0158@45:36 GS0158@49:19 GS0158@49:40", "reject", ""}
             yield []object{"interpolation_in_defer_argument_removes_global_and_member_path_facts", `import System
 class C {
     var Value int32 = 1

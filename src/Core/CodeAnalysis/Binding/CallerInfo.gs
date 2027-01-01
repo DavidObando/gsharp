@@ -385,7 +385,8 @@ internal shared class CallerInfo {
     internal func GetFieldInitializerMemberName(fieldName string) string {
         if fieldName.StartsWith("<", StringComparison.Ordinal) &&
             fieldName.EndsWith(BackingFieldSuffix, StringComparison.Ordinal) &&
-            fieldName.Length > BackingFieldSuffix.Length + 1 {
+            fieldName.Length > BackingFieldSuffix.Length +
+            1 {
             return fieldName.Substring(1, fieldName.Length - BackingFieldSuffix.Length - 1)
         }
         return fieldName

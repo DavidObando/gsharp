@@ -83,8 +83,9 @@ func Label(expr Expr) string {
 `)
         Assert.Contains(
             diagnostics,
-            (d Diagnostic) -> d.Message ==
-                "Switch expression on sealed interface 'Expr' is not exhaustive: missing 'Mul'."
+            (
+                d Diagnostic
+            ) -> d.Message == "Switch expression on sealed interface 'Expr' is not exhaustive: missing 'Mul'."
         )
     }
 

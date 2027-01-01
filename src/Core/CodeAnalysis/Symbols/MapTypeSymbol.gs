@@ -168,12 +168,8 @@ class MapTypeSymbol : TypeSymbol {
                     valueType = map_.ValueType
                     return true
                 }
-                case constructed is ConstructedMetadataTypeSymbol
-                    when constructed.TypeArguments.Length == 2 &&
-                        MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                            constructed.Definition,
-                            DictionaryFullName
-                        ) {
+                case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 2 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(constructed.Definition, DictionaryFullName) {
                     keyType = constructed.TypeArguments[0]
                     valueType = constructed.TypeArguments[1]
                     return true

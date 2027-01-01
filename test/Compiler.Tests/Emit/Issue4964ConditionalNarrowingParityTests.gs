@@ -164,7 +164,8 @@ Console.WriteLine("${shortPredAnd("abc")} ${shortPredAnd(nil)} ${shortPredOr(nil
                 "True False True True False",
                 "3 0 4 0 2 0",
                 "True False True True 17 -1"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             result.Output
         )
     }
@@ -1038,7 +1039,8 @@ Console.WriteLine((outerN != nil && n != nil) ? Consume(outerToken, ConsumeOverl
                 "False",
                 "True",
                 "False"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             identityArgRebindRun.Output
         )
         Assert.DoesNotContain("GS0536", identityArgRebindRun.CompilerOutput)
@@ -1485,7 +1487,8 @@ Console.WriteLine("${valFieldPath.Compile()(Holder())} ${valPropPath.Compile()(H
                 "5 0 5 0 8 -1",
                 "7 -1 Green none",
                 "8 9 17 0"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             result.Output
         )
 
@@ -1591,7 +1594,8 @@ Console.WriteLine("${genericDefault[Point](Point{X: 5, Y: 6}).X} ${genericFallba
                 "3 0 8 10",
                 "4 -1 True",
                 "5 2"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             result.Output
         )
 

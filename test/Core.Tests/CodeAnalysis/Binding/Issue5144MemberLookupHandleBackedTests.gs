@@ -635,7 +635,7 @@ open class Issue5144MemberLookupHandleBackedTests {
                 let member = reader.GetMemberReference(handle)
                 return member.Parent.Kind == HandleKind.TypeReference &&
                     reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
-                        "CompilerFeatureRequiredAttribute"
+                "CompilerFeatureRequiredAttribute"
             }
         )
         let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
@@ -647,8 +647,7 @@ open class Issue5144MemberLookupHandleBackedTests {
             )
         Assert.Equal(6, reader.GetTableRowSize(TableIndex.MemberRef))
         let offset = section.PointerToRawData +
-            rva -
-            section.VirtualAddress +
+            rva - section.VirtualAddress +
             reader.GetTableMetadataOffset(TableIndex.MemberRef) +
             (MetadataTokens.GetRowNumber(constructor) - 1) * 6
         // MemberRefParent coded index: tag 0 is TypeDef.
@@ -851,41 +850,41 @@ open class Issue5144MemberLookupHandleBackedTests {
         // Property: (int X, int Y)
         let propType = MemberLookup.GetClrPropertyTypeSymbol(holderDef, holderRefl.GetProperty("Point")!!)
         let propTuple = Assert.IsType[TupleTypeSymbol](propType)
-        Assert.Equal([]string?{"X", "Y"}, propTuple.ElementNames)
+        Assert.Equal([]string? {"X", "Y"}, propTuple.ElementNames)
 
         // Field: (string Key, int Count)
         let fieldType = MemberLookup.GetClrFieldTypeSymbol(holderDef, holderRefl.GetField("PairField")!!)
         let fieldTuple = Assert.IsType[TupleTypeSymbol](fieldType)
-        Assert.Equal([]string?{"Key", "Count"}, fieldTuple.ElementNames)
+        Assert.Equal([]string? {"Key", "Count"}, fieldTuple.ElementNames)
 
         // Event: EventHandler<(int Left, int Right)>
         let evtType = MemberLookup.GetClrEventHandlerTypeSymbol(holderDef, holderRefl.GetEvent("BoundsChanged")!!)
         let evtCon = Assert.IsType[ConstructedMetadataTypeSymbol](evtType)
         let evtTuple = Assert.IsType[TupleTypeSymbol](evtCon.TypeArguments[0])
-        Assert.Equal([]string?{"Left", "Right"}, evtTuple.ElementNames)
+        Assert.Equal([]string? {"Left", "Right"}, evtTuple.ElementNames)
 
         // Method return: List<(string Name, int Score)> & parameter: (int Min, int Max)
         let getScoresMethod = holderRefl.GetMethod("GetScores")!!
         let retType = MemberLookup.GetClrMethodReturnTypeSymbol(holderDef, getScoresMethod)
         let retCon = Assert.IsType[ConstructedMetadataTypeSymbol](retType)
         let retTuple = Assert.IsType[TupleTypeSymbol](retCon.TypeArguments[0])
-        Assert.Equal([]string?{"Name", "Score"}, retTuple.ElementNames)
+        Assert.Equal([]string? {"Name", "Score"}, retTuple.ElementNames)
 
         let paramType = MemberLookup.GetClrMethodParameterTypeSymbol(holderDef, getScoresMethod, 0)
         let paramTuple = Assert.IsType[TupleTypeSymbol](paramType)
-        Assert.Equal([]string?{"Min", "Max"}, paramTuple.ElementNames)
+        Assert.Equal([]string? {"Min", "Max"}, paramTuple.ElementNames)
 
         // Indexer parameter: (int Col, int Row)
         let idxProp = holderRefl.GetProperty("Item")!!
         let idxParamType = MemberLookup.GetIndexerParameterTypeSymbol(holderDef, idxProp, 0)
         let idxTuple = Assert.IsType[TupleTypeSymbol](idxParamType)
-        Assert.Equal([]string?{"Col", "Row"}, idxTuple.ElementNames)
+        Assert.Equal([]string? {"Col", "Row"}, idxTuple.ElementNames)
 
         // Enumerator Current: (int Row, string Label)
         let hasCurr = MemberLookupHandleQueries.TryGetMetadataEnumeratorElementType(enumDef, out var currType)
         Assert.True(hasCurr)
         let currTuple = Assert.IsType[TupleTypeSymbol](currType)
-        Assert.Equal([]string?{"Row", "Label"}, currTuple.ElementNames)
+        Assert.Equal([]string? {"Row", "Label"}, currTuple.ElementNames)
     }
 
     // -------------------------------------------------------------------------
@@ -1418,7 +1417,7 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(hasList)
         let listCon = Assert.IsType[ConstructedMetadataTypeSymbol](listSym)
         let elemTuple = Assert.IsType[TupleTypeSymbol](listCon.TypeArguments[0])
-        Assert.Equal([]string?{"X", "Y"}, elemTuple.ElementNames)
+        Assert.Equal([]string? {"X", "Y"}, elemTuple.ElementNames)
         Assert.Equal(localPayload, elemTuple.ElementTypes[0])
         Assert.Equal(localPayload, elemTuple.ElementTypes[1])
 
@@ -2516,10 +2515,8 @@ open class Issue5144MemberLookupHandleBackedTests {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let unsupportedCtor = mb.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             mb.GetOrAddString(".ctor"),
             emptyCtorSigHandle,

@@ -245,7 +245,7 @@ shared class EmittedOracle {
                 let arguments []?object? = if entryPoint.GetParameters().Length == 0 {
                     default([]?object?)
                 } else {
-                    []object?{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
                 // Serialize the redirected-console window across concurrent
                 // oracle calls; compilation and emit stay parallel.

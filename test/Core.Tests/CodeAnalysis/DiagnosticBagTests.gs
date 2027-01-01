@@ -128,8 +128,8 @@ open class DiagnosticBagTests {
     func DiagnosticDescriptors_DoNotCiteInternalAdrOrIssueNumbers() {
         let fields = typeof(DiagnosticDescriptors).GetFields(
             System.Reflection.BindingFlags.Static |
-                System.Reflection.BindingFlags.NonPublic |
-                System.Reflection.BindingFlags.Public
+            System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Public
         )
         var count = 0
         for field in fields {

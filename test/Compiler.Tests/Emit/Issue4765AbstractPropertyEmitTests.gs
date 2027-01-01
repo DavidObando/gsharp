@@ -508,8 +508,9 @@ public abstract class Base[T] {
             let owner = metadata.GetTypeDefinition(
                 Assert.Single(
                     metadata.TypeDefinitions,
-                    (handle TypeDefinitionHandle) -> metadata.GetString(metadata.GetTypeDefinition(handle).Name) ==
-                        "Base`1"
+                    (handle TypeDefinitionHandle) -> metadata.GetString(
+                        metadata.GetTypeDefinition(handle).Name
+                    ) == "Base`1"
                 )
             )
             Assert.Empty(owner.GetFields())
@@ -519,12 +520,7 @@ public abstract class Base[T] {
                 Assert.False(handle.IsNil)
                 let method = metadata.GetMethodDefinition(handle)
                 Assert.Equal(
-                    MethodAttributes.Public |
-                        MethodAttributes.SpecialName |
-                        MethodAttributes.HideBySig |
-                        MethodAttributes.Virtual |
-                        MethodAttributes.Abstract |
-                        MethodAttributes.NewSlot,
+                    MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot,
                     method.Attributes
                 )
                 Assert.Equal(0, method.RelativeVirtualAddress)
@@ -608,8 +604,8 @@ public abstract class Base {
             if kind == "set" || kind == "init" {
                 let item object? = Activator.CreateInstance(RequiredType(actual[1], contractName + ".Item"))
                 let property = RequiredProperty(RequiredType(actual[0], contractName + ".Base"), "Item")
-                property.SetMethod!!.Invoke(item, []object?{4, Type.Missing, 60})
-                Assert.Equal(65, property.GetMethod!!.Invoke(item, []object?{4, Type.Missing}))
+                property.SetMethod!!.Invoke(item, []object? {4, Type.Missing, 60})
+                Assert.Equal(65, property.GetMethod!!.Invoke(item, []object? {4, Type.Missing}))
             }
         }
     }
@@ -631,15 +627,17 @@ public abstract class Base {
             let owner = metadata.GetTypeDefinition(
                 Assert.Single(
                     metadata.TypeDefinitions,
-                    (handle TypeDefinitionHandle) -> metadata.GetString(metadata.GetTypeDefinition(handle).Name) ==
-                        "Base"
+                    (handle TypeDefinitionHandle) -> metadata.GetString(
+                        metadata.GetTypeDefinition(handle).Name
+                    ) == "Base"
                 )
             )
             let getter = metadata.GetMethodDefinition(
                 Assert.Single(
                     owner.GetMethods(),
-                    (handle MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(handle).Name) ==
-                        "get_Item"
+                    (handle MethodDefinitionHandle) -> metadata.GetString(
+                        metadata.GetMethodDefinition(handle).Name
+                    ) == "get_Item"
                 )
             )
             let parameter = metadata.GetParameter(
@@ -656,8 +654,10 @@ public abstract class Base {
             )
             Assert.Contains(
                 parameter.GetCustomAttributes(),
-                (handle CustomAttributeHandle) -> GetCustomAttributeTypeName(metadata, handle) ==
-                    "System.Runtime.CompilerServices.CallerMemberNameAttribute"
+                (handle CustomAttributeHandle) -> GetCustomAttributeTypeName(
+                    metadata,
+                    handle
+                ) == "System.Runtime.CompilerServices.CallerMemberNameAttribute"
             )
             for accessorName in[]string{"get_Value", "set_Value"} {
                 let accessor = metadata.GetMethodDefinition(
@@ -697,8 +697,9 @@ public abstract class Base {
             let owner = metadata.GetTypeDefinition(
                 Assert.Single(
                     metadata.TypeDefinitions,
-                    (handle TypeDefinitionHandle) -> metadata.GetString(metadata.GetTypeDefinition(handle).Name) ==
-                        "Base"
+                    (handle TypeDefinitionHandle) -> metadata.GetString(
+                        metadata.GetTypeDefinition(handle).Name
+                    ) == "Base"
                 )
             )
             for accessorName in[]string{"get_Item", "set_Item"} {
@@ -718,20 +719,25 @@ public abstract class Base {
                 )
                 Assert.Contains(
                     parameter.GetCustomAttributes(),
-                    (handle CustomAttributeHandle) -> GetCustomAttributeTypeName(metadata, handle) ==
-                        "System.Runtime.CompilerServices.TupleElementNamesAttribute"
+                    (handle CustomAttributeHandle) -> GetCustomAttributeTypeName(
+                        metadata,
+                        handle
+                    ) == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
                 )
                 let contractParameter = metadata.GetParameter(
                     Assert.Single(
                         accessor.GetParameters(),
-                        (handle ParameterHandle) -> metadata.GetParameter(handle).SequenceNumber ==
-                            (if accessorName == "get_Item" { 0 } else { 2 })
+                        (handle ParameterHandle) -> metadata
+                            .GetParameter(handle)
+                            .SequenceNumber == (if accessorName == "get_Item" { 0 } else { 2 })
                     )
                 )
                 Assert.Contains(
                     contractParameter.GetCustomAttributes(),
-                    (handle CustomAttributeHandle) -> GetCustomAttributeTypeName(metadata, handle) ==
-                        "System.Runtime.CompilerServices.TupleElementNamesAttribute"
+                    (handle CustomAttributeHandle) -> GetCustomAttributeTypeName(
+                        metadata,
+                        handle
+                    ) == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
                 )
             }
         }
@@ -855,8 +861,9 @@ public class LegacyItem : Legacy { public override prop Name int32 -> 7 }`, "Abs
             let owner = metadata.GetTypeDefinition(
                 Assert.Single(
                     metadata.TypeDefinitions,
-                    (handle TypeDefinitionHandle) -> metadata.GetString(metadata.GetTypeDefinition(handle).Name) ==
-                        "Base"
+                    (handle TypeDefinitionHandle) -> metadata.GetString(
+                        metadata.GetTypeDefinition(handle).Name
+                    ) == "Base"
                 )
             )
             let indexer = metadata.GetPropertyDefinition(Assert.Single(owner.GetProperties()))
@@ -980,14 +987,16 @@ public class LegacyItem : Legacy { public override prop Name int32 -> 7 }`, "Abs
             let owner = metadata.GetTypeDefinition(ownerHandle)
             let getterHandle = Assert.Single(
                 owner.GetMethods(),
-                (handle MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(handle).Name) ==
-                    "get_Item"
+                (handle MethodDefinitionHandle) -> metadata.GetString(
+                    metadata.GetMethodDefinition(handle).Name
+                ) == "get_Item"
             )
             let getter = metadata.GetMethodDefinition(getterHandle)
             let implementation = Assert.Single(
                 owner.GetMethodImplementations(),
-                (handle MethodImplementationHandle) -> metadata.GetMethodImplementation(handle).MethodBody ==
-                    getterHandle
+                (handle MethodImplementationHandle) -> metadata
+                    .GetMethodImplementation(handle)
+                    .MethodBody == getterHandle
             )
             let declaration = metadata.GetMethodImplementation(implementation).MethodDeclaration
             let declarationName = switch declaration.Kind {
@@ -1021,14 +1030,18 @@ public class LegacyItem : Legacy { public override prop Name int32 -> 7 }`, "Abs
             positionAttributes IEnumerable[CustomAttributeHandle]
         ) bool {
             if positionAttributes.Any(
-                (handle CustomAttributeHandle) -> GetCustomAttributeTypeName(metadata, handle) ==
-                    "System.Runtime.CompilerServices.NullableAttribute"
+                (handle CustomAttributeHandle) -> GetCustomAttributeTypeName(
+                    metadata,
+                    handle
+                ) == "System.Runtime.CompilerServices.NullableAttribute"
             ) {
                 return true
             }
             for handle in method.GetCustomAttributes() {
-                if GetCustomAttributeTypeName(metadata, handle) !=
-                    "System.Runtime.CompilerServices.NullableContextAttribute" {
+                if GetCustomAttributeTypeName(
+                    metadata,
+                    handle
+                ) != "System.Runtime.CompilerServices.NullableContextAttribute" {
                     continue
                 }
                 // Prolog (2 bytes), then the context byte.

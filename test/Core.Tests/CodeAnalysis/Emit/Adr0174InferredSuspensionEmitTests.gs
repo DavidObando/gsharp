@@ -169,11 +169,7 @@ total`)
             .SelectMany(
                 func(t Type) IEnumerable[MethodInfo] {
                     return t.GetMethods(
-                        BindingFlags.Static |
-                            BindingFlags.Instance |
-                            BindingFlags.Public |
-                            BindingFlags.NonPublic |
-                            BindingFlags.DeclaredOnly
+                        BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
                     )
                 }
             )

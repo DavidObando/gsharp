@@ -40,10 +40,9 @@ shared class OverloadResolutionGenerators {
         .GetType("GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionPropertyFixture")
         .GetMethods(BindingFlags.Public | BindingFlags.Static)
         .Where(
-            (m MethodInfo) -> m.DeclaringType ==
-                NativeMetadataFixtures.GetType(
-                    "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionPropertyFixture"
-                )
+            (m MethodInfo) -> m.DeclaringType == NativeMetadataFixtures.GetType(
+                "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionPropertyFixture"
+            )
         )
         .ToImmutableArray()
     private let TypeGen Gen[Type] = Gen.Elements(ArgumentTypes.ToArray())!!

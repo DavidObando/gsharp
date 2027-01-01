@@ -145,14 +145,9 @@ AddressEffects.Dump()`, exception +
     @InlineData("false", "LongFalse/False;WriteFalse/False;CallerFalse;|0/0/0/0/0")
     @InlineData("true", "LongTrue/False;Lp;Hx;Fx;WriteTrue/False;CallerFalse;|0/1/2/0/0")
     func ForwardedRefKind_SelectsRefOverload_NotCompetingOutGate(enabled string, expected string) {
-        AssertParity(
-            "var append = true\nBoundaryEffects.WriteChoice(" + enabled + `, ref append, "p${Effects.Hole("x")}")
-BoundaryEffects.DumpCaller(append)`,
-            "bool append = true;\nBoundaryEffects.WriteChoice(" + enabled + `, ref append, $"p{Effects.Hole("x")}");
-BoundaryEffects.DumpCaller(append)`,
-            expected,
-            ReferenceLibrary + AddressLibrary + BoundaryLibrary
-        )
+        AssertParity("var append = true\nBoundaryEffects.WriteChoice(" + enabled + `, ref append, "p${Effects.Hole("x")}")
+BoundaryEffects.DumpCaller(append)`, "bool append = true;\nBoundaryEffects.WriteChoice(" + enabled + `, ref append, $"p{Effects.Hole("x")}");
+BoundaryEffects.DumpCaller(append)`, expected, ReferenceLibrary + AddressLibrary + BoundaryLibrary)
     }
 
     @Fact
@@ -188,16 +183,13 @@ RefApi.WriteIn(value, $"p{(value = false).ToString()}")`, "CInTrue;Lp;FFalse;WIn
 
     @Fact
     func CapturedInSource_ConvertsToDifferentSelectedInPointee_Once() {
-        AssertParity(
-            `BoundaryEffects.WriteInWideSource(BoundaryEffects.Number(), "p${Effects.Hole("x")}")`,
-            `var value = BoundaryEffects.Number();
+        AssertParity(`BoundaryEffects.WriteInWideSource(BoundaryEffects.Number(), "p${Effects.Hole("x")}")`, `var value = BoundaryEffects.Number();
 long converted = value;
 var handler = new WideInHandler(1, 1, in converted, out bool gate);
 if (gate) { handler.AppendLiteral("p"); handler.AppendFormatted(Effects.Hole("x")); }
-BoundaryEffects.WriteInWideSource(in value, handler)`,
-            "N;IW7;Lp;Hx;Fx;WValue7;|0/1/2/0/0",
-            ReferenceLibrary + AddressLibrary + BoundaryLibrary
-        )
+BoundaryEffects.WriteInWideSource(in value, handler)`, "N;IW7;Lp;Hx;Fx;WValue7;|0/1/2/0/0", ReferenceLibrary +
+            AddressLibrary +
+            BoundaryLibrary)
     }
 
     @Theory

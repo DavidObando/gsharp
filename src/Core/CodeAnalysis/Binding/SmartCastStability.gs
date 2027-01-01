@@ -86,8 +86,9 @@ internal shared class SmartCastStability {
             case bve is BoundVariableExpression when IsStableRoot(bve.Variable) {
                 return AccessPath.ForVariable(bve.Variable)
             }
-            case fa is BoundFieldAccessExpression
-                when fa.Receiver != nil && fa.InterfaceType == nil && IsStableField(fa.Field) {
+            case fa is BoundFieldAccessExpression when fa.Receiver != nil &&
+                fa.InterfaceType == nil &&
+                IsStableField(fa.Field) {
                 {
                     let parent = TryGetStablePath(fa.Receiver)
                     return parent?.Append(fa.Field)

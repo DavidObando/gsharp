@@ -391,8 +391,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.True(MetadataTypeSymbolQueries.HasFullName(mapElem, "System.Collections.Generic.KeyValuePair`2"))
 
         // Exception assignability on handle-backed metadata types
-        Assert.True(CallBindingHandleQueries.IsAssignableToExceptionType(customEx, realException, resolver))
-        Assert.False(CallBindingHandleQueries.IsAssignableToExceptionType(widgetA, realException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsAssignableToExceptionType(customEx, realException, resolver))
+        Assert.False(StatementBinderHandleQueries.IsAssignableToExceptionType(widgetA, realException, resolver))
 
         // Lexical-owner visibility check & deterministic canonical key on handle-backed metadata types
         Assert.True(CallBindingHandleQueries.MetadataTypeRequiresLexicalOwner(innerSecret, (_ TypeSymbol?) -> false))
@@ -1373,11 +1373,11 @@ open class Issue5144CallAndOperatorHandleBackedTests {
 
             Assert.True(CallBindingHandleQueries.TryGetAwaitableResultType(directAwaitable, out var directResult))
             let directTuple = Assert.IsType[TupleTypeSymbol](directResult)
-            Assert.Equal([]string?{"Count", "Name"}, directTuple.ElementNames)
+            Assert.Equal([]string? {"Count", "Name"}, directTuple.ElementNames)
 
             Assert.True(CallBindingHandleQueries.TryGetAwaitableResultType(indirectAwaitable, out var indirectResult))
             let indirectTuple = Assert.IsType[TupleTypeSymbol](indirectResult)
-            Assert.Equal([]string?{"Rows", "Label"}, indirectTuple.ElementNames)
+            Assert.Equal([]string? {"Rows", "Label"}, indirectTuple.ElementNames)
         }
 
         let paritySource = "package TupleAwaitConsumer5144\n" +

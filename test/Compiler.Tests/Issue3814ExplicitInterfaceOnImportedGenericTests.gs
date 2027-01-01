@@ -68,15 +68,11 @@ open class Issue3814ExplicitInterfaceOnImportedGenericTests {
         let tempDir = Directory.CreateTempSubdirectory("gs_3814_neg_").FullName
         try {
             let (exit, stdout, stderr) = Compile(tempDir, name, source)
-            Assert.True(
-                exit != 0,
-                "'$name' must NOT compile — the #3814 fix is scoped to explicit-interface " +
-                    (`clauses naming DIFFERENT interface instantiations.
+            Assert.True(exit != 0, "'$name' must NOT compile — the #3814 fix is scoped to explicit-interface " + (`clauses naming DIFFERENT interface instantiations.
 stdout:
 ` + "$stdout" + `
 stderr:
-` + "$stderr")
-            )
+` + "$stderr"))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }

@@ -130,9 +130,7 @@ func Run() int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run())`, "GS0158@12:24", "reject", ""}
-            yield []object{
-                "r02_5637_computed_getter_in_left_operand_removes_byref_fact_for_right_operand",
-                `import System
+            yield []object{"r02_5637_computed_getter_in_left_operand_removes_byref_fact_for_right_operand", `import System
 
 class Box {
     shared {
@@ -149,14 +147,8 @@ func Run(ref text string?, b Box) int32 {
     if text == nil { return 0 }
     return b.P + text.Length
 }
-Console.WriteLine(Run(ref Box.G, Box{}))`,
-                "GS0158@16:23",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r03_5637_open_auto_property_in_left_operand_removes_byref_fact_for_right_operand",
-                `import System
+Console.WriteLine(Run(ref Box.G, Box{}))`, "GS0158@16:23", "reject", ""}
+            yield []object{"r03_5637_open_auto_property_in_left_operand_removes_byref_fact_for_right_operand", `import System
 
 open class Base {
     shared {
@@ -177,11 +169,7 @@ func Run(ref text string?, b Base) int32 {
     if text == nil { return 0 }
     return b.Auto + text.Length
 }
-Console.WriteLine(Run(ref Base.G, Derived()))`,
-                "GS0158@20:26",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(ref Base.G, Derived()))`, "GS0158@20:26", "reject", ""}
             yield []object{"r04_5637_call_in_first_argument_removes_global_fact_for_second_argument", `import System
 
 class C {
@@ -200,9 +188,7 @@ func Run() int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run())`, "GS0158@15:27", "reject", ""}
-            yield []object{
-                "r05_5637_control_read_in_first_operand_before_call_in_second_operand_is_accepted",
-                `import System
+            yield []object{"r05_5637_control_read_in_first_operand_before_call_in_second_operand_is_accepted", `import System
 
 class C {
     var Value int32 = 7
@@ -216,14 +202,8 @@ func Run() int32 {
     return g.Value + Clear()
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "",
-                "run",
-                "8"
-            }
-            yield []object{
-                "r06_5637_control_read_in_first_argument_before_call_in_second_argument_is_accepted",
-                `import System
+Console.WriteLine(Run())`, "", "run", "8"}
+            yield []object{"r06_5637_control_read_in_first_argument_before_call_in_second_argument_is_accepted", `import System
 
 class C {
     var Value int32 = 7
@@ -240,11 +220,7 @@ func Run() int32 {
     return Use(g.Value, Clear())
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "",
-                "run",
-                "8"
-            }
+Console.WriteLine(Run())`, "", "run", "8"}
             yield []object{"r07_5637_ref_call_in_first_argument_removes_local_fact_for_second_argument", `import System
 
 func ClearRef(ref s string?) int32 {
@@ -260,9 +236,7 @@ func Run(seed string?) int32 {
     return Use(ClearRef(ref s), s.Length)
 }
 Console.WriteLine(Run("abc"))`, "GS0158@13:35", "reject", ""}
-            yield []object{
-                "r08_5637_control_ref_address_in_first_argument_keeps_local_fact_for_second_argument",
-                `import System
+            yield []object{"r08_5637_control_ref_address_in_first_argument_keeps_local_fact_for_second_argument", `import System
 
 func ClearAfter(ref s string?, len int32) int32 {
     s = nil
@@ -273,11 +247,7 @@ func Run(seed string?) int32 {
     if s == nil { return 0 }
     return ClearAfter(ref s, s.Length)
 }
-Console.WriteLine(Run("abcd"))`,
-                "",
-                "run",
-                "4"
-            }
+Console.WriteLine(Run("abcd"))`, "", "run", "4"}
             yield []object{
                 "r09_5238_enclosing_catch_filter_write_after_call_in_left_operand_removes_fact_for_right_operand",
                 `import System
@@ -307,9 +277,7 @@ Console.WriteLine(First("abc"))`,
                 "reject",
                 ""
             }
-            yield []object{
-                "r10_5238_enclosing_catch_filter_write_in_if_condition_removes_fact_for_then_branch",
-                `import System
+            yield []object{"r10_5238_enclosing_catch_filter_write_in_if_condition_removes_fact_for_then_branch", `import System
 
 func Resume() int32 {
     try {
@@ -334,14 +302,8 @@ func Second(seed string?) int32 {
         return -1
     }
 }
-Console.WriteLine(Second("abc"))`,
-                "GS0158@19:22",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r11_5238_control_read_before_call_in_try_with_enclosing_catch_filter_is_accepted",
-                `import System
+Console.WriteLine(Second("abc"))`, "GS0158@19:22", "reject", ""}
+            yield []object{"r11_5238_control_read_before_call_in_try_with_enclosing_catch_filter_is_accepted", `import System
 
 func Resume() int32 {
     try {
@@ -363,14 +325,8 @@ func FirstControl(seed string?) int32 {
         return -1
     }
 }
-Console.WriteLine(FirstControl("abc"))`,
-                "",
-                "run",
-                "3"
-            }
-            yield []object{
-                "r12_5637_call_in_left_operand_of_short_circuit_and_removes_fact_for_right_operand",
-                `import System
+Console.WriteLine(FirstControl("abc"))`, "", "run", "3"}
+            yield []object{"r12_5637_call_in_left_operand_of_short_circuit_and_removes_fact_for_right_operand", `import System
 
 class C {
     var Value int32 = 7
@@ -387,14 +343,8 @@ func Run() int32 {
     return 0
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "GS0158@12:26",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r13_5637_control_read_in_left_operand_of_short_circuit_and_before_call_in_right_operand",
-                `import System
+Console.WriteLine(Run())`, "GS0158@12:26", "reject", ""}
+            yield []object{"r13_5637_control_read_in_left_operand_of_short_circuit_and_before_call_in_right_operand", `import System
 
 class C {
     var Value int32 = 7
@@ -411,14 +361,8 @@ func Run() int32 {
     return 0
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "",
-                "run",
-                "1"
-            }
-            yield []object{
-                "r14_5238_enclosing_catch_filter_write_in_if_expression_condition_removes_fact_for_arm",
-                `import System
+Console.WriteLine(Run())`, "", "run", "1"}
+            yield []object{"r14_5238_enclosing_catch_filter_write_in_if_expression_condition_removes_fact_for_arm", `import System
 
 func Resume() int32 {
     try {
@@ -440,14 +384,8 @@ func SecondExpr(seed string?) int32 {
         return -1
     }
 }
-Console.WriteLine(SecondExpr("abc"))`,
-                "GS0158@18:37",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r15_5637_struct_literal_computed_setter_invalidates_later_member_initializer",
-                `import System
+Console.WriteLine(SecondExpr("abc"))`, "GS0158@18:37", "reject", ""}
+            yield []object{"r15_5637_struct_literal_computed_setter_invalidates_later_member_initializer", `import System
 
 class C {
     var Value int32 = 7
@@ -467,11 +405,7 @@ func Run() int32 {
     return h.X
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "GS0158@17:31",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run())`, "GS0158@17:31", "reject", ""}
             yield []object{"r16_5637_implicit_conversion_on_earlier_argument_invalidates_later_argument", `import System
 
 class C {
@@ -509,9 +443,7 @@ func Run(b Box) int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run(Box{}))`, "GS0158@16:29", "reject", ""}
-            yield []object{
-                "r18_5637_target_dependent_deferred_block_argument_invalidates_later_argument",
-                `import System
+            yield []object{"r18_5637_target_dependent_deferred_block_argument_invalidates_later_argument", `import System
 
 class C {
     var Value int32 = 7
@@ -528,11 +460,7 @@ func Run() int32 {
     }, g.Value)
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "GS0158@15:10",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run())`, "GS0158@15:10", "reject", ""}
             yield []object{"r19_5637_method_group_receiver_call_invalidates_later_argument", `import System
 
 class C {
@@ -549,9 +477,7 @@ func Run() int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run())`, "GS0158@13:42", "reject", ""}
-            yield []object{
-                "r20_5637_ternary_and_if_expression_when_true_arm_does_not_bleed_into_when_false_arm",
-                `import System
+            yield []object{"r20_5637_ternary_and_if_expression_when_true_arm_does_not_bleed_into_when_false_arm", `import System
 
 class C {
     var Value int32 = 7
@@ -568,11 +494,7 @@ func Run(flag bool) int32 {
     return a + b
 }
 var g C? = C{}
-Console.WriteLine(Run(false))`,
-                "",
-                "run",
-                "14"
-            }
+Console.WriteLine(Run(false))`, "", "run", "14"}
             yield []object{"r21_5637_ternary_arm_effect_invalidates_later_sibling_operand", `import System
 
 class C {
@@ -708,9 +630,7 @@ class Holder {
 }
 var g C? = C{}
 Console.WriteLine(Holder.Run(Token{}))`, "GS0158@17:29", "reject", ""}
-            yield []object{
-                "r28_5637_struct_literal_construction_does_not_scan_later_member_initializers",
-                `import System
+            yield []object{"r28_5637_struct_literal_construction_does_not_scan_later_member_initializers", `import System
 
 class Box {
     let Text string? = "abc"
@@ -725,11 +645,7 @@ func Run(b Box) int32 {
     let p = Pair{A: b.Text.Length, B: Clear()}
     return p.A + p.B
 }
-Console.WriteLine(Run(Box{}))`,
-                "",
-                "run",
-                "7"
-            }
+Console.WriteLine(Run(Box{}))`, "", "run", "7"}
             yield []object{"r29_5637_invalidated_subtype_fact_retested_in_same_condition_narrows_branch", `import System
 
 func Touch() bool -> true
@@ -747,9 +663,7 @@ func Run(seed object) int32 {
     return 0
 }
 Console.WriteLine(Run("abc"))`, "", "run", "3"}
-            yield []object{
-                "r30_5637_nested_ternary_with_throwing_arm_in_then_branch_restores_fact_for_else_branch",
-                `import System
+            yield []object{"r30_5637_nested_ternary_with_throwing_arm_in_then_branch_restores_fact_for_else_branch", `import System
 
 class C {
     var Value int32 = 7
@@ -768,11 +682,7 @@ func Run(flag bool, cond bool) int32 {
     }
 }
 var g C? = C{}
-Console.WriteLine(Run(false, true))`,
-                "",
-                "run",
-                "7"
-            }
+Console.WriteLine(Run(false, true))`, "", "run", "7"}
             yield []object{"r31_5637_single_candidate_user_indexer_read_sequences_argument_effects", `import System
 
 class C {
@@ -843,9 +753,7 @@ func Run() int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run())`, "GS0158@21:55", "reject", ""}
-            yield []object{
-                "r34_5637_binary_operator_left_conversion_rebuilds_rhs_and_replaces_stale_gs0536",
-                `import System
+            yield []object{"r34_5637_binary_operator_left_conversion_rebuilds_rhs_and_replaces_stale_gs0536", `import System
 
 struct Amount {
     var V int32
@@ -865,14 +773,8 @@ func Run(t Token, ref x object) int32 {
     return 0
 }
 var seed object = "abc"
-Console.WriteLine(Run(Token{}, ref seed))`,
-                "",
-                "run",
-                "11"
-            }
-            yield []object{
-                "r35_5637_call_argument_conversion_propagates_rebound_overload_and_replaces_gs0536",
-                `import System
+Console.WriteLine(Run(Token{}, ref seed))`, "", "run", "11"}
+            yield []object{"r35_5637_call_argument_conversion_propagates_rebound_overload_and_replaces_gs0536", `import System
 
 struct Token {
     func operator implicit(t Token) int32 {
@@ -889,14 +791,8 @@ func Run(t Token, ref x object) int32 {
     return 0
 }
 var seed object = "abc"
-Console.WriteLine(Run(Token{}, ref seed))`,
-                "",
-                "run",
-                "11"
-            }
-            yield []object{
-                "r36_5637_parenthesized_target_typed_branchy_first_argument_snapshots_before_later_effect",
-                `import System
+Console.WriteLine(Run(Token{}, ref seed))`, "", "run", "11"}
+            yield []object{"r36_5637_parenthesized_target_typed_branchy_first_argument_snapshots_before_later_effect", `import System
 
 class C {
     var Value int32 = 7
@@ -923,11 +819,7 @@ func Run(flag bool) int32 {
     return Use((flag ? A{N: g.Value} : B{}), Clear())
 }
 var g C? = C{}
-Console.WriteLine(Run(true))`,
-                "",
-                "run",
-                "10"
-            }
+Console.WriteLine(Run(true))`, "", "run", "10"}
             yield []object{"r37_5637_custom_interpolated_string_handler_append_invalidates_later_hole", `import System
 
 class C {
@@ -972,9 +864,7 @@ func Run(table Table, t Token) int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run(Table{}, Token{}))`, "GS0158@29:21", "reject", ""}
-            yield []object{
-                "r39_5637_overloaded_user_indexer_earlier_index_conversion_rebuilds_later_index_capture",
-                `import System
+            yield []object{"r39_5637_overloaded_user_indexer_earlier_index_conversion_rebuilds_later_index_capture", `import System
 
 struct Token {
     func operator implicit(t Token) int32 {
@@ -1006,11 +896,7 @@ func Run(table Table, t Token, ref x object) int32 {
     return 0
 }
 var seed object = "abc"
-Console.WriteLine(Run(Table{}, Token{}, ref seed))`,
-                "",
-                "run",
-                "11"
-            }
+Console.WriteLine(Run(Table{}, Token{}, ref seed))`, "", "run", "11"}
             yield []object{"r40_5637_conditional_ref_argument_with_earlier_conversion_does_not_recurse", `import System
 
 struct Token {
@@ -1030,9 +916,7 @@ func Run(t Token, cond bool) int32 {
     return Use(ref cond ? x : y, t, 0)
 }
 Console.WriteLine(Run(Token{}, true))`, "", "run", "11"}
-            yield []object{
-                "r41_5637_target_dependent_deferred_block_tail_condition_invalidates_later_argument",
-                `import System
+            yield []object{"r41_5637_target_dependent_deferred_block_tail_condition_invalidates_later_argument", `import System
 
 class C {
     var Value int32 = 7
@@ -1047,14 +931,8 @@ func Run() int32 {
     return Use({ ClearFlag() ? default : default }, g.Value)
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "GS0158@13:55",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r42_5637_indirect_call_ref_argument_rebuilds_lvalue_after_earlier_conversion",
-                `import System
+Console.WriteLine(Run())`, "GS0158@13:55", "reject", ""}
+            yield []object{"r42_5637_indirect_call_ref_argument_rebuilds_lvalue_after_earlier_conversion", `import System
 
 struct Token {
     func operator implicit(t Token) int32 {
@@ -1073,14 +951,8 @@ func Run(d Op, t Token, ref x object) int32 {
     return 0
 }
 var seed object = "abc"
-Console.WriteLine(Run(Target, Token{}, ref seed))`,
-                "",
-                "run",
-                "21"
-            }
-            yield []object{
-                "r43_5637_chained_property_getter_receiver_of_indexer_invalidates_index_argument",
-                `import System
+Console.WriteLine(Run(Target, Token{}, ref seed))`, "", "run", "21"}
+            yield []object{"r43_5637_chained_property_getter_receiver_of_indexer_invalidates_index_argument", `import System
 
 class C {
     var Value int32 = 0
@@ -1099,11 +971,7 @@ func Run(h Holder) int32 {
     return h.Items[g.Value]
 }
 var g C? = C{}
-Console.WriteLine(Run(Holder{}))`,
-                "GS0158@17:22",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(Holder{}))`, "GS0158@17:22", "reject", ""}
             yield []object{"r44_5637_null_conditional_delegate_invocation_tracks_argument_conversion", `import System
 
 class C {
@@ -1222,9 +1090,7 @@ func Run() int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run())`, "GS0158@14:39", "reject", ""}
-            yield []object{
-                "r51_5637_binary_operator_left_conversion_invalidating_rhs_type_reports_gs0129",
-                `import System
+            yield []object{"r51_5637_binary_operator_left_conversion_invalidating_rhs_type_reports_gs0129", `import System
 
 struct Amount {
     var V int32
@@ -1241,11 +1107,7 @@ func Run(t Token) int32 {
     return t + g
 }
 var g int32? = 5
-Console.WriteLine(Run(Token{}))`,
-                "GS0129@15:14",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(Token{}))`, "GS0129@15:14", "reject", ""}
             yield []object{"r52_5637_multi_assignment_target_receiver_invalidates_earlier_rhs_value", `import System
 
 class C {
@@ -1287,9 +1149,7 @@ func Run(flag bool, t Token) int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run(true, Token{}))`, "GS0158@18:42", "reject", ""}
-            yield []object{
-                "r54_5637_property_pattern_plain_field_preserves_narrowing_for_nested_relational_call",
-                `import System
+            yield []object{"r54_5637_property_pattern_plain_field_preserves_narrowing_for_nested_relational_call", `import System
 
 class C {
     var Value int32 = 7
@@ -1306,14 +1166,8 @@ func Run(b Box) int32 {
     return 0
 }
 var g C? = C{}
-Console.WriteLine(Run(Box{}))`,
-                "",
-                "run",
-                "1"
-            }
-            yield []object{
-                "r55_5637_multi_assignment_target_index_conversion_invalidates_earlier_rhs_value",
-                `import System
+Console.WriteLine(Run(Box{}))`, "", "run", "1"}
+            yield []object{"r55_5637_multi_assignment_target_index_conversion_invalidates_earlier_rhs_value", `import System
 
 class C {
     var Value int32 = 7
@@ -1332,11 +1186,7 @@ func Run(t Token) int32 {
     return a + arr[0]
 }
 var g C? = C{}
-Console.WriteLine(Run(Token{}))`,
-                "GS0158@16:19",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(Token{}))`, "GS0158@16:19", "reject", ""}
             yield []object{"r56_5637_rebound_call_argument_updates_inline_out_var_type_in_scope", `import System
 
 struct Token {
@@ -1360,9 +1210,7 @@ func Run(t Token, ref x object) int32 {
 }
 var seed object = "abc"
 Console.WriteLine(Run(Token{}, ref seed))`, "", "run", "14"}
-            yield []object{
-                "r57_5637_conditional_ref_argument_isolates_true_branch_effects_from_false_branch",
-                `import System
+            yield []object{"r57_5637_conditional_ref_argument_isolates_true_branch_effects_from_false_branch", `import System
 
 class C {
     var Value int32 = 1
@@ -1378,14 +1226,8 @@ func Run(flag bool) int32 {
     return Take(ref flag ? arr[Clear()] : arr[g.Value])
 }
 var g C? = C{}
-Console.WriteLine(Run(false))`,
-                "",
-                "run",
-                "20"
-            }
-            yield []object{
-                "r58_5637_overloaded_user_indexer_read_rebinds_overload_after_index_conversion",
-                `import System
+Console.WriteLine(Run(false))`, "", "run", "20"}
+            yield []object{"r58_5637_overloaded_user_indexer_read_rebinds_overload_after_index_conversion", `import System
 
 struct Token {
     func operator implicit(t Token) int32 -> 1
@@ -1405,11 +1247,7 @@ func Run(table Table, t Token, ref x object) int32 {
     return 0
 }
 var seed object = "abc"
-Console.WriteLine(Run(Table{}, Token{}, ref seed))`,
-                "",
-                "run",
-                "11"
-            }
+Console.WriteLine(Run(Table{}, Token{}, ref seed))`, "", "run", "11"}
             yield []object{"r59_5637_null_conditional_indexed_write_receiver_effects_invalidate_index", `import System
 
 class C {
@@ -1473,9 +1311,7 @@ func Run(src Source?) int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run(Source{}))`, "GS0158@17:38", "reject", ""}
-            yield []object{
-                "r62_5637_contextual_tuple_conversion_earlier_element_invalidates_later_element",
-                `import System
+            yield []object{"r62_5637_contextual_tuple_conversion_earlier_element_invalidates_later_element", `import System
 
 class C {
     var Value int32 = 7
@@ -1492,14 +1328,8 @@ func Run(t Token) int32 {
     return pair.Item1 + pair.Item2
 }
 var g C? = C{}
-Console.WriteLine(Run(Token{}))`,
-                "GS0158@14:37",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r63_5637_indirect_delegate_call_conversion_preserves_inline_out_var_in_scope",
-                `import System
+Console.WriteLine(Run(Token{}))`, "GS0158@14:37", "reject", ""}
+            yield []object{"r63_5637_indirect_delegate_call_conversion_preserves_inline_out_var_in_scope", `import System
 
 struct Token {
     func operator implicit(t Token) int32 -> 1
@@ -1515,11 +1345,7 @@ func Run(d Op, t Token) int32 {
     let r = (d)(t, out var n)
     return r + n
 }
-Console.WriteLine(Run(Target, Token{}))`,
-                "",
-                "run",
-                "12"
-            }
+Console.WriteLine(Run(Target, Token{}))`, "", "run", "12"}
             yield []object{"r64_5637_tuple_multi_assignment_dictionary_indexer_does_not_read_getter", `import System
 import System.Collections.Generic
 
@@ -1570,9 +1396,7 @@ func Run(t Token, seed string?) int32 {
     return cur.V
 }
 Console.WriteLine(Run(Token{V: 2}, "abcd"))`, "", "run", "6"}
-            yield []object{
-                "r67_5637_conditional_ref_argument_preserves_declared_storage_type_on_narrowed_lvalue",
-                `import System
+            yield []object{"r67_5637_conditional_ref_argument_preserves_declared_storage_type_on_narrowed_lvalue", `import System
 
 func Clear(ref target string?) {
     target = nil
@@ -1583,11 +1407,7 @@ func Run(aSeed string?, bSeed string?) string {
     Clear(ref (a != nil ? a : b))
     return (a ?? "nil") + ":" + (b ?? "nil")
 }
-Console.WriteLine(Run("x", "y"))`,
-                "",
-                "run",
-                "nil:y"
-            }
+Console.WriteLine(Run("x", "y"))`, "", "run", "nil:y"}
             yield []object{"r68_5637_inherited_user_indexer_reselection_updates_receiver_view", `import System
 
 struct Token {
@@ -1620,9 +1440,7 @@ func Run(d Derived, t Token, ref x object) int32 {
 }
 var seed object = "abc"
 Console.WriteLine(Run(Derived{}, Token{}, ref seed))`, "", "run", "16"}
-            yield []object{
-                "r69_5637_explicit_tuple_cast_preserves_explicit_conversion_during_verification",
-                `import System
+            yield []object{"r69_5637_explicit_tuple_cast_preserves_explicit_conversion_during_verification", `import System
 
 struct Token {
     func operator implicit(t Token) int32 -> 1
@@ -1633,11 +1451,7 @@ func Run(t Token, n int64) int32 {
     let pair = cast[(int32, int32)]((t, n))
     return pair.Item1 + pair.Item2
 }
-Console.WriteLine(Run(Token{}, 9))`,
-                "",
-                "run",
-                "10"
-            }
+Console.WriteLine(Run(Token{}, 9))`, "", "run", "10"}
             yield []object{"r70_5637_block_expression_array_index_with_typed_sibling_binds_eagerly", `import System
 
 func Run(flag bool) int32 {
@@ -1671,9 +1485,7 @@ func Run(table Table, t Token, ref x object) int32 {
 }
 var seed object = "abc"
 Console.WriteLine(Run(Table{}, Token{}, ref seed))`, "GS0116@20:9", "reject", ""}
-            yield []object{
-                "r72_5637_lambda_argument_rebind_retains_replaced_diagnostic_under_duplicate_suppression",
-                `import System
+            yield []object{"r72_5637_lambda_argument_rebind_retains_replaced_diagnostic_under_duplicate_suppression", `import System
 
 class C {
     var Value int32 = 7
@@ -1691,14 +1503,8 @@ func Run(t Token) int32 {
     })
 }
 var g C? = C{}
-Console.WriteLine(Run(Token{}))`,
-                "GS0158@14:19",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r73_5637_relational_equality_pattern_input_conversion_invalidates_pattern_value",
-                `import System
+Console.WriteLine(Run(Token{}))`, "GS0158@14:19", "reject", ""}
+            yield []object{"r73_5637_relational_equality_pattern_input_conversion_invalidates_pattern_value", `import System
 
 class C {
     var Value int32 = 7
@@ -1722,14 +1528,8 @@ func Run(t Token) int32 {
     return 0
 }
 var g C? = C{}
-Console.WriteLine(Run(Token{}))`,
-                "GS0158@19:28",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r74_5637_data_struct_primary_input_after_body_member_binds_before_construction_effects",
-                `import System
+Console.WriteLine(Run(Token{}))`, "GS0158@19:28", "reject", ""}
+            yield []object{"r74_5637_data_struct_primary_input_after_body_member_binds_before_construction_effects", `import System
 
 class C {
     var Value int32 = 7
@@ -1747,14 +1547,8 @@ func Run() int32 {
     return d.A + d.B
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "",
-                "run",
-                "9"
-            }
-            yield []object{
-                "r75_5637_color_color_unified_instance_receiver_keeps_entry_narrowing_before_arg_effects",
-                `import System
+Console.WriteLine(Run())`, "", "run", "9"}
+            yield []object{"r75_5637_color_color_unified_instance_receiver_keeps_entry_narrowing_before_arg_effects", `import System
 
 class Box {
     var V int32 = 40
@@ -1770,14 +1564,8 @@ func Run() int32 {
     }
     return 0
 }
-Console.WriteLine(Run())`,
-                "",
-                "run",
-                "42"
-            }
-            yield []object{
-                "r76_5637_indirect_delegate_call_revalidates_ref_argument_storage_type_after_conversion",
-                `import System
+Console.WriteLine(Run())`, "", "run", "42"}
+            yield []object{"r76_5637_indirect_delegate_call_revalidates_ref_argument_storage_type_after_conversion", `import System
 
 delegate D(n int32, ref slot int32) int32;
 struct Token {
@@ -1795,14 +1583,8 @@ func Run(d D, token Token) int32 {
 let arr32 = []int32{10}
 let arr64 = []int64{20}
 var x object = "ok"
-Console.WriteLine(Run((n int32, ref slot int32) -> n + slot, Token{}))`,
-                "GS0154@14:23",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r77_5637_generic_struct_literal_inference_accounts_for_concrete_member_and_primary_order",
-                `import System
+Console.WriteLine(Run((n int32, ref slot int32) -> n + slot, Token{}))`, "GS0154@14:23", "reject", ""}
+            yield []object{"r77_5637_generic_struct_literal_inference_accounts_for_concrete_member_and_primary_order", `import System
 
 class C {
     var Value int32 = 9
@@ -1828,14 +1610,8 @@ func Run() int32 {
     return h.A + (h.B?.Value ?? 0) + d.A + d.B
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "",
-                "run",
-                "15"
-            }
-            yield []object{
-                "r78_5637_generic_primary_and_explicit_constructor_inference_applies_argument_effects",
-                `import System
+Console.WriteLine(Run())`, "", "run", "15"}
+            yield []object{"r78_5637_generic_primary_and_explicit_constructor_inference_applies_argument_effects", `import System
 
 class C {
     var Value int32 = 5
@@ -1863,11 +1639,7 @@ func Run() int32 {
     return b1.N + (b1.Value?.Value ?? 0) + b2.N + (b2.Value?.Value ?? 0)
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "",
-                "run",
-                "8"
-            }
+Console.WriteLine(Run())`, "", "run", "8"}
             yield []object{"r79_5637_clr_single_index_write_applies_index_conversion_effects_before_rhs", `import System
 import System.Collections.Generic
 
@@ -1881,9 +1653,7 @@ func Run(items Dictionary[DateTimeOffset, int32], dt DateTime) int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run(Dictionary[DateTimeOffset, int32](), DateTime.UtcNow))`, "GS0158@9:19", "reject", ""}
-            yield []object{
-                "r80_5637_struct_literal_inference_includes_collection_add_and_braced_member_effects",
-                `import System
+            yield []object{"r80_5637_struct_literal_inference_includes_collection_add_and_braced_member_effects", `import System
 import System.Collections
 import System.Collections.Generic
 
@@ -1913,11 +1683,7 @@ func Run() int32 {
     return (b1.Value?.Value ?? 4) + (b2.Value?.Value ?? 5)
 }
 var g C? = C{}
-Console.WriteLine(Run())`,
-                "",
-                "run",
-                "9"
-            }
+Console.WriteLine(Run())`, "", "run", "9"}
             yield []object{"r81_5637_list_pattern_evaluates_prefix_and_suffix_before_slice_subpattern", `import System
 
 class C {
@@ -1936,9 +1702,7 @@ func Run(xs []int32) int32 {
 }
 var g C? = C{}
 Console.WriteLine(Run([]int32{2, 5}))`, "", "run", "10"}
-            yield []object{
-                "r82_5637_tuple_multi_assignment_applies_ref_getter_indexer_capture_effects_before_rhs",
-                `import System
+            yield []object{"r82_5637_tuple_multi_assignment_applies_ref_getter_indexer_capture_effects_before_rhs", `import System
 
 class C {
     var Value int32 = 7
@@ -1959,11 +1723,7 @@ func Run(h Holder) int32 {
     return h.slot + n
 }
 var g C? = C{}
-Console.WriteLine(Run(Holder{}))`,
-                "GS0158@18:18",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(Holder{}))`, "GS0158@18:18", "reject", ""}
             yield []object{"r83_5637_one_sided_conditional_assignment_preserves_maybe_null_widening", `import System
 import System.Collections.Generic
 
@@ -1994,9 +1754,7 @@ Console.WriteLine(Run((_ object?) -> 2))`,
                 "reject",
                 ""
             }
-            yield []object{
-                "r85_5637_compound_assignment_and_tuple_conversion_rebinds_preserve_checked_context",
-                `import System
+            yield []object{"r85_5637_compound_assignment_and_tuple_conversion_rebinds_preserve_checked_context", `import System
 
 struct Amount {
     var V int32
@@ -2027,11 +1785,7 @@ func Run(max int32) string {
     return "$a,$b"
 }
 var g string? = "ok"
-Console.WriteLine(Run(int32.MaxValue))`,
-                "",
-                "run",
-                "1,1"
-            }
+Console.WriteLine(Run(int32.MaxValue))`, "", "run", "1,1"}
             yield []object{"r86_5637_long_left_associative_chain_after_call_keeps_parameter_narrowing", `import System
 
 func Step() int32 -> 1
@@ -2056,9 +1810,7 @@ let outer = Outer(Inner(write))
 if outer.B.H != nil {
     outer.B.H(Src())
 }`, "", "run", "7"}
-            yield []object{
-                "r88_5637_callable_property_fallback_with_inapplicable_method_invalidates_argument",
-                `import System
+            yield []object{"r88_5637_callable_property_fallback_with_inapplicable_method_invalidates_argument", `import System
 
 class Box(Value int32) {}
 class Host {
@@ -2074,11 +1826,7 @@ func Run(h Host) int32 {
     return h.Callback(g.Value)
 }
 var g Box? = Box(4)
-Console.WriteLine(Run(Host{}))`,
-                "GS0158@14:25",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(Host{}))`, "GS0158@14:25", "reject", ""}
             yield []object{"r89_5637_null_coalescing_assignment_skipped_rhs_keeps_nullable_widening", `import System
 import System.Collections.Generic
 
@@ -2091,9 +1839,7 @@ func Run(dict Dictionary[string, string], ref target string?) int32 {
 }
 var t string? = "already"
 Console.WriteLine(Run(Dictionary[string, string](), ref t))`, "GS0158@9:18", "reject", ""}
-            yield []object{
-                "r90_5637_derived_callable_field_hiding_base_computed_property_keeps_argument_narrowing",
-                `import System
+            yield []object{"r90_5637_derived_callable_field_hiding_base_computed_property_keeps_argument_narrowing", `import System
 
 class Box(Value int32) {}
 open class BaseHost {
@@ -2112,11 +1858,7 @@ func Run(d DerivedHost) int32 {
     return d.Callback(g.Value)
 }
 var g Box? = Box(5)
-Console.WriteLine(Run(DerivedHost{}))`,
-                "",
-                "run",
-                "15"
-            }
+Console.WriteLine(Run(DerivedHost{}))`, "", "run", "15"}
             yield []object{"r91_5637_null_conditional_call_skipped_argument_keeps_nullable_widening", `import System
 import System.Collections.Generic
 
@@ -2128,9 +1870,7 @@ func Run(dict Dictionary[string, string], cb ((string) -> void)?) int32 {
     return value.Length
 }
 Console.WriteLine(Run(Dictionary[string, string](), nil))`, "GS0158@9:18", "reject", ""}
-            yield []object{
-                "r92_5637_null_conditional_indirect_call_applies_callee_effect_before_argument",
-                `import System
+            yield []object{"r92_5637_null_conditional_indirect_call_applies_callee_effect_before_argument", `import System
 
 class Box(Value int32) {}
 func GetAndClear() ((int32) -> int32)? {
@@ -2142,11 +1882,7 @@ func Run() int32 {
     return (GetAndClear())?(g.Value) ?? 0
 }
 var g Box? = Box(3)
-Console.WriteLine(Run())`,
-                "GS0158@10:31",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run())`, "GS0158@10:31", "reject", ""}
             yield []object{"r93_5843_call_in_short_circuit_and_kills_explicit_layout_let_field_path", `import System
 import System.Runtime.InteropServices
 
@@ -2172,9 +1908,7 @@ func Run(b Box) int32 {
     return 0
 }
 Console.WriteLine(Run(Box("abc")))`, "GS0158@21:23", "reject", ""}
-            yield []object{
-                "r94_5843_call_in_short_circuit_or_early_exit_kills_explicit_layout_let_field_path",
-                `import System
+            yield []object{"r94_5843_call_in_short_circuit_or_early_exit_kills_explicit_layout_let_field_path", `import System
 import System.Runtime.InteropServices
 
 @StructLayout(LayoutKind.Explicit)
@@ -2198,11 +1932,7 @@ func Run(b Box) int32 {
     }
     return b.Text.Length
 }
-Console.WriteLine(Run(Box("abc")))`,
-                "GS0158@23:19",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(Box("abc")))`, "GS0158@23:19", "reject", ""}
             yield []object{
                 "r95_5843_call_in_condition_kills_chained_member_path_with_explicit_layout_intermediate_link",
                 `import System

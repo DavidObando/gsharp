@@ -114,7 +114,8 @@ for t in trace {
                 "add:r1",
                 "add:r2"
             }
-        ) + Environment.NewLine
+        ) +
+            Environment.NewLine
         Assert.Equal(expected, CompileAndRun(source))
     }
 

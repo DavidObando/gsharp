@@ -533,7 +533,17 @@ open partial class TypeSymbol : Symbol {
         /// @param type The type to inspect (may be `null`).
         /// @param match Leaf predicate applied to each referenced type parameter.
         /// @returns `true` if some referenced type parameter satisfies [`match`](paramref).
-        func AnyTypeParameter(type TypeSymbol, match(TypeParameterSymbol) -> bool) bool {
+        func AnyTypeParameter(type TypeSymbol, match(TypeParameterSymbol) -> bool) bool ->
+        AnyTypeParameter(type, match, nil)
+
+        /// The same walk for a caller that also decides about other types. A separate overload keeps the signature of the
+        /// public one, which compiled analyzers call.
+        /// @param decide The answer for a visited type that replaces the walk into it; `nil` walks on.
+        internal func AnyTypeParameter(
+            type TypeSymbol,
+            match(TypeParameterSymbol) -> bool,
+            decide((TypeSymbol) -> bool?)?
+        ) bool {
             let originalMatch = match
             var visitedDelegates HashSet[(Definition DelegateTypeSymbol, BoundParameters int32)]? = nil
             let AnyTypeParameter = func(type TypeSymbol, match(TypeParameterSymbol) -> bool) bool {
@@ -549,6 +559,9 @@ open partial class TypeSymbol : Symbol {
                 }
                 if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                     return AnyTypeParameter(annotatedBase, match)
+                }
+                if decide?(type) is {} decided {
+                    return decided
                 }
                 switch type {
                     case tp is TypeParameterSymbol {
@@ -622,8 +635,8 @@ open partial class TypeSymbol : Symbol {
                         }
                         return false
                     }
-                    case st is StructSymbol
-                        when !st.EnclosingTypeArguments.IsDefaultOrEmpty || !st.TypeArguments.IsDefaultOrEmpty {
+                    case st is StructSymbol when !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        !st.TypeArguments.IsDefaultOrEmpty {
                         for arg in GSharp.Core.CodeAnalysis.Binding.Conversion.GetEffectiveStructTypeArguments(st) {
                             if AnyTypeParameter(arg, match) {
                                 return true
@@ -631,8 +644,8 @@ open partial class TypeSymbol : Symbol {
                         }
                         return false
                     }
-                    case iface is InterfaceSymbol
-                        when !iface.EnclosingTypeArguments.IsDefaultOrEmpty || !iface.TypeArguments.IsDefaultOrEmpty {
+                    case iface is InterfaceSymbol when !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        !iface.TypeArguments.IsDefaultOrEmpty {
                         for arg in GSharp
                             .Core
                             .CodeAnalysis

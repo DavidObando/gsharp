@@ -99,8 +99,7 @@ internal shared class AssignmentTargetSyntaxFacts {
         case _ is CallExpressionSyntax: true
         case accessor is AccessorExpressionSyntax: IsCallResult(accessor.RightPart)
         case _ is BaseClassCallExpressionSyntax: true
-        case baseInterfaceCallExpressionSyntax is BaseInterfaceCallExpressionSyntax
-            when baseInterfaceCallExpressionSyntax.IsPropertyAccess == false: true
+        case baseInterfaceCallExpressionSyntax is BaseInterfaceCallExpressionSyntax when baseInterfaceCallExpressionSyntax.IsPropertyAccess == false: true
         default: false
     }
 

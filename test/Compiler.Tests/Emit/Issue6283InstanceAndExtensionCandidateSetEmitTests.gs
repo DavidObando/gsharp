@@ -126,7 +126,8 @@ func Main() {
                 "cross-ext:f",
                 "cross-ext:9"
             }
-        ) + Environment.NewLine
+        ) +
+            Environment.NewLine
         Assert.Equal(expected, output)
     }
 

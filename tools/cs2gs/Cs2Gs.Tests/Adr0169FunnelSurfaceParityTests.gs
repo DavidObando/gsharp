@@ -360,8 +360,10 @@ namespace GSharp.Core.CodeAnalysis.Binding
                 string.Join(
                     "\n",
                     emitted.Diagnostics.Where(
-                        (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity ==
-                            Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                        (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                            .CodeAnalysis
+                            .DiagnosticSeverity
+                            .Error
                     )
                 )
             )
@@ -436,7 +438,9 @@ namespace GSharp.Core.CodeAnalysis.Binding
                     .GetChildren()
                     .FirstOrDefault(
                         (child GSharp.Core.CodeAnalysis.Syntax.SyntaxNode) -> child.Span.Start <= span.Start &&
-                            span.Start + span.Length <= child.Span.Start + child.Span.Length
+                            span.Start +
+                            span.Length <= child.Span.Start +
+                            child.Span.Length
                     )
             }
             return name

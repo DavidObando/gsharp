@@ -158,7 +158,7 @@ func Nodes() List[Node] { return List[Node]{Node{}, Node{}} }
                         if entry.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } catch (invocation TargetInvocationException) when invocation.InnerException != nil {

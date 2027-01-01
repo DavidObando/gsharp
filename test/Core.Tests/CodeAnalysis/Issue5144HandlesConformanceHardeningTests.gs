@@ -456,7 +456,7 @@ class BadTarget {}
                 BoundAttributeArgument(nil, targetClass, systemTypeDef, annotationSyntax),
                 BoundAttributeArgument(nil, uint8(2), extKindDef, annotationSyntax),
                 BoundAttributeArgument(nil, []uint8{uint8(1), uint8(2)}, extKindVec, annotationSyntax),
-                BoundAttributeArgument(nil, []object?{targetClass, systemTypeDef}, systemTypeVec, annotationSyntax),
+                BoundAttributeArgument(nil, []object? {targetClass, systemTypeDef}, systemTypeVec, annotationSyntax),
                 BoundAttributeArgument(nil, uint8(1), extKindDef, annotationSyntax)
             ),
             ImmutableArray.Create[BoundAttributeArgument](
@@ -469,7 +469,7 @@ class BadTarget {}
                 ),
                 BoundAttributeArgument(
                     "BaseTypes",
-                    []object?{targetClass},
+                    []object? {targetClass},
                     systemTypeVec,
                     annotationSyntax,
                     isMemberAssignment: true

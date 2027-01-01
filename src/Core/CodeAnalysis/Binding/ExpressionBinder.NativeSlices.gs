@@ -543,8 +543,10 @@ internal partial class ExpressionBinder {
         let lowerBound = BindRangeBound($range.LowerBound)
         let upperBound = BindRangeBound($range.UpperBound)
         var call BoundImportedInstanceCallExpression
-        if lowerBound != nil && lowerBound.IsIndexValue == true ||
-            upperBound != nil && upperBound.IsIndexValue == true {
+        if lowerBound != nil &&
+            lowerBound.IsIndexValue == true ||
+            upperBound != nil &&
+            upperBound.IsIndexValue == true {
             // ADR-0187: a saved `System.Index` bound (`s[i..j]`, `s[(^2)..]`)
             // resolves through the runtime's Range overload, exactly like a
             // saved `System.Range` index.

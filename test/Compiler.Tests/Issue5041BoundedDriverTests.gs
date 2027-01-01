@@ -23,9 +23,7 @@ class Issue5041BoundedDriverTests {
                         "default { return Token.Other }\n}\n}\n"
                 )
         )
-        let source = "package ScalarWorkers\nimport System\nenum Token { Word, Other }\n" +
-            functions +
-            `func Rank(token Token) int32 -> switch token { case Token.Word, Token.Other: 7 default: 0 }
+        let source = "package ScalarWorkers\nimport System\nenum Token { Word, Other }\n" + functions + `func Rank(token Token) int32 -> switch token { case Token.Word, Token.Other: 7 default: 0 }
 func Main() {
     Console.WriteLine(Classify0("word12") == Token.Word)
     Console.WriteLine(Classify31("missing") == Token.Other)

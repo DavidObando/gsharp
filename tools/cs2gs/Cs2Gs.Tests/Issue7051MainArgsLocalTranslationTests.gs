@@ -23,8 +23,14 @@ static class Program
         Console.WriteLine(args.Length);
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("func Main", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Main",
+                printed,
+                StringComparison.Ordinal
+            )
         }, expectedOutput: "2" + Environment.NewLine)
     }
 
@@ -39,8 +45,14 @@ static class Program
         Console.WriteLine("hello");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("func Main", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "func Main",
+                printed,
+                StringComparison.Ordinal
+            )
         }, expectedOutput: "hello" + Environment.NewLine)
     }
 
@@ -56,8 +68,14 @@ static class Program
         Console.WriteLine(args.Length);
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("func Main", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Main",
+                printed,
+                StringComparison.Ordinal
+            )
         }, expectedOutput: "2" + Environment.NewLine)
     }
 

@@ -291,14 +291,12 @@ var answer = Run()`))
     @InlineData("ref")
     @InlineData("ref readonly")
     func PointerParameterPointeeDoesNotHaveTheParameterSlotsLifetime(refKind string) {
-        let result = EmittedOracle.Evaluate(
-            (`unsafe func View(pointer *int32) ` + "$refKind" + ` int32 { return ref *pointer }
+        let result = EmittedOracle.Evaluate((`unsafe func View(pointer *int32) ` + "$refKind" + ` int32 { return ref *pointer }
 unsafe func Run() int32 {
     var value = 42
     return View(&value)
 }
-var answer = Run()`)
-        )
+var answer = Run()`))
         Assert.Empty(result.Diagnostics)
         Assert.Equal(42, result.ReadGlobals()["answer"])
     }

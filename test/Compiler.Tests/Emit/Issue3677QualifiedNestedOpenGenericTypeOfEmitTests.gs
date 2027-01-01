@@ -70,7 +70,8 @@ class PackagedOuter[T] {
             "True",
             "Demo.Fixtures3677.IPackaged`1",
             "Demo.Fixtures3677.PackagedOuter`1+Inner`1"
-        ) + Environment.NewLine
+        ) +
+            Environment.NewLine
         Assert.Equal(expected, CompileVerifyAndRun(Source, PackagedSource))
     }
 

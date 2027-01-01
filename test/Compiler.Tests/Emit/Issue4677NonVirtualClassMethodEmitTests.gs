@@ -136,11 +136,7 @@ import System.Threading.Tasks
             Assert.All(
                 methods,
                 (method MethodDefinition) -> Assert.Equal(
-                    MethodAttributes.Public |
-                        MethodAttributes.HideBySig |
-                        MethodAttributes.Virtual |
-                        MethodAttributes.NewSlot |
-                        MethodAttributes.Final,
+                    MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Final,
                     method.Attributes
                 )
             )
@@ -172,7 +168,7 @@ import System.Threading.Tasks
                 kickoff = kickoff!!.MakeGenericMethod(typeof(int32))
             }
             let values = List[int32]()
-            let result object? = kickoff!!.Invoke(nil, []object?{7})
+            let result object? = kickoff!!.Invoke(nil, []object? {7})
             if isAsync {
                 await for value in Assert.IsAssignableFrom[IAsyncEnumerable[int32]](result) {
                     values.Add(value)
@@ -396,8 +392,10 @@ class ExplicitLeaf : ExplicitBase, ISelected {
                         result
                             .Diagnostics
                             .Where(
-                                (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity ==
-                                    Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                                (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                                    .CodeAnalysis
+                                    .DiagnosticSeverity
+                                    .Error
                             )
                             .Select((d Microsoft.CodeAnalysis.Diagnostic) -> d.ToString())
                     )

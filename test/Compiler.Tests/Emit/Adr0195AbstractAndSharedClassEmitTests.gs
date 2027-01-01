@@ -81,8 +81,9 @@ open class Adr0195AbstractAndSharedClassEmitTests {
             )
             Assert.Equal(
                 MethodAttributes.Public | MethodAttributes.Static,
-                GetMethodAttributes(dll, "Helpers", "Triple") &
-                    (MethodAttributes.MemberAccessMask | MethodAttributes.Static)
+                GetMethodAttributes(dll, "Helpers", "Triple") & (
+                    MethodAttributes.MemberAccessMask | MethodAttributes.Static
+                )
             )
         } finally {
             Directory.Delete(tempDir!!, recursive: true)

@@ -219,8 +219,9 @@ public sealed class SyntaxAnalyzer : DiagnosticAnalyzer
         Assert.Contains("op.Syntax!!", printed, StringComparison.Ordinal)
         let site = Assert.Single(
             diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            (
+                diagnostic TranslationDiagnostic
+            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
         )
         Assert.Equal(source.IndexOf("op.Syntax", StringComparison.Ordinal), site.Location!!.SourceSpan.Start)
         Assert.StartsWith(
@@ -1595,11 +1596,8 @@ public sealed class ArgumentListSpanAnalyzer : DiagnosticAnalyzer
                 .Diagnostics
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-        Assert.True(
-            translationIsLoud,
-            `ArgumentList/ParameterList access other than .Arguments/.Parameters should fail loudly, not silently observe a different node:
-` + printed
-        )
+        Assert.True(translationIsLoud, `ArgumentList/ParameterList access other than .Arguments/.Parameters should fail loudly, not silently observe a different node:
+` + printed)
     }
 
     @Fact
@@ -1673,11 +1671,8 @@ public sealed class OtherArgumentListReceiversAnalyzer : DiagnosticAnalyzer
                 .Diagnostics
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
-        Assert.True(
-            translationIsLoud,
-            `ElementAccessExpressionSyntax/ObjectCreationExpressionSyntax '.ArgumentList' reads should fail loudly, not silently reference a nonexistent 'Arguments' member:
-` + printed
-        )
+        Assert.True(translationIsLoud, `ElementAccessExpressionSyntax/ObjectCreationExpressionSyntax '.ArgumentList' reads should fail loudly, not silently reference a nonexistent 'Arguments' member:
+` + printed)
     }
 
     @Fact

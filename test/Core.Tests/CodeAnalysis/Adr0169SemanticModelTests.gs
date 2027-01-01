@@ -61,6 +61,50 @@ func Run(a int32, b int32) {
         Assert.Same(symbol, model.GetSymbolInfo(read.IdentifierToken).Symbol)
     }
 
+    // #7312: the value of `o["k"] = ...` converts through `JsonNode`'s `op_Implicit`, which the
+    // user did not write. The identifier under it still answers, as the reference search needs.
+    @Theory
+    @InlineData("Auto")
+    @InlineData("Stored")
+    @InlineData("Static")
+    @InlineData("ToUnixTimeSeconds")
+    @InlineData("Qualified")
+    func IdentifierUnderAnImplicitOperatorCallKeepsItsSymbol(name string) {
+        let source = `package Query
+import System
+import System.Text.Json.Nodes
+
+class C {
+    shared {
+        prop Static string { get; set; }
+    }
+
+    prop Auto string { get; set; }
+    var Stored string
+    prop When DateTimeOffset { get; set; }
+    prop Qualified string { get; set; }
+
+    func Run() {
+        let o = JsonObject()
+        o["a"] = Auto
+        o["b"] = Stored
+        o["c"] = Static
+        o["d"] = When.ToUnixTimeSeconds()
+        o["e"] = this.Qualified
+    }
+}
+`
+        let (_, model, tree) = CreateQualifierModel(source)
+        let token = tree
+            .Root
+            .DescendantTokens()
+            .Last((t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.Text == name)
+
+        let symbol = model.GetSymbolInfo(token).Symbol
+        Assert.NotNull(symbol)
+        Assert.Equal(name, symbol!!.Name)
+    }
+
     @Theory
     @InlineData("N(y: F(), x: arr[a])", "arr", true)
     @InlineData("Rf(y: F(), x: ref arr[a])", "arr", true)
@@ -132,8 +176,7 @@ func Run() {
                 .OfType[BoundImportedCallExpression]()
                 .Where(
                     (c BoundImportedCallExpression) -> c.Function.Method.DeclaringType?.FullName ==
-                        "Gsharp.Concurrency.Blocking" &&
-                        c.Function.Method.Name == "Wait"
+                    "Gsharp.Concurrency.Blocking" && c.Function.Method.Name == "Wait"
                 )
         )
         Assert.Null(authored.LogicalCompletionOperand)
@@ -466,10 +509,7 @@ let authored = cast[object](Make(4)).Tag()
                 .CSharpCompilation
                 .Create(
                     "StaticContextContracts",
-                    []Microsoft
-                        .CodeAnalysis
-                        .SyntaxTree{
-                            Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(`using System.Threading.Tasks;
+                    []Microsoft.CodeAnalysis.SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(`using System.Threading.Tasks;
 using Gsharp.Concurrency;
 namespace StaticContextContracts {
     public static class Api<T> {
@@ -477,8 +517,7 @@ namespace StaticContextContracts {
         [Suspending] public static ValueTask<string> Written(int value, Context authored) => new("written");
         [Suspending] public static ValueTask<string> Other(int value, Context authored) => new("other");
     }
-}`)
-                        },
+}`)},
                     references,
                     Microsoft
                         .CodeAnalysis
@@ -708,8 +747,7 @@ class HolderOWNER_GENERIC {
         Assert.DoesNotContain(
             compilation.BoundProgram.Functions[run].DescendantsAndSelf().OfType[BoundImportedCallExpression](),
             (c BoundImportedCallExpression) -> c.Function.Method.DeclaringType?.FullName ==
-                "Gsharp.Concurrency.Blocking" &&
-                c.Function.Method.Name == "Wait"
+            "Gsharp.Concurrency.Blocking" && c.Function.Method.Name == "Wait"
         )
         let call = Assert.IsType[BoundCallExpression](completion.Expression)
         let syntax = Assert.IsType[CallExpressionSyntax](Assert.IsType[IndexExpressionSyntax](root.RightPart).Target)

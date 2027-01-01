@@ -659,20 +659,31 @@ namespace Bases {
     }
 
     /// The constraint of the overridden C# method is a class of an assembly
-    /// that the compilation does not get, so the bound is unknown. The override
-    /// compiles, with the clause and without one.
+    /// that the compilation does not get, or a class whose base class has its
+    /// own base class there, so the bound is unknown. The override
+    /// compiles, with the clause and without one. It does not throw a value of
+    /// the type parameter, because no call enforces the bound.
     @Theory
-    @InlineData("override func Run[T](action Action) { try { action() } catch (T) { Console.WriteLine(1) } }")
-    @InlineData("override func Run[T](action Action) { action() }")
-    func OverrideOfAnImportedMethodWhoseConstraintAssemblyIsMissing_IsAccepted(method string) {
+    @InlineData("override func Run[T](action Action) { try { action() } catch (T) { Console.WriteLine(1) } }", "")
+    @InlineData("override func Run[T](action Action) { action() }", "")
+    @InlineData("override func Run[T](action Action) { throw default(T) }", "GS0155")
+    @InlineData("override func Far[T](action Action) { try { action() } catch (T) { Console.WriteLine(1) } }", "")
+    @InlineData("override func Far[T](action Action) { throw default(T) }", "GS0155")
+    func OverrideOfAnImportedMethodWhoseConstraintAssemblyIsMissing_OnlyCatches(method string, expected string) {
         using let library = CSharpFixture("namespace Faults { public class Fault : System.Exception { } }")
-        using let host = CSharpFixture(
-            "namespace Hosts { public class Host { public virtual void Run<T>(System.Action action) where T : Faults.Fault { } } }",
-            []MetadataReference{MetadataReference.CreateFromFile(library.AssemblyPath)}
+        let faults = MetadataReference.CreateFromFile(library.AssemblyPath)
+        using let middle = CSharpFixture(
+            "namespace Middles { public class Middle : Faults.Fault { } public class Deep : Middle { } }",
+            []MetadataReference{faults}
         )
-        using let references = ReferenceResolver.WithReferences([]string{host.AssemblyPath})
+        using let host = CSharpFixture(
+            "namespace Hosts { public class Host { public virtual void Run<T>(System.Action action) where T : Faults.Fault { } " +
+                "public virtual void Far<T>(System.Action action) where T : Middles.Deep { } } }",
+            []MetadataReference{faults, MetadataReference.CreateFromFile(middle.AssemblyPath)}
+        )
+        using let references = ReferenceResolver.WithReferences([]string{host.AssemblyPath, middle.AssemblyPath})
         let source = OverrideHead + "import Hosts\nclass Derived : Host { " + method + " }\n"
-        Assert.Empty(Compilation(references, SyntaxTree.Parse(SourceText.From(source))).GetDiagnostics())
+        Assert.Equal(expected, DiagnosticIds(references, source))
     }
 
     /// The metadata of a G# override does not repeat a constraint that its
@@ -840,6 +851,37 @@ func Main() {
         Assert.Equal("GS0627", diagnostic.Id)
     }
 
+    /// Only a missing base class leaves open whether a type is an exception. An
+    /// interface or a type argument of a base class in an assembly that the
+    /// compilation does not get does not make one of a class or a struct, neither
+    /// for `throw` nor for a clause.
+    @Theory
+    @InlineData("Middle", "")
+    @InlineData("Marked", "GS0155 GS0706")
+    @InlineData("Value", "GS0155 GS0706")
+    @InlineData("Entries", "GS0155 GS0706")
+    @InlineData("MarkedFault", "")
+    @InlineData("Deep", "")
+    @InlineData("Detailed", "")
+    func TypeWithAMissingReference_IsAnExceptionByItsBaseOnly(name string, expected string) {
+        using let library = CSharpFixture(
+            "namespace Faults { public interface IMark { } public class Fault : System.Exception { } }"
+        )
+        using let middle = CSharpFixture(
+            "namespace Middles { public class Middle : Faults.Fault { } public class Marked : Faults.IMark { } " +
+                "public struct Value : Faults.IMark { } public class MarkedFault : System.Exception, Faults.IMark { } " +
+                "public class Deep : Middle { } public class Entries : Listed { } " +
+                "public class Listed : System.Collections.Generic.List<Faults.Fault> { } " +
+                "public class DetailFault<T> : System.Exception { } " +
+                "public class Detailed : DetailFault<Faults.Fault> { } }",
+            []MetadataReference{MetadataReference.CreateFromFile(library.AssemblyPath)}
+        )
+        using let references = ReferenceResolver.WithReferences([]string{middle.AssemblyPath})
+        let source = "package P\nimport Middles\nimport System\n" +
+            "func Run(error ${name}) { try { throw error } catch (${name}) { Console.WriteLine(1) } }\n"
+        Assert.Equal(expected, DiagnosticIds(references, source))
+    }
+
     /// A clause with GS0706 already has its error, so it covers no later
     /// clause: `string` derives from `object`, and without this rule the
     /// second clause also got GS0573.
@@ -911,6 +953,12 @@ Console.WriteLine(Catch[Middle](() -> { throw Deep("d") }))
 
     shared {
         private const OverrideHead = "package P\nimport System\n"
+
+        // DiagnosticIds returns the sorted IDs of all diagnostics of `source`.
+        private func DiagnosticIds(references ReferenceResolver, source string) string {
+            let diagnostics = Compilation(references, SyntaxTree.Parse(SourceText.From(source))).GetDiagnostics()
+            return string.Join(" ", diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id).Order())
+        }
 
         // DerivedClass returns a class with one method, whose only catch clause is `catch (T)`.
         private func DerivedClass(baseType string, header string) string -> "class Plain { }\nclass Derived : " +
@@ -1017,7 +1065,7 @@ func Run`
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

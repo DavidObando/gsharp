@@ -756,14 +756,12 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 switch pattern {
-                    case declaration is DeclarationPatternSyntax
-                        when declaration.Designation is SingleVariableDesignationSyntax single {
+                    case declaration is DeclarationPatternSyntax when declaration.Designation is SingleVariableDesignationSyntax single {
                         typeSyntax = declaration.Type
                         designation = single
                         return true
                     }
-                    case recursive is RecursivePatternSyntax
-                        when recursive.Designation is SingleVariableDesignationSyntax single {
+                    case recursive is RecursivePatternSyntax when recursive.Designation is SingleVariableDesignationSyntax single {
                         typeSyntax = recursive.Type
                         designation = single
                         if recursive.PositionalPatternClause != nil ||
@@ -798,8 +796,9 @@ partial class CSharpToGSharpTranslator {
                         case isPattern is IsPatternExpressionSyntax when PatternIntroducesBinding(isPattern.Pattern) {
                             return true
                         }
-                        case assignment is AssignmentExpressionSyntax
-                            when AssignmentRequiresStatementLowering(assignment) {
+                        case assignment is AssignmentExpressionSyntax when AssignmentRequiresStatementLowering(
+                            assignment
+                        ) {
                             return true
                         }
                         case _ is DeclarationExpressionSyntax when includeOutVarDeclarations {
@@ -808,14 +807,16 @@ partial class CSharpToGSharpTranslator {
                         case SwitchExpressionSyntax {
                             return true
                         }
-                        case prefix is PrefixUnaryExpressionSyntax
-                            when prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
-                                prefix.IsKind(SyntaxKind.PreDecrementExpression) {
+                        case prefix is PrefixUnaryExpressionSyntax when prefix.IsKind(
+                            SyntaxKind.PreIncrementExpression
+                        ) ||
+                            prefix.IsKind(SyntaxKind.PreDecrementExpression) {
                             return true
                         }
-                        case postfix is PostfixUnaryExpressionSyntax
-                            when postfix.IsKind(SyntaxKind.PostIncrementExpression) ||
-                                postfix.IsKind(SyntaxKind.PostDecrementExpression) {
+                        case postfix is PostfixUnaryExpressionSyntax when postfix.IsKind(
+                            SyntaxKind.PostIncrementExpression
+                        ) ||
+                            postfix.IsKind(SyntaxKind.PostDecrementExpression) {
                             return true
                         }
                     }

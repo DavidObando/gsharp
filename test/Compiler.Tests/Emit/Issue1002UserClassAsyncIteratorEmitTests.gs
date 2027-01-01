@@ -208,7 +208,11 @@ Run().Wait()`
             )
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
+                if entry!!.GetParameters().Length == 0 {
+                    default([]?object?)
+                } else {
+                    []object? {Array.Empty[string]()}
+                }
             )
             return assembly
         }
@@ -230,7 +234,7 @@ Run().Wait()`
                     if entry!!.GetParameters().Length == 0 {
                         default([]?object?)
                     } else {
-                        []object?{Array.Empty[string]()}
+                        []object? {Array.Empty[string]()}
                     }
                 )
             } finally {

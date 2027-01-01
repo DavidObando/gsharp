@@ -119,23 +119,32 @@ internal shared class IlVerifyFalsePositives {
     }
 
     private func ApprovedReturnMatches(assemblyPath string, line string)(Matches bool, RequiredCount int32) {
-        let literal = line ==
-            "[IL]: Error [ReturnPtrToStack]: [" +
-                Path.GetFullPath(assemblyPath) +
-                " : Utf8Proof.Utf8Candidate::Get()][offset 0x00000014] " +
-                "Return type is ByRef, TypedReference, ArgHandle, or ArgIterator."
+        let literal = line == "[IL]: Error [ReturnPtrToStack]: [" +
+            Path.GetFullPath(assemblyPath) +
+            " : Utf8Proof.Utf8Candidate::Get()][offset 0x00000014] " +
+            "Return type is ByRef, TypedReference, ArgHandle, or ArgIterator."
         let prefix = "[IL]: Error [ReturnPtrToStack]: [" + Path.GetFullPath(assemblyPath) + " : Gsharp.Values."
         let suffix = "] Return type is ByRef, TypedReference, ArgHandle, or ArgIterator."
         let productPrefix = "[IL]: Error [ReturnPtrToStack]: [" +
             Path.GetFullPath(assemblyPath) +
             " : Utf8LiteralProof.Literals::"
-        let product = line == productPrefix + "Get()][offset 0x00000014" + suffix ||
-            line == productPrefix + "Empty()][offset 0x00000014" + suffix ||
-            line == productPrefix + "Derived()][offset 0x0000000F" + suffix
+        let product = line == productPrefix +
+            "Get()][offset 0x00000014" +
+            suffix ||
+            line == productPrefix +
+            "Empty()][offset 0x00000014" +
+            suffix ||
+            line == productPrefix +
+            "Derived()][offset 0x0000000F" +
+            suffix
         if !literal &&
             !product &&
-            line != prefix + "Slice`1::AsSpan()][offset 0x00000017" + suffix &&
-            line != prefix + "ReadOnlySlice`1::AsSpan()][offset 0x00000010" + suffix {
+            line != prefix +
+            "Slice`1::AsSpan()][offset 0x00000017" +
+            suffix &&
+            line != prefix +
+            "ReadOnlySlice`1::AsSpan()][offset 0x00000010" +
+            suffix {
             return (false, 0)
         }
         try {

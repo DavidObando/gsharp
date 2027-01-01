@@ -261,11 +261,8 @@ open class RefactoringBaselineTests {
                 File.ReadAllText(baselinePath)
             ) ??
                 Dictionary[string, string?]()
-            let report = StringBuilder(
-                "Metadata tables that moved, per sample (a change confined to " +
-                    `AssemblyRef/TypeRef/MemberRef with unchanged MethodBodies is LIKELY a reference-set difference; inspect the rows, since a metadata-only emitter change can also retarget them):
-`
-            )
+            let report = StringBuilder("Metadata tables that moved, per sample (a change confined to " + `AssemblyRef/TypeRef/MemberRef with unchanged MethodBodies is LIKELY a reference-set difference; inspect the rows, since a metadata-only emitter change can also retarget them):
+`)
             var reported = 0
             for (rel, hash) in entries {
                 if hash == nil ||

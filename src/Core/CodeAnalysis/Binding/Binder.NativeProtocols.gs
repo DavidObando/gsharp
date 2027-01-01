@@ -75,7 +75,8 @@ partial class Binder {
                     !type.TypeArguments.IsDefaultOrEmpty ||
                     !type.EnclosingTypeArguments.IsDefaultOrEmpty ||
                     type.IsRefStruct ||
-                    type.IsClass && (type.IsOpen || type.IsSealedHierarchy) {
+                    type.IsClass &&
+                    (type.IsOpen || type.IsSealedHierarchy) {
                     Diagnostics.ReportNativeProtocol(
                         syntax.Location,
                         "explicit conformance requires an exact nongeneric heap-storable class or struct"
@@ -428,44 +429,44 @@ partial class Binder {
                             concrete,
                             $scope.References
                         ) is {} importedConcrete &&
-                            MemberLookup
-                                .SafeGetMethodsIncludingSelfAndInterfaces(importedConcrete, slot.Name)
-                                .Any(
-                                    (method MethodInfo) -> method.IsPublic &&
-                                        !method.IsStatic &&
-                                        (
-                                            !ImportedMethodMetadataSupported(method) ||
-                                                method.IsGenericMethod ||
-                                                method.ReturnType.IsByRef ||
-                                                method
-                                                    .GetParameters()
-                                                    .Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
-                                        )
-                                ) ||
+                        MemberLookup
+                            .SafeGetMethodsIncludingSelfAndInterfaces(importedConcrete, slot.Name)
+                            .Any(
+                                (method MethodInfo) -> method.IsPublic &&
+                                    !method.IsStatic &&
+                                    (
+                                        !ImportedMethodMetadataSupported(method) ||
+                                            method.IsGenericMethod ||
+                                            method.ReturnType.IsByRef ||
+                                            method
+                                                .GetParameters()
+                                                .Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
+                                    )
+                            ) ||
                         MemberLookupHandleQueries.GetReflectionTypeOrNull(
                             concrete,
                             $scope.References
                         ) is {} importedReceiver &&
-                            importedExtensionCandidates.Any(
-                                (method MethodInfo) -> {
-                                    let receiver = method.GetParameters()[0].ParameterType
-                                    let shape = if receiver.IsByRef { receiver.GetElementType() } else { receiver }
-                                    // An open receiver may apply after inference; it is not negative evidence.
-                                    return shape != nil &&
-                                        (
-                                            shape.ContainsGenericParameters ||
-                                                ClrTypeUtilities.AreSame(shape, importedReceiver)
-                                        ) &&
-                                        (
-                                            !ImportedMethodMetadataSupported(method) ||
-                                                method.IsGenericMethod ||
-                                                method.ReturnType.IsByRef ||
-                                                method
-                                                    .GetParameters()
-                                                    .Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
-                                        )
-                                }
-                            )
+                        importedExtensionCandidates.Any(
+                            (method MethodInfo) -> {
+                                let receiver = method.GetParameters()[0].ParameterType
+                                let shape = if receiver.IsByRef { receiver.GetElementType() } else { receiver }
+                                // An open receiver may apply after inference; it is not negative evidence.
+                                return shape != nil &&
+                                    (
+                                        shape.ContainsGenericParameters ||
+                                            ClrTypeUtilities.AreSame(shape, importedReceiver)
+                                    ) &&
+                                    (
+                                        !ImportedMethodMetadataSupported(method) ||
+                                            method.IsGenericMethod ||
+                                            method.ReturnType.IsByRef ||
+                                            method
+                                                .GetParameters()
+                                                .Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
+                                    )
+                            }
+                        )
                     if unsupported {
                         Diagnostics.ReportNativeProtocol(
                             location,
@@ -497,10 +498,13 @@ partial class Binder {
                     ) ->
                     witness.Target is {} target &&
                         (
-                            target.StaticOwnerType is {} owner && !NativeProtocolMetadata.IsPublic(owner) ||
-                                target.ReceiverType is {} receiver && !NativeProtocolMetadata.IsPublic(receiver)
+                            target.StaticOwnerType is {} owner &&
+                                !NativeProtocolMetadata.IsPublic(owner) ||
+                                target.ReceiverType is {} receiver &&
+                                !NativeProtocolMetadata.IsPublic(receiver)
                         ) ||
-                        witness.ImportedTarget is {} importedTarget && importedTarget.DeclaringType?.IsVisible != true
+                        witness.ImportedTarget is {} importedTarget &&
+                        importedTarget.DeclaringType?.IsVisible != true
                 ) {
                 if protocol != required {
                     // Omitted authority is unknown evidence, never a negative conformance record.
@@ -770,7 +774,8 @@ partial class Binder {
         private func NativeProtocolSignaturesMatch(slot FunctionSymbol, candidate FunctionSymbol, offset int32) bool {
             if candidate.IsAsyncOrSuspending ||
                 candidate.TypeParameters.Length != 0 ||
-                slot.Parameters.Length + offset != candidate.Parameters.Length ||
+                slot.Parameters.Length +
+                offset != candidate.Parameters.Length ||
                 !NativeProtocolMetadata.TypesMatch(slot.Type, candidate.Type) ||
                 slot.ReturnRefKind != RefKind.None ||
                 candidate.ReturnRefKind != RefKind.None {

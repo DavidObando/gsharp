@@ -56,7 +56,8 @@ partial class Binder {
                         sourceClr.IsEnum ||
                         sourceClr.IsInterface ||
                         sourceClr.IsByRefLike ||
-                        !sourceClr.IsValueType && !sourceClr.IsSealed {
+                        !sourceClr.IsValueType &&
+                        !sourceClr.IsSealed {
                         throw InvalidDataException("unsupported or inaccessible native protocol insertion type")
                     }
                     let source = TypeSymbol.FromClrTypeWithoutNullability(
@@ -84,8 +85,9 @@ partial class Binder {
                             )
                         }
                     }
-                    if NativeProtocolMetadata.Require(record, "storage", JsonValueKind.String).GetString() !=
-                        "retaining-entry/shallow-copy/1" {
+                    if NativeProtocolMetadata
+                        .Require(record, "storage", JsonValueKind.String)
+                        .GetString() != "retaining-entry/shallow-copy/1" {
                         throw InvalidDataException("unsupported native protocol storage/transport contract")
                     }
                     let entry = ImportedNativeProtocolEntry(source, origin, record.Clone())
@@ -95,7 +97,7 @@ partial class Binder {
                         if decision.ValueKind != JsonValueKind.Object ||
                             !decision.TryGetProperty("positive", out var positiveValue) ||
                             positiveValue.ValueKind != JsonValueKind.True &&
-                                positiveValue.ValueKind != JsonValueKind.False {
+                            positiveValue.ValueKind != JsonValueKind.False {
                             throw InvalidDataException("malformed native protocol decision")
                         }
                         let positive = positiveValue.GetBoolean()
@@ -167,9 +169,11 @@ partial class Binder {
                                 .GetString()!!
                             let kind = NativeProtocolMetadata.Require(target, "kind", JsonValueKind.String).GetString()
                             if !owner.IsVisible ||
-                                NativeProtocolMetadata.Require(target, "authority", JsonValueKind.String).GetString() !=
-                                    "public" ||
-                                kind != "instance" && kind != "extension-value" {
+                                NativeProtocolMetadata
+                                    .Require(target, "authority", JsonValueKind.String)
+                                    .GetString() != "public" ||
+                                kind != "instance" &&
+                                kind != "extension-value" {
                                 throw InvalidDataException(
                                     "invalid native protocol witness authority or receiver convention"
                                 )
@@ -180,10 +184,7 @@ partial class Binder {
                             )
                             let methods = owner
                                 .GetMethods(
-                                    BindingFlags.Public |
-                                        BindingFlags.Instance |
-                                        BindingFlags.Static |
-                                        BindingFlags.DeclaredOnly
+                                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
                                 )
                                 .Where(
                                     (method MethodInfo) -> method.Name == name &&
@@ -200,8 +201,10 @@ partial class Binder {
                             let candidate = CreateImportedAdapterContractMethod(methods[0], ownerSymbol)
                             let offset = if kind == "extension-value" { 1 } else { 0 }
                             if !NativeProtocolSignaturesMatch(matchingSlots[0], candidate, offset) ||
-                                offset == 1 && candidate.Parameters[0].Type != source ||
-                                offset == 0 && !owner.IsAssignableFrom(sourceClr) {
+                                offset == 1 &&
+                                candidate.Parameters[0].Type != source ||
+                                offset == 0 &&
+                                !owner.IsAssignableFrom(sourceClr) {
                                 throw InvalidDataException(
                                     "native protocol witness signature does not match its exact insertion type"
                                 )

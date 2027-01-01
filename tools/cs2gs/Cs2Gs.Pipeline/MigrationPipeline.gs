@@ -934,7 +934,8 @@ class MigrationPipeline {
         func ArtifactDirectoryName(
             appId string,
             layout MigrationOutputLayout
-        ) string -> if layout == MigrationOutputLayout.Repository {
+        ) string -> if layout == MigrationOutputLayout
+            .Repository {
             SanitizeAppId(appId) +
                 "-" +
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(appId))).Substring(0, 8).ToLowerInvariant()

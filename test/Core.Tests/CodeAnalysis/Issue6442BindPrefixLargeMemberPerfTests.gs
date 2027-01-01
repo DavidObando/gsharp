@@ -592,6 +592,33 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(1, retLit.Value)
     }
 
+    @Fact
+    func LetReceiverWarning_FollowsForkedBodyAndItsPosition() {
+        let source = `struct Counter {
+    var N int32
+    func Change() {
+        N++
+    }
+}
+func Use() {
+    let c = Counter{}
+    c.Change()
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "receiver.gs"))
+        let compilation = Compilation(tree){IsLibrary = true}
+        Assert.Equal("GS0707", Assert.Single(compilation.GetDiagnostics()).Id)
+        let shiftedSource = source.Replace("N++", "let step = 1\n        N += step")
+        let shifted = SyntaxTree.Parse(SourceText.From(shiftedSource, "receiver.gs"))
+        let fork = compilation.Fork(tree, shifted)
+        let diagnostic = Assert.Single(fork.GetDiagnostics())
+        Assert.Equal("GS0707", diagnostic.Id)
+        Assert.Same(shifted.Text, diagnostic.Location.Text)
+        Assert.Equal(shiftedSource.IndexOf("c.Change()", StringComparison.Ordinal) + 2, diagnostic.Location.Span.Start)
+        let pure = SyntaxTree.Parse(SourceText.From(source.Replace("N++", "let _ = N"), "receiver.gs"))
+        Assert.Empty(compilation.Fork(tree, pure).GetDiagnostics())
+    }
+
     /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87Bbsuy):
     /// Ordinary `Fork` calls that reuse unchanged sibling bodies and `shared { init { ... } }` blocks
     /// anchored to the base syntax tree must register them for on-demand rebinding in `SemanticModel`

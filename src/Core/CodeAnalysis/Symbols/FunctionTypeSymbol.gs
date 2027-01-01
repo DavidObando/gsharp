@@ -461,9 +461,8 @@ class FunctionTypeSymbol : TypeSymbol {
                 case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefaultOrEmpty {
                     AppendStructuralKey(builder, imported)
                 }
-                case not nil
-                    when TypeSymbol.ContainsTypeParameter(type!!) ||
-                        WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(type!!) {
+                case not nil when TypeSymbol.ContainsTypeParameter(type!!) ||
+                    WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(type!!) {
                     AppendStructuralKey(builder, type!!)
                 }
                 default {
@@ -669,8 +668,8 @@ class FunctionTypeSymbol : TypeSymbol {
                     appendComponent(builder, functionPointer.ReturnType)
                     builder.Append(')')
                 }
-                case st is StructSymbol
-                    when !st.EnclosingTypeArguments.IsDefaultOrEmpty || !st.TypeArguments.IsDefaultOrEmpty {
+                case st is StructSymbol when !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                    !st.TypeArguments.IsDefaultOrEmpty {
                     builder.Append("!struct:")
                     if st.Definition is {} def && !object.ReferenceEquals(def, st) {
                         appendComponent(builder, def)
@@ -687,8 +686,8 @@ class FunctionTypeSymbol : TypeSymbol {
                     }
                     builder.Append(')')
                 }
-                case iface is InterfaceSymbol
-                    when !iface.EnclosingTypeArguments.IsDefaultOrEmpty || !iface.TypeArguments.IsDefaultOrEmpty {
+                case iface is InterfaceSymbol when !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                    !iface.TypeArguments.IsDefaultOrEmpty {
                     builder.Append("!iface:")
                     if iface.Definition is {} def && !object.ReferenceEquals(def, iface) {
                         appendComponent(builder, def)

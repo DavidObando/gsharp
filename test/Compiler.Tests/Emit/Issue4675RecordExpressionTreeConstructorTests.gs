@@ -49,9 +49,7 @@ func Main() {
     let tree Expression[Func[Box]] = () -> CONSTRUCTION
     Console.WriteLine(Checks.Ordinary(tree, typeof(Box), typeof(int64)))
     Console.WriteLine(tree.Compile()().Value)
-}`
-            .Replace("KIND", kind, StringComparison.Ordinal)
-            .Replace("CONSTRUCTION", construction, StringComparison.Ordinal), `ordinary
+}`.Replace("KIND", kind, StringComparison.Ordinal).Replace("CONSTRUCTION", construction, StringComparison.Ordinal), `ordinary
 9
 `)
     }

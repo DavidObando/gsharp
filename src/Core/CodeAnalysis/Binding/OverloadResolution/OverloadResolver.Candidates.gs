@@ -2889,7 +2889,8 @@ internal partial class OverloadResolver {
         // A deferred lambda has no type yet, and a parameterless lambda's body decides which delegate it fits;
         // an explicitly typed lambda with parameters already bound to its own type.
         if !(argument is {Syntax: LambdaExpressionSyntax lambda}) ||
-            argument is not BoundErrorExpression && lambda.Parameters.Count > 0 ||
+            argument is not BoundErrorExpression &&
+            lambda.Parameters.Count > 0 ||
             TypeSymbol.ContainsTypeParameter(paramType) ||
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) ||
             !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var target) ||
@@ -3408,7 +3409,7 @@ internal partial class OverloadResolver {
             if !isSlicePassThrough && !ContainsAnyTypeParameter(elementType, candidate.TypeParameters) {
                 for var i = 0; i < argumentCount && i < boundArguments.Count; i++ {
                     if MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen) <
-                        fixedParamCount {
+                    fixedParamCount {
                         continue
                     }
                     let tailArg = boundArguments[i]
@@ -3650,7 +3651,8 @@ internal partial class OverloadResolver {
                 candidate.Parameters.Length - offset
             )
             if slot < 0 ||
-                slot + offset >= candidate.Parameters.Length ||
+                slot +
+                offset >= candidate.Parameters.Length ||
                 !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
                     candidate.Parameters[slot + offset].Type,
                     out _
@@ -3689,11 +3691,11 @@ internal partial class OverloadResolver {
     private func IsDiscardableTreeBody(body ExpressionSyntax) bool ->
     (body is not ParenthesizedExpressionSyntax && AssignmentTargetSyntaxFacts.IsCallResult(body)) ||
         body is AssignmentExpressionSyntax or
-            FieldAssignmentExpressionSyntax or
-            MemberFieldAssignmentExpressionSyntax or
-            IndexAssignmentExpressionSyntax or
-            MemberIndexAssignmentExpressionSyntax or
-            BlockExpressionSyntax ||
+        FieldAssignmentExpressionSyntax or
+        MemberFieldAssignmentExpressionSyntax or
+        IndexAssignmentExpressionSyntax or
+        MemberIndexAssignmentExpressionSyntax or
+        BlockExpressionSyntax ||
         body is UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken}}
 
     private func IsExpressionTreeLambdaReturnApplicable(
@@ -3828,12 +3830,10 @@ internal partial class OverloadResolver {
             case switchExpression is SwitchExpressionSyntax: switchExpression.Arms.All(
                 (arm SwitchExpressionArmSyntax) -> IsNestedLambdaResultShapeCompatible(arm.Result, target)
             )
-            case binary is BinaryExpressionSyntax
-                when binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken: IsNestedLambdaResultShapeCompatible(
-                    binary.Left,
-                    target
-                ) &&
-                    IsNestedLambdaResultShapeCompatible(binary.Right, target)
+            case binary is BinaryExpressionSyntax when binary
+                .OperatorToken
+                .Kind == SyntaxKind.QuestionQuestionToken: IsNestedLambdaResultShapeCompatible(binary.Left, target) &&
+                IsNestedLambdaResultShapeCompatible(binary.Right, target)
             default: true
         }
     }
@@ -3923,14 +3923,12 @@ internal partial class OverloadResolver {
                 return false
             }
             let specializedTarget TypeParameterSymbol? = switch candidate.Type {
-                case sequence_ is SequenceTypeSymbol
-                    when sequence_.ElementType.TryGetStatedNullableUnderlying(
-                        out var seqUnderlying
-                    ): seqUnderlying as TypeParameterSymbol
-                case sequence_ is AsyncSequenceTypeSymbol
-                    when sequence_.ElementType.TryGetStatedNullableUnderlying(
-                        out var asyncSeqUnderlying
-                    ): asyncSeqUnderlying as TypeParameterSymbol
+                case sequence_ is SequenceTypeSymbol when sequence_.ElementType.TryGetStatedNullableUnderlying(
+                    out var seqUnderlying
+                ): seqUnderlying as TypeParameterSymbol
+                case sequence_ is AsyncSequenceTypeSymbol when sequence_.ElementType.TryGetStatedNullableUnderlying(
+                    out var asyncSeqUnderlying
+                ): asyncSeqUnderlying as TypeParameterSymbol
                 default: default(TypeParameterSymbol?)
             }
             if specializedTarget == nil {
@@ -3956,8 +3954,7 @@ internal partial class OverloadResolver {
                 return false
             }
             typeParameter = callerTypeParameter
-            hasReferenceVariant |= candidate.NullableSequenceSpecialization ==
-                NullableSequenceSpecializationKind.ReferenceType
+            hasReferenceVariant |= candidate.NullableSequenceSpecialization == NullableSequenceSpecializationKind.ReferenceType
             hasValueVariant |= candidate.NullableSequenceSpecialization == NullableSequenceSpecializationKind.ValueType
         }
         return hasReferenceVariant && hasValueVariant
@@ -4045,8 +4042,8 @@ internal partial class OverloadResolver {
         }
         if isVariadic &&
             trailingArguments.Count > 0 &&
-            VariadicCarriers.GetElementType(candidate.Parameters[candidate.Parameters.Length - 1].Type) !=
-                TypeSymbol.Error {
+            VariadicCarriers.GetElementType(candidate.Parameters[candidate.Parameters.Length - 1].Type) != TypeSymbol
+                .Error {
             InferVariadicArguments(
                 candidate.Parameters[candidate.Parameters.Length - 1].Type,
                 trailingArguments.ToImmutable(),
@@ -4324,10 +4321,14 @@ internal partial class OverloadResolver {
                 return if releasedRanking { 0 } else { CompareOpenParameterSpecificity(w, o) }
             }
             if !wHasDef {
-                let wParams = w.Candidate.Parameters.Length -
-                    (if w.Candidate.ExplicitReceiverParameter == nil { 0 } else { 1 })
-                let oParams = o.Candidate.Parameters.Length -
-                    (if o.Candidate.ExplicitReceiverParameter == nil { 0 } else { 1 })
+                let wParams = w
+                    .Candidate
+                    .Parameters
+                    .Length - (if w.Candidate.ExplicitReceiverParameter == nil { 0 } else { 1 })
+                let oParams = o
+                    .Candidate
+                    .Parameters
+                    .Length - (if o.Candidate.ExplicitReceiverParameter == nil { 0 } else { 1 })
                 if wParams != oParams {
                     return if wParams > oParams { 1 } else { -1 }
                 }
@@ -4729,27 +4730,28 @@ internal partial class OverloadResolver {
         private func IsObviouslyNonCompleting(statement StatementSyntax?) bool -> switch statement {
             case _ is ThrowStatementSyntax: true
             case block is BlockStatementSyntax: IsObviouslyNonCompleting(block.Statements.LastOrDefault())
-            case conditional is IfStatementSyntax
-                when conditional.ElseClause != nil: IsObviouslyNonCompleting(conditional.ThenStatement) &&
-                    IsObviouslyNonCompleting(conditional.ElseClause!!.ElseStatement)
+            case conditional is IfStatementSyntax when conditional.ElseClause != nil: IsObviouslyNonCompleting(
+                conditional.ThenStatement
+            ) &&
+                IsObviouslyNonCompleting(conditional.ElseClause!!.ElseStatement)
             case loop is ForInfiniteStatementSyntax: !ContainsPotentialLoopExit(loop.Body, loopLabel: nil)
-            case loop is WhileStatementSyntax
-                when IsConstantTrue(loop.Condition): !ContainsPotentialLoopExit(loop.Body, loopLabel: nil)
-            case loop is DoWhileStatementSyntax
-                when IsConstantTrue(loop.Condition): !ContainsPotentialLoopExit(loop.Body, loopLabel: nil)
+            case loop is WhileStatementSyntax when IsConstantTrue(loop.Condition): !ContainsPotentialLoopExit(
+                loop.Body,
+                loopLabel: nil
+            )
+            case loop is DoWhileStatementSyntax when IsConstantTrue(loop.Condition): !ContainsPotentialLoopExit(
+                loop.Body,
+                loopLabel: nil
+            )
             case LabeledStatementSyntax{
                 Statement: ForInfiniteStatementSyntax loop
             } labeledLoop: !ContainsPotentialLoopExit(loop.Body, labeledLoop.LabelIdentifier.ValueText)
-            case LabeledStatementSyntax{Statement: WhileStatementSyntax loop} labeledLoop
-                when IsConstantTrue(loop.Condition): !ContainsPotentialLoopExit(
-                    loop.Body,
-                    labeledLoop.LabelIdentifier.ValueText
-                )
-            case LabeledStatementSyntax{Statement: DoWhileStatementSyntax loop} labeledLoop
-                when IsConstantTrue(loop.Condition): !ContainsPotentialLoopExit(
-                    loop.Body,
-                    labeledLoop.LabelIdentifier.ValueText
-                )
+            case LabeledStatementSyntax{Statement: WhileStatementSyntax loop} labeledLoop when IsConstantTrue(
+                loop.Condition
+            ): !ContainsPotentialLoopExit(loop.Body, labeledLoop.LabelIdentifier.ValueText)
+            case LabeledStatementSyntax{Statement: DoWhileStatementSyntax loop} labeledLoop when IsConstantTrue(
+                loop.Condition
+            ): !ContainsPotentialLoopExit(loop.Body, labeledLoop.LabelIdentifier.ValueText)
             default: false
         }
 
@@ -5073,7 +5075,7 @@ internal partial class OverloadResolver {
             var result = -1
             for var i = 0; i < argumentCount; i++ {
                 if MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen) <
-                    paramLen - 1 {
+                paramLen - 1 {
                     continue
                 }
                 if result >= 0 {

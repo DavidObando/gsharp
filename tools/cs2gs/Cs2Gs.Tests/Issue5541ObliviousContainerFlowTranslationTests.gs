@@ -643,7 +643,7 @@ public static class Use
                 .GetTypes()
                 .Single((type Type) -> type.Name == "Use")
                 .GetMethod(method)!!
-                .Invoke(nil, []object?{flag})
+                .Invoke(nil, []object? {flag})
             Assert.Equal(expected, native)
             Assert.Equal(
                 native,
@@ -651,7 +651,7 @@ public static class Use
                     .GetTypes()
                     .Single((type Type) -> type.Name == "Use")
                     .GetMethod(method)!!
-                    .Invoke(nil, []object?{flag})
+                    .Invoke(nil, []object? {flag})
             )
         }
     }
@@ -4011,7 +4011,7 @@ public abstract class EnabledSource { public abstract string[] Get(string p); }
         private func Invoke(consumer Assembly, method string) string {
             let use = consumer.GetTypes().Single((type Type) -> type.Name == "Use")
             try {
-                let value = use.GetMethod(method)!!.Invoke(nil, []object?{"ab"})
+                let value = use.GetMethod(method)!!.Invoke(nil, []object? {"ab"})
                 return if value == nil { "null" } else { value.ToString() ?? "null" }
             } catch (exception TargetInvocationException) {
                 return "throw:" + (exception.InnerException?.GetType().Name ?? "?")

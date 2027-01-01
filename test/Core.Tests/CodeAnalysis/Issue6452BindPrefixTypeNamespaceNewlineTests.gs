@@ -137,8 +137,7 @@ public class C {
 
     @Fact
     func AliasImportedTypeNestedTypeTypeParamPrimitiveAndGenericType_AfterNewline_AreFutureDependentRestOfStatement() {
-        let cases = [](Name string, Source string, BeforeMarker string, AfterMarker string){
-            ("clr-type-alias", `package Repro
+        let cases = [](Name string, Source string, BeforeMarker string, AfterMarker string){("clr-type-alias", `package Repro
 
 import Foo = System.Math
 
@@ -149,8 +148,7 @@ public class C {
         return a
     }
 }
-`, "let a = Foo", "let a = Foo\n"),
-            ("clr-namespace-alias", `package Repro
+`, "let a = Foo", "let a = Foo\n"), ("clr-namespace-alias", `package Repro
 
 import Sys = System
 
@@ -161,8 +159,7 @@ public class C {
         return a
     }
 }
-`, "let a = Sys", "let a = Sys\n"),
-            ("source-type-alias", `package Repro
+`, "let a = Sys", "let a = Sys\n"), ("source-type-alias", `package Repro
 
 import Bar = Repro.T
 
@@ -179,8 +176,7 @@ public class C {
         return ok
     }
 }
-`, "let ok = Bar", "let ok = Bar\n"),
-            ("imported-clr-type", `package Repro
+`, "let ok = Bar", "let ok = Bar\n"), ("imported-clr-type", `package Repro
 
 import System
 
@@ -191,8 +187,7 @@ public class C {
         return a
     }
 }
-`, "let a = Math", "let a = Math\n"),
-            ("type-parameter", `package Repro
+`, "let a = Math", "let a = Math\n"), ("type-parameter", `package Repro
 
 public interface ICheck {
     shared {
@@ -207,8 +202,7 @@ public class C {
         return ok
     }
 }
-`, "let ok = TP", "let ok = TP\n"),
-            ("lexical-nested-type", `package Repro
+`, "let ok = TP", "let ok = TP\n"), ("lexical-nested-type", `package Repro
 
 public class Outer {
     public shared class Inner {
@@ -223,8 +217,7 @@ public class Outer {
         return ok
     }
 }
-`, "let ok = Inner", "let ok = Inner\n"),
-            ("predefined-primitive-alias", `package Repro
+`, "let ok = Inner", "let ok = Inner\n"), ("predefined-primitive-alias", `package Repro
 
 public class C {
     func M() string {
@@ -233,8 +226,7 @@ public class C {
         return s
     }
 }
-`, "let s = string", "let s = string\n"),
-            ("constructed-generic-type", `package Repro
+`, "let s = string", "let s = string\n"), ("constructed-generic-type", `package Repro
 
 public class Box[U] {
     shared {
@@ -251,8 +243,7 @@ public class C {
         return a
     }
 }
-`, "let a = Box[int32]", "let a = Box[int32]\n")
-        }
+`, "let a = Box[int32]", "let a = Box[int32]\n")}
         for testCase in cases {
             AssertCompleteHasNoDiagnostics(testCase.Source)
             for marker in[]string{testCase.BeforeMarker, testCase.AfterMarker} {

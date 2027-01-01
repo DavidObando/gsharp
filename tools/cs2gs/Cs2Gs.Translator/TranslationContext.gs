@@ -297,7 +297,8 @@ class TranslationContext {
         }
         let currentKey(Owner Compilation, Tree SyntaxTree) = (this.Compilation, tree)
         let ownerCompilation = owner ??
-            if this.suppliedModels.ContainsKey(currentKey) || this.Compilation.ContainsSyntaxTree(tree) {
+            if this.suppliedModels.ContainsKey(currentKey) ||
+                this.Compilation.ContainsSyntaxTree(tree) {
                 this.Compilation
             } else {
                 (

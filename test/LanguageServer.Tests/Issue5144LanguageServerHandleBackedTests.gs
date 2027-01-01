@@ -128,7 +128,7 @@ func Use() {
             Assert.Single(
                 toStringMethods,
                 (m Symbol) -> SymbolDisplay.ToImportedDisplayString(m, SymbolDisplayFormat.Hover, compilation) ==
-                    "func (System.Text.StringBuilder) ToString() string"
+                "func (System.Text.StringBuilder) ToString() string"
             )
             let clearMeta = BoundSemantics.GetImportedMemberMetadata(clearMethod)
             Assert.NotNull(clearMeta)

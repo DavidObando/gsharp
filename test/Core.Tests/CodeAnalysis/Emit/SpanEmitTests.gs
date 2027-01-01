@@ -109,7 +109,7 @@ Console.WriteLine(roundTrip([]int32{1, 2, 3}))
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

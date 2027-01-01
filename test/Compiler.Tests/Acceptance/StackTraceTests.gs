@@ -81,11 +81,8 @@ open class StackTraceTests {
         let sourceName = Path.GetFileName(trace.SourceFile)
         let matches = Regex.Matches(trace.StackTrace, Regex.Escape(sourceName) + "[^\\n]*?(\\d+)")
         let lines = matches.Cast[Match]().Select((m Match) -> int32.Parse(m.Groups[1].Value)).ToHashSet()
-        Assert.True(
-            lines.Contains(11) || lines.Contains(16),
-            (`Expected stack-trace frame at ` + "$sourceName" + `:11 (throw) or :16 (call site). Trace:
-` + "${trace.StackTrace}")
-        )
+        Assert.True(lines.Contains(11) || lines.Contains(16), (`Expected stack-trace frame at ` + "$sourceName" + `:11 (throw) or :16 (call site). Trace:
+` + "${trace.StackTrace}"))
         Assert.StartsWith("deep boom:", trace.Message)
     }
 

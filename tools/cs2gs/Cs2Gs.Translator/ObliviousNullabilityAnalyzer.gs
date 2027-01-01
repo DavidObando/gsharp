@@ -2012,13 +2012,13 @@ internal shared class ObliviousNullabilityAnalyzer {
         if compilation == nil ||
             original == nil ||
             !pinned &&
-                !(
-                    if collectionElement {
-                        IsNullArgumentCollectionElementCandidate(original)
-                    } else {
-                        IsNullArgumentCandidate(original)
-                    }
-                ) ||
+            !(
+                if collectionElement {
+                    IsNullArgumentCollectionElementCandidate(original)
+                } else {
+                    IsNullArgumentCandidate(original)
+                }
+            ) ||
             !IsDeclaredInThisRun(compilation, original, siblingCompilations) {
             return nil
         }
@@ -2567,7 +2567,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if assignment != nil &&
                     assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
-                    assignment.Left is TupleExpressionSyntax or DeclarationExpressionSyntax {
+                    assignment.Left is TupleExpressionSyntax or
+                    DeclarationExpressionSyntax {
                     let tupleReads = List[(Target ISymbol, Source TupleElementKey)]()
                     CollectDeconstructionFlow(
                         assignment.Left,
@@ -2588,7 +2589,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if !methodDeclaration &&
                     !propertyDeclaration &&
-                    syntax is not VariableDeclaratorSyntax and not ParameterSyntax &&
+                    syntax is not VariableDeclaratorSyntax and
+                    not ParameterSyntax &&
                     (assignment == nil || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)) {
                     continue
                 }
@@ -3532,14 +3534,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 !IsInferredStorage(item.Symbol) &&
                                 IsDeclaredNullablePosition(SymbolDeclaredType(item.Symbol))
                         ),
-                    item.AwaitDepth -
-                        (
-                            if node.TuplePath.Length == 0 && node.Symbol is IMethodSymbol{IsAsync: true} {
-                                1
-                            } else {
-                                0
-                            }
-                        ),
+                    item.AwaitDepth - (
+                        if node.TuplePath.Length == 0 && node.Symbol is IMethodSymbol{IsAsync: true} { 1 } else { 0 }
+                    ),
                     guarded || item.RootGuarded
                 )
             )
@@ -4975,10 +4972,12 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return nil
             }
             return switch remappedOwner {
-                case method is IMethodSymbol
-                    when parameter.Ordinal < method.Parameters.Length: method.Parameters[parameter.Ordinal]
-                case indexer is IPropertySymbol
-                    when parameter.Ordinal < indexer.Parameters.Length: indexer.Parameters[parameter.Ordinal]
+                case method is IMethodSymbol when parameter.Ordinal < method
+                    .Parameters
+                    .Length: method.Parameters[parameter.Ordinal]
+                case indexer is IPropertySymbol when parameter.Ordinal < indexer
+                    .Parameters
+                    .Length: indexer.Parameters[parameter.Ordinal]
                 default: sourceDeclaration as IParameterSymbol
             }
         }
@@ -5124,22 +5123,20 @@ internal shared class ObliviousNullabilityAnalyzer {
                     )!!
                 }
                 let target ISymbol? = switch node {
-                    case assignment is AssignmentExpressionSyntax
-                        when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
-                            WritesNull(Model(), assignment.Right): Model().GetSymbolInfo(assignment.Left).Symbol
-                    case initializer is EqualsValueClauseSyntax
-                        when WritesNull(Model(), initializer.Value) &&
-                            (
-                                initializer.Parent is VariableDeclaratorSyntax or PropertyDeclarationSyntax
-                            ): Model().GetDeclaredSymbol(initializer.Parent!!)
-                    case returned is ReturnStatementSyntax
-                        when WritesNull(Model(), returned.Expression): OwningMember(
-                            Model().GetEnclosingSymbol(returned.SpanStart)
-                        )
-                    case arrow is ArrowExpressionClauseSyntax
-                        when WritesNull(Model(), arrow.Expression): OwningMember(
-                            Model().GetDeclaredSymbol(arrow.Parent!!)
-                        )
+                    case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                        SyntaxKind.SimpleAssignmentExpression
+                    ) &&
+                        WritesNull(Model(), assignment.Right): Model().GetSymbolInfo(assignment.Left).Symbol
+                    case initializer is EqualsValueClauseSyntax when WritesNull(Model(), initializer.Value) &&
+                        (
+                            initializer.Parent is VariableDeclaratorSyntax or PropertyDeclarationSyntax
+                        ): Model().GetDeclaredSymbol(initializer.Parent!!)
+                    case returned is ReturnStatementSyntax when WritesNull(Model(), returned.Expression): OwningMember(
+                        Model().GetEnclosingSymbol(returned.SpanStart)
+                    )
+                    case arrow is ArrowExpressionClauseSyntax when WritesNull(Model(), arrow.Expression): OwningMember(
+                        Model().GetDeclaredSymbol(arrow.Parent!!)
+                    )
                     default: default(ISymbol?)
                 }
                 if target?.OriginalDefinition.GetDocumentationCommentId() is {} id {
@@ -5513,18 +5510,19 @@ internal shared class ObliviousNullabilityAnalyzer {
                 ) &&
                 (
                     alreadyNullable.Contains(candidate) ||
-                        complete.Contains(candidate) && reads.TryGetValue(candidate, out var candidateReads) &&
+                        complete.Contains(candidate) &&
+                        reads.TryGetValue(candidate, out var candidateReads) &&
                         // Keep initializer-only storage pinned when it has no reads or incoming handoffs.
-                        (
-                            candidate.StartsWith("element:", StringComparison.Ordinal) ||
-                                hierarchy.ContainsKey(candidate) ||
-                                !seeds.Contains(candidate) ||
-                                writeSeeds.Contains(candidate) ||
-                                candidateReads.Count != 0 ||
-                                forwardedTargets.Contains(candidate) ||
-                                !declarations.TryGetValue(candidate, out var storageDeclarations) ||
-                                !storageDeclarations.All((symbol ISymbol) -> symbol is IFieldSymbol or IPropertySymbol)
-                        ) &&
+                    (
+                        candidate.StartsWith("element:", StringComparison.Ordinal) ||
+                            hierarchy.ContainsKey(candidate) ||
+                            !seeds.Contains(candidate) ||
+                            writeSeeds.Contains(candidate) ||
+                            candidateReads.Count != 0 ||
+                            forwardedTargets.Contains(candidate) ||
+                            !declarations.TryGetValue(candidate, out var storageDeclarations) ||
+                            !storageDeclarations.All((symbol ISymbol) -> symbol is IFieldSymbol or IPropertySymbol)
+                    ) &&
                         candidateReads.All(
                             (read(Kind NullArgumentReadKind, Slot string?)) -> NullArgumentReadTakesNull(read, widened)
                         )
@@ -6139,7 +6137,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         ?.GetAttributes()
                         .Any(
                             (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() ==
-                                "System.Runtime.CompilerServices.ReferenceAssemblyAttribute"
+                            "System.Runtime.CompilerServices.ReferenceAssemblyAttribute"
                         ) == true
             )
         let crossesContract = imported && !sourceContract
@@ -6383,8 +6381,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 current = OuterNullArgumentValue(expression)
             }
             switch current.Parent {
-                case nested is ParenthesizedVariableDesignationSyntax
-                    when current is VariableDesignationSyntax variable {
+                case nested is ParenthesizedVariableDesignationSyntax when current is VariableDesignationSyntax variable {
                     indexes.Insert(0, nested.Variables.IndexOf(variable))
                     current = nested
                 }
@@ -6450,7 +6447,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 .GetAttributes()
                 .Any(
                     (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() ==
-                        "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
+                    "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
                 ) {
                 record
             } else {
@@ -6621,8 +6618,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if source is ILocalSymbol &&
             (
-                value.Parent is AssignmentExpressionSyntax write && write.Left == value ||
-                    value.Parent is ArgumentSyntax argument && !argument.RefKindKeyword.IsKind(SyntaxKind.None)
+                value.Parent is AssignmentExpressionSyntax write &&
+                    write.Left == value ||
+                    value.Parent is ArgumentSyntax argument &&
+                    !argument.RefKindKeyword.IsKind(SyntaxKind.None)
             ) {
             return fixedSink
         }
@@ -6721,21 +6720,25 @@ internal shared class ObliviousNullabilityAnalyzer {
                 // Comparisons and `is` tests admit nil inputs; `x ?? y` tests `x`.
                 return if binary.IsKind(SyntaxKind.EqualsExpression) ||
                     binary.IsKind(SyntaxKind.NotEqualsExpression) ||
-                    binary.IsKind(SyntaxKind.IsExpression) && binary.Left == value ||
-                    binary.IsKind(SyntaxKind.CoalesceExpression) && binary.Left == value {
+                    binary.IsKind(SyntaxKind.IsExpression) &&
+                    binary.Left == value ||
+                    binary.IsKind(SyntaxKind.CoalesceExpression) &&
+                    binary.Left == value {
                     SafeNullArgumentRead()
                 } else {
                     unmodelled
                 }
             }
-            case suppression is PostfixUnaryExpressionSyntax
-                when suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+            case suppression is PostfixUnaryExpressionSyntax when suppression.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
                 // The author's `x!` is asserted (`x!!`) whether or not `x` widens.
                 return SafeNullArgumentRead()
             }
-            case coalesceAssignment is AssignmentExpressionSyntax
-                when coalesceAssignment.IsKind(SyntaxKind.CoalesceAssignmentExpression) &&
-                    coalesceAssignment.Left == value {
+            case coalesceAssignment is AssignmentExpressionSyntax when coalesceAssignment.IsKind(
+                SyntaxKind.CoalesceAssignmentExpression
+            ) &&
+                coalesceAssignment.Left == value {
                 return SafeNullArgumentRead()
             }
             // A pattern tests the value, but a `var` pattern also captures it, null
@@ -6768,8 +6771,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             case loop is ForEachStatementSyntax when loop.Expression == value {
                 return SafeNullArgumentRead()
             }
-            case assignment is AssignmentExpressionSyntax
-                when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) && assignment.Right == value {
+            case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                SyntaxKind.SimpleAssignmentExpression
+            ) &&
+                assignment.Right == value {
                 return ClassifyNullArgumentSlot(
                     model.GetSymbolInfo(assignment.Left).Symbol,
                     NullFlowPosition.AssignmentTarget,
@@ -6907,15 +6912,14 @@ internal shared class ObliviousNullabilityAnalyzer {
             case local is ILocalReferenceOperation: local.Local.RefKind == RefKind.None
             case _ is IInstanceReferenceOperation or IDefaultValueOperation: true
             case parenthesized is IParenthesizedOperation: IsInertNullArgumentEvaluation(parenthesized.Operand)
-            case conversion is IConversionOperation
-                when conversion.IsImplicit &&
-                    !conversion.IsChecked &&
-                    conversion.OperatorMethod == nil &&
-                    (
-                        conversion.Conversion.IsIdentity ||
-                            conversion.Conversion.IsReference ||
-                            conversion.Conversion.IsNumeric
-                    ): IsInertNullArgumentEvaluation(conversion.Operand)
+            case conversion is IConversionOperation when conversion.IsImplicit &&
+                !conversion.IsChecked &&
+                conversion.OperatorMethod == nil &&
+                (
+                    conversion.Conversion.IsIdentity ||
+                        conversion.Conversion.IsReference ||
+                        conversion.Conversion.IsNumeric
+                ): IsInertNullArgumentEvaluation(conversion.Operand)
             default: false
         }
     }
@@ -6970,11 +6974,12 @@ internal shared class ObliviousNullabilityAnalyzer {
     // A normal-form value contributes its selected carrier view, not its own type arguments.
     private func ParamsArgumentElementType(value ITypeSymbol?, carrier ITypeSymbol) ITypeSymbol? {
         if value is IArrayTypeSymbol array {
-            if carrier is IArrayTypeSymbol targetArray && array.Rank == targetArray.Rank ||
+            if carrier is IArrayTypeSymbol targetArray &&
+                array.Rank == targetArray.Rank ||
                 carrier is INamedTypeSymbol &&
-                    array.AllInterfaces.Any(
-                        (view INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(view, carrier)
-                    ) {
+                array.AllInterfaces.Any(
+                    (view INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(view, carrier)
+                ) {
                 return array.ElementType
             }
             return nil
@@ -7043,32 +7048,32 @@ internal shared class ObliviousNullabilityAnalyzer {
                     ) is IArrayTypeSymbol &&
                         (property.Name is "Length" or "LongLength") ||
                         ParamsElementType(parameter) != nil &&
-                            (property.Name is "Count" or "Length") &&
-                            property.ContainingType is INamedTypeSymbol collection &&
-                            SymbolEqualityComparer.Default.Equals(
-                                collection.OriginalDefinition,
-                                model.Compilation.GetTypeByMetadataName(
-                                    "System.Collections.Generic." + collection.MetadataName
-                                )
-                            ) &&
-                            (
-                                SymbolEqualityComparer.Default.Equals(
-                                    property.ContainingType.OriginalDefinition,
-                                    TranslationContext
-                                        .GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
-                                        .OriginalDefinition
-                                ) ||
-                                    TranslationContext.GetRawCSharpParameterType(
-                                        parameter,
-                                        RawRoslynTypeReason.PrePassAnalysis
-                                    ) is INamedTypeSymbol named &&
-                                        named.AllInterfaces.Any(
-                                            (view INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
-                                                view,
-                                                property.ContainingType
-                                            )
-                                        )
+                        (property.Name is "Count" or "Length") &&
+                        property.ContainingType is INamedTypeSymbol collection &&
+                        SymbolEqualityComparer.Default.Equals(
+                            collection.OriginalDefinition,
+                            model.Compilation.GetTypeByMetadataName(
+                                "System.Collections.Generic." + collection.MetadataName
                             )
+                        ) &&
+                        (
+                            SymbolEqualityComparer.Default.Equals(
+                                property.ContainingType.OriginalDefinition,
+                                TranslationContext
+                                    .GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+                                    .OriginalDefinition
+                            ) ||
+                                TranslationContext.GetRawCSharpParameterType(
+                                    parameter,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ) is INamedTypeSymbol named &&
+                                named.AllInterfaces.Any(
+                                    (view INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
+                                        view,
+                                        property.ContainingType
+                                    )
+                                )
+                        )
                 ) {
                 return SafeNullArgumentRead()
             }
@@ -7138,15 +7143,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                     parameter,
                     RawRoslynTypeReason.PrePassAnalysis
                 ) is INamedTypeSymbol named &&
-                    (
-                        named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
-                            named.Name is "List" or
-                                "IEnumerable" or
-                                "ICollection" or
-                                "IList" or
-                                "IReadOnlyList" or
-                                "IReadOnlyCollection"
-                    )
+                (
+                    named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
+                        named.Name is "List" or
+                        "IEnumerable" or
+                        "ICollection" or
+                        "IList" or
+                        "IReadOnlyList" or
+                        "IReadOnlyCollection"
+                )
         ) &&
         parameter.ContainingSymbol is IMethodSymbol{MethodKind: MethodKind.Ordinary, IsExtensionMethod: false}
 
@@ -7337,18 +7342,17 @@ internal shared class ObliviousNullabilityAnalyzer {
                 property,
                 RawRoslynTypeReason.PrePassAnalysis
             )
-            case method is IMethodSymbol
-                when method.IsAsync ||
-                    IsTaskLike(
-                        TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
-                    ): if TranslationContext.GetRawCSharpReturnType(
-                        method,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    ) is INamedTypeSymbol{TypeArguments: {Length: 1} arguments} {
-                        arguments[0]
-                    } else {
-                        default(ITypeSymbol?)
-                    }
+            case method is IMethodSymbol when method.IsAsync ||
+                IsTaskLike(
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+                ): if TranslationContext.GetRawCSharpReturnType(
+                    method,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol{TypeArguments: {Length: 1} arguments} {
+                    arguments[0]
+                } else {
+                    default(ITypeSymbol?)
+                }
             case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
                 method,
                 RawRoslynTypeReason.PrePassAnalysis
@@ -7471,11 +7475,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             symbol
         }
         let declared ITypeSymbol? = switch slot?.OriginalDefinition {
-            case parameter is IParameterSymbol
-                when !parameter.IsParams: TranslationContext.GetRawCSharpParameterType(
-                    parameter,
-                    RawRoslynTypeReason.PrePassAnalysis
-                )
+            case parameter is IParameterSymbol when !parameter.IsParams: TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
                 field,
                 RawRoslynTypeReason.PrePassAnalysis
@@ -7550,9 +7553,10 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func OriginalNullArgumentDeclaration(symbol ISymbol?) ISymbol? -> switch symbol {
         // Indexer accessor parameters are the indexer's input slots; only the
         // implicit setter value is the property output/storage contract.
-        case parameter is IParameterSymbol{ContainingSymbol: IMethodSymbol{AssociatedSymbol: IPropertySymbol indexer}}
-            when parameter.Ordinal >= 0 &&
-                parameter.Ordinal < indexer.Parameters.Length: indexer.Parameters[parameter.Ordinal].OriginalDefinition
+        case parameter is IParameterSymbol{
+            ContainingSymbol: IMethodSymbol{AssociatedSymbol: IPropertySymbol indexer}
+        } when parameter.Ordinal >= 0 &&
+            parameter.Ordinal < indexer.Parameters.Length: indexer.Parameters[parameter.Ordinal].OriginalDefinition
         case parameter is IParameterSymbol{
             ContainingSymbol: IMethodSymbol{AssociatedSymbol: IPropertySymbol setterProperty}
         }: setterProperty.OriginalDefinition
@@ -7577,7 +7581,8 @@ internal shared class ObliviousNullabilityAnalyzer {
     // unreduced one.
     private func ReducedExtensionParameter(parameter IParameterSymbol) IParameterSymbol {
         if parameter.ContainingSymbol is IMethodSymbol{ReducedFrom: {} unreduced} &&
-            parameter.Ordinal + 1 < unreduced.Parameters.Length {
+            parameter.Ordinal +
+            1 < unreduced.Parameters.Length {
             return unreduced.Parameters[parameter.Ordinal + 1]
         }
         return parameter
@@ -7644,7 +7649,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis) is {} type &&
                 (
                     IsRepaintableReference(type) ||
-                        IsInferredStorage(local) && type.IsReferenceType && !IsTaskLike(type)
+                        IsInferredStorage(local) &&
+                        type.IsReferenceType &&
+                        !IsTaskLike(type)
                 ) &&
                 !MentionsTypeParameter(type) &&
                 !IsSdkRuntimeDeclaration(local)
@@ -7711,7 +7718,8 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func IsNullArgumentCollectionElementCandidate(symbol ISymbol?, normalFormParams bool = false) bool {
         let original = NullArgumentCollectionElementDeclaration(symbol)
         if original == nil ||
-            !normalFormParams && original is IParameterSymbol{IsParams: true} ||
+            !normalFormParams &&
+            original is IParameterSymbol{IsParams: true} ||
             !IsRepaintableReference(NullArgumentCollectionElementType(original)) {
             return false
         }
@@ -7729,8 +7737,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 (
                     PositionalProperty(parameter, owner) is not{} positional ||
                         !positional.IsVirtual &&
-                            !positional.IsAbstract &&
-                            !IsSignatureFixedByAnotherDeclaration(positional)
+                        !positional.IsAbstract &&
+                        !IsSignatureFixedByAnotherDeclaration(positional)
                 )
             case method is IMethodSymbol: method.MethodKind == MethodKind.Ordinary &&
                 !method.IsAsync &&
@@ -7868,8 +7876,10 @@ internal shared class ObliviousNullabilityAnalyzer {
     ) {
         let target = Unwrap(leaf, unwrapSuppressions: true)
         // A branching node is not a leaf of the walk, so it is never an accepted leaf.
-        var boundary = target is ConditionalExpressionSyntax or SwitchExpressionSyntax ||
-            target is BinaryExpressionSyntax targetCoalesce && targetCoalesce.IsKind(SyntaxKind.CoalesceExpression)
+        var boundary = target is ConditionalExpressionSyntax or
+            SwitchExpressionSyntax ||
+            target is BinaryExpressionSyntax targetCoalesce &&
+            targetCoalesce.IsKind(SyntaxKind.CoalesceExpression)
         var root = target
         while true {
             boundary = boundary || model.GetConversion(root).IsUserDefined
@@ -8394,8 +8404,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         if model.GetSymbolInfo(getResultCall).Symbol is not IMethodSymbol getResultMethod ||
-            getResultMethod.ContainingType?.ContainingNamespace?.ToDisplayString() !=
-                "System.Runtime.CompilerServices" {
+            getResultMethod
+                .ContainingType
+                ?.ContainingNamespace
+                ?.ToDisplayString() != "System.Runtime.CompilerServices" {
             return false
         }
         if Unwrap(getResultAccess.Expression) is not InvocationExpressionSyntax getAwaiterCall ||
@@ -8429,8 +8441,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             case parenthesized is ParenthesizedExpressionSyntax {
                 return ArgumentWritesNull(parenthesized.Expression)
             }
-            case suppress is PostfixUnaryExpressionSyntax
-                when suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+            case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
                 return ArgumentWritesNull(suppress.Operand)
             }
             case conditional is ConditionalExpressionSyntax {
@@ -8470,8 +8483,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             case parenthesized is ParenthesizedExpressionSyntax {
                 return ArgumentWritesNullValue(model, parenthesized.Expression)
             }
-            case suppress is PostfixUnaryExpressionSyntax
-                when suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+            case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
                 return ArgumentWritesNullValue(model, suppress.Operand)
             }
             case conditional is ConditionalExpressionSyntax {
@@ -8548,13 +8562,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                             method.ContainingType.AllInterfaces.Length != 0
                     ) ||
                     slot.ContainingSymbol is IPropertySymbol{IsIndexer: true} property &&
-                        (
-                            property.IsVirtual ||
-                                property.IsOverride ||
-                                property.IsAbstract ||
-                                property.ContainingType.TypeKind == TypeKind.Interface ||
-                                property.ContainingType.AllInterfaces.Length != 0
-                        )
+                    (
+                        property.IsVirtual ||
+                            property.IsOverride ||
+                            property.IsAbstract ||
+                            property.ContainingType.TypeKind == TypeKind.Interface ||
+                            property.ContainingType.AllInterfaces.Length != 0
+                    )
             )
     }
 
@@ -8576,7 +8590,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
                     NullArgumentCollectionStorageTarget(creation, model) is {} collectionTarget &&
                     // Main already projects literal-null local initializers; they are not new seeds.
-                    collectionTarget is not ILocalSymbol && IsNullArgumentCollectionElementCandidate(collectionTarget) {
+                collectionTarget is not ILocalSymbol && IsNullArgumentCollectionElementCandidate(collectionTarget) {
                     for element in initializer.Expressions {
                         if ArgumentWritesNullValue(model, element) {
                             for key in NullArgumentCollectionElementKeys(collectionTarget) {
@@ -8587,28 +8601,31 @@ internal shared class ObliviousNullabilityAnalyzer {
                     }
                 }
                 let (written, value) = switch node {
-                    case assignment is AssignmentExpressionSyntax
-                        when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
-                            ArgumentWritesNull(assignment.Right):
+                    case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                        SyntaxKind.SimpleAssignmentExpression
+                    ) &&
+                        ArgumentWritesNull(assignment.Right):
                     (model.GetSymbolInfo(assignment.Left).Symbol, assignment.Right as ExpressionSyntax)
                     case initializer is EqualsValueClauseSyntax when
-                    initializer.Parent is VariableDeclaratorSyntax or PropertyDeclarationSyntax &&
+                    initializer.Parent is VariableDeclaratorSyntax or
+                        PropertyDeclarationSyntax &&
                         ArgumentWritesNull(initializer.Value):
                     (model.GetDeclaredSymbol(initializer.Parent!!), initializer.Value as ExpressionSyntax)
                     default: (default(ISymbol?), default(ExpressionSyntax?))
                 }
                 if (
-                    written is IFieldSymbol or IPropertySymbol ||
+                    written is IFieldSymbol or
+                        IPropertySymbol ||
                         written is IParameterSymbol parameter &&
-                            (
-                                parameter.ContainingSymbol is IMethodSymbol{AssociatedSymbol: nil} ||
-                                    parameter.ContainingSymbol is IPropertySymbol{IsIndexer: true} ||
-                                    parameter.ContainingSymbol is IMethodSymbol{
-                                        AssociatedSymbol: IPropertySymbol indexer
-                                    } &&
-                                        parameter.Ordinal >= 0 &&
-                                        parameter.Ordinal < indexer.Parameters.Length
-                            )
+                        (
+                            parameter.ContainingSymbol is IMethodSymbol{AssociatedSymbol: nil} ||
+                                parameter.ContainingSymbol is IPropertySymbol{IsIndexer: true} ||
+                                parameter.ContainingSymbol is IMethodSymbol{
+                                    AssociatedSymbol: IPropertySymbol indexer
+                                } &&
+                                parameter.Ordinal >= 0 &&
+                                parameter.Ordinal < indexer.Parameters.Length
+                        )
                 ) &&
                     value != nil &&
                     ArgumentWritesNullValue(model, value) &&
@@ -8827,8 +8844,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 (
                     sourceDeclaration is not IParameterSymbol{IsParams: true} sourceParams ||
                         paramsElement &&
-                            targetDeclaration is IParameterSymbol{IsParams: true} targetParams &&
-                            SameParamsElement(sourceParams, targetParams)
+                        targetDeclaration is IParameterSymbol{IsParams: true} targetParams &&
+                        SameParamsElement(sourceParams, targetParams)
                 ) {
                 let sourceKeys = NullArgumentKeys(sourceDeclaration)
                 for sourceKey in sourceKeys {
@@ -9137,11 +9154,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 // field/property initializer. Only the granularity of the
                 // evidence read out of them differs.
                 let write(Target ISymbol?, Value ExpressionSyntax?) = switch node {
-                    case assignment is AssignmentExpressionSyntax
-                        when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression): (
-                            Model().GetSymbolInfo(assignment.Left).Symbol,
-                            assignment.Right
-                        )
+                    case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                        SyntaxKind.SimpleAssignmentExpression
+                    ): (Model().GetSymbolInfo(assignment.Left).Symbol, assignment.Right)
                     case EqualsValueClauseSyntax{
                         Parent: VariableDeclaratorSyntax or PropertyDeclarationSyntax
                     } initializer: (Model().GetDeclaredSymbol(initializer.Parent!!), initializer.Value)
@@ -9283,10 +9298,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                 // still needed and produced GS0155 in migrated
                 // `Protocol/Models.gs`.
                 let target ISymbol? = switch node {
-                    case assignment is AssignmentExpressionSyntax
-                        when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression): Model()
-                            .GetSymbolInfo(assignment.Left)
-                            .Symbol
+                    case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                        SyntaxKind.SimpleAssignmentExpression
+                    ): Model()
+                        .GetSymbolInfo(assignment.Left)
+                        .Symbol
                     case EqualsValueClauseSyntax{
                         Parent: VariableDeclaratorSyntax or PropertyDeclarationSyntax
                     } initializer: Model().GetDeclaredSymbol(initializer.Parent!!)
@@ -10177,7 +10193,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         var localCycle = false
         if symbol is not ILocalSymbol local {
             result = if (symbol is IFieldSymbol field && !field.ContainingType.IsTupleType) ||
-                symbol is IPropertySymbol or IParameterSymbol or IMethodSymbol {
+                symbol is IPropertySymbol or
+                IParameterSymbol or
+                IMethodSymbol {
                 cacheKey
             } else {
                 default(ISymbol?)
@@ -10255,7 +10273,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                     ) &&
                         source != nil &&
                         source is not IFieldSymbol{ContainingType: {IsTupleType: true}} &&
-                        source is ILocalSymbol or IFieldSymbol or IPropertySymbol or IParameterSymbol or IMethodSymbol {
+                        source is ILocalSymbol or
+                        IFieldSymbol or
+                        IPropertySymbol or
+                        IParameterSymbol or
+                        IMethodSymbol {
                         var childCycle = false
                         result = GetArrayStorageOwnerCore(
                             source,
@@ -10301,20 +10323,21 @@ internal shared class ObliviousNullabilityAnalyzer {
     // whole-program.
     private func SeedDirectTaint(node SyntaxNode, model SemanticModel, tainted HashSet[ISymbol]) {
         switch node {
-            case binary is BinaryExpressionSyntax
-                when binary.IsKind(SyntaxKind.EqualsExpression) || binary.IsKind(SyntaxKind.NotEqualsExpression) {
+            case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.EqualsExpression) ||
+                binary.IsKind(SyntaxKind.NotEqualsExpression) {
                 if IsNullLiteral(binary.Right) {
                     TaintTarget(binary.Left, model, tainted)
                 } else if IsNullLiteral(binary.Left) {
                     TaintTarget(binary.Right, model, tainted)
                 }
             }
-            case assign is AssignmentExpressionSyntax
-                when assign.IsKind(SyntaxKind.SimpleAssignmentExpression) && IsNullOrSuppressedNull(assign.Right) {
+            case assign is AssignmentExpressionSyntax when assign.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
+                IsNullOrSuppressedNull(assign.Right) {
                 TaintTarget(assign.Left, model, tainted)
             }
-            case coalesceAssign is AssignmentExpressionSyntax
-                when coalesceAssign.IsKind(SyntaxKind.CoalesceAssignmentExpression) {
+            case coalesceAssign is AssignmentExpressionSyntax when coalesceAssign.IsKind(
+                SyntaxKind.CoalesceAssignmentExpression
+            ) {
                 TaintTarget(coalesceAssign.Left, model, tainted)
             }
             case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
@@ -10754,7 +10777,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 (
                     TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis) is {
                         IsReferenceType: true
-                    } and not ITypeParameterSymbol &&
+                    } and
+                        not ITypeParameterSymbol &&
                         (IsNullGuardDominatedRead(value, model) || IsNullGuardDominatedExpression(value, model))
                 )
             if (includeGuarded || !guarded) &&
@@ -10775,8 +10799,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             case property is IPropertyReferenceOperation {
                 return property.Arguments
             }
-            case initializer is IObjectOrCollectionInitializerOperation
-                when call.IsKind(SyntaxKind.CollectionInitializerExpression) {
+            case initializer is IObjectOrCollectionInitializerOperation when call.IsKind(
+                SyntaxKind.CollectionInitializerExpression
+            ) {
                 let builder = ImmutableArray.CreateBuilder[IArgumentOperation]()
                 for element in initializer.Initializers {
                     if element is IInvocationOperation addInvocation {
@@ -10916,8 +10941,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                         )
                     }
                 }
-                case declarator is VariableDeclaratorSyntax
-                    when declarator.Initializer?.Value is ExpressionSyntax initializer {
+                case declarator is VariableDeclaratorSyntax when declarator
+                    .Initializer
+                    ?.Value is ExpressionSyntax initializer {
                     let declared ISymbol? = model.GetDeclaredSymbol(declarator)
                     if declared != nil && SymbolValueType(declared) is ITypeSymbol declaredType {
                         CollectDeclarationTupleFlow(
@@ -10932,8 +10958,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                         )
                     }
                 }
-                case assignment is AssignmentExpressionSyntax
-                    when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
+                case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                    SyntaxKind.SimpleAssignmentExpression
+                ) {
                     CollectGenericReceiverTupleValueFlow(assignment, model, tupleTainted, tupleEdges, tupleScalarEdges)
                     let target ISymbol? = ResolveAssignable(assignment.Left, model)
                     if target != nil && SymbolValueType(target) is ITypeSymbol assignedType {
@@ -11583,9 +11610,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 declarator
             )
             case EqualsValueClauseSyntax{Parent: PropertyDeclarationSyntax property}: model.GetDeclaredSymbol(property)
-            case assignment is AssignmentExpressionSyntax
-                when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
-                    assignment.Right == node: ResolveAssignable(assignment.Left, model)
+            case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                SyntaxKind.SimpleAssignmentExpression
+            ) &&
+                assignment.Right == node: ResolveAssignable(assignment.Left, model)
             case argument is ArgumentSyntax: (model.GetOperation(argument) as IArgumentOperation)?.Parameter
             case returnStatement is ReturnStatementSyntax: OwningMember(
                 model.GetEnclosingSymbol(returnStatement.SpanStart)
@@ -13595,8 +13623,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         var climbing = true
         while climbing {
             switch current.Parent {
-                case nested is ParenthesizedVariableDesignationSyntax
-                    when current is VariableDesignationSyntax variable {
+                case nested is ParenthesizedVariableDesignationSyntax when current is VariableDesignationSyntax variable {
                     let nestedIndex = nested.Variables.IndexOf(variable)
                     if nestedIndex < 0 {
                         return false
@@ -14114,12 +14141,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         if symbol is IParameterSymbol parameter {
             for contract in TupleContractDeclarations(compilation, OwningMember(parameter.ContainingSymbol)) {
                 let inheritedParameter IParameterSymbol? = switch contract {
-                    case method is IMethodSymbol
-                        when parameter.Ordinal >= 0 &&
-                            parameter.Ordinal < method.Parameters.Length: method.Parameters[parameter.Ordinal]
-                    case property is IPropertySymbol
-                        when parameter.Ordinal >= 0 &&
-                            parameter.Ordinal < property.Parameters.Length: property.Parameters[parameter.Ordinal]
+                    case method is IMethodSymbol when parameter.Ordinal >= 0 &&
+                        parameter.Ordinal < method.Parameters.Length: method.Parameters[parameter.Ordinal]
+                    case property is IPropertySymbol when parameter.Ordinal >= 0 &&
+                        parameter.Ordinal < property.Parameters.Length: property.Parameters[parameter.Ordinal]
                     default: default(IParameterSymbol?)
                 }
                 if inheritedParameter != nil {
@@ -14177,7 +14202,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                     model,
                     defaultExpression,
                     RawRoslynTypeReason.PrePassAnalysis
-                ) is INamedTypeSymbol and {IsTupleType: true}
+                ) is INamedTypeSymbol and
+                    {IsTupleType: true}
             )
     ) ||
         (
@@ -14188,7 +14214,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                         model,
                         literal,
                         RawRoslynTypeReason.PrePassAnalysis
-                    ) is INamedTypeSymbol and {IsTupleType: true}
+                    ) is INamedTypeSymbol and
+                        {IsTupleType: true}
                 )
         )
 
@@ -15645,8 +15672,10 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     internal func IsRefStorageSymbol(symbol ISymbol?) bool -> symbol is ILocalSymbol{RefKind: not RefKind.None} ||
-        symbol is IMethodSymbol{ReturnsByRef: true} or IMethodSymbol{ReturnsByRefReadonly: true} ||
-        symbol is IPropertySymbol{ReturnsByRef: true} or IPropertySymbol{ReturnsByRefReadonly: true}
+        symbol is IMethodSymbol{ReturnsByRef: true} or
+        IMethodSymbol{ReturnsByRefReadonly: true} ||
+        symbol is IPropertySymbol{ReturnsByRef: true} or
+        IPropertySymbol{ReturnsByRefReadonly: true}
 
     internal func RefStorageDestination(reference RefExpressionSyntax, model SemanticModel) ISymbol? {
         var target ISymbol? = if reference.Parent is EqualsValueClauseSyntax{
@@ -15952,8 +15981,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 )
                 return
             }
-            case suppress is PostfixUnaryExpressionSyntax
-                when suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+            case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
                 return
             }
             case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
@@ -16198,8 +16228,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                     yield (source.Symbol, source.AwaitDepth + 1, false, false)
                 }
             }
-            case suppress is PostfixUnaryExpressionSyntax
-                when suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+            case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
                 for source in ResolveSourceFlows(suppress.Operand, model, $scope, respectNullGuards) {
                     yield (source.Symbol, source.AwaitDepth, source.RootGuarded, true)
                 }
@@ -16226,8 +16257,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                     }
                 }
             }
-            case assignment is AssignmentExpressionSyntax
-                when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
+            case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                SyntaxKind.SimpleAssignmentExpression
+            ) {
                 for source in ResolveSourceFlows(assignment.Left, model, $scope) {
                     yield source
                 }
@@ -16373,46 +16405,40 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         for var node SyntaxNode? = stripped; node != nil; node = node!!.Parent {
             switch node.Parent {
-                case binary is BinaryExpressionSyntax
-                    when node == binary.Right &&
-                        (
-                            binary.IsKind(SyntaxKind.LogicalAndExpression) ||
-                                binary.IsKind(SyntaxKind.LogicalOrExpression)
-                        ) &&
-                        IsBuiltInBooleanOperation(binary, model) &&
-                        NullTestOf(
-                            binary.Left,
-                            symbol,
-                            model,
-                            whenTrueIsNull: binary.IsKind(SyntaxKind.LogicalOrExpression),
-                            includeConditionalValueTests: includeConditionalValueTests
-                        ) is {} guardTest &&
-                        GuardValueRemainsUnchanged(binary.Left, node, stripped, symbol, model) {
+                case binary is BinaryExpressionSyntax when node == binary.Right &&
+                    (binary.IsKind(SyntaxKind.LogicalAndExpression) || binary.IsKind(SyntaxKind.LogicalOrExpression)) &&
+                    IsBuiltInBooleanOperation(binary, model) &&
+                    NullTestOf(
+                        binary.Left,
+                        symbol,
+                        model,
+                        whenTrueIsNull: binary.IsKind(SyntaxKind.LogicalOrExpression),
+                        includeConditionalValueTests: includeConditionalValueTests
+                    ) is {} guardTest &&
+                    GuardValueRemainsUnchanged(binary.Left, node, stripped, symbol, model) {
                     return guardTest
                 }
-                case elseClause is ElseClauseSyntax
-                    when elseClause.Parent is IfStatementSyntax elseIf &&
-                        node == elseClause.Statement &&
-                        NullTestOf(
-                            elseIf.Condition,
-                            symbol,
-                            model,
-                            whenTrueIsNull: true,
-                            includeConditionalValueTests: includeConditionalValueTests
-                        ) is {} guardTest &&
-                        GuardValueRemainsUnchanged(elseIf.Condition, node, stripped, symbol, model) {
+                case elseClause is ElseClauseSyntax when elseClause.Parent is IfStatementSyntax elseIf &&
+                    node == elseClause.Statement &&
+                    NullTestOf(
+                        elseIf.Condition,
+                        symbol,
+                        model,
+                        whenTrueIsNull: true,
+                        includeConditionalValueTests: includeConditionalValueTests
+                    ) is {} guardTest &&
+                    GuardValueRemainsUnchanged(elseIf.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
-                case ifStatement is IfStatementSyntax
-                    when node == ifStatement.Statement &&
-                        NullTestOf(
-                            ifStatement.Condition,
-                            symbol,
-                            model,
-                            whenTrueIsNull: false,
-                            includeConditionalValueTests: includeConditionalValueTests
-                        ) is {} guardTest &&
-                        GuardValueRemainsUnchanged(ifStatement.Condition, node, stripped, symbol, model) {
+                case ifStatement is IfStatementSyntax when node == ifStatement.Statement &&
+                    NullTestOf(
+                        ifStatement.Condition,
+                        symbol,
+                        model,
+                        whenTrueIsNull: false,
+                        includeConditionalValueTests: includeConditionalValueTests
+                    ) is {} guardTest &&
+                    GuardValueRemainsUnchanged(ifStatement.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
                 case ternary is ConditionalExpressionSyntax when
@@ -16427,47 +16453,43 @@ internal shared class ObliviousNullabilityAnalyzer {
                     GuardValueRemainsUnchanged(ternary.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
-                case whileStatement is WhileStatementSyntax
-                    when node == whileStatement.Statement &&
-                        NullTestOf(
-                            whileStatement.Condition,
-                            symbol,
-                            model,
-                            whenTrueIsNull: false,
-                            includeConditionalValueTests: includeConditionalValueTests
-                        ) is {} guardTest &&
-                        GuardValueRemainsUnchanged(whileStatement.Condition, node, stripped, symbol, model) {
+                case whileStatement is WhileStatementSyntax when node == whileStatement.Statement &&
+                    NullTestOf(
+                        whileStatement.Condition,
+                        symbol,
+                        model,
+                        whenTrueIsNull: false,
+                        includeConditionalValueTests: includeConditionalValueTests
+                    ) is {} guardTest &&
+                    GuardValueRemainsUnchanged(whileStatement.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
-                case forStatement is ForStatementSyntax
-                    when node == forStatement.Statement &&
-                        forStatement.Condition is {} forCondition &&
-                        NullTestOf(
-                            forCondition,
-                            symbol,
-                            model,
-                            whenTrueIsNull: false,
-                            includeConditionalValueTests: includeConditionalValueTests
-                        ) is {} guardTest &&
-                        GuardValueRemainsUnchanged(forCondition, node, stripped, symbol, model) {
+                case forStatement is ForStatementSyntax when node == forStatement.Statement &&
+                    forStatement.Condition is {} forCondition &&
+                    NullTestOf(
+                        forCondition,
+                        symbol,
+                        model,
+                        whenTrueIsNull: false,
+                        includeConditionalValueTests: includeConditionalValueTests
+                    ) is {} guardTest &&
+                    GuardValueRemainsUnchanged(forCondition, node, stripped, symbol, model) {
                     return guardTest
                 }
-                case arm is SwitchExpressionArmSyntax
-                    when node == arm.Expression &&
-                        arm.WhenClause is {} whenClause &&
-                        NullTestOf(
-                            whenClause.Condition,
-                            symbol,
-                            model,
-                            whenTrueIsNull: false,
-                            includeConditionalValueTests: includeConditionalValueTests
-                        ) is {} guardTest &&
-                        GuardValueRemainsUnchanged(whenClause.Condition, node, stripped, symbol, model) {
+                case arm is SwitchExpressionArmSyntax when node == arm.Expression &&
+                    arm.WhenClause is {} whenClause &&
+                    NullTestOf(
+                        whenClause.Condition,
+                        symbol,
+                        model,
+                        whenTrueIsNull: false,
+                        includeConditionalValueTests: includeConditionalValueTests
+                    ) is {} guardTest &&
+                    GuardValueRemainsUnchanged(whenClause.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
-                case section is SwitchSectionSyntax
-                    when node is StatementSyntax &&
-                        !(section.Parent is SwitchStatementSyntax switchStmt && HasGotoIntoSwitchSection(switchStmt)) {
+                case section is SwitchSectionSyntax when node is StatementSyntax &&
+                    !(section.Parent is SwitchStatementSyntax switchStmt && HasGotoIntoSwitchSection(switchStmt)) {
                     let activeLabel = if activeSwitchLabel != nil {
                         activeSwitchLabel(section)
                     } else if section.Labels.Count == 1 {
@@ -16527,8 +16549,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 (attribute AttributeData) -> attribute.AttributeClass == nil ||
                     attribute.AttributeClass?.TypeKind == TypeKind.Error ||
                     (
-                        attribute.AttributeClass?.ToDisplayString() ==
-                            "System.Runtime.InteropServices.StructLayoutAttribute" &&
+                        attribute
+                            .AttributeClass
+                            ?.ToDisplayString() == "System.Runtime.InteropServices.StructLayoutAttribute" &&
                             (
                                 attribute.ConstructorArguments.Length != 1 ||
                                     attribute.ConstructorArguments[0].Value is not int32 layout ||
@@ -16750,7 +16773,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func IsBuiltInBooleanOperation(expression BinaryExpressionSyntax, model SemanticModel) bool ->
     model.GetOperation(expression) is IBinaryOperation{OperatorMethod: nil} binaryOp &&
         TranslationContext.GetRawCSharpOpType(binaryOp, RawRoslynTypeReason.PrePassAnalysis)?.SpecialType ==
-            SpecialType.System_Boolean
+    SpecialType.System_Boolean
 
     internal func IsPossibleStringNullGuard(invocation InvocationExpressionSyntax) bool {
         if invocation.ArgumentList.Arguments.Count != 1 {
@@ -16877,22 +16900,20 @@ internal shared class ObliviousNullabilityAnalyzer {
             case unary is PrefixUnaryExpressionSyntax when unary.IsKind(SyntaxKind.LogicalNotExpression) {
                 return NullTestOf(unary.Operand, symbol, model, !whenTrueIsNull, includeConditionalValueTests)
             }
-            case conjunction is BinaryExpressionSyntax
-                when conjunction.IsKind(
-                    if whenTrueIsNull { SyntaxKind.LogicalOrExpression } else { SyntaxKind.LogicalAndExpression }
-                ) &&
-                    IsBuiltInBooleanOperation(conjunction, model) {
+            case conjunction is BinaryExpressionSyntax when conjunction.IsKind(
+                if whenTrueIsNull { SyntaxKind.LogicalOrExpression } else { SyntaxKind.LogicalAndExpression }
+            ) &&
+                IsBuiltInBooleanOperation(conjunction, model) {
                 return NullTestOf(conjunction.Right, symbol, model, whenTrueIsNull, includeConditionalValueTests) ??
                     NullTestOf(conjunction.Left, symbol, model, whenTrueIsNull, includeConditionalValueTests)
             }
-            case invocation is InvocationExpressionSyntax
-                when whenTrueIsNull && IsBuiltInStringNullGuard(invocation, symbol, model) {
+            case invocation is InvocationExpressionSyntax when whenTrueIsNull &&
+                IsBuiltInStringNullGuard(invocation, symbol, model) {
                 return invocation
             }
-            case binary is BinaryExpressionSyntax
-                when binary.IsKind(
-                    if whenTrueIsNull { SyntaxKind.EqualsExpression } else { SyntaxKind.NotEqualsExpression }
-                ) {
+            case binary is BinaryExpressionSyntax when binary.IsKind(
+                if whenTrueIsNull { SyntaxKind.EqualsExpression } else { SyntaxKind.NotEqualsExpression }
+            ) {
                 if !IsBuiltInBooleanOperation(binary, model) {
                     return nil
                 }
@@ -16909,10 +16930,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 return nil
             }
-            case binary is BinaryExpressionSyntax
-                when binary.IsKind(
-                    if whenTrueIsNull { SyntaxKind.NotEqualsExpression } else { SyntaxKind.EqualsExpression }
-                ) {
+            case binary is BinaryExpressionSyntax when binary.IsKind(
+                if whenTrueIsNull { SyntaxKind.NotEqualsExpression } else { SyntaxKind.EqualsExpression }
+            ) {
                 if includeConditionalValueTests &&
                     !(symbol is IParameterSymbol parameter && parameter.RefKind != RefKind.None) &&
                     IsBuiltInBooleanOperation(binary, model) &&
@@ -16968,20 +16988,18 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 return nil
             }
-            case isExpr is BinaryExpressionSyntax
-                when !whenTrueIsNull &&
-                    isExpr.IsKind(SyntaxKind.IsExpression) &&
-                    (
-                        IsSymbolIdentifier(isExpr.Left, symbol) ||
-                            (symbol is IFieldSymbol && IsSymbolConditionalAccess(isExpr.Left, symbol))
-                    ) &&
-                    model.GetSymbolInfo(isExpr.Right).Symbol is ITypeSymbol testedType &&
-                    testedType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T {
+            case isExpr is BinaryExpressionSyntax when !whenTrueIsNull &&
+                isExpr.IsKind(SyntaxKind.IsExpression) &&
+                (
+                    IsSymbolIdentifier(isExpr.Left, symbol) ||
+                        (symbol is IFieldSymbol && IsSymbolConditionalAccess(isExpr.Left, symbol))
+                ) &&
+                model.GetSymbolInfo(isExpr.Right).Symbol is ITypeSymbol testedType &&
+                testedType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T {
                 return condition
             }
-            case isPattern is IsPatternExpressionSyntax
-                when IsSymbolIdentifier(isPattern.Expression, symbol) ||
-                    (symbol is IFieldSymbol && IsSymbolConditionalAccess(isPattern.Expression, symbol)) {
+            case isPattern is IsPatternExpressionSyntax when IsSymbolIdentifier(isPattern.Expression, symbol) ||
+                (symbol is IFieldSymbol && IsSymbolConditionalAccess(isPattern.Expression, symbol)) {
                 if whenTrueIsNull {
                     return if isPattern.Pattern is ConstantPatternSyntax{
                         Expression: LiteralExpressionSyntax nullPattern
@@ -16998,7 +17016,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                     } &&
                         notNullPattern.IsKind(SyntaxKind.NullLiteralExpression)
                 ) ||
-                    isPattern.Pattern is TypePatternSyntax or DeclarationPatternSyntax {
+                    isPattern.Pattern is TypePatternSyntax or
+                    DeclarationPatternSyntax {
                     condition
                 } else {
                     nil
@@ -17089,8 +17108,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                 )
                 return awaited != nil && IsDeclaredNullablePosition(UnwrapAwaitedType(awaited))
             }
-            case invocation is InvocationExpressionSyntax
-                when TryGetSynchronousAwaiterTarget(invocation, model, out var awaitedTask) {
+            case invocation is InvocationExpressionSyntax when TryGetSynchronousAwaiterTarget(
+                invocation,
+                model,
+                out var awaitedTask
+            ) {
                 let awaited = TranslationContext.GetRawCSharpExpressionType(
                     model,
                     awaitedTask!!,
@@ -17098,8 +17120,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 )
                 return awaited != nil && IsDeclaredNullablePosition(UnwrapAwaitedType(awaited))
             }
-            case suppress is PostfixUnaryExpressionSyntax
-                when suppress.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+            case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
                 return false
             }
             case literal is LiteralExpressionSyntax {

@@ -2253,11 +2253,10 @@ internal shared class MetadataOverrideSlots {
             return false
         }
         if (
-            attrs &
-                (
-                    GenericParameterAttributes.ReferenceTypeConstraint |
-                        GenericParameterAttributes.NotNullableValueTypeConstraint
-                )
+            attrs & (
+                GenericParameterAttributes.ReferenceTypeConstraint |
+                GenericParameterAttributes.NotNullableValueTypeConstraint
+            )
         ) != 0 {
             return false
         }
@@ -2265,16 +2264,15 @@ internal shared class MetadataOverrideSlots {
         let ownFlags = MetadataNullability.ReadFlags(module, gpHandle, Array.Empty[EntityHandle]())
         if !ownFlags.IsEmpty {
             return MetadataNullability.ApplyPosition(set, TypeSymbol.Object, ownFlags).State ==
-                ClrNullabilityState.NotAnnotated
+            ClrNullabilityState.NotAnnotated
         }
         if !rawConstraints.IsEmpty {
             return false
         }
         let holders = MetadataNullability.ContextHolders(module, method.Handle, method.Owner.Handle)
         let contextFlags = MetadataNullability.ReadFlags(module, default(EntityHandle), holders)
-        return !contextFlags.IsEmpty &&
-            MetadataNullability.ApplyPosition(set, TypeSymbol.Object, contextFlags).State ==
-                ClrNullabilityState.NotAnnotated
+        return !contextFlags.IsEmpty && MetadataNullability.ApplyPosition(set, TypeSymbol.Object, contextFlags).State ==
+        ClrNullabilityState.NotAnnotated
     }
 
     /// Tells whether the base generic method parameter proves non-nullability (matching `ClrParameterProvesNotNull`).
@@ -3142,7 +3140,7 @@ internal shared class MetadataOverrideSlots {
     }
 
     private func AccessibilityFromMethodFlags(flags MethodAttributes) Accessibility -> switch flags &
-        MethodAttributes.MemberAccessMask {
+    MethodAttributes.MemberAccessMask {
         case MethodAttributes.Public: Accessibility.Public
         case MethodAttributes.Family: Accessibility.Protected
         case MethodAttributes.FamORAssem: Accessibility.Protected

@@ -82,14 +82,11 @@ only:System.Threading.Tasks.Task` + "`" + `1[System.Object]
     func EquallyApplicableConcreteDelegates_RemainAmbiguous() {
         let libraryPath = EmitCSharpLibrary("Ambiguous")
         using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
-        let compilation = GsCompilation(
-            resolver,
-            GsSyntaxTree.Parse(SourceText.From(`package LambdaOverloadTargetAmbiguous
+        let compilation = GsCompilation(resolver, GsSyntaxTree.Parse(SourceText.From(`package LambdaOverloadTargetAmbiguous
 import System.Threading.Tasks
 import Fixture2782
 
-AmbiguousApi.Register((value string) -> Task.FromResult[object](value))`))
-        )
+AmbiguousApi.Register((value string) -> Task.FromResult[object](value))`)))
         using let stream = MemoryStream()
         let result = compilation.Emit(stream, pdbStream: nil, refStream: nil, assemblyName: "Consumer2782Ambiguous")
         Assert.False(result.Success)
@@ -192,7 +189,7 @@ public static class AmbiguousApi
                         if entry.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

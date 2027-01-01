@@ -235,7 +235,8 @@ Console.WriteLine(counter.Reads)`)
                 "1",
                 "missing",
                 "2"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             result.Stdout
         )
         Assert.Equal(string.Empty, result.Stderr)
@@ -351,7 +352,8 @@ try {
                 "reference",
                 "42",
                 "InvalidCastException"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             result.Stdout
         )
         Assert.Equal(string.Empty, result.Stderr)

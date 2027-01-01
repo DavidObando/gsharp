@@ -146,7 +146,8 @@ open class IlVerifierTests {
                     .SectionHeaders
                     .Single(
                         (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                            method.RelativeVirtualAddress < s.VirtualAddress + s.SizeOfRawData
+                            method.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
                     )
                 let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let code = header + int32(bytes[header + 1] >> 4) * 4
@@ -305,7 +306,8 @@ open class IlVerifierTests {
                     .SectionHeaders
                     .Single(
                         (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                            method.RelativeVirtualAddress < s.VirtualAddress + s.SizeOfRawData
+                            method.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
                     )
                 let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let code = header + if (bytes[header] & uint8(3)) == uint8(2) {
@@ -441,7 +443,7 @@ open class IlVerifierTests {
                 let method = program.GetMethod("Apply") ?? throw XunitException("Apply not emitted")
                 Assert.Equal(
                     7,
-                    method.MakeGenericMethod(plus).Invoke(nil, []object?{Activator.CreateInstance(plus)!!, 3, 4})
+                    method.MakeGenericMethod(plus).Invoke(nil, []object? {Activator.CreateInstance(plus)!!, 3, 4})
                 )
             } finally {
                 context.Unload()
@@ -914,7 +916,8 @@ public func Bad() {
                     .SectionHeaders
                     .Single(
                         (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                            method.RelativeVirtualAddress < s.VirtualAddress + s.SizeOfRawData
+                            method.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
                     )
                 let bodyOffset = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let headerSize = 1
@@ -1109,9 +1112,7 @@ public static class Holder
     shared {
         private func CompileFilterInFinally(dir string, invalidTail bool) string {
             let dll = Path.Combine(dir, "filter.dll")
-            let compilation = CSharpCompilation.Create(
-                "filter",
-                []SyntaxTree{CSharpSyntaxTree.ParseText(`public static class FilterFixture {
+            let compilation = CSharpCompilation.Create("filter", []SyntaxTree{CSharpSyntaxTree.ParseText(`public static class FilterFixture {
 public static int Run() {
     try { return 1; }
     finally {
@@ -1119,13 +1120,12 @@ public static int Run() {
         catch (System.Exception ex) when (ex is System.InvalidOperationException) {}
     }
 }
-}`)},
-                []PortableExecutableReference{MetadataReference.CreateFromFile(typeof(object).Assembly.Location)},
-                CSharpCompilationOptions(
-                    OutputKind.DynamicallyLinkedLibrary,
-                    optimizationLevel: OptimizationLevel.Release
-                )
-            )
+}`)}, []PortableExecutableReference{
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location)
+            }, CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                optimizationLevel: OptimizationLevel.Release
+            ))
             let emit = compilation.Emit(dll)
             Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
             if invalidTail {
@@ -1146,7 +1146,8 @@ public static int Run() {
                     .SectionHeaders
                     .Single(
                         (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                            method.RelativeVirtualAddress < s.VirtualAddress + s.SizeOfRawData
+                            method.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
                     )
                 let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 Assert.Equal(uint8(3), bytes[header] & uint8(3))
@@ -1299,7 +1300,8 @@ public class P { public static int Apply<T>(T w,int a,int b) where T:IAdd => T.A
                 .SectionHeaders
                 .Single(
                     (s SectionHeader) -> method.RelativeVirtualAddress >= s.VirtualAddress &&
-                        method.RelativeVirtualAddress < s.VirtualAddress + s.SizeOfRawData
+                        method.RelativeVirtualAddress < s.VirtualAddress +
+                        s.SizeOfRawData
                 )
             let header = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
             let headerSize = if (bytes[header] & uint8(3)) == uint8(2) { 1 } else { int32(bytes[header + 1] >> 4) * 4 }

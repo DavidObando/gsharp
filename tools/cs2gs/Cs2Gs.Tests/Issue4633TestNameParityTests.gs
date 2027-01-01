@@ -712,10 +712,8 @@ The following Tests are available:
     @Fact
     func Stage_AllowListedFailures_DoNotExcuseAMissingCase() {
         let context = Issue4633TestNameParityTests.Context(withOracle: true)
-        context.Options.TestParityAllowList = TestParityAllowList.Parse(
-            `{ "entries": [ { "app": "test/Own.Tests/Own.Tests.csproj", "test": "A.Works",
-  "reason": "fails for a documented policy reason in this fixture", "issue": "#4633" } ] }`
-        )
+        context.Options.TestParityAllowList = TestParityAllowList.Parse(`{ "entries": [ { "app": "test/Own.Tests/Own.Tests.csproj", "test": "A.Works",
+  "reason": "fails for a documented policy reason in this fixture", "issue": "#4633" } ] }`)
         WriteTrx(context, "Own.Tests.A.Works", "Own.Tests.A.Adds(x: 1)", "Own.Tests.B.Works")
         const output = `  Failed Own.Tests.A.Works [3 ms]
 Failed!  - Failed:     1, Passed:     2, Skipped:     0, Total:     3, Duration: 1 s - Own.Tests.dll (net10.0)`

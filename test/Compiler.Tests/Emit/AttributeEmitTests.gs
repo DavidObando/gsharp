@@ -5,9 +5,12 @@
 package GSharp.Compiler.Tests.Emit
 
 import System
+import System.Collections.Generic
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Emit
+import System.Runtime.CompilerServices
 import System.Text.Json
 import System.Text.Json.Serialization
 import GSharp.Tests
@@ -250,8 +253,9 @@ data struct Pair {
         let data = pair
             .GetCustomAttributesData()
             .Single(
-                (d CustomAttributeData) -> d.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.TupleElementNamesAttribute"
+                (d CustomAttributeData) -> d
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
             )
         let arg = Assert.Single(data.ConstructorArguments)
         let values = (cast[ReadOnlyCollection[CustomAttributeTypedArgument]](arg.Value))
@@ -472,8 +476,9 @@ class Box {
         let data = setup!!
             .GetCustomAttributesData()
             .Single(
-                (d CustomAttributeData) -> d.AttributeType.FullName ==
-                    "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute"
+                (d CustomAttributeData) -> d
+                    .AttributeType
+                    .FullName == "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute"
             )
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal(typeof([]string), arg.ArgumentType)
@@ -481,8 +486,48 @@ class Box {
         Assert.Equal([]string{"A", "B"}, elements.Select((e CustomAttributeTypedArgument) -> cast[string](e.Value)))
     }
 
+    /// A stated attribute is kept and is not joined by a second, non-repeatable one.
+    @Theory
+    @InlineData("", true)
+    @InlineData("@assembly:RuntimeCompatibility(WrapNonExceptionThrows: true)", true)
+    @InlineData("@assembly:RuntimeCompatibility(WrapNonExceptionThrows: false)", false)
+    func Emits_One_RuntimeCompatibility_And_Keeps_A_Stated_One(annotation string, wraps bool) {
+        let assembly = CompileToAssembly(
+            "package P\nimport System.Runtime.CompilerServices\n${annotation}\n\nfunc Run() {\n}"
+        )
+        let attribute = Assert.Single(assembly.GetCustomAttributes[RuntimeCompatibilityAttribute]())
+        Assert.Equal(wraps, attribute.WrapNonExceptionThrows)
+    }
+
+    /// With references that do not include the framework, its types come from the runtime of the compiler.
+    @Fact
+    func Emits_RuntimeCompatibility_When_The_References_Lack_The_Framework() {
+        let assembly = CompileToAssembly("package P\nfunc Run() { }", typeof(FactAttribute).Assembly.Location)
+        Assert.Single(assembly.GetCustomAttributes[RuntimeCompatibilityAttribute]())
+    }
+
+    /// The runtime reads the attribute of the assembly that holds the handler, so the thrower can be any code.
+    @Theory
+    @InlineData("catch (e Exception)")
+    @InlineData("catch (e Exception) when e.Message != \"\"")
+    @InlineData("catch")
+    func Catch_Receives_A_Thrown_Object_That_Is_Not_An_Exception(clause string) {
+        let assembly = CompileToAssembly(
+            "package P\nimport System\nfunc Caught(action Action) bool {\ntry { action() } ${clause} { return true }\nreturn false\n}"
+        )
+        let thrower = DynamicMethod("Thrower", typeof(void), Type.EmptyTypes)
+        let il = thrower.GetILGenerator()
+        il.Emit(OpCodes.Ldstr, "raw")
+        il.Emit(OpCodes.Throw)
+        let caught = assembly
+            .GetTypes()
+            .Single((t Type) -> t.Name == "<Program>")
+            .GetMethod("Caught", BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic)
+        Assert.Equal(true, caught!!.Invoke(nil, []object? {thrower.CreateDelegate(typeof(Action))}))
+    }
+
     shared {
-        private func CompileToAssembly(source string) Assembly {
+        private func CompileToAssembly(source string, reference string? = nil) Assembly {
             let tempDir = Directory.CreateTempSubdirectory("gs_attr_emit_").FullName
             let srcPath = Path.Combine(tempDir, "test.gs")
             let outPath = Path.Combine(tempDir, "test.dll")
@@ -493,11 +538,13 @@ class Box {
             let prevErr = Console.Error
             Console.SetOut(compileOut)
             Console.SetError(compileErr)
+            let args = List[string]{"/out:" + outPath, "/target:library", "/targetframework:net10.0", srcPath}
+            if reference != nil {
+                args.Add("/r:" + reference)
+            }
             var compileExit int32
             try {
-                compileExit = Program.Main(
-                    []string{"/out:" + outPath, "/target:library", "/targetframework:net10.0", srcPath}
-                )
+                compileExit = Program.Main(args.ToArray())
             } finally {
                 Console.SetOut(prevOut)
                 Console.SetError(prevErr)

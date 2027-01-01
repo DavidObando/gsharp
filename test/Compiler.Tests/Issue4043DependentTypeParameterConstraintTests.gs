@@ -154,11 +154,8 @@ open class Issue4043DependentTypeParameterConstraintTests {
 ` + "$appLog"))
             Assert.DoesNotContain("GS9998", appLog, StringComparison.Ordinal)
             let occurrences = appLog.Split("GS0581", StringSplitOptions.None).Length - 1
-            Assert.True(
-                occurrences == 1,
-                (`'` + "$name" + `' must report GS0581 exactly once, saw ` + "$occurrences" + `. Log:
-` + "$appLog")
-            )
+            Assert.True(occurrences == 1, (`'` + "$name" + `' must report GS0581 exactly once, saw ` + "$occurrences" + `. Log:
+` + "$appLog"))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -325,24 +322,17 @@ Console.WriteLine("compiled")`
         try {
             let renamedPath = Path.Combine(tempDir, "Renamed.dll")
             let renamedLog = Compile(tempDir, "Renamed.gs", Renamed, renamedPath, "/target:exe")
-            Assert.False(
-                File.Exists(renamedPath),
-                (`a rename does not make a second overload; the duplicate must be reported. Log:
-` + "$renamedLog")
-            )
+            Assert.False(File.Exists(renamedPath), (`a rename does not make a second overload; the duplicate must be reported. Log:
+` + "$renamedLog"))
             let duplicates = renamedLog.Split("GS0264", StringSplitOptions.None).Length - 1
-            Assert.True(
-                duplicates == 1,
-                (`the renamed pair must report GS0264 exactly once, saw ` + "$duplicates" + `. Log:
-` + "$renamedLog")
-            )
+            Assert.True(duplicates == 1, (`the renamed pair must report GS0264 exactly once, saw ` + "$duplicates" + `. Log:
+` + "$renamedLog"))
             let distinctPath = Path.Combine(tempDir, "Distinct.dll")
             let distinctLog = Compile(tempDir, "Distinct.gs", Distinct, distinctPath, "/target:exe")
             Assert.DoesNotContain("GS0264", distinctLog, StringComparison.Ordinal)
             Assert.True(
                 File.Exists(distinctPath),
-                "a dependent bound and a class bound that merely share a name are distinct " +
-                    (`overloads and must both be declarable. Log:
+                "a dependent bound and a class bound that merely share a name are distinct " + (`overloads and must both be declarable. Log:
 ` + "$distinctLog")
             )
             IlVerifier.Verify(distinctPath)

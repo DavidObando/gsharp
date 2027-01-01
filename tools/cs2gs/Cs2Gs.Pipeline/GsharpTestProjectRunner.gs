@@ -368,8 +368,10 @@ open class GsharpTestProjectRunner {
                                 versionComparison > 0 ||
                                     (
                                         versionComparison == 0 &&
-                                            string.CompareOrdinal(Path.GetFileName(file), Path.GetFileName(best.Path)) >
-                                                0
+                                            string.CompareOrdinal(
+                                                Path.GetFileName(file),
+                                                Path.GetFileName(best.Path)
+                                            ) > 0
                                     )
                             )
                     ) {
@@ -653,14 +655,8 @@ open class GsharpTestProjectRunner {
             "  </ItemGroup>\n" +
             "\n" +
             "  <ItemGroup>\n" +
-            (
-                `    <ProjectReference Include="..\` +
-                    "${project.LibraryName}" +
-                    `\` +
-                    "${project.LibraryName}" +
-                    `.gsproj" />
-`
-            ) +
+            (`    <ProjectReference Include="..\` + "${project.LibraryName}" + `\` + "${project.LibraryName}" + `.gsproj" />
+`) +
             "  </ItemGroup>\n" +
             "\n" +
             "</Project>\n"

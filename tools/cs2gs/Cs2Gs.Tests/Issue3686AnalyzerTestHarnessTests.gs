@@ -177,13 +177,9 @@ public static class Tool
     /// another member is still live after the rewrite and must survive.
     @Fact
     func HarnessSupportMemberUsedElsewhere_IsKept() {
-        let shared = HarnessSource.Replace(
-            "    private static MetadataReference[] GetReferences()",
-            `    public static string Normalize(string source) => StripMarkers(source, new List<(int Line, int Column)>());
+        let shared = HarnessSource.Replace("    private static MetadataReference[] GetReferences()", `    public static string Normalize(string source) => StripMarkers(source, new List<(int Line, int Column)>());
 
-    private static MetadataReference[] GetReferences()`,
-            StringComparison.Ordinal
-        )
+    private static MetadataReference[] GetReferences()`, StringComparison.Ordinal)
         let (printed, _) = TranslateHarness(shared)
         Assert.Contains("StripMarkers", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("GetReferences", printed, StringComparison.Ordinal)
@@ -246,8 +242,10 @@ public static class Tool
 </Project>`)
         Assert.DoesNotContain(
             transformed.Descendants().Where((e XElement) -> e.Name.LocalName == "Reference"),
-            (r XElement) -> r.Attribute(XName?("Include")!!)?.Value?.StartsWith("GSharp.", StringComparison.Ordinal) ==
-                true
+            (r XElement) -> r
+                .Attribute(XName?("Include")!!)
+                ?.Value
+                ?.StartsWith("GSharp.", StringComparison.Ordinal) == true
         )
         Assert.Contains(
             transformed.Descendants().Where((e XElement) -> e.Name.LocalName == "PackageReference"),
@@ -274,13 +272,16 @@ public static class Tool
         Assert.False(toolingVerdict)
         Assert.DoesNotContain(
             toolingProject.Descendants().Where((e XElement) -> e.Name.LocalName == "Reference"),
-            (r XElement) -> r.Attribute(XName?("Include")!!)?.Value?.StartsWith("GSharp.", StringComparison.Ordinal) ==
-                true
+            (r XElement) -> r
+                .Attribute(XName?("Include")!!)
+                ?.Value
+                ?.StartsWith("GSharp.", StringComparison.Ordinal) == true
         )
         Assert.Contains(
             toolingProject.Descendants().Where((e XElement) -> e.Name.LocalName == "PackageReference"),
-            (p XElement) -> p.Attribute(XName?("Include")!!)?.Value ==
-                "Microsoft.CodeAnalysis.CSharp.Analyzer.Testing.XUnit"
+            (p XElement) -> p
+                .Attribute(XName?("Include")!!)
+                ?.Value == "Microsoft.CodeAnalysis.CSharp.Analyzer.Testing.XUnit"
         )
         let tests = Load(
             [](string, string){("Harness.cs", HarnessSource), ("Tests.cs", TestsUsing("new Sample.SampleAnalyzer()"))},

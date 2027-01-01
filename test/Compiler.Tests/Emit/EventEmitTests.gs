@@ -208,7 +208,7 @@ class Bus {
         let handler() -> void = () -> {
             invoked = true
         }
-        ev.AddMethod!!.Invoke(nil, []object?{handler})
+        ev.AddMethod!!.Invoke(nil, []object? {handler})
         // Read backing field and invoke
         let backingField FieldInfo? = busType.GetField("Ping", BindingFlags.NonPublic | BindingFlags.Static)
         var del Delegate? = backingField!!.GetValue(nil) as Delegate
@@ -217,7 +217,7 @@ class Bus {
         Assert.True(invoked)
         // Remove
         invoked = false
-        ev.RemoveMethod!!.Invoke(nil, []object?{handler})
+        ev.RemoveMethod!!.Invoke(nil, []object? {handler})
         del = backingField!!.GetValue(nil) as Delegate
         Assert.Null(del)
     }

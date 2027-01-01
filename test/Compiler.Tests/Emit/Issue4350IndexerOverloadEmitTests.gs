@@ -660,7 +660,8 @@ Console.WriteLine(csub[2].ToString() + ":" + csub[^1].ToString() + ":" + csub[..
                 "n={0}:42:k={0}=7=v",
                 "len|len|:25:26",
                 "99:99:3"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             CompileAndRun(source, libraryPath)
         )
         let narrowingSource = `package P

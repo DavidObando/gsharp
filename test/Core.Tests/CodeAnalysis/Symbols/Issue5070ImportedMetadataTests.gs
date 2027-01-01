@@ -189,10 +189,7 @@ class Issue5070ImportedMetadataTests {
     }
 
     shared {
-        private const All BindingFlags = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static
+        private const All BindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
         private const Contract string = `#nullable enable
 namespace Contracts {
     public class Box<T> {

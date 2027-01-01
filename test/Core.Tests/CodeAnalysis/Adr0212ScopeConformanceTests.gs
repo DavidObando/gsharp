@@ -782,7 +782,11 @@ class C {
             }
             let found = model.LookupSymbols(identifier.Span.Start, identifier.Text)
             return !found.IsDefaultOrEmpty &&
-                found[0] is StructSymbol or EnumSymbol or InterfaceSymbol or DelegateTypeSymbol or TypeAliasSymbol
+                found[0] is StructSymbol or
+                EnumSymbol or
+                InterfaceSymbol or
+                DelegateTypeSymbol or
+                TypeAliasSymbol
         }
 
         private const Program string = `package Conformance

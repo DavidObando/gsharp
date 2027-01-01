@@ -140,8 +140,12 @@ class Tagged {
             isCollectible: true
         )
         try {
-            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name ==
-                typeof(ImportedEnumCtorAttribute).Assembly.GetName().Name {
+            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == typeof(
+                ImportedEnumCtorAttribute
+            )
+                .Assembly
+                .GetName()
+                .Name {
                 typeof(ImportedEnumCtorAttribute).Assembly
             } else {
                 default(Assembly?)
@@ -188,8 +192,12 @@ class Tagged {
             isCollectible: true
         )
         try {
-            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name ==
-                typeof(ImportedInt32CtorAttribute).Assembly.GetName().Name {
+            loadContext.Resolving += (ctx AssemblyLoadContext, name AssemblyName) -> if name.Name == typeof(
+                ImportedInt32CtorAttribute
+            )
+                .Assembly
+                .GetName()
+                .Name {
                 typeof(ImportedInt32CtorAttribute).Assembly
             } else {
                 default(Assembly?)

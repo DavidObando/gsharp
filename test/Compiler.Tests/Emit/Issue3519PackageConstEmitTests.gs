@@ -239,22 +239,18 @@ const D System.DayOfWeek = System.DayOfWeek.Monday`))
     func ExplicitReferenceEnumPackageConsts_UseExactUnderlyingMetadataPayloads() {
         let fixturePath = CompileExplicitEnumFixture()
         try {
-            using let program = CompileWithReferences(
-                []string{fixturePath},
-                ("Reader.gs", `package FindingExplicitReferenceEnumPackageConsts
+            using let program = CompileWithReferences([]string{fixturePath}, ("Reader.gs", `package FindingExplicitReferenceEnumPackageConsts
 
 import Issue3519.ExplicitEnums
 
 func CheckExplicitEnums() int32 {
     return U == ByteCode.Combined && S == SByteCode.Adjusted ? 0 : 1
-}`),
-                ("Values.gs", `package FindingExplicitReferenceEnumPackageConsts
+}`), ("Values.gs", `package FindingExplicitReferenceEnumPackageConsts
 
 import Issue3519.ExplicitEnums
 
 const U ByteCode = ByteCode.High | ByteCode.Low
-const S SByteCode = SByteCode.Negative + int8(2)`)
-            )
+const S SByteCode = SByteCode.Negative + int8(2)`))
             let loadedAssemblies = EmittedFixture.LoadTogether(fixturePath, program.OutputPath)
             let fixture = loadedAssemblies[0]
             let assembly = loadedAssemblies[1]

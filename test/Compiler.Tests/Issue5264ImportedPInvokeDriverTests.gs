@@ -51,7 +51,7 @@ func Length(@MarshalAs(UnmanagedType.CustomMarshaler, MarshalTypeRef: typeof(Tex
                 type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
             )
             .Single((method MethodInfo) -> method.Name == "Length")
-        Assert.Equal(nuint(6), method.Invoke(nil, []object?{"native"}))
+        Assert.Equal(nuint(6), method.Invoke(nil, []object? {"native"}))
     }
 
     @Theory

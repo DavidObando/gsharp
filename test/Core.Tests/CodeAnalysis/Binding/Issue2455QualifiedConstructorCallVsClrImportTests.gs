@@ -141,13 +141,10 @@ func Run() ContentMetadata {
         // import must still construct the CLR type exactly as before this
         // fix — this fix must not disturb ordinary CLR-class construction
         // (e.g. `StringBuilder(16)`) when there is nothing to disambiguate.
-        let libraryPath = EmitCSharpLibrary(
-            "BareConstructorCall_NoSourceCollision_StillConstructsClrType",
-            `namespace Oahu.BooksDatabase
+        let libraryPath = EmitCSharpLibrary("BareConstructorCall_NoSourceCollision_StillConstructsClrType", `namespace Oahu.BooksDatabase
 {
     public class OnlyClrType { public int Value { get; set; } = 42; }
-}`
-        )
+}`)
         using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
         resolver.CurrentAssemblyName = "Consumer"
         let consumer = GsCompilation(resolver, GsSyntaxTree.Parse(SourceText.From(`package Oahu.Core

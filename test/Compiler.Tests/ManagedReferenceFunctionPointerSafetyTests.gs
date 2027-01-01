@@ -17,11 +17,9 @@ unsafe func Bad(scoped value managed[int32]) int32 {
     let pointer *func(managed[int32]) int32 = &Read
     return pointer(value)
 }`)
-    @InlineData(
-        `unsafe func Bad(scoped value readonly managed[int32], pointer *func(readonly managed[int32]) int32) int32 {
+    @InlineData(`unsafe func Bad(scoped value readonly managed[int32], pointer *func(readonly managed[int32]) int32) int32 {
     return pointer(value)
-}`
-    )
+}`)
     @InlineData(`unsafe struct Dispatch {
     var Pointer *func(int32, managed[int32], int32) int32
     prop Invoke *func(int32, managed[int32], int32) int32 -> Pointer
@@ -29,11 +27,9 @@ unsafe func Bad(scoped value managed[int32]) int32 {
 unsafe func Bad(scoped value managed[int32], dispatch Dispatch) int32 {
     return dispatch.Pointer(1, value, 2) + dispatch.Invoke(3, value, 4)
 }`)
-    @InlineData(
-        `unsafe func Bad[T](scoped value readonly managed[T]?, pointers []*func(readonly managed[T]?) int32) int32 {
+    @InlineData(`unsafe func Bad[T](scoped value readonly managed[T]?, pointers []*func(readonly managed[T]?) int32) int32 {
     return pointers[0](value)
-}`
-    )
+}`)
     func ScopedHandlesCannotFlowThroughManagedFunctionPointers(declaration string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile(

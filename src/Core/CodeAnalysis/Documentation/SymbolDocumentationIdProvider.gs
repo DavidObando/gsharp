@@ -342,8 +342,8 @@ internal shared class SymbolDocumentationIdProvider {
                 )
                 return
             }
-            case importedType is ImportedTypeSymbol
-                when importedType.OpenDefinition != nil && !importedType.TypeArguments.IsDefaultOrEmpty {
+            case importedType is ImportedTypeSymbol when importedType.OpenDefinition != nil &&
+                !importedType.TypeArguments.IsDefaultOrEmpty {
                 AppendClrConstructedTypeReference(
                     builder,
                     importedType.OpenDefinition,

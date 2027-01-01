@@ -29,8 +29,10 @@ open class Issue4985NarrowedExpressionAssignmentTests {
         Assert.Contains(
             result.Diagnostics,
             (d Diagnostic) -> d.Id == expectedDiagnosticId &&
-                d.Location.StartLine + 1 == expectedLine &&
-                d.Location.StartCharacter + 1 == expectedCharacter
+                d.Location.StartLine +
+                1 == expectedLine &&
+                d.Location.StartCharacter +
+                1 == expectedCharacter
         )
     }
 
@@ -140,9 +142,7 @@ func Run(backing []int32, seed string?) int32 {
     return 0
 }
 Console.WriteLine(Run([]int32{1, 2}, "abc"))`, "GS0158", 6, 47}
-            yield []object{
-                "imported_list_subclass_with_effectful_length_compound_from_end_invalidates_rhs",
-                `import System
+            yield []object{"imported_list_subclass_with_effectful_length_compound_from_end_invalidates_rhs", `import System
 import GSharp.Core.Tests.CodeAnalysis.Binding
 class Box {
     let Text string? = "abcd"
@@ -154,11 +154,7 @@ func Run(xs EffectfulLengthList4985, b Box) int32 {
     }
     return 0
 }
-Console.WriteLine(Run(EffectfulLengthList4985{}, Box{}))`,
-                "GS0158",
-                8,
-                26
-            }
+Console.WriteLine(Run(EffectfulLengthList4985{}, Box{}))`, "GS0158", 8, 26}
             yield []object{"imported_list_subclass_with_effectful_length_plain_from_end_invalidates_rhs", `import System
 import GSharp.Core.Tests.CodeAnalysis.Binding
 class Box {

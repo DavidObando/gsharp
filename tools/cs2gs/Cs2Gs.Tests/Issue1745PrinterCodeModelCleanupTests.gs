@@ -48,13 +48,10 @@ namespace Demo
         // segment, plus the `$x` interpolation hole for the expression.
         Assert.Contains("\"a\\\\b\\\"c$$$$d\\u0001e$$x\"", printed, StringComparison.Ordinal)
         let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
-        Assert.True(
-            result!!.Success,
-            "Translated G# must round-trip. Errors:\n" + string.Join("\n", result!!.Errors) + `
+        Assert.True(result!!.Success, "Translated G# must round-trip. Errors:\n" + string.Join("\n", result!!.Errors) + `
 
 Printed:
-` + printed
-        )
+` + printed)
     }
 
     /// (cref:ForInStatement.IsAwait) used to be a mutable

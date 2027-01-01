@@ -686,7 +686,8 @@ shared class GSharpPrinter {
             body.Statements.Length == 1 &&
             body.Statements[0] is IfStatementSyntax statement &&
             statement.Condition.Span.End == end &&
-            statement.ThenStatement.Span.Start == end + 1 {
+            statement.ThenStatement.Span.Start == end +
+            1 {
             return statement
         }
         return nil
@@ -776,7 +777,8 @@ shared class GSharpPrinter {
                     let text = RenderBinaryOperand(operand, indent + 1, operandMin)
                     return if operand is InvocationExpression &&
                         text.IndexOf('\n') < 0 &&
-                        continuation.Length + text.Length > MaxLineWidth {
+                        continuation.Length +
+                        text.Length > MaxLineWidth {
                         RenderWrapped(operand, indent + 1, continuation.Length) ?? text
                     } else {
                         text
@@ -1423,7 +1425,8 @@ shared class GSharpPrinter {
         // Keep the low-precedence `with` tail inside the lambda body, and keep a
         // leading block operand (`{ …; x } == y`) from parsing as the block body.
         if lambda.ExpressionBody is WithExpression ||
-            lambda.ExpressionBody is not BlockExpression && expressionBody.StartsWith('{') {
+            lambda.ExpressionBody is not BlockExpression &&
+            expressionBody.StartsWith('{') {
             expressionBody = "($expressionBody)"
         }
         return "$asyncPrefix($parameters) -> $expressionBody"
@@ -2402,7 +2405,8 @@ shared class GSharpPrinter {
             (c EnumCase) -> {
                 let head = string.Concat(
                     c.Attributes.Select((attribute AttributeUse) -> RenderAttributeInline(attribute) + " ")
-                ) + c.Name
+                ) +
+                    c.Name
                 let text = if c.PayloadParameters.Count == 0 {
                     head
                 } else {

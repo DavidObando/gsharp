@@ -285,8 +285,7 @@ namespace Demo.Foundation
             .Collections
             .Generic
             .List[MetadataReference](CSharpProjectLoader.RuntimeReferences()){siblingRef}
-        let consumerProject = CSharpProjectLoader.LoadInMemory(
-            [](string, source string){("Consumer.cs", `using Demo.Foundation;
+        let consumerProject = CSharpProjectLoader.LoadInMemory([](string, source string){("Consumer.cs", `using Demo.Foundation;
 namespace Demo
 {
     public sealed class Key
@@ -297,9 +296,7 @@ namespace Demo
     {
         public static void Run(Key aliasKey) => SiblingLogger.Log(() => aliasKey?.ToString());
     }
-}`)},
-            consumerReferences
-        )
+}`)}, consumerReferences)
         let consumerDoc = Assert.Single(consumerProject.Documents)
         let consumerCtx = TranslationContext(
             consumerProject.Compilation,

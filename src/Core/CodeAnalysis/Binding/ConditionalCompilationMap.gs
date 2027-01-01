@@ -391,8 +391,10 @@ internal class ConditionalCompilationMap {
                 case unary is UnaryExpressionSyntax when unary.OperatorToken.Kind == SyntaxKind.BangToken {
                     return !EvaluatePredicate(unary.Operand, symbols, diagnostics)
                 }
-                case binary is BinaryExpressionSyntax
-                    when binary.OperatorToken.Kind is SyntaxKind.AmpersandAmpersandToken or SyntaxKind.PipePipeToken {
+                case binary is BinaryExpressionSyntax when binary
+                    .OperatorToken
+                    .Kind is SyntaxKind.AmpersandAmpersandToken or
+                    SyntaxKind.PipePipeToken {
                     let left = EvaluatePredicate(binary.Left, symbols, diagnostics)
                     let right = EvaluatePredicate(binary.Right, symbols, diagnostics)
                     return if binary.OperatorToken.Kind == SyntaxKind.AmpersandAmpersandToken {

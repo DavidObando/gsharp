@@ -106,13 +106,10 @@ list.CursorIndex = 1`))
                 let exitCode = Program.Main(
                     []string{"/out:" + outputPath, "/target:exe", "/targetframework:net10.0", sourcePath}
                 )
-                Assert.True(
-                    exitCode == 0,
-                    (`Exact MissingMethod fingerprint ` + "$ExactOahuCliFingerprint" + ` must fall from 1 to 0.
+                Assert.True(exitCode == 0, (`Exact MissingMethod fingerprint ` + "$ExactOahuCliFingerprint" + ` must fall from 1 to 0.
 `) + (`compile failed (` + "$exitCode" + `):
 ` + "$stdout" + `
-` + "$stderr")
-                )
+` + "$stderr"))
             } finally {
                 Console.SetOut(previousOut)
                 Console.SetError(previousError)
@@ -175,11 +172,8 @@ list.CursorIndex = 1`))
             let output = process!!.StandardOutput.ReadToEnd()
             let error = process!!.StandardError.ReadToEnd()
             Assert.True(process!!.WaitForExit(30_000), "dotnet exec timed out")
-            Assert.True(
-                process!!.ExitCode == 0,
-                (`Exact MissingMethod fingerprint ` + "$ExactOahuCliFingerprint" + ` still reproduces:
-` + "$error")
-            )
+            Assert.True(process!!.ExitCode == 0, (`Exact MissingMethod fingerprint ` + "$ExactOahuCliFingerprint" + ` still reproduces:
+` + "$error"))
             return output.ReplaceLineEndings(Environment.NewLine)
         }
     }

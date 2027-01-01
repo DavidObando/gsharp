@@ -929,8 +929,9 @@ public static class ArgumentMaker<U> {
             () -> ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
                 .Where(
-                    (path string) -> Path.GetDirectoryName(path) ==
-                        Path.GetDirectoryName(typeof(object).Assembly.Location)
+                    (path string) -> Path.GetDirectoryName(path) == Path.GetDirectoryName(
+                        typeof(object).Assembly.Location
+                    )
                 )
                 .OrderBy((path string) -> path, StringComparer.Ordinal)
                 .ToArray()

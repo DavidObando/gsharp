@@ -598,17 +598,14 @@ func Run() {
                 let csDir = Path.Combine(tempDir, "cslib")
                 Directory.CreateDirectory(csDir)
                 File.WriteAllText(Path.Combine(csDir, "CsLib.cs"), csLibSource)
-                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
-                    Path.Combine(csDir, "CsLib.csproj"),
-                    `<Project Sdk="Microsoft.NET.Sdk">
+                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "CsLib.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>CsLib</AssemblyName>
   </PropertyGroup>
-</Project>`
-                )
+</Project>`)
                 RunDotnetCli(csDir, []string{"restore"})
                 RunDotnetCli(csDir, []string{"build", "-c", "Release", "--nologo", "--no-restore"})
                 let csLibBuiltDll = Path.Combine(csDir, "bin", "Release", "net10.0", "CsLib.dll")

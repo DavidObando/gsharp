@@ -357,12 +357,14 @@ shared class SemanticTokensComputer {
             case varPattern is VarPatternSyntax when varPattern.Designation.Kind != SyntaxKind.UnderscoreKeyword {
                 positions.Add(varPattern.Designation.Span.Start)
             }
-            case typePattern is TypePatternSyntax
-                when typePattern.BindingIdentifier is {Text: not "_"} typeDesignation {
+            case typePattern is TypePatternSyntax when typePattern.BindingIdentifier is {
+                Text: not "_"
+            } typeDesignation {
                 positions.Add(typeDesignation.Span.Start)
             }
-            case propertyPattern is PropertyPatternSyntax
-                when propertyPattern.Designation is {Text: not "_"} propertyDesignation {
+            case propertyPattern is PropertyPatternSyntax when propertyPattern.Designation is {
+                Text: not "_"
+            } propertyDesignation {
                 positions.Add(propertyDesignation.Span.Start)
             }
             case slicePattern is SlicePatternSyntax when slicePattern.CaptureIdentifier != nil {

@@ -363,18 +363,18 @@ func NotEq(a Meters?, b Meters?) bool {
             true,
             eqMethod!!.Invoke(
                 nil,
-                []object?{WrapNullable(nullableMetersType, m1), WrapNullable(nullableMetersType, m2)}
+                []object? {WrapNullable(nullableMetersType, m1), WrapNullable(nullableMetersType, m2)}
             )
         )
         Assert.Equal(
             false,
             eqMethod!!.Invoke(
                 nil,
-                []object?{WrapNullable(nullableMetersType, m1), WrapNullable(nullableMetersType, m3)}
+                []object? {WrapNullable(nullableMetersType, m1), WrapNullable(nullableMetersType, m3)}
             )
         )
-        Assert.Equal(false, eqMethod!!.Invoke(nil, []object?{WrapNullable(nullableMetersType, m1), n}))
-        Assert.Equal(true, neqMethod!!.Invoke(nil, []object?{WrapNullable(nullableMetersType, m1), n}))
+        Assert.Equal(false, eqMethod!!.Invoke(nil, []object? {WrapNullable(nullableMetersType, m1), n}))
+        Assert.Equal(true, neqMethod!!.Invoke(nil, []object? {WrapNullable(nullableMetersType, m1), n}))
     }
 
     shared {

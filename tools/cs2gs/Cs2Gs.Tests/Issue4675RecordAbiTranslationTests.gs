@@ -222,7 +222,7 @@ namespace PositionalProperty {
             let builder = StringBuilder()
             type!!
                 .GetMethod("PrintMembers", BindingFlags.Instance | BindingFlags.NonPublic)!!
-                .Invoke(instance, []object?{builder})
+                .Invoke(instance, []object? {builder})
             return builder.ToString()
         }
         let expected = Render(baseline)
@@ -414,11 +414,11 @@ namespace PositionalProperty {
         }
         let baselineDerived object? = Activator.CreateInstance(
             csharpAssembly.GetType("Corpus.Issue4675.SealedDerivedRecord", throwOnError: true)!!,
-            []object?{42}
+            []object? {42}
         )
         let translatedDerived object? = Activator.CreateInstance(
             gsharpAssembly.GetType("Corpus.Issue4675.SealedDerivedRecord", throwOnError: true)!!,
-            []object?{42}
+            []object? {42}
         )
         let baselineRender object? = csharpAssembly
             .GetType("Corpus.Issue4675.RecordBase", throwOnError: true)!!
@@ -437,13 +437,13 @@ namespace PositionalProperty {
         let translatedEquals MethodInfo? = typeof(IEquatable[_]).MakeGenericType(translatedBase!!).GetMethod("Equals")
         for value in[]int32{42, 43} {
             let expected object? = baselineEquals!!.Invoke(
-                Activator.CreateInstance(baselineRecordClass!!, []object?{42}),
-                []object?{Activator.CreateInstance(baselineRecordClass!!, []object?{value})}
+                Activator.CreateInstance(baselineRecordClass!!, []object? {42}),
+                []object? {Activator.CreateInstance(baselineRecordClass!!, []object? {value})}
             )
             Assert.Equal(value == 42, expected)
             let actual object? = translatedEquals!!.Invoke(
-                Activator.CreateInstance(translatedClassType!!, []object?{42}),
-                []object?{Activator.CreateInstance(translatedClassType!!, []object?{value})}
+                Activator.CreateInstance(translatedClassType!!, []object? {42}),
+                []object? {Activator.CreateInstance(translatedClassType!!, []object? {value})}
             )
             Assert.Equal(expected, actual)
         }
@@ -455,21 +455,21 @@ namespace PositionalProperty {
             .MakeGenericType(typeof(int32))
         let baselineChild Type? = csharpAssembly.GetType("Corpus.Issue4675.GenericChild", throwOnError: true)
         let translatedChild Type? = gsharpAssembly.GetType("Corpus.Issue4675.GenericChild", throwOnError: true)
-        let expectedLeft object? = Activator.CreateInstance(baselineChild!!, []object?{42})
-        let expectedRight object? = Activator.CreateInstance(baselineChild!!, []object?{42})
-        let actualLeft object? = Activator.CreateInstance(translatedChild!!, []object?{42})
-        let actualRight object? = Activator.CreateInstance(translatedChild!!, []object?{42})
+        let expectedLeft object? = Activator.CreateInstance(baselineChild!!, []object? {42})
+        let expectedRight object? = Activator.CreateInstance(baselineChild!!, []object? {42})
+        let actualLeft object? = Activator.CreateInstance(translatedChild!!, []object? {42})
+        let actualRight object? = Activator.CreateInstance(translatedChild!!, []object? {42})
         baselineGenericBase.GetProperty("BaseValue")!!.SetValue(expectedRight, 2)
         translatedGenericBase.GetProperty("BaseValue")!!.SetValue(actualRight, 2)
         let expectedEquality object? = typeof(IEquatable[_])
             .MakeGenericType(baselineGenericBase)
             .GetMethod("Equals")!!
-            .Invoke(expectedLeft, []object?{expectedRight})
+            .Invoke(expectedLeft, []object? {expectedRight})
         Assert.Equal(false, expectedEquality)
         let actualEquality object? = typeof(IEquatable[_])
             .MakeGenericType(translatedGenericBase)
             .GetMethod("Equals")!!
-            .Invoke(actualLeft, []object?{actualRight})
+            .Invoke(actualLeft, []object? {actualRight})
         Assert.Equal(expectedEquality, actualEquality)
     }
 
@@ -564,7 +564,7 @@ public sealed class Child : Parent
                         (
                             name != "Equals" ||
                                 method.GetParameters().Length == 1 &&
-                                    method.GetParameters()[0].ParameterType == typeof(object)
+                                method.GetParameters()[0].ParameterType == typeof(object)
                         )
                 )
             let actual = migratedLeaf!!
@@ -574,7 +574,7 @@ public sealed class Child : Parent
                         (
                             name != "Equals" ||
                                 method.GetParameters().Length == 1 &&
-                                    method.GetParameters()[0].ParameterType == typeof(object)
+                                method.GetParameters()[0].ParameterType == typeof(object)
                         )
                 )
             Assert.Equal(expected.IsFinal, actual.IsFinal)
@@ -589,10 +589,7 @@ public sealed class Child : Parent
             migrated.GetType("Corpus.Issue4828.Child", throwOnError: true)!!.GetMethod("Render")!!.IsFinal
         )
         // Issue #4874: Leaf(int Value) : Base(Value) reuses Base.Value instead of declaring its own field/property.
-        let declaredInstance = BindingFlags.Instance |
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.DeclaredOnly
+        let declaredInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
         Assert.Empty(baselineLeaf!!.GetFields(declaredInstance))
         Assert.Empty(migratedLeaf!!.GetFields(declaredInstance))
         Assert.Equal(
@@ -606,8 +603,8 @@ public sealed class Child : Parent
                 .OrderBy((n string) -> n, StringComparer.Ordinal)
         )
         Assert.Equal(
-            Activator.CreateInstance(baselineLeaf!!, []object?{7})!!.ToString(),
-            Activator.CreateInstance(migratedLeaf!!, []object?{7})!!.ToString()
+            Activator.CreateInstance(baselineLeaf!!, []object? {7})!!.ToString(),
+            Activator.CreateInstance(migratedLeaf!!, []object? {7})!!.ToString()
         )
     }
 
@@ -649,10 +646,7 @@ public static class Probe
         Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
         let baseline = Assembly.Load(csharpImage.ToArray())
         let migrated = Assembly.Load(gsharpImage.ToArray())
-        let declaredInstance = BindingFlags.Instance |
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.DeclaredOnly
+        let declaredInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
         for typeName in[]string{
             "Corpus.Issue4874.Base",
             "Corpus.Issue4874.Derived",
@@ -726,8 +720,9 @@ public record Item(int Value);`
         let item Type? = Assembly.Load(image.ToArray()).GetType("Corpus.Issue4828.Item", throwOnError: true)
         Assert.Contains(
             item!!.GetCustomAttributesData(),
-            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "Corpus.Issue4828.CSharpRecordAttribute"
+            (attribute CustomAttributeData) -> attribute
+                .AttributeType
+                .FullName == "Corpus.Issue4828.CSharpRecordAttribute"
         )
     }
 
@@ -752,15 +747,13 @@ public record Item(int Value);`
 
     @Fact
     func CharArrayRecordPrinting_MatchesCSharpBaseline() {
-        let project = CSharpProjectLoader.LoadInMemory(
-            [](string, string){("ArrayRecord.cs", `public record Item(char[] Value) {
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("ArrayRecord.cs", `public record Item(char[] Value) {
     public static string Run() {
         var builder = new System.Text.StringBuilder();
         new Item(new[] { 'a', 'b' }).PrintMembers(builder);
         return builder.ToString();
     }
-}`)}
-        )
+}`)})
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         using let baselineImage = MemoryStream()
         Assert.True(project.Compilation.Emit(baselineImage).Success)
@@ -778,8 +771,7 @@ public record Item(int Value);`
 
     @Fact
     func DelegateRecordPrinting_MatchesCSharpBaseline() {
-        let project = CSharpProjectLoader.LoadInMemory(
-            [](string, string){("CallbackRecord.cs", `namespace Corpus.Issue4675 {
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("CallbackRecord.cs", `namespace Corpus.Issue4675 {
 public interface IKey { }
 public record Item(System.Func<IKey, bool> Callback) {
     public System.Func<int, bool>? Optional => null;
@@ -789,8 +781,7 @@ public record Item(System.Func<IKey, bool> Callback) {
         return builder.ToString();
     }
     }
-}`)}
-        )
+}`)})
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         using let baselineImage = MemoryStream()
         Assert.True(project.Compilation.Emit(baselineImage).Success)
@@ -994,8 +985,8 @@ public record Item(System.Func<IKey, bool> Callback) {
             translatedKeyType!!.GetConstructors(),
             (constructor ConstructorInfo) -> constructor.GetParameters().Length == 2
         )
-        let baselineKey = baselineKeyConstructor.Invoke([]object?{nil, nil})
-        let translatedKey = translatedKeyConstructor.Invoke([]object?{nil, nil})
+        let baselineKey = baselineKeyConstructor.Invoke([]object? {nil, nil})
+        let translatedKey = translatedKeyConstructor.Invoke([]object? {nil, nil})
         for propertyName in[]string{"StableMemberId", "BodyHash"} {
             Assert.True(
                 object.Equals(
@@ -1271,14 +1262,14 @@ namespace Corpus.Issue4675
                 (candidate ConstructorInfo) -> candidate.GetParameters() is [{ParameterType: var parameterType}] &&
                     parameterType == typeof(int32)
             )
-            let left = constructor.Invoke([]object?{42})
-            let equal = constructor.Invoke([]object?{42})
-            let different = constructor.Invoke([]object?{43})
+            let left = constructor.Invoke([]object? {42})
+            let equal = constructor.Invoke([]object? {42})
+            let different = constructor.Invoke([]object? {43})
             let interfaceEquals MethodInfo? = typeof(IEquatable[_])
                 .MakeGenericType(translatedType!!)
                 .GetMethod("Equals")
-            Assert.Equal(true, interfaceEquals!!.Invoke(left, []object?{equal}))
-            Assert.Equal(false, interfaceEquals!!.Invoke(left, []object?{different}))
+            Assert.Equal(true, interfaceEquals!!.Invoke(left, []object? {equal}))
+            Assert.Equal(false, interfaceEquals!!.Invoke(left, []object? {different}))
         }
 
         private func ConstructorContract(constructor ConstructorInfo) string -> string.Join(
@@ -1348,10 +1339,10 @@ namespace Corpus.Issue4675
             const flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
             let baselineResult object? = baselineType!!
                 .GetMethod("PrintMembers", flags)!!
-                .Invoke(Activator.CreateInstance(baselineType!!, []object?{42}), []object?{baselineBuilder})
+                .Invoke(Activator.CreateInstance(baselineType!!, []object? {42}), []object? {baselineBuilder})
             let translatedResult object? = translatedType!!
                 .GetMethod("PrintMembers", flags)!!
-                .Invoke(Activator.CreateInstance(translatedType!!, []object?{42}), []object?{translatedBuilder})
+                .Invoke(Activator.CreateInstance(translatedType!!, []object? {42}), []object? {translatedBuilder})
             Assert.Equal(baselineResult, translatedResult)
             Assert.Equal(baselineBuilder.ToString(), translatedBuilder.ToString())
         }

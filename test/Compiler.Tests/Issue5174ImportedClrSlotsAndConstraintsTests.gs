@@ -1884,10 +1884,7 @@ namespace Identity5175
             )
             let ifacePing = iface.DefineMethod(
                 "Ping",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -2043,10 +2040,7 @@ namespace Identity5175
             )
             let ifaceM = iface.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -2155,19 +2149,13 @@ namespace Identity5175
             rootCtorIl.Emit(OpCodes.Ret)
             let rootA = root.DefineMethod(
                 "A",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
             let rootB = root.DefineMethod(
                 "B",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -2198,10 +2186,7 @@ namespace Identity5175
 
             let midPending = mid.DefineMethod(
                 "Pending",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(int32),
                 Type.EmptyTypes
             )
@@ -2261,19 +2246,13 @@ namespace Identity5175
             rootCtorIl.Emit(OpCodes.Ret)
             root.DefineMethod(
                 "A",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
             let rootB = root.DefineMethod(
                 "B",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -2430,10 +2409,7 @@ namespace Identity5175
             absRootCtorIl.Emit(OpCodes.Ret)
             let absRootA = absRoot.DefineMethod(
                 "A",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -2455,10 +2431,7 @@ namespace Identity5175
             absMidCtorIl.Emit(OpCodes.Ret)
             let absMidB = absMid.DefineMethod(
                 "B",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -2554,10 +2527,7 @@ namespace Homonym5174
             rootCtorIl.Emit(OpCodes.Ret)
             let rootA = root.DefineMethod(
                 "A",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -2658,10 +2628,7 @@ namespace Homonym5174
             rbCtorIl.Emit(OpCodes.Ret)
             reuseBase.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 CallingConventions.Standard | CallingConventions.HasThis,
                 typeof(string),
                 nil,
@@ -2723,10 +2690,7 @@ namespace Homonym5174
             gbCtorIl.Emit(OpCodes.Ret)
             genBase.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 CallingConventions.Standard | CallingConventions.HasThis,
                 typeof(string),
                 nil,
@@ -2737,10 +2701,7 @@ namespace Homonym5174
             )
             let gbPlain = genBase.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 []Type{typeof(int32)}
             )
@@ -2895,10 +2856,7 @@ namespace HomonymIfaceImpl5174
 
             baseType.DefineMethod(
                 "Pending",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(int32),
                 Type.EmptyTypes
             )
@@ -3105,10 +3063,7 @@ namespace HomonymIfaceImpl5174
                 MetadataTokens.ParameterHandle(1)
             )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 orderABlob,
@@ -3116,10 +3071,7 @@ namespace HomonymIfaceImpl5174
                 MetadataTokens.ParameterHandle(1)
             )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 orderBBlob,
@@ -3226,10 +3178,7 @@ namespace HomonymIfaceImpl5174
             midCtorIl.Emit(OpCodes.Ret)
             let midBuild = mid.DefineMethod(
                 "Build",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -3267,10 +3216,7 @@ namespace HomonymIfaceImpl5174
             later.DefineMethodOverride(laterBuild, rootBuild)
             later.DefineMethod(
                 "Pending",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(int32),
                 Type.EmptyTypes
             )
@@ -3305,10 +3251,7 @@ namespace HomonymIfaceImpl5174
             laterMid.DefineMethodOverride(laterMidBuild, midBuild)
             laterMid.DefineMethod(
                 "Pending",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(int32),
                 Type.EmptyTypes
             )
@@ -3392,10 +3335,7 @@ namespace HomonymIfaceImpl5174
             gbCtorIl.Emit(OpCodes.Ret)
             genBase.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 []Type{createdFakeInt}
             )
@@ -3479,10 +3419,7 @@ namespace CovariantGenRet5174
             rbCtorIl.Emit(OpCodes.Ret)
             reuseBase.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 CallingConventions.Standard | CallingConventions.HasThis,
                 typeof(string),
                 []Type{typeof(int32)}
@@ -3542,10 +3479,7 @@ namespace CovariantGenRet5174
             gbCtorIl.Emit(OpCodes.Ret)
             genBase.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 CallingConventions.Standard | CallingConventions.HasThis,
                 typeof(string),
                 []Type{typeof(int32)}
@@ -3612,10 +3546,7 @@ namespace CovariantGenRet5174
             rootCtorIl.Emit(OpCodes.Ret)
             let rootA = root.DefineMethod(
                 "A",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -3634,10 +3565,7 @@ namespace CovariantGenRet5174
             midCtorIl.Emit(OpCodes.Ret)
             let midB = mid.DefineMethod(
                 "B",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )
@@ -3670,10 +3598,7 @@ namespace CovariantGenRet5174
             laterBIl.Emit(OpCodes.Ret)
             later.DefineMethod(
                 "Pending",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(int32),
                 Type.EmptyTypes
             )
@@ -3734,10 +3659,7 @@ namespace CovariantGenRet5174
             absBaseCtorIl.Emit(OpCodes.Ret)
             absBase.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 []Type{absTp}
             )
@@ -4069,10 +3991,7 @@ namespace CovariantGenRet5174
                 MetadataTokens.ParameterHandle(1)
             )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 stringNoArgsBlob,
@@ -4134,10 +4053,7 @@ namespace CovariantGenRet5174
                 MetadataTokens.ParameterHandle(1)
             )
             metadata.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 metadata.GetOrAddString("M"),
                 rootGenMBlob,
@@ -4221,10 +4137,7 @@ namespace CovariantGenRet5174
             absRootCtorIl.Emit(OpCodes.Ret)
             absRoot.DefineMethod(
                 "M",
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(string),
                 Type.EmptyTypes
             )

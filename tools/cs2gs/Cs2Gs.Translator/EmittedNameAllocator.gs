@@ -396,25 +396,22 @@ internal class EmittedNameAllocator {
             case _ is ITypeParameterSymbol: GSharpIdentifierNameContext.TypeParameter | GSharpIdentifierNameContext.Type
             case _ is INamedTypeSymbol: GSharpIdentifierNameContext.Type
             case _ is IAliasSymbol: GSharpIdentifierNameContext.Type
-            case iPropertySymbol is IPropertySymbol
-                when iPropertySymbol.ContainingType.IsAnonymousType == true: GSharpIdentifierNameContext.Parameter
-            case property is IPropertySymbol
-                when property.DeclaringSyntaxReferences.Any(
-                    (reference SyntaxReference) -> reference.GetSyntax() is Microsoft
-                        .CodeAnalysis
-                        .CSharp
-                        .Syntax
-                        .ParameterSyntax
-                ): GSharpIdentifierNameContext.Parameter
-            case method is IMethodSymbol
-                when method.Name == "init" &&
-                    !method.DeclaringSyntaxReferences.IsDefaultOrEmpty: GSharpIdentifierNameContext.Invocation
-            case method is IMethodSymbol
-                when method.MethodKind == MethodKind.LocalFunction: GSharpIdentifierNameContext.Local
-            case local is ILocalSymbol
-                when local.DeclaringSyntaxReferences.Any(
-                    (reference SyntaxReference) -> reference.GetSyntax() is SingleVariableDesignationSyntax
-                ): GSharpIdentifierNameContext.Pattern
+            case iPropertySymbol is IPropertySymbol when iPropertySymbol
+                .ContainingType
+                .IsAnonymousType == true: GSharpIdentifierNameContext.Parameter
+            case property is IPropertySymbol when property.DeclaringSyntaxReferences.Any(
+                (reference SyntaxReference) -> reference.GetSyntax() is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ParameterSyntax
+            ): GSharpIdentifierNameContext.Parameter
+            case method is IMethodSymbol when method.Name == "init" &&
+                !method.DeclaringSyntaxReferences.IsDefaultOrEmpty: GSharpIdentifierNameContext.Invocation
+            case method is IMethodSymbol when method.MethodKind == MethodKind.LocalFunction: GSharpIdentifierNameContext.Local
+            case local is ILocalSymbol when local.DeclaringSyntaxReferences.Any(
+                (reference SyntaxReference) -> reference.GetSyntax() is SingleVariableDesignationSyntax
+            ): GSharpIdentifierNameContext.Pattern
             case _ is ILocalSymbol: GSharpIdentifierNameContext.Local
             default: GSharpIdentifierNameContext.General
         }
@@ -834,7 +831,8 @@ internal class EmittedNameAllocator {
             ) ||
                 !assignment.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsToken) ||
                 model.GetSymbolInfo(assignment.Left).Symbol is not ISymbol target ||
-                !(target is IFieldSymbol) && !(target is IPropertySymbol) ||
+                !(target is IFieldSymbol) &&
+                !(target is IPropertySymbol) ||
                 target.IsStatic ||
                 !SymbolEqualityComparer.Default.Equals(target.ContainingType, containingType) ||
                 assignment.Right is not IdentifierNameSyntax right ||
@@ -952,9 +950,8 @@ internal class EmittedNameAllocator {
             case iNamedTypeSymbol is INamedTypeSymbol when iNamedTypeSymbol.IsAnonymousType == false: true
             case _ is IParameterSymbol: true
             case _ is ITypeParameterSymbol: true
-            case method is IMethodSymbol
-                when method.MethodKind == MethodKind.LocalFunction ||
-                    method.MethodKind == MethodKind.AnonymousFunction: false
+            case method is IMethodSymbol when method.MethodKind == MethodKind.LocalFunction ||
+                method.MethodKind == MethodKind.AnonymousFunction: false
             case method is IMethodSymbol: method.ContainingType?.IsAnonymousType == false
             case property is IPropertySymbol: property.ContainingType?.IsAnonymousType == false
             case field is IFieldSymbol: field.ContainingType?.IsAnonymousType == false
@@ -1015,10 +1012,9 @@ internal class EmittedNameAllocator {
 
         private func TypeNameStem(type ITypeSymbol) string -> switch type {
             case array is IArrayTypeSymbol: TypeNameStem(array.ElementType) + "Array"
-            case named is INamedTypeSymbol
-                when named.TypeArguments.Length > 0: named.Name +
-                    "_" +
-                    string.Join("_", named.TypeArguments.Select((argument ITypeSymbol) -> TypeNameStem(argument)))
+            case named is INamedTypeSymbol when named.TypeArguments.Length > 0: named.Name +
+                "_" +
+                string.Join("_", named.TypeArguments.Select((argument ITypeSymbol) -> TypeNameStem(argument)))
             default: type.Name
         }
 

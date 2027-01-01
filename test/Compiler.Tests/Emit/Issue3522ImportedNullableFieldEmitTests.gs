@@ -911,8 +911,9 @@ stderr:
                 default: throw ArgumentException("Unsupported attribute provider.", "provider")
             }
             let attribute CustomAttributeData? = attributes.SingleOrDefault(
-                (data CustomAttributeData) -> data.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.NullableAttribute"
+                (data CustomAttributeData) -> data
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.NullableAttribute"
             )
             if attribute == nil {
                 return Array.Empty[uint8]()
@@ -932,8 +933,9 @@ stderr:
             let attribute CustomAttributeData? = member!!
                 .GetCustomAttributesData()
                 .SingleOrDefault(
-                    (data CustomAttributeData) -> data.AttributeType.FullName ==
-                        "System.Runtime.CompilerServices.NullableContextAttribute"
+                    (data CustomAttributeData) -> data
+                        .AttributeType
+                        .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
                 )
             return if attribute == nil { nil } else { uint8(attribute.ConstructorArguments.Single().Value!!) }
         }

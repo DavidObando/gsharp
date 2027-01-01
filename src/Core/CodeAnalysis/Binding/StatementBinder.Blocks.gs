@@ -470,10 +470,11 @@ internal partial class StatementBinder {
                 catchTypeValid = declared != nil &&
                     MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(declared) != TypeSymbol.Error
                 if catchTypeValid &&
-                    !StatementBinderHandleQueries.IsCatchableExceptionType(
+                    !StatementBinderHandleQueries.IsExceptionType(
                         catchType,
                         exceptionType,
-                        binderCtx.References
+                        binderCtx.References,
+                        inheritedBounds: true
                     ) {
                     Diagnostics.ReportCatchTypeNotException(typeClause.Location, catchType)
                     catchTypeValid = false
@@ -957,11 +958,7 @@ internal partial class StatementBinder {
         expression = binderCtx.InsertPlatformCheck(expression, syntax.Expression.Location, "a 'throw' operand")
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            if !StatementBinderHandleQueries.IsAssignableToExceptionType(
-                expression.Type,
-                exceptionType,
-                binderCtx.References
-            ) {
+            if !StatementBinderHandleQueries.IsExceptionType(expression.Type, exceptionType, binderCtx.References) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,
@@ -1610,16 +1607,15 @@ internal partial class StatementBinder {
                 prefix.AddRange(block.Statements)
                 return CaptureCallReceiverCore(block.Expression, prefix, isDefer)
             }
-            case block is BoundBlockExpression
-                when block.Syntax is not BlockExpressionSyntax && !ReadsUncapturableVariable(block) {
+            case block is BoundBlockExpression when block.Syntax is not BlockExpressionSyntax &&
+                !ReadsUncapturableVariable(block) {
                 return HoistArgumentBlock(
                     block,
                     prefix,
                     (tail BoundExpression) -> CaptureCallReceiverCore(tail, prefix, isDefer)
                 )
             }
-            case dereference is BoundDereferenceExpression
-                when dereference.Operand is BoundConditionalAddressExpression {
+            case dereference is BoundDereferenceExpression when dereference.Operand is BoundConditionalAddressExpression {
                 let address = cast[BoundConditionalAddressExpression](dereference.Operand)
                 let condition = CaptureReceiverOperand(address.Condition, prefix, isDefer)
                 let trueStatements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -1689,13 +1685,12 @@ internal partial class StatementBinder {
                 )
                 return BoundIndexExpression(element.Syntax, target, indices, element.Type)
             }
-            case dereference is BoundDereferenceExpression
-                when GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Lowering
-                    .SideEffectSpiller
-                    .IsNativeSliceElementOperand(dereference.Operand) {
+            case dereference is BoundDereferenceExpression when GSharp
+                .Core
+                .CodeAnalysis
+                .Lowering
+                .SideEffectSpiller
+                .IsNativeSliceElementOperand(dereference.Operand) {
                 return BoundDereferenceExpression(
                     dereference.Syntax,
                     CaptureNativeSliceReceiverOperand(dereference.Operand, prefix, isDefer)
@@ -1758,12 +1753,11 @@ internal partial class StatementBinder {
             return CaptureNativeSliceReceiverOperand(block.Expression, prefix, isDefer)
         }
         return switch operand {
-            case block is BoundBlockExpression
-                when !ReadsUncapturableVariable(block): HoistArgumentBlock(
-                    block,
-                    prefix,
-                    (tail BoundExpression) -> CaptureNativeSliceReceiverOperand(tail, prefix, isDefer)
-                )
+            case block is BoundBlockExpression when !ReadsUncapturableVariable(block): HoistArgumentBlock(
+                block,
+                prefix,
+                (tail BoundExpression) -> CaptureNativeSliceReceiverOperand(tail, prefix, isDefer)
+            )
             case clrIndex is BoundClrIndexExpression: BoundClrIndexExpression(
                 clrIndex.Syntax,
                 CaptureReceiverOperand(clrIndex.Target, prefix, isDefer),
@@ -1827,8 +1821,12 @@ internal partial class StatementBinder {
 
     private func NeedsLocationProbe(receiver BoundExpression?) bool -> switch receiver {
         case BoundIndexExpression{IsArrayBackedElementAccess: true}: true
-        case BoundDereferenceExpression{Operand: var operand}
-            when GSharp.Core.CodeAnalysis.Lowering.SideEffectSpiller.IsNativeSliceElementOperand(operand): true
+        case BoundDereferenceExpression{Operand: var operand} when GSharp
+            .Core
+            .CodeAnalysis
+            .Lowering
+            .SideEffectSpiller
+            .IsNativeSliceElementOperand(operand): true
         case BoundFieldAccessExpression{Receiver: {} owner}: !MayBeValueType(owner.Type) || NeedsLocationProbe(owner)
         case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: {} owner}: !MayBeValueType(owner.Type) ||
             NeedsLocationProbe(owner)
@@ -1888,7 +1886,8 @@ internal partial class StatementBinder {
         if !TypeSymbol.IsByRefLike(operand.Type) &&
             (
                 (
-                    operand is BoundLiteralExpression or BoundDefaultExpression ||
+                    operand is BoundLiteralExpression or
+                        BoundDefaultExpression ||
                         (operand is BoundFunctionLiteralExpression fnLit && fnLit.ClosedFirstArgument == nil)
                 ) ||
                     operand is BoundVariableExpression{Variable: ParameterSymbol{IsReceiverParameter: true}}
@@ -1948,8 +1947,10 @@ internal partial class StatementBinder {
     private func MayBeValueType(type TypeSymbol?) bool -> type != nil &&
         (
             GSharp.Core.CodeAnalysis.Emit.ReflectionMetadataEmitter.IsValueTypeSymbol(type) ||
-                type is PointerTypeSymbol or FunctionPointerTypeSymbol ||
-                type is TypeParameterSymbol && !Binder.IsReferenceTypeForConstraint(type)
+                type is PointerTypeSymbol or
+                FunctionPointerTypeSymbol ||
+                type is TypeParameterSymbol &&
+                !Binder.IsReferenceTypeForConstraint(type)
         )
 
     private func BindGoStatement(syntax GoStatementSyntax) BoundStatement {
@@ -3390,19 +3391,22 @@ internal partial class StatementBinder {
             isHeapPromoted((VariableSymbol) -> bool)? = nil,
             allowTemporaryValues bool = true
         ) bool -> switch expression {
-            case boundVariableExpression is BoundVariableExpression
-                when boundVariableExpression.Variable is ParameterSymbol &&
-                    boundVariableExpression.Variable.IsReceiverParameter == true: false
-            case variable is BoundVariableExpression{Variable: LocalVariableSymbol local}: local.RefKind ==
-                RefKind.None &&
+            case boundVariableExpression is BoundVariableExpression when boundVariableExpression.Variable is ParameterSymbol &&
+                boundVariableExpression.Variable.IsReceiverParameter == true: false
+            case variable is BoundVariableExpression{
+                Variable: LocalVariableSymbol local
+            }: local.RefKind == RefKind.None &&
                 !(local.Type is ByRefTypeSymbol) &&
                 isHeapPromoted?.Invoke(local) != true &&
                 HasUnboxedValueStorage(variable)
-            case BoundFieldAccessExpression{Receiver: {} receiver}
-                when HasUnboxedValueStorage(receiver): IsFixedVariable(receiver, isHeapPromoted, allowTemporaryValues)
-            case BoundClrPropertyAccessExpression{Member: FieldInfo field, Receiver: {} receiver}
-                when !field.IsStatic &&
-                    HasUnboxedValueStorage(receiver): IsFixedVariable(receiver, isHeapPromoted, allowTemporaryValues)
+            case BoundFieldAccessExpression{Receiver: {} receiver} when HasUnboxedValueStorage(
+                receiver
+            ): IsFixedVariable(receiver, isHeapPromoted, allowTemporaryValues)
+            case BoundClrPropertyAccessExpression{
+                Member: FieldInfo field,
+                Receiver: {} receiver
+            } when !field.IsStatic &&
+                HasUnboxedValueStorage(receiver): IsFixedVariable(receiver, isHeapPromoted, allowTemporaryValues)
             case tuple is BoundTupleElementAccessExpression: HasUnboxedValueStorage(tuple.Receiver) &&
                 IsFixedVariable(tuple.Receiver, isHeapPromoted, allowTemporaryValues)
             case block is BoundBlockExpression: IsFixedVariable(block.Expression, isHeapPromoted, allowTemporaryValues)
@@ -3413,8 +3417,9 @@ internal partial class StatementBinder {
             ) &&
                 IsFixedVariable(conditional.WhenFalse, isHeapPromoted, allowTemporaryValues)
             case dereference is BoundDereferenceExpression: dereference.Operand.Type is PointerTypeSymbol
-            case {} value
-                when allowTemporaryValues && HasUnboxedValueStorage(value) && !ExpressionBinder.IsLvalue(value): true
+            case {} value when allowTemporaryValues &&
+                HasUnboxedValueStorage(value) &&
+                !ExpressionBinder.IsLvalue(value): true
             default: false
         }
 
@@ -3422,8 +3427,7 @@ internal partial class StatementBinder {
             let declaredType = switch expression {
                 case variable is BoundVariableExpression: variable.Variable.Type
                 case field is BoundFieldAccessExpression: field.SubstitutedType ?? field.Field.Type
-                case access is BoundClrPropertyAccessExpression
-                    when access.Member is FieldInfo: access.EffectiveDeclaredType
+                case access is BoundClrPropertyAccessExpression when access.Member is FieldInfo: access.EffectiveDeclaredType
                 default: expression.Type
             }
             return IsUnboxedValueType(expression.Type) && IsUnboxedValueType(declaredType)

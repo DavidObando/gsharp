@@ -103,8 +103,7 @@ internal class IdentifierBodyIndex {
                         case delegateDecl is DelegateDeclarationSyntax {
                             IndexParameterDefaults(delegateDecl.Parameters, indexDeclExpr)
                         }
-                        case structDecl is StructDeclarationSyntax
-                            when structDecl.BaseConstructorArguments is {} baseArgs {
+                        case structDecl is StructDeclarationSyntax when structDecl.BaseConstructorArguments is {} baseArgs {
                             for arg in baseArgs {
                                 indexDeclExpr(arg)
                             }

@@ -113,9 +113,7 @@ class Issue3860TestDocumentationPolicyTests : IDisposable {
                 )
             )
         ).Save(Path.Combine(this.root.FullName, "Directory.Build.props"))
-        File.WriteAllText(
-            Path.Combine(this.root.FullName, "InvalidTestDocumentation.csproj"),
-            `<Project Sdk="Microsoft.NET.Sdk">
+        File.WriteAllText(Path.Combine(this.root.FullName, "InvalidTestDocumentation.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
@@ -123,11 +121,8 @@ class Issue3860TestDocumentationPolicyTests : IDisposable {
   <ItemGroup>
     <PackageReference Remove="@(PackageReference)" />
   </ItemGroup>
-</Project>`
-        )
-        File.WriteAllText(
-            Path.Combine(this.root.FullName, "InvalidDocumentation.cs"),
-            `public static class InvalidDocumentation
+</Project>`)
+        File.WriteAllText(Path.Combine(this.root.FullName, "InvalidDocumentation.cs"), `public static class InvalidDocumentation
 {
     /// <summary>Deliberately stale parameter documentation.</summary>
     /// <param name="stale">A parameter that does not exist.</param>
@@ -138,7 +133,6 @@ class Issue3860TestDocumentationPolicyTests : IDisposable {
     public static void Undocumented()
     {
     }
-}`
-        )
+}`)
     }
 }

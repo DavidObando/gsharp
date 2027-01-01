@@ -217,10 +217,7 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                attributes: MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                attributes: MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
@@ -516,10 +513,7 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Static |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 this.emitCtx.Metadata.GetOrAddString(if isInequality { "op_Inequality" } else { "op_Equality" }),
                 this.emitCtx.Metadata.GetOrAddBlob(sig),
@@ -1192,10 +1186,7 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                attributes: MethodAttributes.Public |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.RTSpecialName,
+                attributes: MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
@@ -1366,10 +1357,7 @@ internal class DataStructSynthesizer {
                 (r ReturnTypeEncoder) -> r.Type().Boolean(),
                 (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), structSym)
             )
-        var attributes = MethodAttributes.Public |
-            MethodAttributes.Virtual |
-            MethodAttributes.HideBySig |
-            MethodAttributes.NewSlot
+        var attributes = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot
         if IsDataTypeSealed(structSym) {
             attributes |= MethodAttributes.Final
         }
@@ -1421,10 +1409,7 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Final |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Final | MethodAttributes.Virtual | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 this.emitCtx.Metadata.GetOrAddString("Equals"),
                 this.emitCtx.Metadata.GetOrAddBlob(signature),
@@ -1444,10 +1429,9 @@ internal class DataStructSynthesizer {
         token = switch directBase {
             case nil: default(EntityHandle)
             case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod, directBase!!)
-            case _
-                when metadataMethod != nil: this
-                    .RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
-                    .GetMethodReference(metadataMethod, directBase!!)
+            case _ when metadataMethod != nil: this
+                .RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
+                .GetMethodReference(metadataMethod, directBase!!)
             case sourceBase is StructSymbol: this.resolveUserInstanceMethodToken(sourceBase, sourceBase.DataEqualsSelf)
             default: throw InvalidOperationException(
                 "Data class '${owner.Name}' has an unsupported direct equality owner."
@@ -1746,10 +1730,9 @@ internal class DataStructSynthesizer {
         token = switch directBase {
             case nil: default(EntityHandle)
             case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod, directBase!!)
-            case _
-                when metadataMethod != nil: this
-                    .RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
-                    .GetMethodReference(metadataMethod, directBase!!)
+            case _ when metadataMethod != nil: this
+                .RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
+                .GetMethodReference(metadataMethod, directBase!!)
             case sourceBase is StructSymbol: this.resolveUserInstanceMethodToken(
                 sourceBase,
                 GetPrintMembersSlot(sourceBase)
@@ -2055,10 +2038,7 @@ internal class DataStructSynthesizer {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-                attributes: MethodAttributes.Public |
-                    MethodAttributes.Static |
-                    MethodAttributes.SpecialName |
-                    MethodAttributes.HideBySig,
+                attributes: MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
                 implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
                 name: this.emitCtx.Metadata.GetOrAddString(if isInequality { "op_Inequality" } else { "op_Equality" }),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sig),

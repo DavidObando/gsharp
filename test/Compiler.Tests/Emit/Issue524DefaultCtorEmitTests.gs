@@ -362,11 +362,7 @@ stderr:
             let moduleBuilder = asmBuilder.DefineDynamicModule("ProbeCSharp")
             let typeBuilder = moduleBuilder.DefineType(
                 "Probe.CSharp.CallbackBag",
-                TypeAttributes.Public |
-                    TypeAttributes.SequentialLayout |
-                    TypeAttributes.Sealed |
-                    TypeAttributes.BeforeFieldInit |
-                    TypeAttributes.AnsiClass,
+                TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit | TypeAttributes.AnsiClass,
                 parent: typeof(ValueType)
             )
             typeBuilder.DefineField("Counter", typeof(int32), FieldAttributes.Public)

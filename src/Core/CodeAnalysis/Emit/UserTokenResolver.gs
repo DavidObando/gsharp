@@ -1584,9 +1584,9 @@ internal class UserTokenResolver {
                 }
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
-                let bindingFlags = (if property.IsStatic { BindingFlags.Static } else { BindingFlags.Instance }) |
-                    BindingFlags.Public |
-                    BindingFlags.NonPublic
+                let bindingFlags = (
+                    if property.IsStatic { BindingFlags.Static } else { BindingFlags.Instance }
+                ) | BindingFlags.Public | BindingFlags.NonPublic
                 // ADR-0187: an overloaded indexer shares its `Item` name with
                 // its siblings, so match the index-parameter list as well.
                 let importedProperty = containingClr
@@ -3046,8 +3046,9 @@ internal class UserTokenResolver {
                         declaringTypeParameters.IndexOf(typeParameter)
                     }
                     return clrParameterType.IsGenericParameter &&
-                        clrParameterType.GenericParameterPosition ==
-                            (if flattenedPosition >= 0 { flattenedPosition } else { typeParameter.Ordinal })
+                        clrParameterType.GenericParameterPosition == (
+                            if flattenedPosition >= 0 { flattenedPosition } else { typeParameter.Ordinal }
+                        )
                 }
                 case array is ArrayTypeSymbol {
                     return clrParameterType.IsArray &&

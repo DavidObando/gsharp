@@ -207,13 +207,13 @@ func SpanNodesEarlyReturn(items []Node) int32 {
             3,
             GetMethod(program, "SpanGeneric")
                 .MakeGenericMethod(typeof(string))
-                .Invoke(nil, []object?{[]string{"a", "b", "c"}})
+                .Invoke(nil, []object? {[]string{"a", "b", "c"}})
         )
         Assert.Equal(
             2,
             GetMethod(program, "ReadOnlyGeneric")
                 .MakeGenericMethod(typeof(string))
-                .Invoke(nil, []object?{[]string{"a", "b"}})
+                .Invoke(nil, []object? {[]string{"a", "b"}})
         )
     }
 
@@ -233,7 +233,7 @@ func SpanNodesEarlyReturn(items []Node) int32 {
             let method = GetMethod(program, name)
             return method.Invoke(
                 nil,
-                if method.GetParameters().Length == 0 { default([]?object?) } else { []object?{argument} }
+                if method.GetParameters().Length == 0 { default([]?object?) } else { []object? {argument} }
             )
         }
 

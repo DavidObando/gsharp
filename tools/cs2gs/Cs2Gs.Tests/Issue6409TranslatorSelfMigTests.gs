@@ -55,9 +55,19 @@ public static class P
         Console.Write(Summarize(edges));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("List[(Target string?, Source string)]", printed, StringComparison.Ordinal)
-            Assert.Contains("IReadOnlyList[(Target string?, Source string)]", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "List[(Target string?, Source string)]",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "IReadOnlyList[(Target string?, Source string)]",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -108,7 +118,9 @@ public static class P
         Console.Write($"{Lookup("x", s)}|{Lookup(null, s)}|{Lookup("x", null)}");
     }
 }
-`, verifyTranslation: (printed string) -> {
+`, verifyTranslation: (
+            printed string
+        ) -> {
             Assert.Contains(
                 "class PairComparer : IEqualityComparer[(Key string?, Scope object?)]",
                 printed,
@@ -156,10 +168,24 @@ public static class P
         Console.Write($"{tr.ElementNames?.Count ?? 0}|{CountFiltered(plain)}|{HasLongItem(plain)}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("elementNames IReadOnlyList[string?]?", printed, StringComparison.Ordinal)
-            Assert.Contains("CountFiltered(items IReadOnlyList[string])", printed, StringComparison.Ordinal)
-            Assert.Contains("HasLongItem(items IReadOnlyList[string])", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "elementNames IReadOnlyList[string?]?",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "CountFiltered(items IReadOnlyList[string])",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "HasLongItem(items IReadOnlyList[string])",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -212,8 +238,14 @@ public static class P
         Console.Write($"{a.Names[0]},{a.Names[1]}|{b.Names[0]},{b.Names[1] ?? "nil"}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("init(isTuple bool, names []string?)", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "init(isTuple bool, names []string?)",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -346,12 +378,34 @@ public static class P
         Console.Write($"{p.Count}:{p[0]}|{s.Count}:{s[1]}|{w.Count}|{h.Count}|{e0.Count}:{e1.Count}:{(e1[0].Original == null ? "nil" : "set")}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("Unsafe.As[[]string](arguments)", printed, StringComparison.Ordinal)
-            Assert.Contains("Enumerable.Select(slots", printed, StringComparison.Ordinal)
-            Assert.Contains(".OfType[object]()", printed, StringComparison.Ordinal)
-            Assert.Contains(".OfType[string]()", printed, StringComparison.Ordinal)
-            Assert.Contains("Array.Empty[(Path string, Original []?uint8)]()", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Unsafe.As[[]string](arguments)",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "Enumerable.Select(slots",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                ".OfType[object]()",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                ".OfType[string]()",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "Array.Empty[(Path string, Original []?uint8)]()",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -406,9 +460,19 @@ public static class P
         Console.Write($"{Lookup("x", s)}|{Lookup(null, s)}|{MultiComparer.Instance.Equals(("a", "b"), ("a", "b"))}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("IEqualityComparer[(A string, B string)]", printed, StringComparison.Ordinal)
-            Assert.Contains("IEqualityComparer[(Key string?, Scope object?)]", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "IEqualityComparer[(A string, B string)]",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "IEqualityComparer[(Key string?, Scope object?)]",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -445,9 +509,19 @@ public static class P
         Console.Write($"{Enumerable.Tag}|{copied.Count}:{copied[0]}|{nullCount}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("Unsafe.As[[]string](arguments)", printed, StringComparison.Ordinal)
-            Assert.Contains("result.AddRange(arguments)", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Unsafe.As[[]string](arguments)",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.Contains(
+                "result.AddRange(arguments)",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -534,8 +608,14 @@ public static class P
         Console.Write(FirstIsNull(new[] { "nil", "a" }));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Maybe(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Maybe(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -566,8 +646,14 @@ public static class P
         Console.Write($"{HasNullEquals(xs)}|{HasNullRefEquals(xs)}|{filtered.Count}:{filtered[0]},{filtered[1]}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Maybe(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Maybe(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -592,8 +678,14 @@ public static class P
         Console.Write($"{copied.Length}:{(copied[0] == null ? "nil" : copied[0])},{copied[1]}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Maybe(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Maybe(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -622,8 +714,14 @@ public static class P
         Console.Write(CountNullSlots(new[] { "nil", "x", "nil" }));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Enumerable.Select(slots", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Enumerable.Select(slots",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -660,8 +758,14 @@ public static class P
         Console.Write(empty.Count);
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("Array.Empty[Swap[string, string?]]()", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Array.Empty[Swap[string, string?]]()",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
     }
 
@@ -683,8 +787,14 @@ public static class P
         Console.Write(CountNulls(new[] { "nil", "a", "nil" }));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Maybe(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Maybe(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -707,8 +817,14 @@ public static class P
         Console.Write(Read(new[] { "nil", "a" }) == null ? "nil" : "set");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Maybe(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Maybe(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -772,8 +888,14 @@ public static class P
         Console.Write(empty.Count);
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("Array.Empty[IReadOnlyList[Swap[string, string?]]]()", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Array.Empty[IReadOnlyList[Swap[string, string?]]]()",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
     }
 
@@ -797,8 +919,14 @@ public static class P
         Console.Write($"{items[0]}|{items[1]}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Maybe(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Maybe(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -822,8 +950,14 @@ public static class P
         Console.Write($"{(list[0] == null ? "nil" : list[0])}|{list[1]}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Maybe(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Maybe(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -860,8 +994,14 @@ public static class P
         Console.Write(Forward(false, false));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.Contains("Unsafe.As[[]object](slots!!)", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "Unsafe.As[[]object](slots!!)",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -890,8 +1030,14 @@ public static class P
         Console.Write(b.Count);
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Array.Empty[string?]()", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Array.Empty[string?]()",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
     }
 

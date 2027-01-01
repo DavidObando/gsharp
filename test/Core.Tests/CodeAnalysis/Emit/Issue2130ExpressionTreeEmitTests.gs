@@ -98,7 +98,7 @@ let result = "$before;${first(offset)},${second(offset)},${query.Single()},${get
             references
         )
         try {
-            asm.EntryPoint!!.Invoke(nil, []object?{Array.Empty[string]()})
+            asm.EntryPoint!!.Invoke(nil, []object? {Array.Empty[string]()})
             let field = asm
                 .GetType("ExprGlobalCapture.<Program>")!!
                 .GetField("result", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)

@@ -316,7 +316,8 @@ Main()`
             Assert.False(File.Exists(output))
             let line = source
                 .Substring(0, source.LastIndexOf("return text.Length", StringComparison.Ordinal))
-                .Count((value char) -> value == '\n') + 1
+                .Count((value char) -> value == '\n') +
+                1
             Assert.True(
                 log.Contains(Path.Combine(directory, "ImmediateAggregate.gs") + "($line,17,$line,23): error GS0158"),
                 log

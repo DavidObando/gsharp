@@ -469,7 +469,7 @@ open class CSharpProjectLoaderDiagnosticsTests {
                 assembly
                     .GetType("Consumer", throwOnError: true)!!
                     .GetMethod("Create")!!
-                    .Invoke(nil, []object?{compilation, model})
+                    .Invoke(nil, []object? {compilation, model})
             )
             Assert.Same(compilation, context.RootCompilation)
             Assert.Same(model, context.GetOwnedSemanticModel(tree))
@@ -630,8 +630,11 @@ open class CSharpProjectLoaderDiagnosticsTests {
             let references = CSharpProjectLoader
                 .RuntimeReferences()
                 .Where(
-                    (reference MetadataReference) -> (reference as PortableExecutableReference)?.FilePath !=
-                        typeof(Console).Assembly.Location
+                    (reference MetadataReference) -> (reference as PortableExecutableReference)?.FilePath != typeof(
+                        Console
+                    )
+                        .Assembly
+                        .Location
                 )
                 .Append(cast[MetadataReference](original))
                 .ToArray()
@@ -763,8 +766,9 @@ open class CSharpProjectLoaderDiagnosticsTests {
         let references = CSharpProjectLoader
             .RuntimeReferences()
             .Where(
-                (reference MetadataReference) -> (reference as PortableExecutableReference)?.FilePath !=
-                    healthy.FilePath
+                (reference MetadataReference) -> (
+                    reference as PortableExecutableReference
+                )?.FilePath != healthy.FilePath
             )
             .Append(cast[MetadataReference](broken))
             .Append(cast[MetadataReference](healthy))
@@ -1454,22 +1458,11 @@ namespace Extra { internal class RootKeep { } }
             process!!.WaitForExit()
             Assert.True(
                 process!!.ExitCode == 0,
-                (
-                    `Prerequisite ` +
-                        "\u0060" +
-                        `dotnet build` +
-                        "\u0060" +
-                        ` failed (exit ` +
-                        "${process!!.ExitCode}" +
-                        `); cannot exercise the prebuilt-sibling path.
+                (`Prerequisite ` + "\u0060" + `dotnet build` + "\u0060" + ` failed (exit ` + "${process!!.ExitCode}" + `); cannot exercise the prebuilt-sibling path.
 stdout:
-` +
-                        "$stdout" +
-                        `
+` + "$stdout" + `
 stderr:
-` +
-                        "$stderr"
-                )
+` + "$stderr")
             )
         }
 

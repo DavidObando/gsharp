@@ -553,11 +553,9 @@ func OpenOpaque[T](value GenericOpaqueValueToken[T]) int32? -> int32?(value)
 func OpenUnwrapNullable[T struct](x GenericValueUnwrapper[T?]) T? -> x
 func OpenUnwrapNullableTree[T struct](x GenericValueUnwrapper[T?]) T? -> EvalTree[GenericValueUnwrapper[T?], T?]((v GenericValueUnwrapper[T?]) -> v, x)
 func Raw(present bool) ` + "$gsharpResult" + ` -> ` + "$gsharpBody" + `
-func Convert(present bool) int32? -> Raw(present)`), (
-            `static TResult EvalTree<T, TResult>(System.Linq.Expressions.Expression<System.Func<T, TResult>> expr, T value) => expr.Compile()(value);
+func Convert(present bool) int32? -> Raw(present)`), (`static TResult EvalTree<T, TResult>(System.Linq.Expressions.Expression<System.Func<T, TResult>> expr, T value) => expr.Compile()(value);
 static ` + "$csharpResult" + ` Raw(bool present) => ` + "$csharpBody" + `;
-static int? Convert(bool present) => Raw(present);`
-        ), expectedOutput)
+static int? Convert(bool present) => Raw(present);`), expectedOutput)
     }
 
     @Theory

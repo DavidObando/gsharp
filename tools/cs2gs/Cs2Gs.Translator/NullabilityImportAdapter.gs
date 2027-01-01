@@ -83,8 +83,10 @@ internal shared class NullabilityImportAdapter {
         if type is not ITypeParameterSymbol {
             return false
         }
-        return NullabilityImportRule.DecideConcrete(Classify(type.NullableAnnotation), TypeArgumentKind.Unknown) ==
-            ImportedReferenceNullability.Platform
+        return NullabilityImportRule.DecideConcrete(
+            Classify(type.NullableAnnotation),
+            TypeArgumentKind.Unknown
+        ) == ImportedReferenceNullability.Platform
     }
 
     /// Reports whether two type symbols carry the same classified declared nullability.

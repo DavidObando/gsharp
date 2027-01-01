@@ -1757,12 +1757,9 @@ partial class SemanticModel {
             case metadataArray is MetadataArrayTypeSymbol: metadataArray.OwnerImageSet ??
                 TryGetMetadataImageSet(metadataArray.ElementType) ??
                 effectiveImageSet
-            case rectArray is RectangularArrayTypeSymbol
-                when !MetadataTypeSymbolQueries.HasLegacyClrType(rectArray) ||
-                    TryGetMetadataImageSet(rectArray.ElementType) != nil: TryGetMetadataImageSet(
-                        rectArray.ElementType
-                    ) ??
-                    effectiveImageSet
+            case rectArray is RectangularArrayTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(rectArray) ||
+                TryGetMetadataImageSet(rectArray.ElementType) != nil: TryGetMetadataImageSet(rectArray.ElementType) ??
+                effectiveImageSet
             default: default(ReferenceImageSet?)
         }
         if set == nil {
@@ -2013,10 +2010,10 @@ partial class SemanticModel {
             } else {
                 default(MetadataMethodSymbol?)
             }
-            let getterPublic = getter != nil &&
-                (getter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
-            let setterPublic = setter != nil &&
-                (setter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+            let getterPublic = getter != nil && (getter.Flags & MethodAttributes.MemberAccessMask) ==
+            MethodAttributes.Public
+            let setterPublic = setter != nil && (setter.Flags & MethodAttributes.MemberAccessMask) ==
+            MethodAttributes.Public
             if !getterPublic && !setterPublic {
                 continue
             }

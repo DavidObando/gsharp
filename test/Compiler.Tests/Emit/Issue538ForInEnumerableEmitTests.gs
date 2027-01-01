@@ -273,9 +273,7 @@ namespace Probe
     }
 }`
             File.WriteAllText(Path.Combine(csDir, "Probe.cs"), csSource)
-            DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
-                Path.Combine(csDir, "Probe.csproj"),
-                `<Project Sdk="Microsoft.NET.Sdk">
+            DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "Probe.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -283,8 +281,7 @@ namespace Probe
     <AssemblyName>Probe</AssemblyName>
     <RootNamespace>Probe</RootNamespace>
   </PropertyGroup>
-</Project>`
-            )
+</Project>`)
             RunDotnet(csDir, "restore")
             RunDotnet(csDir, "build", "-c", "Release", "--nologo", "--no-restore")
             let probeDll = Path.Combine(csDir, "bin", "Release", "net10.0", "Probe.dll")

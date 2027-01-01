@@ -569,12 +569,11 @@ partial class CSharpToGSharpTranslator {
                     )
                     return
                 }
-                case binaryPattern is BinaryPatternSyntax
-                    when(
-                        (!negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.AndKeyword)) ||
-                            (negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.OrKeyword))
-                    ) &&
-                        scrutineeSyntax == nil {
+                case binaryPattern is BinaryPatternSyntax when(
+                    (!negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.AndKeyword)) ||
+                        (negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.OrKeyword))
+                ) &&
+                    scrutineeSyntax == nil {
                     this.EmitMustHoldGuards(
                         idExpr,
                         scrutineeType,
@@ -597,15 +596,13 @@ partial class CSharpToGSharpTranslator {
                     )
                     return
                 }
-                case VarPatternSyntax{Designation: SingleVariableDesignationSyntax single}
-                    when !negated &&
-                        mainBinder != nil &&
-                        SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(single), mainBinder) {
+                case VarPatternSyntax{Designation: SingleVariableDesignationSyntax single} when !negated &&
+                    mainBinder != nil &&
+                    SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(single), mainBinder) {
                     return
                 }
-                case declaration is DeclarationPatternSyntax
-                    when !negated &&
-                        this.IsBindOnlyMainBinder(declaration, scrutineeType, scrutineeIsNullable, mainBinder) {
+                case declaration is DeclarationPatternSyntax when !negated &&
+                    this.IsBindOnlyMainBinder(declaration, scrutineeType, scrutineeIsNullable, mainBinder) {
                     // The main binder whose static type already satisfies the test is
                     // a non-null bind (e.g. a method returning a non-null `Frame`); no
                     // guard is needed and the binder prints as the hoist local.
@@ -665,11 +662,10 @@ partial class CSharpToGSharpTranslator {
                         yield binder
                     }
                 }
-                case binaryPattern is BinaryPatternSyntax
-                    when(
-                        (!negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.AndKeyword)) ||
-                            (negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.OrKeyword))
-                    ) {
+                case binaryPattern is BinaryPatternSyntax when(
+                    (!negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.AndKeyword)) ||
+                        (negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.OrKeyword))
+                ) {
                     for binder in this.EnumerateWholeValuePatternBinders(binaryPattern.Left, negated) {
                         yield binder
                     }
@@ -715,11 +711,10 @@ partial class CSharpToGSharpTranslator {
                         yield binder
                     }
                 }
-                case binaryPattern is BinaryPatternSyntax
-                    when(
-                        (!negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.AndKeyword)) ||
-                            (negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.OrKeyword))
-                    ) {
+                case binaryPattern is BinaryPatternSyntax when(
+                    (!negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.AndKeyword)) ||
+                        (negated && binaryPattern.OperatorToken.IsKind(SyntaxKind.OrKeyword))
+                ) {
                     for binder in this.EnumerateWhenTruePatternBinders(binaryPattern.Left, negated) {
                         yield binder
                     }
@@ -1394,7 +1389,8 @@ partial class CSharpToGSharpTranslator {
                             (
                                 (
                                     candidateRecursive.PositionalPatternClause == nil &&
-                                        candidateRecursive.PropertyPatternClause is nil or {Subpatterns: {Count: 0}}
+                                        candidateRecursive.PropertyPatternClause is nil or
+                                        {Subpatterns: {Count: 0}}
                                 ) ||
                                     this.TryTranslateIfLetResidualPattern(candidateRecursive, "_", out _)
                             )
@@ -1440,8 +1436,9 @@ partial class CSharpToGSharpTranslator {
                         isPattern!!.Expression
                     )
                 ) &&
-                TranslationContext.GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch).TypeKind !=
-                    TypeKind.Error &&
+                TranslationContext
+                    .GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch)
+                    .TypeKind != TypeKind.Error &&
                 !TranslationContext.GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch).IsRefLikeType {
                 let mutableName string? = this.EmittedName(designation, designation!!.Identifier)
                 let matchName = FreshPatternMatchName(mutableName, this.state.CurrentBodyScope ?? ifStatement)
@@ -2395,8 +2392,9 @@ partial class CSharpToGSharpTranslator {
                     default: default(IOperation?)
                 }
                 if receiver != nil &&
-                    TranslationContext.GetRawCSharpOpType(receiver, RawRoslynTypeReason.SyntaxDispatch)?.IsValueType ==
-                        true &&
+                    TranslationContext
+                        .GetRawCSharpOpType(receiver, RawRoslynTypeReason.SyntaxDispatch)
+                        ?.IsValueType == true &&
                     IsVariableStorageOperation(receiver) &&
                     receiver.Syntax is ExpressionSyntax operand {
                     this.IndexScopeWriteTarget(index.ReadonlyAddresses, bindings, operation.Syntax, operand)
@@ -2553,8 +2551,9 @@ partial class CSharpToGSharpTranslator {
         // one of its fields or elements inside the current body scope.
         private func RequiresStructFieldWiseDefaultInitializer(local ILocalSymbol?) bool {
             if local == nil ||
-                TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch).TypeKind !=
-                    TypeKind.Struct ||
+                TranslationContext
+                    .GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                    .TypeKind != TypeKind.Struct ||
                 TranslationContext
                     .GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
                     .OriginalDefinition
@@ -2778,8 +2777,9 @@ partial class CSharpToGSharpTranslator {
                         typeSyntax = declaration.Type
                         designation = declaration.Designation
                     }
-                    case RecursivePatternSyntax{Type: {} recursiveType} recursive
-                        when(recursive.PropertyPatternClause is nil or {Subpatterns: {Count: 0}}) {
+                    case RecursivePatternSyntax{Type: {} recursiveType} recursive when(
+                        recursive.PropertyPatternClause is nil or {Subpatterns: {Count: 0}}
+                    ) {
                         typeSyntax = recursiveType
                         designation = recursive.Designation
                     }
@@ -3019,50 +3019,55 @@ partial class CSharpToGSharpTranslator {
             CompilationMeasurements.Count("translation.reassignment_write_probes")
             return switch node {
                 case assignment is AssignmentExpressionSyntax when WritesStorageOf(assignment.Left, symbol, model): true
-                case AssignmentExpressionSyntax{Left: TupleExpressionSyntax tuple}
-                    when TupleAssignmentTargetsInclude(tuple, symbol, model): true
-                case postfix is PostfixUnaryExpressionSyntax
-                    when(
-                        postfix.IsKind(SyntaxKind.PostIncrementExpression) ||
-                            postfix.IsKind(SyntaxKind.PostDecrementExpression)
-                    ) &&
-                        WritesStorageOf(postfix.Operand, symbol, model): true
-                case prefix is PrefixUnaryExpressionSyntax
-                    when(
-                        prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
-                            prefix.IsKind(SyntaxKind.PreDecrementExpression) ||
-                            prefix.IsKind(SyntaxKind.AddressOfExpression)
-                    ) &&
-                        WritesStorageOf(prefix.Operand, symbol, model): true
-                case argument is ArgumentSyntax
-                    when(
-                        argument.RefOrOutKeyword.IsKind(SyntaxKind.RefKeyword) ||
-                            argument.RefOrOutKeyword.IsKind(SyntaxKind.OutKeyword)
-                    ) &&
-                        WritesStorageOf(argument.Expression, symbol, model): true
-                case InvocationExpressionSyntax{Expression: MemberAccessExpressionSyntax member} invocation
-                    when ExtensionReceiverWritesSymbol(invocation, member.Expression, symbol, model) ||
-                        MutatingStructCallWritesSymbol(invocation, member.Expression, symbol, model): true
-                case invocation is InvocationExpressionSyntax
-                    when DirectConditionalCallReceiver(invocation) is {} receiver &&
-                        TranslationContext.GetRawCSharpExpressionType(
-                            model,
-                            receiver,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        )
+                case AssignmentExpressionSyntax{Left: TupleExpressionSyntax tuple} when TupleAssignmentTargetsInclude(
+                    tuple,
+                    symbol,
+                    model
+                ): true
+                case postfix is PostfixUnaryExpressionSyntax when(
+                    postfix.IsKind(SyntaxKind.PostIncrementExpression) ||
+                        postfix.IsKind(SyntaxKind.PostDecrementExpression)
+                ) &&
+                    WritesStorageOf(postfix.Operand, symbol, model): true
+                case prefix is PrefixUnaryExpressionSyntax when(
+                    prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
+                        prefix.IsKind(SyntaxKind.PreDecrementExpression) ||
+                        prefix.IsKind(SyntaxKind.AddressOfExpression)
+                ) &&
+                    WritesStorageOf(prefix.Operand, symbol, model): true
+                case argument is ArgumentSyntax when(
+                    argument.RefOrOutKeyword.IsKind(SyntaxKind.RefKeyword) ||
+                        argument.RefOrOutKeyword.IsKind(SyntaxKind.OutKeyword)
+                ) &&
+                    WritesStorageOf(argument.Expression, symbol, model): true
+                case InvocationExpressionSyntax{
+                    Expression: MemberAccessExpressionSyntax member
+                } invocation when ExtensionReceiverWritesSymbol(invocation, member.Expression, symbol, model) ||
+                    MutatingStructCallWritesSymbol(invocation, member.Expression, symbol, model): true
+                case invocation is InvocationExpressionSyntax when DirectConditionalCallReceiver(
+                    invocation
+                ) is {} receiver &&
+                    TranslationContext.GetRawCSharpExpressionType(model, receiver, RawRoslynTypeReason.SyntaxDispatch)
                 is ITypeParameterSymbol{IsReferenceType: false} &&
-                        MutatingStructCallWritesSymbol(invocation, receiver, symbol, model): true
-                case refOf is RefExpressionSyntax
-                    when WritesStorageOf(refOf.Expression, symbol, model) &&
-                        !(
-                            refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
-                                model.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
-                                local.RefKind == RefKind.RefReadOnly
-                        ): true
-                case member is MemberAccessExpressionSyntax
-                    when MutatingStructAccessorWritesSymbol(member, member.Expression, symbol, model): true
-                case element is ElementAccessExpressionSyntax
-                    when MutatingStructAccessorWritesSymbol(element, element.Expression, symbol, model): true
+                    MutatingStructCallWritesSymbol(invocation, receiver, symbol, model): true
+                case refOf is RefExpressionSyntax when WritesStorageOf(refOf.Expression, symbol, model) &&
+                    !(
+                        refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
+                            model.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
+                            local.RefKind == RefKind.RefReadOnly
+                    ): true
+                case member is MemberAccessExpressionSyntax when MutatingStructAccessorWritesSymbol(
+                    member,
+                    member.Expression,
+                    symbol,
+                    model
+                ): true
+                case element is ElementAccessExpressionSyntax when MutatingStructAccessorWritesSymbol(
+                    element,
+                    element.Expression,
+                    symbol,
+                    model
+                ): true
                 default: false
             }
         }
@@ -3136,8 +3141,9 @@ partial class CSharpToGSharpTranslator {
                         WritesStorageOf(condTarget.WhenFalse, symbol, model)
                 }
                 let receiver ExpressionSyntax? = switch target {
-                    case member is MemberAccessExpressionSyntax
-                        when member.IsKind(SyntaxKind.SimpleMemberAccessExpression): member.Expression
+                    case member is MemberAccessExpressionSyntax when member.IsKind(
+                        SyntaxKind.SimpleMemberAccessExpression
+                    ): member.Expression
                     case element is ElementAccessExpressionSyntax: element.Expression
                     default: default(ExpressionSyntax?)
                 }
@@ -3161,36 +3167,35 @@ partial class CSharpToGSharpTranslator {
             symbol ISymbol?,
             model SemanticModel
         ) bool -> switch node {
-            case assignment is AssignmentExpressionSyntax
-                when WritesMemberStorageOf(assignment.Left, symbol, model): true
-            case AssignmentExpressionSyntax{Left: TupleExpressionSyntax tuple}
-                when TupleAssignmentTargetsIncludeMemberOf(tuple, symbol, model): true
-            case postfix is PostfixUnaryExpressionSyntax
-                when(
-                    postfix.IsKind(SyntaxKind.PostIncrementExpression) ||
-                        postfix.IsKind(SyntaxKind.PostDecrementExpression)
-                ) &&
-                    WritesMemberStorageOf(postfix.Operand, symbol, model): true
-            case prefix is PrefixUnaryExpressionSyntax
-                when(
-                    prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
-                        prefix.IsKind(SyntaxKind.PreDecrementExpression) ||
-                        prefix.IsKind(SyntaxKind.AddressOfExpression)
-                ) &&
-                    WritesMemberStorageOf(prefix.Operand, symbol, model): true
-            case argument is ArgumentSyntax
-                when(
-                    argument.RefOrOutKeyword.IsKind(SyntaxKind.RefKeyword) ||
-                        argument.RefOrOutKeyword.IsKind(SyntaxKind.OutKeyword)
-                ) &&
-                    WritesMemberStorageOf(argument.Expression, symbol, model): true
-            case refOf is RefExpressionSyntax
-                when WritesMemberStorageOf(refOf.Expression, symbol, model) &&
-                    !(
-                        refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
-                            model.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
-                            local.RefKind == RefKind.RefReadOnly
-                    ): true
+            case assignment is AssignmentExpressionSyntax when WritesMemberStorageOf(
+                assignment.Left,
+                symbol,
+                model
+            ): true
+            case AssignmentExpressionSyntax{
+                Left: TupleExpressionSyntax tuple
+            } when TupleAssignmentTargetsIncludeMemberOf(tuple, symbol, model): true
+            case postfix is PostfixUnaryExpressionSyntax when(
+                postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(SyntaxKind.PostDecrementExpression)
+            ) &&
+                WritesMemberStorageOf(postfix.Operand, symbol, model): true
+            case prefix is PrefixUnaryExpressionSyntax when(
+                prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
+                    prefix.IsKind(SyntaxKind.PreDecrementExpression) ||
+                    prefix.IsKind(SyntaxKind.AddressOfExpression)
+            ) &&
+                WritesMemberStorageOf(prefix.Operand, symbol, model): true
+            case argument is ArgumentSyntax when(
+                argument.RefOrOutKeyword.IsKind(SyntaxKind.RefKeyword) ||
+                    argument.RefOrOutKeyword.IsKind(SyntaxKind.OutKeyword)
+            ) &&
+                WritesMemberStorageOf(argument.Expression, symbol, model): true
+            case refOf is RefExpressionSyntax when WritesMemberStorageOf(refOf.Expression, symbol, model) &&
+                !(
+                    refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
+                        model.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
+                        local.RefKind == RefKind.RefReadOnly
+                ): true
             default: false
         }
 
@@ -3201,8 +3206,11 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             for argument in tuple.Arguments {
                 switch argument.Expression {
-                    case nested is TupleExpressionSyntax
-                        when TupleAssignmentTargetsIncludeMemberOf(nested, symbol, model) {
+                    case nested is TupleExpressionSyntax when TupleAssignmentTargetsIncludeMemberOf(
+                        nested,
+                        symbol,
+                        model
+                    ) {
                         return true
                     }
                     case DeclarationExpressionSyntax { }

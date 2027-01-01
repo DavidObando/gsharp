@@ -2184,7 +2184,8 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
         let constraints = string.Join(
             " ",
             Enumerable.Range(0, 16).Select((i int32) -> "where T${i} : IComparable<U${i}>")
-        ) + " where T16 : System.IO.Stream"
+        ) +
+            " where T16 : System.IO.Stream"
         let type = "(" + string.Join(",", Enumerable.Repeat("(int32,int32)", 17)) + ")"
         let value = "(" + string.Join(",", Enumerable.Repeat("(7,8)", 17)) + ")"
         using let fixture = CSharpFixture(`using System;

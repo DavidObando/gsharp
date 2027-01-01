@@ -1846,8 +1846,9 @@ internal partial class OverloadResolver {
             case _ is BoundVariableExpression: true
             case BoundFieldAccessExpression{Receiver: nil}: allowStaticFields
             case BoundClrPropertyAccessExpression{Member: FieldInfo field} when field.IsStatic: allowStaticFields
-            case BoundFieldAccessExpression{Receiver: {} receiver}
-                when !Binder.IsReferenceTypeForConstraint(receiver.Type): IsFixedStorage(receiver, allowStaticFields)
+            case BoundFieldAccessExpression{Receiver: {} receiver} when !Binder.IsReferenceTypeForConstraint(
+                receiver.Type
+            ): IsFixedStorage(receiver, allowStaticFields)
             default: false
         }
 
@@ -1876,8 +1877,12 @@ internal partial class OverloadResolver {
         // reference receiver, or an array and all of its indices.
         private func TryGetStorageRootInputs(lvalue BoundExpression, out inputs ImmutableArray[BoundExpression]) bool {
             switch lvalue {
-                case BoundFieldAccessExpression{Receiver: {} receiver}
-                    when GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(receiver.Type) {
+                case BoundFieldAccessExpression{Receiver: {} receiver} when GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Binding
+                    .Binder
+                    .IsReferenceTypeForConstraint(receiver.Type) {
                     inputs = ImmutableArray.Create(receiver)
                     return true
                 }
@@ -1895,7 +1900,7 @@ internal partial class OverloadResolver {
             }
         }
 
-        private func PreserveMappedArgumentEvaluationOrder(
+        internal func PreserveMappedArgumentEvaluationOrder(
             parameterOrderedArguments ImmutableArray[BoundExpression],
             sourceToParameterMapping ImmutableArray[int32],
             parameterOffset int32 = 0

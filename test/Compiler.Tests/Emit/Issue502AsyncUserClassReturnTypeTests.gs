@@ -206,7 +206,7 @@ async func Bad() {
                             if entry.GetParameters().Length == 0 {
                                 default([]?object?)
                             } else {
-                                []object?{Array.Empty[string]()}
+                                []object? {Array.Empty[string]()}
                             }
                         )
                     } catch (ex Exception) {

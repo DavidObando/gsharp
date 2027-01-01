@@ -43,8 +43,9 @@ class Issue4779NullableReflectionArgumentsSelfMigrationTests {
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             document = Assert.Single(
                 project.Documents,
-                (candidate LoadedDocument) -> Path.GetFileName(candidate.FilePath) ==
-                    "Issue4770NullableClassifierCoalescingTests.cs"
+                (candidate LoadedDocument) -> Path.GetFileName(
+                    candidate.FilePath
+                ) == "Issue4770NullableClassifierCoalescingTests.cs"
             )
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             printed = GSharpPrinter.Print(
@@ -176,8 +177,9 @@ shared class GsharpTestProjectRunner {
                 sourceForHash = document!!.FilePath
                 let guardDocument = Assert.Single(
                     project!!.Documents,
-                    (candidate LoadedDocument) -> Path.GetFileName(candidate.FilePath) ==
-                        "Issue4779NullableReflectionArgumentsSelfMigrationTests.cs"
+                    (candidate LoadedDocument) -> Path.GetFileName(
+                        candidate.FilePath
+                    ) == "Issue4779NullableReflectionArgumentsSelfMigrationTests.cs"
                 )
                 let guardContext = TranslationContext(
                     project!!.Compilation,
@@ -202,8 +204,9 @@ shared class GsharpTestProjectRunner {
                 // of relaxing their imported CLR visibility.
                 let helperDocument = Assert.Single(
                     project!!.Documents,
-                    (candidate LoadedDocument) -> Path.GetFileName(candidate.FilePath) ==
-                        "LocalFunctionHoistTranslationTests.cs"
+                    (candidate LoadedDocument) -> Path.GetFileName(
+                        candidate.FilePath
+                    ) == "LocalFunctionHoistTranslationTests.cs"
                 )
                 let helper = Assert.Single(
                     helperDocument.SyntaxTree.GetRoot().DescendantNodes().OfType[MethodDeclarationSyntax](),
@@ -257,14 +260,14 @@ public class LocalFunctionHoistTranslationTests
                                                 "ResolveConfiguredSourceRoot"
                                         ) ||
                                         member is FieldDeclarationSyntax field &&
-                                            field
-                                                .Declaration
-                                                .Variables
-                                                .Any(
-                                                    (variable VariableDeclaratorSyntax) -> variable
-                                                        .Identifier
-                                                        .ValueText == "SourceRootEnvironmentVariable"
-                                                )
+                                        field
+                                            .Declaration
+                                            .Variables
+                                            .Any(
+                                                (variable VariableDeclaratorSyntax) -> variable
+                                                    .Identifier
+                                                    .ValueText == "SourceRootEnvironmentVariable"
+                                            )
                                 )
                             )
                         )

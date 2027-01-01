@@ -391,7 +391,7 @@ shared class CodeActionComputer {
             return Command{
                 Title: "Select the placeholder",
                 Name: SelectPlaceholderCommand,
-                Arguments: []object?{
+                Arguments: []object? {
                     SelectPlaceholderArguments{
                         Uri: documentUri.ToString(),
                         Range: SemanticLookup.ToRange(changed, placeholder),

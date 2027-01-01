@@ -121,12 +121,8 @@ class NerdbankGitVersioningPolicyTests {
 
     @Fact
     func TryFindDeclaration_PackageReference_ExtractsVersionAndPrivateAssets() {
-        let xml = "<Project>\n" +
-            "  <ItemGroup>\n" +
-            `    <PackageReference Include="Nerdbank.GitVersioning" Version="3.7.115" PrivateAssets="all" IncludeAssets="runtime; build" />
-` +
-            "  </ItemGroup>\n" +
-            "</Project>\n"
+        let xml = "<Project>\n" + "  <ItemGroup>\n" + `    <PackageReference Include="Nerdbank.GitVersioning" Version="3.7.115" PrivateAssets="all" IncludeAssets="runtime; build" />
+` + "  </ItemGroup>\n" + "</Project>\n"
         Assert.True(
             NerdbankGitVersioningPolicy.TryFindDeclaration(
                 xml,

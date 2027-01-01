@@ -169,7 +169,7 @@ Console.WriteLine(p.X + p.Y + z.X + z.Y + v + miss)
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

@@ -48,8 +48,12 @@ partial class CSharpToGSharpTranslator {
                     }
                     let predicateParam ParameterSyntax? = switch predicate {
                         case simple is SimpleLambdaExpressionSyntax: simple.Parameter
-                        case paren is ParenthesizedLambdaExpressionSyntax
-                            when paren.ParameterList.Parameters.Count == 1: paren.ParameterList.Parameters[0]
+                        case paren is ParenthesizedLambdaExpressionSyntax when paren
+                            .ParameterList
+                            .Parameters
+                            .Count == 1: paren
+                            .ParameterList
+                            .Parameters[0]
                         default: default(ParameterSyntax?)
                     }
                     if predicateParam == nil ||
@@ -996,8 +1000,9 @@ partial class CSharpToGSharpTranslator {
                     arrType.ElementType.IsReferenceType {
                     let elements IEnumerable[ExpressionSyntax]? = switch expr {
                         case implicitArr is ImplicitArrayCreationExpressionSyntax: implicitArr.Initializer.Expressions
-                        case explicitArr is ArrayCreationExpressionSyntax
-                            when explicitArr.Initializer != nil: explicitArr.Initializer!!.Expressions
+                        case explicitArr is ArrayCreationExpressionSyntax when explicitArr.Initializer != nil: explicitArr
+                            .Initializer!!
+                            .Expressions
                         case collection is CollectionExpressionSyntax: collection
                             .Elements
                             .OfType[ExpressionElementSyntax]()
@@ -1090,8 +1095,12 @@ partial class CSharpToGSharpTranslator {
             }
             let predicateParam ParameterSyntax? = switch predicate {
                 case simple is SimpleLambdaExpressionSyntax: simple.Parameter
-                case paren is ParenthesizedLambdaExpressionSyntax
-                    when paren.ParameterList.Parameters.Count == 1: paren.ParameterList.Parameters[0]
+                case paren is ParenthesizedLambdaExpressionSyntax when paren
+                    .ParameterList
+                    .Parameters
+                    .Count == 1: paren
+                    .ParameterList
+                    .Parameters[0]
                 default: default(ParameterSyntax?)
             }
             if predicateParam == nil ||
@@ -1401,13 +1410,12 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                             PatternExcludesNull(isPattern.Pattern, model)
                     }
-                    case prefix is PrefixUnaryExpressionSyntax
-                        when prefix.IsKind(SyntaxKind.LogicalNotExpression) &&
-                            Unparenthesize(prefix.Operand) is InvocationExpressionSyntax notInvocation &&
-                            notInvocation.ArgumentList.Arguments.Count == 1 &&
-                            model.GetSymbolInfo(notInvocation).Symbol is IMethodSymbol helper &&
-                            helper.ContainingType?.SpecialType == SpecialType.System_String &&
-                            (helper.Name == "IsNullOrEmpty" || helper.Name == "IsNullOrWhiteSpace") {
+                    case prefix is PrefixUnaryExpressionSyntax when prefix.IsKind(SyntaxKind.LogicalNotExpression) &&
+                        Unparenthesize(prefix.Operand) is InvocationExpressionSyntax notInvocation &&
+                        notInvocation.ArgumentList.Arguments.Count == 1 &&
+                        model.GetSymbolInfo(notInvocation).Symbol is IMethodSymbol helper &&
+                        helper.ContainingType?.SpecialType == SpecialType.System_String &&
+                        (helper.Name == "IsNullOrEmpty" || helper.Name == "IsNullOrWhiteSpace") {
                         return SymbolEqualityComparer.Default.Equals(
                             model
                                 .GetSymbolInfo(Unparenthesize(notInvocation.ArgumentList.Arguments[0].Expression))

@@ -349,7 +349,8 @@ collect().Wait()`
         Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(Source, []string{"T"}, 1)
         let migrated = Source
             .Replace("values[T]", "values[T struct]")
-            .Replace("values[string]", "referenceValues[string]") + `
+            .Replace("values[string]", "referenceValues[string]") +
+            `
 async func referenceValues[T class?](value T) async sequence[T?] {
     await using let resource = Resource{}
     yield value
@@ -698,11 +699,7 @@ func relay[U](u U) { let values = opt(u) }`
                 .SelectMany(
                     func(type Type) IEnumerable[MethodInfo] {
                         return type.GetMethods(
-                            BindingFlags.Public |
-                                BindingFlags.NonPublic |
-                                BindingFlags.Static |
-                                BindingFlags.Instance |
-                                BindingFlags.DeclaredOnly
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
                         )
                     }
                 )
@@ -711,15 +708,17 @@ func relay[U](u U) { let values = opt(u) }`
             Assert.Equal(2, methods.Length)
             let referenceMethod = methods.Single(
                 (method MethodInfo) -> (
-                    method.GetGenericArguments()[0].GenericParameterAttributes &
-                        GenericParameterAttributes.ReferenceTypeConstraint
+                    method
+                        .GetGenericArguments()[0]
+                        .GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint
                 ) != 0
             )
             Assert.Equal(referenceMethodName, referenceMethod.Name)
             let valueMethod = methods.Single(
                 (method MethodInfo) -> (
-                    method.GetGenericArguments()[0].GenericParameterAttributes &
-                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                    method
+                        .GetGenericArguments()[0]
+                        .GenericParameterAttributes & GenericParameterAttributes.NotNullableValueTypeConstraint
                 ) != 0
             )
             Assert.Equal(valueMethodName, valueMethod.Name)

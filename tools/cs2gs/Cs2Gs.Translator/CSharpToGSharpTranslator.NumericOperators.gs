@@ -80,15 +80,17 @@ partial class CSharpToGSharpTranslator {
                 return LiteralExpression.Int(folded.ToString(CultureInfo.InvariantCulture))
             }
             if !shift {
-                if left is DefaultValueExpression && IsNullOrSuppressedNull(source.Left) ||
-                    right is DefaultValueExpression && IsNullOrSuppressedNull(source.Right) {
+                if left is DefaultValueExpression &&
+                    IsNullOrSuppressedNull(source.Left) ||
+                    right is DefaultValueExpression &&
+                    IsNullOrSuppressedNull(source.Right) {
                     return BinaryExpression(left, op, right)
                 }
                 // A nonconstant int operand already sets the G# operator width.
                 if leftKind == SpecialType.System_Int32 &&
                     !this.context.SemanticModel.GetConstantValue(source.Left).HasValue ||
                     rightKind == SpecialType.System_Int32 &&
-                        !this.context.SemanticModel.GetConstantValue(source.Right).HasValue {
+                    !this.context.SemanticModel.GetConstantValue(source.Right).HasValue {
                     return BinaryExpression(left, op, right)
                 }
             }
@@ -607,10 +609,10 @@ partial class CSharpToGSharpTranslator {
             field.Instance == nil ||
                 field.Instance is IInstanceReferenceOperation ||
                 this.IsStableNumericReceiver(field.Instance) &&
-                    this
-                        .context
-                        .GetRawCSharpOperationType(field.Instance, RawRoslynTypeReason.SyntaxDispatch)
-                        ?.IsValueType != true
+                this
+                    .context
+                    .GetRawCSharpOperationType(field.Instance, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.IsValueType != true
             default: false
         }
 
@@ -863,7 +865,8 @@ partial class CSharpToGSharpTranslator {
             ) {
                 // Check the array or field address before evaluating the indexer arguments.
                 if receiver is not IdentifierExpression &&
-                    instance is IArrayElementReferenceOperation or IFieldReferenceOperation {
+                    instance is IArrayElementReferenceOperation or
+                    IFieldReferenceOperation {
                     statements.Add(LocalDeclarationStatement(BindingKind.Let, "_", nil, receiver))
                 }
             }

@@ -175,7 +175,7 @@ public var finalCount = shared.Count`
         let finalCountField FieldInfo? = program.GetField("finalCount", BindingFlags.Public | BindingFlags.Static)
         entry!!.Invoke(
             nil,
-            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
+            if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object? {Array.Empty[string]()} }
         )
         Assert.Equal(15, int32(finalCountField!!.GetValue(nil)!!))
     }
@@ -195,7 +195,11 @@ public var finalCount = shared.Count`
             let second FieldInfo? = program.GetField(secondField, BindingFlags.Public | BindingFlags.Static)
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
+                if entry!!.GetParameters().Length == 0 {
+                    default([]?object?)
+                } else {
+                    []object? {Array.Empty[string]()}
+                }
             )
             return (int32(first!!.GetValue(nil)!!), int32(second!!.GetValue(nil)!!))
         }
@@ -216,7 +220,11 @@ public var finalCount = shared.Count`
             let third FieldInfo? = program.GetField(thirdField, BindingFlags.Public | BindingFlags.Static)
             entry!!.Invoke(
                 nil,
-                if entry!!.GetParameters().Length == 0 { default([]?object?) } else { []object?{Array.Empty[string]()} }
+                if entry!!.GetParameters().Length == 0 {
+                    default([]?object?)
+                } else {
+                    []object? {Array.Empty[string]()}
+                }
             )
             return (int32(first!!.GetValue(nil)!!), int32(second!!.GetValue(nil)!!), int32(third!!.GetValue(nil)!!))
         }

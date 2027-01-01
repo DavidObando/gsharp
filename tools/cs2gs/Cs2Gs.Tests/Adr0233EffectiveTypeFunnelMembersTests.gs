@@ -27,11 +27,7 @@ import Xunit
 class Adr0233EffectiveTypeFunnelMembersTests {
     @Fact
     func EveryEffectiveTypeFunnelMemberIsPinnedWithReasonAndAllowedOwner() {
-        const All = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.DeclaredOnly
+        const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
         let allowedOwners = HashSet[string](StringComparer.Ordinal){
             "DeclarationVisitor",
             "EffectiveTypeResolver",

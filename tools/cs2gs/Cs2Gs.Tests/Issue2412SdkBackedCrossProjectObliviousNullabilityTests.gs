@@ -338,22 +338,11 @@ namespace App
             process!!.WaitForExit()
             Assert.True(
                 process!!.ExitCode == 0,
-                (
-                    `Prerequisite ` +
-                        "\u0060" +
-                        `dotnet build` +
-                        "\u0060" +
-                        ` failed (exit ` +
-                        "${process!!.ExitCode}" +
-                        `); cannot exercise the prebuilt-sibling path.
+                (`Prerequisite ` + "\u0060" + `dotnet build` + "\u0060" + ` failed (exit ` + "${process!!.ExitCode}" + `); cannot exercise the prebuilt-sibling path.
 stdout:
-` +
-                        "$stdout" +
-                        `
+` + "$stdout" + `
 stderr:
-` +
-                        "$stderr"
-                )
+` + "$stderr")
             )
         }
 

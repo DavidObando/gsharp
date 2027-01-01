@@ -270,8 +270,9 @@ internal class BinderContext {
                 anchored.AnchorSyntax(call.Identifier)
                 anchored = switch anchored {
                     case conversion is BoundConversionExpression: conversion.Expression
-                    case assertion is BoundUnaryExpression
-                        when assertion.Op.Kind == BoundUnaryOperatorKind.NullAssertion: assertion.Operand
+                    case assertion is BoundUnaryExpression when assertion
+                        .Op
+                        .Kind == BoundUnaryOperatorKind.NullAssertion: assertion.Operand
                     default: default(BoundExpression?)
                 }
             }

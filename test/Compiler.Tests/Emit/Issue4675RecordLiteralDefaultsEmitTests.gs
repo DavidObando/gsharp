@@ -1603,8 +1603,9 @@ public data class ArgumentBox[T](Items T)
         let markers = metadata
             .GetCustomAttributesData()
             .Where(
-                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                    "System.Reflection.AssemblyMetadataAttribute" &&
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Reflection.AssemblyMetadataAttribute" &&
                     cast[string](attribute.ConstructorArguments[0].Value) == "GSharp.MagicCollectionFields"
             )
             .Select((attribute CustomAttributeData) -> cast[string](attribute.ConstructorArguments[1].Value))

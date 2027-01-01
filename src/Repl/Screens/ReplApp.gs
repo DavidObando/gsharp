@@ -573,9 +573,11 @@ public open class ReplApp : Column {
     private func EvaluationCompleted(cell Cell) {
         worker = nil
         busyFrame = 0
-        message = cell.HasError ?
-            "cell " + cell.Index.ToString() + " failed" :
-            "cell " + cell.Index.ToString() + " complete"
+        message = cell.HasError ? "cell " +
+            cell.Index.ToString() +
+            " failed" : "cell " +
+            cell.Index.ToString() +
+            " complete"
         RebuildSessionViews()
         if editor.Text != "" || pendingAnalysis != nil {
             AnalyzeNow(editor.Text)
@@ -895,9 +897,8 @@ public open class ReplApp : Column {
         }
         editor.Text = String.Join("\n", rebuilt)
         let caretLine = edit.StartLine + replacementLines.Count - 1
-        let caretText = replacementLines.Count == 1 ?
-            before + replacementLines[0] :
-            replacementLines[replacementLines.Count - 1]
+        let caretText = replacementLines.Count == 1 ? before +
+            replacementLines[0] : replacementLines[replacementLines.Count - 1]
         editor.Caret = TextPosition{LineIndex: caretLine, GraphemeIndex: CellText.Graphemes(caretText).Count}
         AnalyzeNow(editor.Text)
         message = "completion accepted"
@@ -1398,9 +1399,9 @@ public open class ReplApp : Column {
         header.Style = Style{Foreground: palette.Text, Background: palette.Surface}
         footer.Style = Style{Foreground: palette.Muted, Background: palette.Surface}
         tabs.Style = Style{Foreground: palette.Muted, Background: palette.Canvas}
-        tabs.SelectedStyle = palette.Name == "mono" ?
-            Style{Attributes: TextAttributes.Bold | TextAttributes.Underline} :
-            Style{Foreground: palette.Accent, Background: palette.Raised, Attributes: TextAttributes.Bold}
+        tabs.SelectedStyle = palette.Name == "mono"
+        ? Style{Attributes: TextAttributes.Bold | TextAttributes.Underline}
+        : Style{Foreground: palette.Accent, Background: palette.Raised, Attributes: TextAttributes.Bold}
         transcript.SelectedStyle = palette.TranscriptSelection
         editor.Style = Style{Foreground: palette.Text, Background: palette.Surface}
         editor.FocusedStyle = Style{Foreground: palette.Text, Background: palette.Raised}
@@ -1453,9 +1454,8 @@ public open class ReplApp : Column {
         return (line.Substring(start, at - start), hasDollar)
     }
 
-    private func UnescapedName(text string) string -> text.StartsWith("$$", StringComparison.Ordinal) ?
-        text.Substring(1) :
-        text
+    private func UnescapedName(text string) string -> text.StartsWith("$$", StringComparison.Ordinal)
+    ? text.Substring(1) : text
 
     private func PrefixStart(line string, at int32) int32 {
         var start = at
@@ -1483,7 +1483,8 @@ public open class ReplApp : Column {
 
     private func UpdateTicking() {
         if let app = application {
-            app.TickInterval = worker != nil || pendingAnalysis != nil ? TimeSpan.FromMilliseconds(80.0) : TimeSpan.Zero
+            app.TickInterval = worker != nil || pendingAnalysis != nil
+            ? TimeSpan.FromMilliseconds(80.0) : TimeSpan.Zero
         }
     }
 

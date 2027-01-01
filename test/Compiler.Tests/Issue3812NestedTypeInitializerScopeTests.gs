@@ -68,14 +68,11 @@ open class Issue3812NestedTypeInitializerScopeTests {
                 Console.SetOut(prevOut)
                 Console.SetError(prevErr)
             }
-            Assert.True(
-                compileExit == 0,
-                "gsc failed for '$name' (a GS0113 here is the #3812 deferred-initializer " + (`scope):
+            Assert.True(compileExit == 0, "gsc failed for '$name' (a GS0113 here is the #3812 deferred-initializer " + (`scope):
 stdout:
 ` + "$compileOut" + `
 stderr:
-` + "$compileErr")
-            )
+` + "$compileErr"))
             IlVerifier.Verify(outPath)
             let (exit, output) = RunDotnet(outPath)
             Assert.True(exit == 0, (`'` + "$name" + `' must run to completion. Exit ` + "$exit" + `:

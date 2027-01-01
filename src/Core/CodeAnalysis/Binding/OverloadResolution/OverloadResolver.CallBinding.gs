@@ -30,7 +30,8 @@ internal partial class OverloadResolver {
         argument BoundExpression,
         substitution Dictionary[TypeParameterSymbol, TypeSymbol]
     ) {
-        if !(argument is BoundMethodGroupExpression) && !(argument is BoundClrMethodGroupExpression) ||
+        if !(argument is BoundMethodGroupExpression) &&
+            !(argument is BoundClrMethodGroupExpression) ||
             !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameterType, out var target) ||
             (
                 !TypeSymbol.ContainsTypeParameter(target.ReturnType) &&
@@ -492,7 +493,9 @@ internal partial class OverloadResolver {
                             ClrOverloadResolution.ClassifyImplicit(
                                 receiverParam.ParameterType,
                                 resolutionArguments[0]
-                            ) == ClrOverloadResolution.ImplicitConversionKind.None ||
+                            ) == ClrOverloadResolution
+                                .ImplicitConversionKind
+                                .None ||
                                 !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
                                     candidate,
                                     0,
@@ -532,7 +535,9 @@ internal partial class OverloadResolver {
                         } else if ClrOverloadResolution.ClassifyImplicit(
                             param.ParameterType,
                             resolutionArguments[i + offset]
-                        ) == ClrOverloadResolution.ImplicitConversionKind.None {
+                        ) == ClrOverloadResolution
+                            .ImplicitConversionKind
+                            .None {
                             matches = false
                             break
                         }
@@ -2113,11 +2118,8 @@ internal partial class OverloadResolver {
         for var level Type? = importedBase;
             level != nil && !level.IsSameAs(typeof(object));
             level = ClrTypeUtilities.SafeGetBaseType(level) {
-            let flags = BindingFlags.DeclaredOnly |
-                BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Static |
-                BindingFlags.Instance
+            let flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
+            BindingFlags.Static | BindingFlags.Instance
             if ClrTypeUtilities
                 .SafeGetMethods(level, flags)
                 .Any(
@@ -3802,7 +3804,8 @@ internal partial class OverloadResolver {
             // signature. Use that signature to resolve the group.
             if (
                 argument is BoundMethodGroupExpression ||
-                    argument is BoundClrMethodGroupExpression && argument.ResolvedMethod == nil
+                    argument is BoundClrMethodGroupExpression &&
+                    argument.ResolvedMethod == nil
             ) &&
                 expectedType != nil &&
                 (
@@ -3919,14 +3922,14 @@ internal partial class OverloadResolver {
                             )
                         ) ||
                         // Issue #5536: whether a function value keeps its delegate is decidable on an open target too.
-                        !ConversionClassifier.KeepsConvertedDelegate(
-                            argument,
-                            Invariant.Required(
-                                expectedType,
-                                "an argument conversion has a target type",
-                                expression: "expectedType"
-                            )
-                        ) ||
+                    !ConversionClassifier.KeepsConvertedDelegate(
+                        argument,
+                        Invariant.Required(
+                            expectedType,
+                            "an argument conversion has a target type",
+                            expression: "expectedType"
+                        )
+                    ) ||
                         MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _)
                 ) &&
                 (
@@ -4710,11 +4713,10 @@ internal partial class OverloadResolver {
                 case switchExpression is SwitchExpressionSyntax: switchExpression.Arms.Any(
                     (arm SwitchExpressionArmSyntax) -> ContainsTargetDependentLambda(arm.Result)
                 )
-                case binary is BinaryExpressionSyntax
-                    when binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken: ContainsTargetDependentLambda(
-                        binary.Left
-                    ) ||
-                        ContainsTargetDependentLambda(binary.Right)
+                case binary is BinaryExpressionSyntax when binary
+                    .OperatorToken
+                    .Kind == SyntaxKind.QuestionQuestionToken: ContainsTargetDependentLambda(binary.Left) ||
+                    ContainsTargetDependentLambda(binary.Right)
                 default: false
             }
         }
@@ -4810,7 +4812,9 @@ internal partial class OverloadResolver {
                 return false
             }
             let callable = type.UnwrapAnyNullability()
-            return callable is FunctionTypeSymbol or FunctionPointerTypeSymbol or DelegateTypeSymbol ||
+            return callable is FunctionTypeSymbol or
+                FunctionPointerTypeSymbol or
+                DelegateTypeSymbol ||
                 MemberLookupHandleQueries.IsImportedDelegateType(callable)
         }
     }

@@ -145,39 +145,33 @@ func Main() {
     }
 
     shared {
-        prop TrueSignatureMismatches TheoryData[string, string] -> TheoryData[string, string]{
-            `package Issue2714WrongType
+        prop TrueSignatureMismatches TheoryData[string, string] -> TheoryData[string, string]{`package Issue2714WrongType
 class Source {
     func Convert(value int32) int32 -> value
     func Convert(value bool) int32 -> 0
 }
 func Use(callback (string) -> int32) { }
-Use(Source{}.Convert)`: "GS0218",
-            `package Issue2714WrongArity
+Use(Source{}.Convert)`: "GS0218", `package Issue2714WrongArity
 class Source {
     func Convert(value int32) int32 -> value
     func Convert(a int32, b int32, c int32) int32 -> a
 }
 func Use(callback (int32, int32) -> int32) { }
-Use(Source{}.Convert)`: "GS0218",
-            `package Issue2714ValueNullable
+Use(Source{}.Convert)`: "GS0218", `package Issue2714ValueNullable
 class Source {
     func Convert(value int32) int32 -> value
     func Convert(value string) int32 -> 0
 }
 func Use(callback (int32?) -> int32) { }
-Use(Source{}.Convert)`: "GS0218",
-            `package Issue2714RefKind
+Use(Source{}.Convert)`: "GS0218", `package Issue2714RefKind
 delegate RefCallback(ref value int32);
 class Source {
     func Change(value int32) { }
     func Change(value string) { }
 }
-let callback RefCallback = Source{}.Change`: "GS0218",
-            `package Issue2714LambdaType
+let callback RefCallback = Source{}.Change`: "GS0218", `package Issue2714LambdaType
 func Use(callback (string) -> int32) { }
-Use((value int32) -> value)`: "GS0154"
-        }
+Use((value int32) -> value)`: "GS0154"}
 
         private func CompileAndRun(source string, assemblyName string) string {
             using let resolver = ReferenceResolver.WithReferences([]string{})

@@ -20,14 +20,8 @@ import Xunit
 /// Issue #6411: two imported types are the same runtime type only when their full names and their
 /// defining assembly identities agree, as the CLR decides; type forwarding resolves to the destination.
 open class Issue6411AssemblyIdentityTests {
-    private func Library(letter string) string -> `namespace N { public class Item { public string Who => "` +
-        letter +
-        `"; } }
-namespace Lib` +
-        letter +
-        ` { public static class F` +
-        letter +
-        ` {
+    private func Library(letter string) string -> `namespace N { public class Item { public string Who => "` + letter + `"; } }
+namespace Lib` + letter + ` { public static class F` + letter + ` {
     public static N.Item Make() => new N.Item();
     public static string Take(N.Item x) => x.Who;
     public static string TakeArr(N.Item[] x) => x[0].Who;
@@ -103,8 +97,11 @@ namespace Lib` +
         let result = Evaluate("import LibA\nimport LibB\n" + body, []string{a.AssemblyPath, b.AssemblyPath}, runtime)
         Assert.Empty(
             result.Diagnostics.Where(
-                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity ==
-                    GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity == GSharp
+                    .Core
+                    .CodeAnalysis
+                    .DiagnosticSeverity
+                    .Error
             )
         )
         Assert.Equal(if body.Contains("FB.MakeList") { "B" } else { "A" }, result.Value)

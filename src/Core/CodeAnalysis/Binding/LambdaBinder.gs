@@ -1812,7 +1812,8 @@ internal class LambdaBinder {
         } else if placeholderReturnType == TypeSymbol.Void &&
             (
                 GetMixedReturnValue(boundBody, syntax.Body) != nil ||
-                    boundBody is BoundBlockExpression{Expression: {Type: var tailType}} && tailType == TypeSymbol.Null
+                    boundBody is BoundBlockExpression{Expression: {Type: var tailType}} &&
+                    tailType == TypeSymbol.Null
             ) &&
             Diagnostics
                 .VisibleSince(startMark)
@@ -2404,8 +2405,12 @@ internal class LambdaBinder {
                 }
                 let fromBare = fromType.StripToBareShape()
                 let toBare = toType.StripToBareShape()
-                if fromBare is TypeParameterSymbol or FunctionTypeSymbol or DelegateTypeSymbol ||
-                    toBare is TypeParameterSymbol or FunctionTypeSymbol or DelegateTypeSymbol {
+                if fromBare is TypeParameterSymbol or
+                    FunctionTypeSymbol or
+                    DelegateTypeSymbol ||
+                    toBare is TypeParameterSymbol or
+                    FunctionTypeSymbol or
+                    DelegateTypeSymbol {
                     return false
                 }
                 return Conversion.IsImplicitReferenceVariantSlot(fromType, toType)
@@ -4531,7 +4536,7 @@ internal class LambdaBinder {
     // BoundTreeWalker base already treats BoundNodeKind.FunctionLiteralExpression
     // as opaque, so nested lambdas' inner returns do not leak into the
     // outer lambda's candidate set.
-    private class ReturnTypeCollector : BoundTreeWalker {
+    internal class ReturnTypeCollector : BoundTreeWalker {
         init() {
             ReturnTypes = List[TypeSymbol]()
             ReturnExpressions = List[BoundExpression]()
@@ -5566,8 +5571,8 @@ internal class LambdaBinder {
                         CheckType(cast[TypeSymbol?](property.StructType) ?? property.InterfaceType)
                         RequiresLexicalOwner |= NeedsAccessDomain(property.Property.SetterAccessibility)
                     }
-                    case literal is BoundFunctionLiteralExpression
-                        when literal.Function.LocalDeclaration == nil || !literal.CapturedVariables.IsEmpty {
+                    case literal is BoundFunctionLiteralExpression when literal.Function.LocalDeclaration == nil ||
+                        !literal.CapturedVariables.IsEmpty {
                         RequiresLexicalOwner |= literal.Function.LexicalEnclosingType != nil
                     }
                 }

@@ -1089,7 +1089,7 @@ open class Issue5144EmitDeclHandleBackedTests {
             .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single()
         let emitter = cast[ReflectionMetadataEmitter](
-            ctor.Invoke([]object?{program, resolver, "Demo5144DeepArr", false, nil})
+            ctor.Invoke([]object? {program, resolver, "Demo5144DeepArr", false, nil})
         )
 
         // Finding #5: 2,500-deep jagged MetadataArrayTypeSymbol encodes iteratively through SignatureEncoder.
@@ -1353,7 +1353,7 @@ open class Issue5144EmitDeclHandleBackedTests {
             .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single()
         let emitter = cast[ReflectionMetadataEmitter](
-            ctor.Invoke([]object?{program, resolver, "Demo5144AnnotatedArg", false, nil})
+            ctor.Invoke([]object? {program, resolver, "Demo5144AnnotatedArg", false, nil})
         )
         let sigBlob = BlobBuilder()
         emitter.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), listOfAnnotated)
@@ -1385,7 +1385,7 @@ open class Issue5144EmitDeclHandleBackedTests {
             .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single()
         let emitter = cast[ReflectionMetadataEmitter](
-            ctor.Invoke([]object?{program, resolver, "Demo5144NullableAnnotatedVt", false, nil})
+            ctor.Invoke([]object? {program, resolver, "Demo5144NullableAnnotatedVt", false, nil})
         )
 
         // Constructed handle-backed value type (KeyValuePair<string, int32>) wrapped in annotation + `?`
@@ -1620,12 +1620,7 @@ open class Issue5144EmitDeclHandleBackedTests {
                 (r ReturnTypeEncoder) -> r.Void(),
                 (ps ParametersEncoder) -> ps.AddParameter().Type().Type(eventHandlerRef, isValueType: false)
             )
-        let staticAbstract = MethodAttributes.Public |
-            MethodAttributes.Static |
-            MethodAttributes.Virtual |
-            MethodAttributes.Abstract |
-            MethodAttributes.HideBySig |
-            MethodAttributes.NewSlot
+        let staticAbstract = MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot
         let staticAbstractSpecial = staticAbstract | MethodAttributes.SpecialName
 
         // IStaticA: static abstract B() int32, prop P int32, event E EventHandler
@@ -1784,12 +1779,7 @@ open class Issue5144EmitDeclHandleBackedTests {
                 (r ReturnTypeEncoder) -> r.Void(),
                 (ps ParametersEncoder) -> ps.AddParameter().Type().Type(eventHandlerRef, isValueType: false)
             )
-        let instAbstractSpecial = MethodAttributes.Public |
-            MethodAttributes.Virtual |
-            MethodAttributes.Abstract |
-            MethodAttributes.HideBySig |
-            MethodAttributes.NewSlot |
-            MethodAttributes.SpecialName
+        let instAbstractSpecial = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName
         let firstEvMethod = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)
         let addPing = mb.AddMethodDefinition(
             instAbstractSpecial,
@@ -1832,13 +1822,7 @@ open class Issue5144EmitDeclHandleBackedTests {
             (r ReturnTypeEncoder) -> r.Type(isByRef: true).Int32(),
             (_ ParametersEncoder) -> { }
         )
-        let staticAbstractSpecial = MethodAttributes.Public |
-            MethodAttributes.Static |
-            MethodAttributes.Virtual |
-            MethodAttributes.Abstract |
-            MethodAttributes.HideBySig |
-            MethodAttributes.NewSlot |
-            MethodAttributes.SpecialName
+        let staticAbstractSpecial = MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName
         let firstRefMethod = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)
         let getP = mb.AddMethodDefinition(
             staticAbstractSpecial,
@@ -1947,11 +1931,7 @@ open class Issue5144EmitDeclHandleBackedTests {
             },
             (_ ParametersEncoder) -> { }
         )
-        let instAbstract = MethodAttributes.Public |
-            MethodAttributes.Virtual |
-            MethodAttributes.Abstract |
-            MethodAttributes.HideBySig |
-            MethodAttributes.NewSlot
+        let instAbstract = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot
         let instAbstractSpecial = instAbstract | MethodAttributes.SpecialName
         let firstParam = mb.AddParameter(ParameterAttributes.In, mb.GetOrAddString("x"), 1)
         let firstMethod = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)

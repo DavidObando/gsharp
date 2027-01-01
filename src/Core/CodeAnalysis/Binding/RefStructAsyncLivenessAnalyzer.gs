@@ -474,8 +474,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 !(
                     node is BoundBinaryExpression bin &&
                         bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
-                            BoundBinaryOperatorKind.LogicalOr or
-                            BoundBinaryOperatorKind.NullCoalesce
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce
                 ) &&
                 !RefStructAsyncLivenessAnalyzer.ExpressionCannotThrow(node) {
                 MergeExceptionalOverwrites(definitelyOverwritten)
@@ -2278,7 +2278,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                             ContainsAwait = true
                         }
                         curOverwritten = HashSet[VariableSymbol](stmtCollector.definitelyOverwritten)
-                        if stmt is BoundReturnStatement or BoundThrowStatement or BoundRethrowStatement ||
+                        if stmt is BoundReturnStatement or
+                            BoundThrowStatement or
+                            BoundRethrowStatement ||
                             ControlFlowGraph.StatementDefinitelyReturns(stmt) ||
                             ControlFlowGraph.HasNeverValue(stmt) {
                             break
@@ -3361,8 +3363,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 !(
                     node is BoundBinaryExpression bin &&
                         bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
-                            BoundBinaryOperatorKind.LogicalOr or
-                            BoundBinaryOperatorKind.NullCoalesce
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce
                 ) &&
                 !RefStructAsyncLivenessAnalyzer.ExpressionCannotThrow(node) {
                 RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, state)
@@ -6135,7 +6137,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                             (block.Outgoing.Count == 1 || !object.ReferenceEquals(branch, block.Outgoing[0])) {
                             result.UnionWith(liveOutOfRegion)
                         }
-                    } else if lastStmt is BoundThrowStatement or BoundRethrowStatement ||
+                    } else if lastStmt is BoundThrowStatement or
+                        BoundRethrowStatement ||
                         (lastStmt != nil && ControlFlowGraph.HasNeverValue(lastStmt)) {
                         // Exceptional exits transfer to enclosing handlers via `ambientLive`,
                         // not to the region's normal continuation (`liveOutOfRegion`).

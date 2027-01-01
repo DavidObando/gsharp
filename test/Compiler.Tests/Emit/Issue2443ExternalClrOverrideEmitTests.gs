@@ -511,8 +511,9 @@ open class GenericDerived[T] : ExternalBase[T] {
             Assert.True((covariant.Attributes & MethodAttributes.NewSlot) != 0)
             Assert.Contains(
                 covariant.GetCustomAttributesData(),
-                (a CustomAttributeData) -> a.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.PreserveBaseOverridesAttribute"
+                (a CustomAttributeData) -> a
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.PreserveBaseOverridesAttribute"
             )
             AssertOverrideSlot(
                 derived.GetProperty("Value")!!.GetMethod!!,
@@ -566,8 +567,8 @@ class ShadowingDerived : ExternalBase[int32] {
             Assert.False(shadow.IsVirtual)
             Assert.False(shadow.IsFinal)
             Assert.False((shadow.Attributes & MethodAttributes.NewSlot) != 0)
-            Assert.Equal("shadow", shadow.Invoke(instance, []object?{1}))
-            Assert.Equal("base", closedBase.GetMethod("Echo")!!.Invoke(instance, []object?{1}))
+            Assert.Equal("shadow", shadow.Invoke(instance, []object? {1}))
+            Assert.Equal("base", closedBase.GetMethod("Echo")!!.Invoke(instance, []object? {1}))
         } finally {
             result.Dispose()
         }

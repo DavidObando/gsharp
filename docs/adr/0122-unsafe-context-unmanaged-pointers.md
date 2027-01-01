@@ -5,6 +5,8 @@
 - **Phase**: Phase 9 — low-level / interop depth
 - **Related**: ADR-0039 (managed by-ref pointers / address-of / dereference), ADR-0086 (P/Invoke marshalling), ADR-0094 (by-ref P/Invoke parameters), ADR-0096 (struct marshalling), ADR-0115 (cs2gs migration tool), issue [#1014](https://github.com/DavidObando/gsharp/issues/1014)
 
+> [ADR-0244](0244-explicit-auto-struct-layout.md) amends the pointee rules for unmanaged Auto-layout values used in managed code and preserves the interop restriction.
+
 ## Context
 
 G# already spells a **managed** pointer (CLR `ELEMENT_TYPE_BYREF`, C# `T&`)

@@ -301,8 +301,8 @@ internal class ReaderAgreementHarness {
             case open_ is FieldInfo {
                 this.ComparePosition(context, "field", Position.Field(open_, cast[FieldInfo](closedMember)))
             }
-            case open_ is EventInfo
-                when open_.EventHandlerType != nil && (cast[EventInfo](closedMember)).EventHandlerType != nil {
+            case open_ is EventInfo when open_.EventHandlerType != nil &&
+                (cast[EventInfo](closedMember)).EventHandlerType != nil {
                 this.ComparePosition(context, "event", Position.Event(open_, cast[EventInfo](closedMember)))
             }
         }
@@ -781,10 +781,7 @@ internal class ReaderAgreementHarness {
     }
 
     shared {
-        private const PublicMembers BindingFlags = BindingFlags.Public |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.DeclaredOnly
+        private const PublicMembers BindingFlags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
 
         /// Renders a type's nullability shape: the root's
         /// (cref:TypeSymbol.ReferenceNullability) (`n`, `?`,
@@ -928,8 +925,7 @@ internal class ReaderAgreementHarness {
             try {
                 let candidate = argument.Erased
                 for parameter in parameters {
-                    let special = parameter.GenericParameterAttributes &
-                        GenericParameterAttributes.SpecialConstraintMask
+                    let special = parameter.GenericParameterAttributes & GenericParameterAttributes.SpecialConstraintMask
                     let constraints = parameter.GetGenericParameterConstraints()
                     if argument.Symbolic is TypeParameterSymbol {
                         if special != GenericParameterAttributes.None || constraints.Length > 0 {

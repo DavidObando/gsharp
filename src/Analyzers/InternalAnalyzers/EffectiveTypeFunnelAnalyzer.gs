@@ -211,7 +211,8 @@ class EffectiveTypeFunnelAnalyzer : GSharpDiagnosticAnalyzer {
             }
             let name = field.Name
             const BackingSuffix = ">k__BackingField"
-            if name.Length > BackingSuffix.Length + 1 &&
+            if name.Length > BackingSuffix.Length +
+                1 &&
                 name[0] == '<' &&
                 name.EndsWith(BackingSuffix, StringComparison.Ordinal) {
                 return name.Substring(1, name.Length - BackingSuffix.Length - 1)

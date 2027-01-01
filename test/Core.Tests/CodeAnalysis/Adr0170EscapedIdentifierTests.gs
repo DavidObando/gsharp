@@ -201,7 +201,10 @@ Console.WriteLine(nameof($type))
     func BaseTypeToken_CoversTheWrittenName(written string, name string) {
         let tree = SyntaxTree.Parse(SourceText.From("package P\nclass D : $written, $written { }"))
         let declaration = tree.Root.DescendantNodes().OfType[StructDeclarationSyntax]().Single()
-        for token in[]SyntaxToken?{declaration.BaseTypeIdentifier, declaration.AdditionalBaseTypeIdentifiers.Single()} {
+        for token in[]SyntaxToken? {
+            declaration.BaseTypeIdentifier,
+            declaration.AdditionalBaseTypeIdentifiers.Single()
+        } {
             Assert.Equal(written, tree.Text.ToString(token!!.Span))
             Assert.Equal(name, token?.ValueText)
         }
@@ -371,7 +374,7 @@ Console.WriteLine(both.One() + both.Two())`, "3")
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

@@ -160,7 +160,9 @@ internal shared class DeclarationBinderHandleQueries {
             let def = constructed.Definition
             return !def.IsInterface && !def.Kinds.IsValueType && !def.Kinds.IsSealed
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsClass && !clr.IsSealed
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+            ClrTypeUtilities.SafeIsClass(clr) &&
+            !clr.IsSealed
     }
 
     /// Tells whether [`type`](paramref) is a legal imported reference class constraint.
@@ -173,7 +175,7 @@ internal shared class DeclarationBinderHandleQueries {
             let def = constructed.Definition
             return !def.IsInterface && !def.Kinds.IsValueType
         }
-        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsClass && !clr.IsValueType
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && ClrTypeUtilities.SafeIsClass(clr)
     }
 
     /// Checks CLR eligibility, C# 15 closed-type metadata, and G# assembly inheritance policy
@@ -246,6 +248,28 @@ internal shared class DeclarationBinderHandleQueries {
             return MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(clr, references, out info)
         }
         return false
+    }
+
+    /// Tells whether the imported [`type`](paramref) is or derives from the class [`target`](paramref), or has a base
+    /// class in an assembly that was not supplied, so that this cannot be known. Interfaces do not count, unlike in
+    /// (cref:TryFindMissingHierarchyReference), nor do the type arguments of a base class, unlike in
+    /// (cref:MetadataTypeSymbol.IsBaseChainComplete).
+    /// O(d) for d base classes.
+    internal func MayDeriveFrom(type TypeSymbol?, target Type, references ReferenceResolver?) bool {
+        if TryGetMetadataDefinition(type, out var definition) {
+            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            var current MetadataTypeSymbol? = definition
+            while current != nil && visited.Add(current) {
+                if MetadataTypeSymbolQueries.AreSameDefinition(current, target) ||
+                    (current.BaseDefinition is {} baseReference && !baseReference.IsResolved) {
+                    return true
+                }
+                current = TryGetMetadataBaseDefinition(current)
+            }
+            return false
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            MissingAssemblyReferenceInspector.MayDeriveFrom(clr, target, references)
     }
 
     private func TryFindMissingInMetadataHierarchy(
@@ -1015,8 +1039,11 @@ internal shared class DeclarationBinderHandleQueries {
             }
             for param in parameters {
                 if param.Name == name ||
-                    SyntaxFacts.GetEmittedIdentifier(param.Name, IdentifierNameContext.Parameter, parameterNames) ==
-                        name {
+                    SyntaxFacts.GetEmittedIdentifier(
+                        param.Name,
+                        IdentifierNameContext.Parameter,
+                        parameterNames
+                    ) == name {
                     return true
                 }
             }
@@ -1473,8 +1500,13 @@ internal shared class DeclarationBinderHandleQueries {
                         AttrArgConvKind.NotApplicable
                     }
                 }
-                return if ClassifyAttrArgConversion(imageSet, context, value, nullableUnderlying, suppliedUnderlying) !=
-                    AttrArgConvKind.NotApplicable {
+                return if ClassifyAttrArgConversion(
+                    imageSet,
+                    context,
+                    value,
+                    nullableUnderlying,
+                    suppliedUnderlying
+                ) != AttrArgConvKind.NotApplicable {
                     AttrArgConvKind.Exact
                 } else {
                     AttrArgConvKind.NotApplicable
@@ -1486,8 +1518,13 @@ internal shared class DeclarationBinderHandleQueries {
                 }
                 return AttrArgConvKind.UntypedNullToOtherReference
             }
-            return if ClassifyAttrArgConversion(imageSet, context, value, nullableUnderlying, argumentType) !=
-                AttrArgConvKind.NotApplicable {
+            return if ClassifyAttrArgConversion(
+                imageSet,
+                context,
+                value,
+                nullableUnderlying,
+                argumentType
+            ) != AttrArgConvKind.NotApplicable {
                 AttrArgConvKind.NullableLift
             } else {
                 AttrArgConvKind.NotApplicable
@@ -2072,11 +2109,10 @@ internal shared class DeclarationBinderHandleQueries {
     internal func HasMetadataMethodParamNotNullConstraint(method MetadataMethodSymbol, parameterIndex int32) bool {
         let attrs = method.GenericParameters.Attributes[parameterIndex]
         if (
-            attrs &
-                (
-                    GenericParameterAttributes.ReferenceTypeConstraint |
-                        GenericParameterAttributes.NotNullableValueTypeConstraint
-                )
+            attrs & (
+                GenericParameterAttributes.ReferenceTypeConstraint |
+                GenericParameterAttributes.NotNullableValueTypeConstraint
+            )
         ) != 0 {
             return false
         }
@@ -2598,10 +2634,10 @@ internal shared class DeclarationBinderHandleQueries {
         }
         let targetToken = MetadataTokens.GetToken(method.Handle)
         let flags = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.DeclaredOnly
+        BindingFlags.NonPublic |
+        BindingFlags.Instance |
+        BindingFlags.Static |
+        BindingFlags.DeclaredOnly
         for candidate in ClrTypeUtilities.SafeGetMethods(ownerClr, flags) {
             try {
                 if candidate.MetadataToken == targetToken {
@@ -2629,10 +2665,10 @@ internal shared class DeclarationBinderHandleQueries {
         }
         let targetToken = MetadataTokens.GetToken(property.Handle)
         let flags = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.DeclaredOnly
+        BindingFlags.NonPublic |
+        BindingFlags.Instance |
+        BindingFlags.Static |
+        BindingFlags.DeclaredOnly
         for candidate in ClrTypeUtilities.SafeGetProperties(ownerClr, flags) {
             try {
                 if candidate.MetadataToken == targetToken {

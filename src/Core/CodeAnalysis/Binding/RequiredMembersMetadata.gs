@@ -19,10 +19,7 @@ internal shared class RequiredMembersMetadata {
     private const SetsRequiredMembers string = "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"
     private const RequiredFeature string = "RequiredMembers"
     private const LegacyMessage string = "Constructors of types with required members are not supported in this version of your compiler."
-    private const Declared = BindingFlags.Instance |
-        BindingFlags.Public |
-        BindingFlags.NonPublic |
-        BindingFlags.DeclaredOnly
+    private const Declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
 
     internal func AssignedMember(assignment BoundExpression) MemberInfo? -> switch assignment {
         case clr is BoundClrPropertyAssignmentExpression: clr.Member
@@ -243,8 +240,9 @@ internal shared class RequiredMembersMetadata {
         }
         try {
             for attribute in constructor.GetCustomAttributesData() {
-                if attribute.AttributeType.FullName ==
-                    "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute" &&
+                if attribute
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute" &&
                     attribute.ConstructorArguments.Count == 1 &&
                     attribute.ConstructorArguments[0].Value is string name &&
                     name == RequiredFeature &&

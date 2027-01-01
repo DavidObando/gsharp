@@ -244,9 +244,10 @@ partial class CSharpToGSharpTranslator {
             private func IsStringComposition(expression ExpressionSyntax?) bool -> switch expression {
                 case literal is LiteralExpressionSyntax: literal.IsKind(SyntaxKind.StringLiteralExpression) ||
                     literal.IsKind(SyntaxKind.Utf8StringLiteralExpression)
-                case binary is BinaryExpressionSyntax
-                    when binary.IsKind(SyntaxKind.AddExpression): IsStringComposition(binary.Left) ||
-                        IsStringComposition(binary.Right)
+                case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.AddExpression): IsStringComposition(
+                    binary.Left
+                ) ||
+                    IsStringComposition(binary.Right)
                 case parenthesized is ParenthesizedExpressionSyntax: IsStringComposition(parenthesized.Expression)
                 default: false
             }

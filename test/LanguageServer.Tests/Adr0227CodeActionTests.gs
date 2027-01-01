@@ -246,8 +246,9 @@ open class Adr0227CodeActionTests {
             Assert.Contains(
                 project.GetCodeFixRegistry().Providers,
                 // The host loads the assembly in its own load context, so the type is compared by name.
-                (p GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider) -> p.GetType().FullName ==
-                    typeof(Adr0227ProbeFixProvider).FullName
+                (p GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider) -> p
+                    .GetType()
+                    .FullName == typeof(Adr0227ProbeFixProvider).FullName
             )
             System.IO.File.Delete(rsp)
             Assert.Equal(builtIns, project.GetCodeFixRegistry().Providers.Length)

@@ -117,7 +117,8 @@ internal shared class PeAssemblyReferenceReader {
         }
         let peOffset = ReadInt32(data, 0x3C)
         if peOffset < 0 ||
-            peOffset + 24 > data.Length ||
+            peOffset +
+            24 > data.Length ||
             data[peOffset] != 0x50 ||
             data[peOffset + 1] != 0x45 ||
             data[peOffset + 2] != 0 ||
@@ -378,9 +379,9 @@ internal shared class PeAssemblyReferenceReader {
 
     private func ReadUInt32(data []uint8, offset int32) uint32 ->
     cast[uint32](data[offset]) |
-        (cast[uint32](data[offset + 1]) << 8) |
-        (cast[uint32](data[offset + 2]) << 16) |
-        (cast[uint32](data[offset + 3]) << 24)
+    (cast[uint32](data[offset + 1]) << 8) |
+    (cast[uint32](data[offset + 2]) << 16) |
+    (cast[uint32](data[offset + 3]) << 24)
 
     private func ReadInt32(data []uint8, offset int32) int32 -> cast[int32](ReadUInt32(data, offset))
 

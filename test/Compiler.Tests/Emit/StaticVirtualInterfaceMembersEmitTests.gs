@@ -407,9 +407,7 @@ stderr:
                 let csDir = Path.Combine(tempDir, "consumer")
                 Directory.CreateDirectory(csDir)
                 File.WriteAllText(Path.Combine(csDir, "Program.cs"), csource)
-                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
-                    Path.Combine(csDir, "Consumer.csproj"),
-                    (`<Project Sdk="Microsoft.NET.Sdk">
+                DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "Consumer.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>` + "$targetFramework" + `</TargetFramework>
@@ -426,8 +424,7 @@ stderr:
       <HintPath>` + "$gDllPath" + `</HintPath>
     </Reference>
   </ItemGroup>
-</Project>`)
-                )
+</Project>`))
                 RunDotnet(csDir, "restore")
                 let _ = RunDotnet(
                     csDir,

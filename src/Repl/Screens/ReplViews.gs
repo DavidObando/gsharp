@@ -295,7 +295,8 @@ public class TranscriptSource : VirtualListSource {
         }
         let result = List[List[TextRun]]()
         let isCollapsed = collapsed.Contains(cell.Index)
-        let fold = isCollapsed ? (ascii ? "+" : "▸") : (ascii ? "-" : "▾")
+        let fold = isCollapsed
+        ? (ascii ? "+" : "▸") : (ascii ? "-" : "▾")
         let prompt = ascii ? ">" : "»"
         let styledInput = EditorLineSource(cell.Input, AnalysisFor(cell), palette)
         var first = true
@@ -342,9 +343,7 @@ public class TranscriptSource : VirtualListSource {
             AddLine(result, "     intermediate language", palette.Accent)
             AddOutput(
                 result,
-                cell.IntermediateLanguage != "" ?
-                    cell.IntermediateLanguage :
-                    "IL capture was not enabled for this cell.",
+                cell.IntermediateLanguage != "" ? cell.IntermediateLanguage : "IL capture was not enabled for this cell.",
                 palette.Faint
             )
         }

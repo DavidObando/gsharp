@@ -884,7 +884,8 @@ partial class Binder {
                 // adapter, fall back to a full bind so ordinals and emitted metadata stay byte-identical.
                 if anonCache.Symbols.Count > anonBefore ||
                     refDelCache.Symbols.Count > refDelBefore ||
-                    adapterReg.Types.Count + adapterReg.MethodBodies.Count > adapterBefore {
+                    adapterReg.Types.Count +
+                    adapterReg.MethodBodies.Count > adapterBefore {
                     return nil
                 }
 
@@ -1067,6 +1068,19 @@ partial class Binder {
             } else {
                 baseProgram.Functions.SetItems(postSuspensionReboundBodies)
             }
+            let receiverDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
+            ReadonlyReceiverDiagnostics.Analyze(updatedFunctions, baseProgram.Statement, receiverDiagnostics)
+            // These warnings depend on other bodies. Rebind if analysis finds one on a reused, shifted tree.
+            if bodyOptions.DirtyTrees is {} editedTrees &&
+                receiverDiagnostics.Any(
+                    d -> editedTrees.Any(
+                        tree -> tree.Text.FileName == d.Location.Text?.FileName &&
+                            !object.ReferenceEquals(tree.Text, d.Location.Text)
+                    )
+                ) {
+                expandedFallbackDirty = conservativeDisableReuse
+                return nil
+            }
             let updatedBodyDiagnosticsMap = RootBackedReadOnlyDictionary[
                 FunctionSymbol,
                 ImmutableArray[Diagnostic]
@@ -1123,7 +1137,7 @@ partial class Binder {
             return BoundProgram(
                 globalScope.Package,
                 globalScope.Packages,
-                finalDiagnostics,
+                finalDiagnostics.AddRange(receiverDiagnostics),
                 updatedFunctions,
                 globalScope.EntryPoint,
                 baseProgram.Statement,

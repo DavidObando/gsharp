@@ -304,22 +304,14 @@ public static class CExtensions
         let receiver = Assert.Single(result.Assembly!!.GetTypes(), (type Type) -> type.Name == "C")
         let receiverHelper = Assert.Single(
             receiver.GetMethods(
-                BindingFlags.Public |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Instance |
-                    BindingFlags.Static |
-                    BindingFlags.DeclaredOnly
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
             ),
             (method MethodInfo) -> method.Name == "Helper"
         )
         Assert.False(receiverHelper.IsStatic)
         Assert.DoesNotContain(
             receiver.GetMethods(
-                BindingFlags.Public |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Instance |
-                    BindingFlags.Static |
-                    BindingFlags.DeclaredOnly
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
             ),
             (method MethodInfo) -> method.Name.StartsWith("Helper_", StringComparison.Ordinal)
         )

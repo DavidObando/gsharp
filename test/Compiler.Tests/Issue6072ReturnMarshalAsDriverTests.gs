@@ -74,7 +74,7 @@ class Issue6072ReturnMarshalAsDriverTests {
             "stringR8Clr6597"
         )
         let method = EmittedFixture.Load(dll).GetType("NativeControl")!!.GetMethod("Probe")!!
-        let exception = Assert.Throws[TargetInvocationException](() -> method.Invoke(nil, []object?{"hello"}))
+        let exception = Assert.Throws[TargetInvocationException](() -> method.Invoke(nil, []object? {"hello"}))
         Assert.IsType[MarshalDirectiveException](exception.InnerException)
     }
 
@@ -161,7 +161,7 @@ class Issue6072ReturnMarshalAsDriverTests {
                     .GetTypes()
                     .SelectMany((t Type) -> t.GetMethods())
                     .Single((m MethodInfo) -> m.Name == "Probe")
-                Assert.Equal(0, method.Invoke(nil, []object?{values, values, UIntPtr(uint32(16))}))
+                Assert.Equal(0, method.Invoke(nil, []object? {values, values, UIntPtr(uint32(16))}))
             }
         }
     }
@@ -1151,8 +1151,9 @@ public static class NativeControl {
                     }
                     let constructor = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
                     return constructor.Parent.Kind == HandleKind.TypeReference &&
-                        md.GetString(md.GetTypeReference(TypeReferenceHandle(constructor.Parent)).Name) ==
-                            "MarshalAsAttribute"
+                        md.GetString(
+                            md.GetTypeReference(TypeReferenceHandle(constructor.Parent)).Name
+                        ) == "MarshalAsAttribute"
                 }
             )
         }

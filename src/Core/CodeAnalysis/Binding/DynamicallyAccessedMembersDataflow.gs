@@ -117,7 +117,7 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
                 }
                 if value == DynamicallyAccessedMemberTypes.PublicParameterlessConstructor &&
                     (missing & cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors)) ==
-                        cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors) {
+                cast[int32](DynamicallyAccessedMemberTypes.PublicConstructors) {
                     continue
                 }
                 names.Add("'DynamicallyAccessedMemberTypes.${value}'")
@@ -161,11 +161,8 @@ internal sealed class DynamicallyAccessedMembersDataflow : BoundTreeWalker {
             }
             if definition.DeclaringType is {IsConstructedGenericType: true} declaring {
                 let token = definition.MetadataToken
-                let flags = BindingFlags.Public |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Static |
-                    BindingFlags.Instance |
-                    BindingFlags.DeclaredOnly
+                let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance |
+                BindingFlags.DeclaredOnly
                 for candidate in declaring.GetGenericTypeDefinition().GetMembers(flags) {
                     if candidate is MethodBase generic && generic.MetadataToken == token {
                         definition = generic

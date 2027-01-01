@@ -339,14 +339,14 @@ public sealed class JsonSourceGenerator : IIncrementalGenerator {
         let scan = demand.GetMethod("HasOnlyAuditedReferences", BindingFlags.Static | BindingFlags.NonPublic)!!
         WriteWitnessFixture(candidate, "public class Generator { public int Value; }")
         let modified = File.GetLastWriteTimeUtc(candidate)
-        Assert.Equal(true, scan.Invoke(nil, []object?{candidate, 0, nil}))
+        Assert.Equal(true, scan.Invoke(nil, []object? {candidate, 0, nil}))
         File.Delete(candidate)
         WriteWitnessFixture(
             candidate,
             "public class Generator { public Microsoft.CodeAnalysis.Operations.IInvocationOperation Value; }"
         )
         File.SetLastWriteTimeUtc(candidate, modified.AddMinutes(-1))
-        Assert.Equal(false, scan.Invoke(nil, []object?{candidate, 0, nil}))
+        Assert.Equal(false, scan.Invoke(nil, []object? {candidate, 0, nil}))
     }
 
     @Fact
@@ -815,8 +815,10 @@ namespace GsgenTestGenerators
                 let errors = string.Join(
                     "\n",
                     emit.Diagnostics.Where(
-                        (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity ==
-                            Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                        (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                            .CodeAnalysis
+                            .DiagnosticSeverity
+                            .Error
                     )
                 )
                 throw InvalidOperationException("Failed to compile test generator DLL:\n" + errors)
@@ -896,7 +898,7 @@ namespace GsgenTestGenerators
         /// from the shared runtime). Returns an empty list if the pack cannot be
         /// found so callers can skip defensively rather than fail on unusual
         /// installs.
-        private func RefPackReferencePaths() IReadOnlyList[string] {
+        internal func RefPackReferencePaths() IReadOnlyList[string] {
             let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
             let dotnetRoot = Path.GetFullPath(Path.Combine(runtimeDir, "..", "..", ".."))
             let packsDir = Path.Combine(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref")

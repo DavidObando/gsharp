@@ -10599,13 +10599,8 @@ nums[cast[int64](0)] = 5`, "GS0267"}
 i.RefLongWriteOnly = 2`, "GS0158"}
             yield []object{"writeonly-ref-long-indexer-rejects-int32", true, `var i int32 = 1
 i["tag"] = 2`, "GS0116"}
-            yield []object{
-                "ref-returning-ref-receiver-indexer-rejects-readonly-let-compound",
-                true,
-                `let ro = Point{ X: 1, Y: 2 }
-ro[cast[byte](0)] += 1`,
-                "GS0127"
-            }
+            yield []object{"ref-returning-ref-receiver-indexer-rejects-readonly-let-compound", true, `let ro = Point{ X: 1, Y: 2 }
+ro[cast[byte](0)] += 1`, "GS0127"}
             yield []object{"incompatible-string-into-instance-extension-property", true, `let b = Box()
 b.MutableValue = "bad"`, "GS0155"}
             yield []object{

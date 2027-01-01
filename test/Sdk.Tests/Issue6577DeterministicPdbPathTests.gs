@@ -347,8 +347,9 @@ class Generated {
         Assert.NotEmpty(buildTasks)
         Assert.Contains(
             buildTasks,
-            (task XElement) -> string(task.Attribute(XName?("ContinuousIntegrationBuild")!!)) ==
-                "$$(ContinuousIntegrationBuild)" &&
+            (task XElement) -> string(
+                task.Attribute(XName?("ContinuousIntegrationBuild")!!)
+            ) == "$$(ContinuousIntegrationBuild)" &&
                 string(task.Attribute(XName?("DeterministicSourcePaths")!!)) == "$$(DeterministicSourcePaths)" &&
                 string(task.Attribute(XName?("PathMap")!!)) == "$$(PathMap)"
         )

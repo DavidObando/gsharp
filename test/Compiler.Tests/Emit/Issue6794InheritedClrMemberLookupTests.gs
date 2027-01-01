@@ -124,18 +124,14 @@ Console.WriteLine("${game.Grid[0, 1]} ${game.Cells[1, 0]} ${game.Grid[1, 1]} ${g
     func GenericCandidateWithWrongArity_ReportsGS0159() {
         let tempDir = Directory.CreateTempSubdirectory("gs_6795_generic_").FullName
         try {
-            let (exit, log) = Compile(
-                Path.Combine(tempDir, "test.gs"),
-                Path.Combine(tempDir, "test.dll"),
-                `package i6795generic
+            let (exit, log) = Compile(Path.Combine(tempDir, "test.gs"), Path.Combine(tempDir, "test.dll"), `package i6795generic
 import System.Collections.Generic
 
 class Numbers : List[int32] {
     func Fill() {
         ConvertAll()
     }
-}`
-            )
+}`)
             Assert.NotEqual(0, exit)
             Assert.Contains("error GS0159", log, StringComparison.Ordinal)
             Assert.DoesNotContain("GS0144", log, StringComparison.Ordinal)

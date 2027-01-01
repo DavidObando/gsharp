@@ -109,8 +109,7 @@ open class PrinterExhaustivenessTests {
         if KnownRoundTripGaps.TryGetValue(type, out var reason) {
             Assert.False(
                 result.Success,
-                "$typeName is listed in KnownRoundTripGaps (\"$reason\") but now round-trips cleanly. " +
-                    (`The gap is fixed: remove it from the list.
+                "$typeName is listed in KnownRoundTripGaps (\"$reason\") but now round-trips cleanly. " + (`The gap is fixed: remove it from the list.
 Printed G#:
 ` + "$printed")
             )

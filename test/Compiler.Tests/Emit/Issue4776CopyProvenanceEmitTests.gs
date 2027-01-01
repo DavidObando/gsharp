@@ -1915,11 +1915,10 @@ public class Api {
         public func PropertySugar(value Derived[string?]) Derived[string?] -> value.copy(Other: 11)
     }
 }
-`).Replace("MEMBER", member), "Api", executable: false, "/assemblyname:Api", "/r:" + if useReference {
-            reference
-        } else {
-            contract
-        })
+`).Replace(
+            "MEMBER",
+            member
+        ), "Api", executable: false, "/assemblyname:Api", "/r:" + if useReference { reference } else { contract })
         let caller = fixture.CompileCSharp((`using CopyMembers5405;
 using CopyMembersApi5405;
 using System;
@@ -2171,7 +2170,7 @@ public static class Probe {
         let method = api!!
             .GetMethod(if throughBase { "Base" } else { "Build" })!!
             .MakeGenericMethod(if csType == "int" { typeof(int32) } else { typeof(string) })
-        let tree = Assert.IsAssignableFrom[ExpressionsLambdaExpression](method.Invoke(nil, []object?{originalObject}))
+        let tree = Assert.IsAssignableFrom[ExpressionsLambdaExpression](method.Invoke(nil, []object? {originalObject}))
         let visitor = CopyVisitor()
         visitor.Visit(tree.Body)
         let clone = Assert.Single(visitor.Clones)

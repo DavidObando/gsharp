@@ -164,7 +164,7 @@ open class Issue5144MetadataAttributesTests {
                 .GetCustomAttributesData()
                 .FirstOrDefault(
                     (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
-                        "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+                    "System.Runtime.InteropServices.DefaultParameterValueAttribute"
                 )
             Assert.NotNull(dpv)
             Assert.Equal(1, dpv!!.ConstructorArguments.Count)
@@ -178,7 +178,7 @@ open class Issue5144MetadataAttributesTests {
                 .GetCustomAttributesData()
                 .First(
                     (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
-                        "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+                    "System.Runtime.InteropServices.DefaultParameterValueAttribute"
                 )
                 .ConstructorArguments[0]
                 .Value
@@ -188,7 +188,7 @@ open class Issue5144MetadataAttributesTests {
                 .GetCustomAttributesData()
                 .First(
                     (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
-                        "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+                    "System.Runtime.InteropServices.DefaultParameterValueAttribute"
                 )
                 .ConstructorArguments[0]
                 .Value
@@ -198,7 +198,7 @@ open class Issue5144MetadataAttributesTests {
                 .GetCustomAttributesData()
                 .First(
                     (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
-                        "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+                    "System.Runtime.InteropServices.DefaultParameterValueAttribute"
                 )
                 .ConstructorArguments[0]
                 .Value

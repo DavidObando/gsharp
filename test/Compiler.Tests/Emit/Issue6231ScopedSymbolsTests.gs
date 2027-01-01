@@ -19,7 +19,13 @@ class Issue6231ScopedSymbolsTests {
     func Driver_ConditionalFunctionPointerCaptures_ReportTheActiveSourceSpan(enabled bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System.Diagnostics\n" +
-            (if enabled { "@file:DefineSymbol(\"A\")\n" } else { "" }) +
+            (
+                if enabled {
+                    "@file:DefineSymbol(\"A\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `class Sink { @Conditional("A") unsafe func Log(pointer *func(int32) int32) {} }
 unsafe func Run(sink Sink) {
     var outer = 41
@@ -241,8 +247,10 @@ public class GenericCalls<T> {
             compilation
                 .GetDiagnostics()
                 .Where(
-                    (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity ==
-                        Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                    (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                        .CodeAnalysis
+                        .DiagnosticSeverity
+                        .Error
                 )
         )
         Assert.Equal("CS1540", diagnostic.Id)
@@ -405,7 +413,13 @@ Console.Write(typeof(State).GetField("Limit")!!.IsDefined(typeof(ObsoleteAttribu
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = CompileProtectedParent(fixture)
         let source = "import Protected6231\n" +
-            (if enabled { "@file:DefineSymbol(\"A\")\n" } else { "" }) +
+            (
+                if enabled {
+                    "@file:DefineSymbol(\"A\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `class Child : Parent {
     func Bad(other Parent) { other.Ping(1) }
 }`

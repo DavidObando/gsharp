@@ -115,13 +115,11 @@ public static class K {
 
     @Fact
     func Row6_FieldAndPropertyWrites_AreAsserted() {
-        let printed = AssertSameInBothContexts(
-            `public class C { public int N; public C F = new C(); public C P { get; set; } = new C(); }
+        let printed = AssertSameInBothContexts(`public class C { public int N; public C F = new C(); public C P { get; set; } = new C(); }
 public static class K {
   static C? Maybe() => null;
   public static void M(C c) { c.F = Maybe(); c.P = Maybe(); }
-}`
-        )
+}`)
         Assert.Equal(1, Count(printed, "c.F = Maybe()!!"))
         Assert.Equal(1, Count(printed, "c.P = Maybe()!!"))
     }

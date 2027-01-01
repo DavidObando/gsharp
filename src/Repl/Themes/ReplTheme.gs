@@ -31,13 +31,15 @@ public class ReplPalette {
     public let FunctionColor Color
     public let VariableColor Color
 
-    public prop Selection Style -> Name == "mono" ?
-        Style{Attributes: TextAttributes.Reverse} :
-        Style{Foreground: SelectionForeground, Background: SelectionBackground, Attributes: TextAttributes.Bold}
+    public prop Selection Style -> Name == "mono"
+    ? Style{Attributes: TextAttributes.Reverse} : Style{
+        Foreground: SelectionForeground,
+        Background: SelectionBackground,
+        Attributes: TextAttributes.Bold
+    }
 
-    public prop TranscriptSelection Style -> Name == "mono" ?
-        Style{Attributes: TextAttributes.Reverse} :
-        Style{Foreground: Text, Background: TranscriptSelectionBackground}
+    public prop TranscriptSelection Style -> Name == "mono"
+    ? Style{Attributes: TextAttributes.Reverse} : Style{Foreground: Text, Background: TranscriptSelectionBackground}
 
     internal func BlendAccentOverSurface(alpha float64, brightness float64 = 1.0) Color {
         if AccentRgb < 0 || SurfaceRgb < 0 {

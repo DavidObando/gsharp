@@ -325,9 +325,15 @@ shared class ClrNullability {
     /// @returns The mapped type symbol.
     @NullabilityFunnel
     func GetParameterTypeSymbol(parameter ParameterInfo) TypeSymbol {
+        let parameter = if parameter.Member is PropertyInfo indexer {
+            GetIndexerParameter(indexer, parameter.Position)
+        } else {
+            parameter
+        }
         if TryReadDecodedSignature(parameter) is {} fastCached {
             return fastCached
         }
+
         let slots = GetDecodedSignature(parameter)
         lock slots {
             let cached = ReadDecodedSignature(slots)
@@ -337,6 +343,15 @@ shared class ClrNullability {
             let mark = MarkMetadataReadFailures()
             return StoreDecodedSignature(slots, DecodeParameterTypeSymbol(parameter), mark)
         }
+    }
+
+    // Reflection exposes index parameters on a property, but the CLR stores
+    // their attributes and nullable context on the accessor signature.
+    internal func GetIndexerParameter(indexer PropertyInfo, index int32) ParameterInfo {
+        if (indexer.GetMethod ?? indexer.SetMethod) is {} accessor {
+            return accessor.GetParameters()[index]
+        }
+        return indexer.GetIndexParameters()[index]
     }
 
     @NullabilityFunnel
@@ -507,6 +522,11 @@ shared class ClrNullability {
     /// @param parameter The parameter to inspect.
     /// @returns The open declaration's parameter when available; otherwise [`parameter`](paramref).
     internal func GetOpenParameterDefinition(parameter ParameterInfo) ParameterInfo {
+        let parameter = if parameter.Member is PropertyInfo indexer {
+            GetIndexerParameter(indexer, parameter.Position)
+        } else {
+            parameter
+        }
         if parameter.Member is MethodBase method {
             if IsAlreadyOpenMethod(method) {
                 return parameter
@@ -802,11 +822,10 @@ shared class ClrNullability {
     internal func HasNotNullConstraint(parameter Type) bool {
         let attrs = parameter.GenericParameterAttributes & GenericParameterAttributes.SpecialConstraintMask
         if (
-            attrs &
-                (
-                    GenericParameterAttributes.ReferenceTypeConstraint |
-                        GenericParameterAttributes.NotNullableValueTypeConstraint
-                )
+            attrs & (
+                GenericParameterAttributes.ReferenceTypeConstraint |
+                GenericParameterAttributes.NotNullableValueTypeConstraint
+            )
         ) != 0 {
             return false
         }
@@ -1740,11 +1759,7 @@ shared class ClrNullability {
             return nil
         }
         try {
-            const All = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Instance |
-                BindingFlags.Static |
-                BindingFlags.DeclaredOnly
+            const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
             return ClrTypeUtilities.FindMetadataDefinition(
                 declaringType.GetGenericTypeDefinition(),
                 member,

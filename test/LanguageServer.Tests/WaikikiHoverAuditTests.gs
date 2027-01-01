@@ -845,8 +845,8 @@ open class WaikikiHoverAuditTests {
             Assert.Equal(0, summary.SyntheticLeakCount)
             Assert.Equal(0, summary.PlaceholderHoverCount)
             Assert.Equal(0, summary.InteriorMismatchCount)
-            Assert.Equal(11056, summary.CompilerOracleTargetCount)
-            Assert.Equal(11056, summary.CompilerOracleMatchedCount)
+            Assert.Equal(11923, summary.CompilerOracleTargetCount)
+            Assert.Equal(11923, summary.CompilerOracleMatchedCount)
             Assert.Equal(0, summary.ReviewedFailureCount)
             Assert.Equal(0, summary.ReviewedSyntaxGapCount)
             Assert.Equal(0, summary.UnreviewedFailureCount)
@@ -2214,20 +2214,30 @@ class Consumer {
             }
             return switch parent {
                 case s is StructDeclarationSyntax when object.ReferenceEquals(s.Identifier, tok): "StructDeclaration"
-                case i is InterfaceDeclarationSyntax
-                    when object.ReferenceEquals(i.Identifier, tok): "InterfaceDeclaration"
+                case i is InterfaceDeclarationSyntax when object.ReferenceEquals(
+                    i.Identifier,
+                    tok
+                ): "InterfaceDeclaration"
                 case e is EnumDeclarationSyntax when object.ReferenceEquals(e.Identifier, tok): "EnumDeclaration"
                 case em is EnumMemberSyntax when object.ReferenceEquals(em.Identifier, tok): "EnumMemberDeclaration"
-                case f is FunctionDeclarationSyntax
-                    when object.ReferenceEquals(f.Identifier, tok): "FunctionDeclaration"
-                case p is PropertyDeclarationSyntax
-                    when object.ReferenceEquals(p.Identifier, tok): "PropertyDeclaration"
+                case f is FunctionDeclarationSyntax when object.ReferenceEquals(
+                    f.Identifier,
+                    tok
+                ): "FunctionDeclaration"
+                case p is PropertyDeclarationSyntax when object.ReferenceEquals(
+                    p.Identifier,
+                    tok
+                ): "PropertyDeclaration"
                 case fld is FieldDeclarationSyntax when object.ReferenceEquals(fld.Identifier, tok): "FieldDeclaration"
                 case param is ParameterSyntax when object.ReferenceEquals(param.Identifier, tok): "ParameterDeclaration"
-                case v is VariableDeclarationSyntax
-                    when object.ReferenceEquals(v.Identifier, tok): "VariableDeclaration"
-                case il is IfLetBindingClauseSyntax
-                    when object.ReferenceEquals(il.Identifier, tok): "GuardOrIfLetDeclaration"
+                case v is VariableDeclarationSyntax when object.ReferenceEquals(
+                    v.Identifier,
+                    tok
+                ): "VariableDeclaration"
+                case il is IfLetBindingClauseSyntax when object.ReferenceEquals(
+                    il.Identifier,
+                    tok
+                ): "GuardOrIfLetDeclaration"
                 case CallExpressionSyntax _: "CallExpression"
                 case NameExpressionSyntax _: "NameExpression"
                 case TypeClauseSyntax _: "TypeClause"

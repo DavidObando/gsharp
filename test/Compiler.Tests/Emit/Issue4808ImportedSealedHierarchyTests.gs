@@ -124,14 +124,12 @@ func Main() {
 
     @Fact
     func LegacyMarkedClass_StillConstructsButCannotClaimUnknownInheritancePermission() {
-        using let contract = CSharpFixture(
-            `[assembly: System.Reflection.AssemblyMetadata("GSharp.TypeSemantics", "33554434|class|1|Tag:67108865")]
+        using let contract = CSharpFixture(`[assembly: System.Reflection.AssemblyMetadata("GSharp.TypeSemantics", "33554434|class|1|Tag:67108865")]
 namespace SealedImported;
 public class Root {
     public int Tag;
     public Root(int tag) => Tag = tag;
-}`
-        )
+}`)
         using let fixture = NativeSliceLanguageTests.Fixture()
         let program = fixture.Compile(`package SealedImported
 func Main() {

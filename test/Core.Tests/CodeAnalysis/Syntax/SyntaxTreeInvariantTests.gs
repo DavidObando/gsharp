@@ -20,7 +20,7 @@ open class SyntaxTreeInvariantTests {
             modifiers: nil
         )
         Assert.NotNull(constructor)
-        let tree = Assert.IsType[SyntaxTree](constructor!!.Invoke([]object?{SourceText.From(string.Empty)}))
+        let tree = Assert.IsType[SyntaxTree](constructor!!.Invoke([]object? {SourceText.From(string.Empty)}))
         Assert.Throws[InvalidOperationException](
             func() object? {
                 return tree.Root

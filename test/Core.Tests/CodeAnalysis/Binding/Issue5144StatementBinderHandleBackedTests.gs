@@ -53,7 +53,7 @@ open class Issue5144StatementBinderHandleBackedTests {
             ScanFileForClrType(file, offenders)
         }
 
-        Assert.Equal(10, scannedFiles)
+        Assert.Equal(11, scannedFiles)
         if offenders.Count > 0 {
             let sb = StringBuilder()
             sb.AppendLine(
@@ -491,6 +491,34 @@ open class Issue5144StatementBinderHandleBackedTests {
         Assert.True(StatementBinderHandleQueries.IsCaughtBy(customExA, customExA))
         Assert.False(StatementBinderHandleQueries.IsCaughtBy(customExA, customExB))
         Assert.False(StatementBinderHandleQueries.AreSameImportedRuntimeType(customExA, customExB))
+    }
+
+    /// A base class in an assembly that was not supplied may derive from `System.Exception`, so `throw` accepts the type.
+    /// A chain that is known to its end without an exception type is refused, also when an interface of the type or a
+    /// type argument of a base class is missing.
+    @Fact
+    func IsExceptionType_HandleBacked_AcceptsOnlyAnExceptionOrAnUnknownBase() {
+        using let resolver = HandleResolver()
+        let set = BuildImageSetWithCustomImages(
+            BuildMissingReferencesImage("Missing5144User"),
+            BuildSimpleClassImage("KnownBase5144", "N5144", "Plain")
+        )
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let coreException = RequireType(coreLib, "System.Exception")
+        let user = set.FindModule("Missing5144User")!!
+        let orphan = RequireType(user, "N5144.Orphan")
+        let plain = RequireType(set.FindModule("KnownBase5144")!!, "N5144.Plain")
+        Assert.Null(orphan.ClrType)
+        Assert.Null(plain.ClrType)
+        Assert.False(StatementBinderHandleQueries.IsAssignableToExceptionType(orphan, coreException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsExceptionType(orphan, coreException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsExceptionType(coreException, coreException, resolver))
+        Assert.False(StatementBinderHandleQueries.IsExceptionType(plain, coreException, resolver))
+        for name in[]string{"N5144.WithMissingInterface", "N5144.WithMissingArgument"} {
+            let known = RequireType(user, name)
+            Assert.Null(known.ClrType)
+            Assert.False(StatementBinderHandleQueries.IsExceptionType(known, coreException, resolver), name)
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -4294,7 +4322,7 @@ open class Issue5144StatementBinderHandleBackedTests {
             typeof(System.Collections.ObjectModel.KeyedCollection[int32, string]),
             NullabilityFreeReason.TypeLiteral
         )
-        let legacyElem = cast[TypeSymbol?](tryGetIdxMethod.Invoke(binder, []object?{legacyKeyed}))
+        let legacyElem = cast[TypeSymbol?](tryGetIdxMethod.Invoke(binder, []object? {legacyKeyed}))
         Assert.NotNull(legacyElem)
         Assert.Equal(TypeSymbol.String, legacyElem)
 
@@ -4313,7 +4341,7 @@ open class Issue5144StatementBinderHandleBackedTests {
             )
         )
         Assert.Null(handleKeyed.ClrType)
-        let handleElem = cast[TypeSymbol?](tryGetIdxMethod.Invoke(binder, []object?{handleKeyed}))
+        let handleElem = cast[TypeSymbol?](tryGetIdxMethod.Invoke(binder, []object? {handleKeyed}))
         Assert.NotNull(handleElem)
         Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(TypeSymbol.String, handleElem))
         Assert.False(StatementBinderHandleQueries.AreSameImportedRuntimeType(TypeSymbol.Int32, handleElem))
@@ -4637,9 +4665,9 @@ open class Issue5144StatementBinderHandleBackedTests {
             typeof(Queue[object]).GetGenericTypeDefinition(),
             ImmutableArray.Create[TypeSymbol](itemClass)
         )
-        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{legacyImmSet})))
-        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{legacyHashSet})))
-        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{legacyQueue})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {legacyImmSet})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {legacyHashSet})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {legacyQueue})))
 
         // 2. Closed legacy HashSet<string> and Queue<int32>.
         let closedHashSet = TypeSymbol.FromClrTypeWithoutNullability(
@@ -4650,8 +4678,8 @@ open class Issue5144StatementBinderHandleBackedTests {
             typeof(Queue[int32]),
             NullabilityFreeReason.TypeLiteral
         )
-        Assert.Equal(TypeSymbol.String, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{closedHashSet})))
-        Assert.Equal(TypeSymbol.Int32, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{closedQueue})))
+        Assert.Equal(TypeSymbol.String, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {closedHashSet})))
+        Assert.Equal(TypeSymbol.Int32, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {closedQueue})))
 
         // 3. Handle-backed ConstructedMetadataTypeSymbol for ImmutableHashSet[Item], HashSet[Item], Queue[Item].
         let ctx = CompilationImportContext(set)
@@ -4686,9 +4714,9 @@ open class Issue5144StatementBinderHandleBackedTests {
             )
         )
         Assert.Null(mdImmSet.ClrType)
-        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{mdImmSet})))
-        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{mdHashSet})))
-        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{mdQueue})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {mdImmSet})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {mdHashSet})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {mdQueue})))
 
         // 4. Non-enumerable non-indexable generic KeyValuePair<int32, string> MUST still return nil (no arbitrary genArgs[0]).
         let kvpDef = RequireType(coreLib, "System.Collections.Generic.KeyValuePair`2")
@@ -4705,8 +4733,8 @@ open class Issue5144StatementBinderHandleBackedTests {
             typeof(KeyValuePair[int32, string]),
             NullabilityFreeReason.TypeLiteral
         )
-        Assert.Null(cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{mdKvp})))
-        Assert.Null(cast[TypeSymbol?](getElemMethod.Invoke(binder, []object?{legacyKvp})))
+        Assert.Null(cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {mdKvp})))
+        Assert.Null(cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {legacyKvp})))
 
         // 5. End-to-end narrowing invalidation in default `mlc` mode: `string.Join(",", set)` on sealed
         // `ImmutableHashSet[Item]` invokes `Item.ToString()`, which mutates `holder.Name = nil`, so
@@ -7024,7 +7052,7 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
         let recvCtor = recvTypeClass.GetConstructors(
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
         )[0]
-        let recvVal = recvCtor.Invoke([]object?{listOfHolder, nil})
+        let recvVal = recvCtor.Invoke([]object? {listOfHolder, nil})
         let elemStep = RegionReceiverStep(RegionReceiverStepKind.Element, nil)
         let listType = typeof(List[_]).MakeGenericType(recvTypeClass)
         let nextList = Activator.CreateInstance(listType)!!
@@ -7032,7 +7060,7 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
             "AddStepTypes",
             BindingFlags.Instance | BindingFlags.NonPublic
         )!!
-        let _ = addStepMethod.Invoke(stmtBinder, []object?{recvVal, elemStep, nextList})
+        let _ = addStepMethod.Invoke(stmtBinder, []object? {recvVal, elemStep, nextList})
         let countProp = listType.GetProperty("Count")!!
         let indexerProp = listType.GetProperty("Item")!!
         let count = cast[int32](countProp.GetValue(nextList)!!)
@@ -7040,7 +7068,7 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
         let symProp = recvTypeClass.GetProperty("Symbol")!!
         var sawHolder = false
         for var i = 0; i < count; i++ {
-            let entry = indexerProp.GetValue(nextList, []object?{i})!!
+            let entry = indexerProp.GetValue(nextList, []object? {i})!!
             let sym = cast[TypeSymbol?](symProp.GetValue(entry))
             if object.ReferenceEquals(sym, holder) {
                 sawHolder = true
@@ -9411,11 +9439,8 @@ func Probe(
             // TypeDef 2: spoofed System.Threading.Tasks.ValueTask (no methods)
             // TypeDef 3: spoofed System.IDisposable (1 method: Dispose)
             let spoofIfaceDispose = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 voidSigBlob,
@@ -9424,11 +9449,8 @@ func Probe(
             )
             // TypeDef 4: N5144.ExplicitSpoofDisposable (1 private method implementing spoofed IDisposable)
             let explicitSpoofDispose = mb.AddMethodDefinition(
-                MethodAttributes.Private |
-                    MethodAttributes.Final |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("System.IDisposable.Dispose"),
                 voidSigBlob,
@@ -9555,11 +9577,8 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let dispMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Final |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 mb.GetOrAddBlob(voidSig),
@@ -9567,11 +9586,8 @@ func Probe(
                 MetadataTokens.ParameterHandle(1)
             )
             let _ = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Final |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("DisposeAsync"),
                 mb.GetOrAddBlob(vtSig),
@@ -9615,11 +9631,8 @@ func Probe(
 
             // TypeDef 2: N5144.IResource (Dispose + DisposeAsync)
             let resDispose = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 voidSigBlob,
@@ -9627,11 +9640,8 @@ func Probe(
                 MetadataTokens.ParameterHandle(1)
             )
             let _ = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("DisposeAsync"),
                 vtSigBlob,
@@ -9641,11 +9651,8 @@ func Probe(
             // TypeDef 3: N5144.IDerivedResource (0 own methods, extends IResource)
             // TypeDef 4: spoofed System.IDisposable (Dispose)
             let spoofDispose = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 voidSigBlob,
@@ -9654,11 +9661,8 @@ func Probe(
             )
             // TypeDef 5: spoofed System.IAsyncDisposable (DisposeAsync)
             let spoofDisposeAsync = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("DisposeAsync"),
                 vtSigBlob,
@@ -9859,11 +9863,8 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let parentGetEnum = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("GetEnumerator"),
                 mb.GetOrAddBlob(getEnumSig),
@@ -9956,11 +9957,8 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let spoofGetEnum = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("GetEnumerator"),
                 mb.GetOrAddBlob(getEnumSig),
@@ -10076,6 +10074,45 @@ func Probe(
                 MetadataTokens.FieldDefinitionHandle(1),
                 mIntRet
             )
+            return SerializePe(mb)
+        }
+
+        /// Builds an assembly that needs the types `Absent.Base` and `Absent.IFace` of an assembly that no test supplies:
+        /// `Orphan` derives from the class, `WithMissingInterface` implements the interface, and `WithMissingArgument`
+        /// derives from `Box[Absent.Base]`.
+        private func BuildMissingReferencesImage(assemblyName string) []uint8 {
+            let (mb, _, objRef) = InitBuilder(assemblyName)
+            let missingRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("Missing5144"),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let absent = mb.GetOrAddString("Absent")
+            let baseRef = mb.AddTypeReference(missingRef, absent, mb.GetOrAddString("Base"))
+            let AddClass = (name string, parent EntityHandle) -> mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString(name),
+                parent,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = AddClass("Orphan", baseRef)
+            let _ = mb.AddInterfaceImplementation(
+                AddClass("WithMissingInterface", objRef),
+                mb.AddTypeReference(missingRef, absent, mb.GetOrAddString("IFace"))
+            )
+            let box = AddClass("Box`1", objRef)
+            let _ = mb.AddGenericParameter(box, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            let boxOfMissing = BlobBuilder()
+            let arguments = BlobEncoder(boxOfMissing)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(box, 1, isValueType: false)
+            arguments.AddArgument().Type(baseRef, isValueType: false)
+            let _ = AddClass("WithMissingArgument", mb.AddTypeSpecification(mb.GetOrAddBlob(boxOfMissing)))
             return SerializePe(mb)
         }
 
@@ -10266,11 +10303,8 @@ func Probe(
                 }
             )
             let parentDecon = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Deconstruct"),
                 mb.GetOrAddBlob(sig),
@@ -10677,11 +10711,8 @@ func Probe(
 
             // TypeDef 2: N5144.IExplicitRes (Dispose + DisposeAsync)
             let ifaceDispose = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 voidBlob,
@@ -10689,11 +10720,8 @@ func Probe(
                 MetadataTokens.ParameterHandle(1)
             )
             let ifaceDisposeAsync = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("DisposeAsync"),
                 vtBlob,
@@ -10702,11 +10730,8 @@ func Probe(
             )
             // TypeDef 3: N5144.ExplicitResImpl (only private explicit implementations)
             let implDispose = mb.AddMethodDefinition(
-                MethodAttributes.Private |
-                    MethodAttributes.Final |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("N5144.IExplicitRes.Dispose"),
                 voidBlob,
@@ -10714,11 +10739,8 @@ func Probe(
                 MetadataTokens.ParameterHandle(1)
             )
             let implDisposeAsync = mb.AddMethodDefinition(
-                MethodAttributes.Private |
-                    MethodAttributes.Final |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("N5144.IExplicitRes.DisposeAsync"),
                 vtBlob,
@@ -10727,11 +10749,8 @@ func Probe(
             )
             // TypeDef 4: spoofed System.IDisposable
             let spoofDispose = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 voidBlob,
@@ -10740,11 +10759,8 @@ func Probe(
             )
             // TypeDef 5: N5144.ExplicitSpoofImpl
             let spoofImplDispose = mb.AddMethodDefinition(
-                MethodAttributes.Private |
-                    MethodAttributes.Final |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.HideBySig |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("System.IDisposable.Dispose"),
                 voidBlob,
@@ -11178,11 +11194,7 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let dispMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("DisposeAsync"),
                 mb.GetOrAddBlob(dispSig),
@@ -11592,11 +11604,7 @@ func Probe(
                 }
             )
             let parentDecon = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Deconstruct"),
                 mb.GetOrAddBlob(parentDeconSig),
@@ -11711,11 +11719,7 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let dispMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 mb.GetOrAddBlob(dispSig),
@@ -11729,11 +11733,7 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let _ = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("DisposeAsync"),
                 mb.GetOrAddBlob(dispAsyncSig),
@@ -12180,11 +12180,7 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let dispMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 mb.GetOrAddBlob(dispSig),
@@ -12198,11 +12194,7 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let _ = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("DisposeAsync"),
                 mb.GetOrAddBlob(dispAsyncSig),
@@ -12269,11 +12261,7 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let dispMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("Dispose"),
                 mb.GetOrAddBlob(dispSig),
@@ -12287,11 +12275,7 @@ func Probe(
                 (p ParametersEncoder) -> { }
             )
             let dispAsyncMethod = mb.AddMethodDefinition(
-                MethodAttributes.Public |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot |
-                    MethodAttributes.HideBySig,
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
                 MethodImplAttributes.IL,
                 mb.GetOrAddString("DisposeAsync"),
                 mb.GetOrAddBlob(dispAsyncSig),
@@ -12702,10 +12686,7 @@ func Probe(
 
             // Field 2 (on DerivedInternal): internal const string Marker = null (Assembly = 3, shares bit 1 with Public = 6!)
             let internalField = mb.AddFieldDefinition(
-                FieldAttributes.Assembly |
-                    FieldAttributes.Static |
-                    FieldAttributes.Literal |
-                    FieldAttributes.HasDefault,
+                FieldAttributes.Assembly | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
                 mb.GetOrAddString("Marker"),
                 strSigHandle
             )

@@ -936,13 +936,10 @@ public class ExtLib
                 printed,
                 "Consumer-only fixture omits the referenced C# metadata library from emitted G#."
             )
-            Assert.True(
-                result.Success,
-                "Translated G# must round-trip. Errors:\n" + string.Join("\n", result.Errors) + `
+            Assert.True(result.Success, "Translated G# must round-trip. Errors:\n" + string.Join("\n", result.Errors) + `
 
 Printed:
-` + printed
-            )
+` + printed)
             return printed
         }
 

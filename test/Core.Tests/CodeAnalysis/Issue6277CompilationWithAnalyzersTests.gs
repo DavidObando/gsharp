@@ -872,7 +872,7 @@ shared class Tag {
             // returning IntPtr.Zero like the unoverridden base AssemblyLoadContext).
             let tie = Assert.Throws[System.Reflection.TargetInvocationException](
                 func() object? {
-                    return loadUnmanaged.Invoke(alc, []object?{"probe_native_6277"})
+                    return loadUnmanaged.Invoke(alc, []object? {"probe_native_6277"})
                 }
             )
             Assert.True(

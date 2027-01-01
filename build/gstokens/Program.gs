@@ -71,7 +71,8 @@ for path in args {
             // block, so two blocks with the same text cannot both match.
             var declaration = -1
             let adjacent = next < declarations.Count &&
-                source.GetLineIndex(declarations[next].Span.Start) == block.LastLine + 1
+                source.GetLineIndex(declarations[next].Span.Start) == block.LastLine +
+                1
             if adjacent && attached.TryGetValue(declarations[next], out var text) && text == block.Text {
                 declaration = declarations[next].Span.Start
             }

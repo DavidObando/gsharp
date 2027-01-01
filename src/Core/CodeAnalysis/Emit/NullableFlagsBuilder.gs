@@ -381,10 +381,12 @@ internal shared class NullableFlagsBuilder {
                     case rectangular is RectangularArrayTypeSymbol: cast[TypeSymbol](
                         RectangularArrayTypeSymbol.Get(Merge(rectangular.ElementType, elementLayout), rectangular.Rank)
                     )
-                    case nonSzImported is ImportedTypeSymbol
-                        when nonSzImported.Type is {IsArray: true, IsSZArray: false} nonSzClr &&
-                            nonSzImported.TypeArguments.Length == 1 &&
-                            nonSzClr.GetArrayRank() == 1:
+                    case nonSzImported is ImportedTypeSymbol when nonSzImported.Type is {
+                        IsArray: true,
+                        IsSZArray: false
+                    } nonSzClr &&
+                        nonSzImported.TypeArguments.Length == 1 &&
+                        nonSzClr.GetArrayRank() == 1:
                     MemberLookup.ConstructRankOneNonSzArray(
                         Merge(nonSzImported.TypeArguments[0], elementLayout),
                         nonSzClr
@@ -490,7 +492,8 @@ internal shared class NullableFlagsBuilder {
                             (
                                 layoutDefName.StartsWith("System.Func`", StringComparison.Ordinal) &&
                                     fn.ReturnType != TypeSymbol.Void &&
-                                    fn.ParameterTypes.Length + 1 == layoutArguments.Length
+                                    fn.ParameterTypes.Length +
+                                    1 == layoutArguments.Length
                             )
                     ) {
                     let mergedParams = ImmutableArray.CreateBuilder[TypeSymbol](fn.ParameterTypes.Length)
@@ -731,7 +734,8 @@ internal shared class NullableFlagsBuilder {
             type is ChannelTypeSymbol ||
             type is SequenceTypeSymbol ||
             type is AsyncSequenceTypeSymbol ||
-            type is DelegateTypeSymbol && type.TypeArguments.IsDefaultOrEmpty == false {
+            type is DelegateTypeSymbol &&
+            type.TypeArguments.IsDefaultOrEmpty == false {
             builder.Add(NotAnnotated)
             AppendGenericArguments(type, builder)
             return

@@ -5280,26 +5280,24 @@ internal class MemberLookup {
                     }
                     return TryGetDelegateFunctionTypeFromSymbol(annotatedBase, out functionType)
                 }
-                case imported is ImportedTypeSymbol
-                    when imported.OpenDefinition != nil &&
-                        !imported.TypeArguments.IsDefaultOrEmpty &&
-                        TryGetDelegateFunctionTypeFromOpenDefinition(
-                            imported.OpenDefinition,
-                            imported.TypeArguments,
-                            out functionType
-                        ) {
+                case imported is ImportedTypeSymbol when imported.OpenDefinition != nil &&
+                    !imported.TypeArguments.IsDefaultOrEmpty &&
+                    TryGetDelegateFunctionTypeFromOpenDefinition(
+                        imported.OpenDefinition,
+                        imported.TypeArguments,
+                        out functionType
+                    ) {
                     return true
                 }
                 case modified is MetadataModifiedTypeSymbol {
                     return TryGetDelegateFunctionTypeFromSymbol(modified.Unmodified, out functionType)
                 }
-                case _
-                    when ConversionMetadataHelpers.TryGetMetadataDelegateFunctionType(
-                        type,
-                        out functionType,
-                        out _,
-                        out _
-                    ) {
+                case _ when ConversionMetadataHelpers.TryGetMetadataDelegateFunctionType(
+                    type,
+                    out functionType,
+                    out _,
+                    out _
+                ) {
                     return true
                 }
                 default {
@@ -6424,7 +6422,7 @@ internal class MemberLookup {
             ) {
                 return metadataParamType
             }
-            let closedParameter = closedIndexer.GetIndexParameters()[parameterIndex]
+            let closedParameter = ClrNullability.GetIndexerParameter(closedIndexer, parameterIndex)
             if GetProjectionReceiverImportedType(targetType) is ImportedTypeSymbol imported &&
                 TryGetSymbolicDeclaringContext(
                     imported,
@@ -6434,9 +6432,8 @@ internal class MemberLookup {
                 ) &&
                 openDefinition != nil {
                 let openIndexer = FindOpenIndexerDefinition(openDefinition, closedIndexer)
-                let openParameters []?ParameterInfo = openIndexer?.GetIndexParameters()
-                if openParameters != nil && parameterIndex < openParameters.Length {
-                    let openParameter = openParameters[parameterIndex]
+                if openIndexer != nil {
+                    let openParameter = ClrNullability.GetIndexerParameter(openIndexer, parameterIndex)
                     let mapped = TupleElementNamesReader.ApplyNames(
                         NullableFlagsBuilder.MergeDeclarationNullability(
                             MapOpenClrTypeToSymbolic(
@@ -6445,7 +6442,7 @@ internal class MemberLookup {
                                 declaringTypeArguments
                             ),
                             openParameter.ParameterType,
-                            ClrNullability.ReadNullableFlags(openParameter, openIndexer)
+                            ClrNullability.ReadNullableFlags(openParameter, openParameter.Member)
                         ),
                         openParameter,
                         openParameter.ParameterType
@@ -6456,14 +6453,6 @@ internal class MemberLookup {
                         mapped
                     }
                 }
-            }
-            let closedParameterType = closedParameter.ParameterType
-            if closedParameterType.IsConstructedGenericType {
-                return ImportedTypeSymbol.GetConstructed(
-                    closedParameterType,
-                    closedParameterType.GetGenericTypeDefinition(),
-                    closedParameterType.GetGenericArguments().Select(TypeSymbol.FromClrType).ToImmutableArray()
-                )
             }
             return ClrNullability.GetParameterTypeSymbol(closedParameter)
         }
@@ -8956,8 +8945,9 @@ internal class MemberLookup {
                 return false
             }
             for var i = 0; i < firstParameters.Length; i++ {
-                if RefCapabilities.GetParameterRefKind(firstParameters[i]) !=
-                    RefCapabilities.GetParameterRefKind(secondParameters[i]) ||
+                if RefCapabilities.GetParameterRefKind(firstParameters[i]) != RefCapabilities.GetParameterRefKind(
+                    secondParameters[i]
+                ) ||
                     !SameTypeSymbol(
                         GetIndexerParameterTypeSymbol(targetType, first, i),
                         GetIndexerParameterTypeSymbol(targetType, second, i)
@@ -9064,7 +9054,7 @@ internal class MemberLookup {
                 let candParamIdx = Math.Min(i, candidateParameters.Length - 1)
                 let otherParamIdx = Math.Min(i, otherParameters.Length - 1)
                 let candidateIsByValue = RefCapabilities.GetParameterRefKind(candidateParameters[candParamIdx]) ==
-                    RefKind.None
+                RefKind.None
                 let otherIsByValue = RefCapabilities.GetParameterRefKind(otherParameters[otherParamIdx]) == RefKind.None
                 if candidateIsByValue != otherIsByValue {
                     if !candidateIsByValue {
@@ -9528,9 +9518,8 @@ internal class MemberLookup {
                         contextObject
                     )
                 }
-                case _
-                    when symbolicArg.TryGetStatedNullableUnderlying(out var nullableValueUnderlying) &&
-                        MemberLookupHandleQueries.IsImportedValueType(nullableValueUnderlying) {
+                case _ when symbolicArg.TryGetStatedNullableUnderlying(out var nullableValueUnderlying) &&
+                    MemberLookupHandleQueries.IsImportedValueType(nullableValueUnderlying) {
                     return BuildErasedNullableInContext(nullableValueUnderlying, contextObject)
                 }
                 case tuple is TupleTypeSymbol {
@@ -9956,10 +9945,7 @@ internal class MemberLookup {
             if ClrTypeUtilities.AreSame(genericMethod.DeclaringType, openDeclaringType) {
                 return genericMethod
             }
-            const bindingFlags = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Instance |
-                BindingFlags.Static
+            const bindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
             let candidate = ClrTypeUtilities.FindMetadataDefinition(
                 openDeclaringType,
                 genericMethod,
@@ -10352,7 +10338,7 @@ internal class MemberLookup {
             upper IReadOnlyList[TypeSymbol]?
         ) bool {
             var first TypeSymbol? = nil
-            for bounds in[]IReadOnlyList[TypeSymbol]?{exact, lower, upper} {
+            for bounds in[]IReadOnlyList[TypeSymbol]? {exact, lower, upper} {
                 if bounds == nil {
                     continue
                 }
@@ -10420,8 +10406,10 @@ internal class MemberLookup {
                 let strippedCandidate = StripReferenceNullableAnnotations(candidate)
                 if isUpperCandidate &&
                     (
-                        !object.ReferenceEquals(strippedBest, currentBest) !=
-                            !object.ReferenceEquals(strippedCandidate, candidate)
+                        !object.ReferenceEquals(strippedBest, currentBest) != !object.ReferenceEquals(
+                            strippedCandidate,
+                            candidate
+                        )
                     ) &&
                     DeclarationBinder.TypeSignaturesEquivalent(strippedBest, strippedCandidate) {
                     if bestIsUpper {

@@ -807,7 +807,8 @@ HEADER GitHubUrl(Owner string, Name string, PrNumber int32?) {
         Assert.Contains(
             header
                 .Replace("public ", string.Empty, StringComparison.Ordinal)
-                .Replace("sealed ", string.Empty, StringComparison.Ordinal) + " GitHubUrl",
+                .Replace("sealed ", string.Empty, StringComparison.Ordinal) +
+                " GitHubUrl",
             userPart,
             StringComparison.Ordinal
         )

@@ -908,9 +908,7 @@ func Run(flag bool) int32 {
     }
 }
 Console.WriteLine(Run(true))`, "", "run", "42"}
-            yield []object{
-                "r16_standalone_conditional_address_mismatched_top_level_nullability_rejected",
-                `import System
+            yield []object{"r16_standalone_conditional_address_mismatched_top_level_nullability_rejected", `import System
 
 func Run(flag bool) int32 {
     var a string = "ok"
@@ -918,11 +916,7 @@ func Run(flag bool) int32 {
     let p = &(flag ? a : b)
     return a.Length
 }
-Console.WriteLine(Run(true))`,
-                "GS0260@6:15",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(true))`, "GS0260@6:15", "reject", ""}
             yield []object{"r17_standalone_conditional_address_mismatched_nested_nullability_rejected", `import System
 import System.Collections.Generic
 
@@ -1010,9 +1004,7 @@ func Run2(flag bool, callback () -> bool) int32 {
     return 0
 }
 Console.WriteLine(Run1(true, () -> true) + Run2(true, () -> true))`, "", "run", "15"}
-            yield []object{
-                "r21_standalone_conditional_address_mismatched_nested_platform_nullability_rejected",
-                `import System
+            yield []object{"r21_standalone_conditional_address_mismatched_nested_platform_nullability_rejected", `import System
 import System.Collections.Generic
 
 @Oblivious
@@ -1033,11 +1025,7 @@ func Run(flag bool) int32 {
     let p = &(flag ? a : b)
     return a[0].Length
 }
-Console.WriteLine(Run(false))`,
-                "GS0260@19:15",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(false))`, "GS0260@19:15", "reject", ""}
             yield []object{"r22_while_composed_condition_keeps_bool_call_postcondition", `import System
 
 func Run(s string?, flag bool) int32 {
@@ -1069,9 +1057,7 @@ shared class Helper {
 }
 let g = Group(Object(), typeof(string).GetMethod("IsNullOrEmpty"))
 Console.WriteLine(Helper.Check(g))`, "", "run", "2"}
-            yield []object{
-                "r24_standalone_conditional_address_mismatched_top_level_platform_nullability_rejected",
-                `import System
+            yield []object{"r24_standalone_conditional_address_mismatched_top_level_platform_nullability_rejected", `import System
 
 @Oblivious
 class Legacy {
@@ -1085,14 +1071,8 @@ func Run(flag bool) int32 {
     let p = &(flag ? a : b)
     return b.Length
 }
-Console.WriteLine(Run(false))`,
-                "GS0260@12:15",
-                "reject",
-                ""
-            }
-            yield []object{
-                "r25_statement_invalidation_uses_entry_callable_aliases_after_expression_export",
-                `import System
+Console.WriteLine(Run(false))`, "GS0260@12:15", "reject", ""}
+            yield []object{"r25_statement_invalidation_uses_entry_callable_aliases_after_expression_export", `import System
 
 class C { var Value int32 = 1 }
 func Run(flag bool, callback () -> bool) int32 {
@@ -1111,11 +1091,7 @@ func Run(flag bool, callback () -> bool) int32 {
     }).Item1
     return x.Value
 }
-Console.WriteLine(Run(true, () -> true))`,
-                "GS0158@18:14",
-                "reject",
-                ""
-            }
+Console.WriteLine(Run(true, () -> true))`, "GS0158@18:14", "reject", ""}
             yield []object{"r26_while_bool_call_with_callback_effect_does_not_narrow_captured_local", `import System
 import System.Diagnostics.CodeAnalysis
 

@@ -106,7 +106,8 @@ internal partial class ExpressionBinder {
         let isNonNullableReferenceTarget = nullableType == nil &&
             Conversion.IsReferenceLikeTarget(boundRead.Type) &&
             (
-                unwrappedRead is BoundIndexExpression or BoundClrIndexExpression ||
+                unwrappedRead is BoundIndexExpression or
+                    BoundClrIndexExpression ||
                     (
                         unwrappedRead is BoundUserInstanceCallExpression userIdxRead &&
                             FindIndexerByGetter(
@@ -963,11 +964,10 @@ internal partial class ExpressionBinder {
                     return (read, write)
                 }
             }
-            case BoundUserInstanceCallExpression userIdx
-                when FindIndexerByGetter(
-                    userIdx.ConstrainedInterfaceType ?? userIdx.Receiver.Type,
-                    userIdx.Method
-                ) is {} userIndexer {
+            case BoundUserInstanceCallExpression userIdx when FindIndexerByGetter(
+                userIdx.ConstrainedInterfaceType ?? userIdx.Receiver.Type,
+                userIdx.Method
+            ) is {} userIndexer {
                 {
                     if userIndexer.SetterSymbol == nil &&
                         !(
@@ -1069,10 +1069,9 @@ internal partial class ExpressionBinder {
                     return (read, write)
                 }
             }
-            case BoundBaseClassCallExpression{IsSetterAccessor: false, Arguments: {IsEmpty: true}} baseRead
-                when(
-                    baseRead.Property ?? FindPropertyByGetter(baseRead.BaseClass, baseRead.Method)
-                ) is {} baseProperty {
+            case BoundBaseClassCallExpression{IsSetterAccessor: false, Arguments: {IsEmpty: true}} baseRead when(
+                baseRead.Property ?? FindPropertyByGetter(baseRead.BaseClass, baseRead.Method)
+            ) is {} baseProperty {
                 {
                     if !baseProperty.HasSetter {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, baseProperty.Name)
@@ -1113,8 +1112,10 @@ internal partial class ExpressionBinder {
                     return (baseRead, baseWrite)
                 }
             }
-            case BoundImportedInstanceCallExpression{IsNonVirtualBaseCall: true, Arguments: {IsEmpty: true}} clrBaseRead
-                when FindPropertyByGetter(clrBaseRead.Method) is {} clrBaseProperty {
+            case BoundImportedInstanceCallExpression{
+                IsNonVirtualBaseCall: true,
+                Arguments: {IsEmpty: true}
+            } clrBaseRead when FindPropertyByGetter(clrBaseRead.Method) is {} clrBaseProperty {
                 {
                     // The same derived-member visibility plain `base.P = v` uses:
                     // public, protected, or a friend assembly's internal setter.
@@ -1535,11 +1536,10 @@ internal partial class ExpressionBinder {
             case imported is BoundClrPropertyAccessExpression: imported.Receiver
             case tuple is BoundTupleElementAccessExpression: tuple.Receiver
             case index is BoundClrIndexExpression: index.Target
-            case userCall is BoundUserInstanceCallExpression
-                when FindIndexerByGetter(
-                    userCall.ConstrainedInterfaceType ?? userCall.Receiver.Type,
-                    userCall.Method
-                ) != nil: userCall.Receiver
+            case userCall is BoundUserInstanceCallExpression when FindIndexerByGetter(
+                userCall.ConstrainedInterfaceType ?? userCall.Receiver.Type,
+                userCall.Method
+            ) != nil: userCall.Receiver
             default: default(BoundExpression?)
         }
 
@@ -1748,8 +1748,8 @@ internal partial class ExpressionBinder {
                     case BoundConditionalAddressExpression{WhenTrueOperand: {} whenTrue} {
                         current = whenTrue
                     }
-                    case BoundVariableExpression{Variable: {} variable}
-                        when variable.IsReadOnly || RefCapabilities.IsReadOnlyReference(current) {
+                    case BoundVariableExpression{Variable: {} variable} when variable.IsReadOnly ||
+                        RefCapabilities.IsReadOnlyReference(current) {
                         return variable.Name
                     }
                     case BoundFieldAccessExpression{Field: {IsReadOnly: true} field} {
@@ -1758,8 +1758,8 @@ internal partial class ExpressionBinder {
                     case BoundFieldAccessExpression{Receiver: {} innerReceiver} {
                         current = innerReceiver
                     }
-                    case BoundClrPropertyAccessExpression{Member: FieldInfo field}
-                        when field.IsInitOnly || field.IsLiteral {
+                    case BoundClrPropertyAccessExpression{Member: FieldInfo field} when field.IsInitOnly ||
+                        field.IsLiteral {
                         return field.Name
                     }
                     case BoundClrPropertyAccessExpression{Receiver: {} innerReceiver} {
@@ -1791,11 +1791,10 @@ internal partial class ExpressionBinder {
                 "Item" + (tuple.Index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
             }
             case index is BoundClrIndexExpression: index.Indexer.Name
-            case userCall is BoundUserInstanceCallExpression
-                when FindIndexerByGetter(
-                    userCall.ConstrainedInterfaceType ?? userCall.Receiver.Type,
-                    userCall.Method
-                ) != nil: "this[]"
+            case userCall is BoundUserInstanceCallExpression when FindIndexerByGetter(
+                userCall.ConstrainedInterfaceType ?? userCall.Receiver.Type,
+                userCall.Method
+            ) != nil: "this[]"
             default: targetSyntax.SyntaxTree.Text.ToString(targetSyntax.Span)
         }
     }

@@ -533,8 +533,9 @@ internal partial class OverloadResolver {
             // (applies #1493 element coercion when packing).
             let sliceType = functionType.ParameterTypes[functionType.Arity - 1]
             var hasElementErrors = false
-            let argumentLocation(int32) -> TextLocation = (argumentIndex int32) -> if argumentIndex <
-                syntax.Arguments.Count {
+            let argumentLocation(int32) -> TextLocation = (argumentIndex int32) -> if argumentIndex < syntax
+                .Arguments
+                .Count {
                 syntax.Arguments[argumentIndex].Location
             } else {
                 syntax.Location
@@ -2265,7 +2266,8 @@ internal partial class OverloadResolver {
                     // path works.
                     let paramType = method.Parameters[i + parameterOffset].Type
                     if isVariadic &&
-                        i + parameterOffset == method.Parameters.Length - 1 &&
+                        i +
+                        parameterOffset == method.Parameters.Length - 1 &&
                         VariadicCarriers.GetElementType(paramType) is {} variadicInferElement &&
                         variadicInferElement != TypeSymbol.Error {
                         InferVariadicArguments(paramType, permutedArguments, i, substitution)

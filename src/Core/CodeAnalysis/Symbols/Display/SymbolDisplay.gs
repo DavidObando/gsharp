@@ -1154,7 +1154,7 @@ shared class SymbolDisplay {
                 let paramStructConstrained = i < openReflectionParams.Length &&
                     (
                         openReflectionParams[i].GenericParameterAttributes &
-                            GenericParameterAttributes.NotNullableValueTypeConstraint
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
                     ) != 0
                 if !MatchesProjectedReflectionType(
                     constructed.TypeArguments[i],
@@ -1702,9 +1702,8 @@ shared class SymbolDisplay {
             element = annotatedElement
         } else {
             element = switch type {
-                case imported is ImportedTypeSymbol
-                    when !imported.TypeArguments.IsDefault &&
-                        imported.TypeArguments.Length == 1: imported.TypeArguments[0]
+                case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefault &&
+                    imported.TypeArguments.Length == 1: imported.TypeArguments[0]
                 case _ is ImportedTypeSymbol: TypeSymbol.FromClrTypeWithoutNullability(
                     elementClr,
                     NullabilityFreeReason.TypeStructure

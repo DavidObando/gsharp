@@ -244,15 +244,11 @@ public static class UnrelatedExtensions
 
     @Fact
     func ContributingDeclarationGraph_SkipsNonPrimaryPartialSeeds() {
-        let printed = TranslateFile(
-            "B.RootAndNonPrimary.cs",
-            preservePartialParts: false,
-            ("A.CarrierPrimary.cs", `namespace Demo;
+        let printed = TranslateFile("B.RootAndNonPrimary.cs", preservePartialParts: false, ("A.CarrierPrimary.cs", `namespace Demo;
 
 public partial class Carrier
 {
-}`),
-            ("B.RootAndNonPrimary.cs", `namespace Demo;
+}`), ("B.RootAndNonPrimary.cs", `namespace Demo;
 
 public sealed class Root
 {
@@ -265,16 +261,14 @@ public partial class Carrier
     public sealed class Nested
     {
     }
-}`),
-            ("C.NestedExtensions.cs", `using System.Timers;
+}`), ("C.NestedExtensions.cs", `using System.Timers;
 
 namespace Demo;
 
 public static class NestedExtensions
 {
     public static int Measure(this Carrier.Nested value) => 1;
-}`)
-        )
+}`))
         Assert.Contains("import System.Threading", printed, StringComparison.Ordinal)
         Assert.True(!printed.Contains("import System.Timers", StringComparison.Ordinal), printed)
         Assert.Contains("class Root", printed, StringComparison.Ordinal)

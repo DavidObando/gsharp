@@ -201,12 +201,9 @@ static class P {
     func SynthesizedTypeArguments_KeepRequiredGenericInputAssertionAndOverload() {
         let source = ExplicitNullableCapture
             .Replace("public static class P", "public sealed class Marker { }\n    public static class P")
-            .Replace(
-                "static string IsNull<T>(T value) => (value is null).ToString();",
-                `static string IsNull<A, B>(A value, System.Collections.Generic.List<B> marker) =>
+            .Replace("static string IsNull<T>(T value) => (value is null).ToString();", `static string IsNull<A, B>(A value, System.Collections.Generic.List<B> marker) =>
             "generic:" + (value is null).ToString();
-        static string IsNull(object value, System.Collections.Generic.List<object> marker) => "wrong";`
-            )
+        static string IsNull(object value, System.Collections.Generic.List<object> marker) => "wrong";`)
             .Replace("IsNull(captured)", "IsNull(captured, new System.Collections.Generic.List<Marker>())")
             .Replace("pair = (default(T), 0);", "")
             .Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
@@ -240,11 +237,8 @@ static class P {
     @Fact
     func SiblingTypeParameterConstraints_KeepRequiredGenericInputAssertion() {
         let source = ExplicitNullableCapture
-            .Replace(
-                "static string IsNull<T>(T value) => (value is null).ToString();",
-                `static string IsNull<A, B>(A value, B marker) where B : System.Collections.Generic.List<A> =>
-            (value is null).ToString();`
-            )
+            .Replace("static string IsNull<T>(T value) => (value is null).ToString();", `static string IsNull<A, B>(A value, B marker) where B : System.Collections.Generic.List<A> =>
+            (value is null).ToString();`)
             .Replace("IsNull(captured)", "IsNull(captured, new System.Collections.Generic.List<T>())")
             .Replace("pair = (default(T), 0);", "")
             .Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));

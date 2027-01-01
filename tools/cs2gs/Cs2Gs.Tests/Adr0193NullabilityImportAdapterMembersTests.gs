@@ -19,11 +19,7 @@ import Xunit
 class Adr0193NullabilityImportAdapterMembersTests {
     @Fact
     func EveryAdapterMemberIsListedWithReasonAndHidesRawNullabilityEnums() {
-        const All = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.DeclaredOnly
+        const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
         let members = typeof(NullabilityImportAdapter)
             .Assembly
             .GetTypes()

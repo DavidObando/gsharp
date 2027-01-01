@@ -167,7 +167,7 @@ class Issue6640CorpusAppCountTests : IDisposable {
                 BindingFlags.NonPublic | BindingFlags.Static
             )
             Assert.NotNull(parse)
-            return parse!!.Invoke(nil, []object?{args, false})
+            return parse!!.Invoke(nil, []object? {args, false})
         }
     }
 }

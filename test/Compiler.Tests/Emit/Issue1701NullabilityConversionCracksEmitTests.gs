@@ -32,11 +32,8 @@ open class Issue1701NullabilityConversionCracksEmitTests {
         let source = "package Probe1701Block\nfunc Sink[T class](x T?) object -> x"
         let (exitCode, stderr) = TryCompile(source)
         Assert.NotEqual(0, exitCode)
-        Assert.True(
-            stderr.Contains("GS0154") || stderr.Contains("GS0155") || stderr.Contains("Cannot convert"),
-            (`expected a null-safety diagnostic, got:
-` + "$stderr")
-        )
+        Assert.True(stderr.Contains("GS0154") || stderr.Contains("GS0155") || stderr.Contains("Cannot convert"), (`expected a null-safety diagnostic, got:
+` + "$stderr"))
     }
 
     @Fact
@@ -52,11 +49,8 @@ open class Box { }
 func Sink[T Box](x T?) object -> x`
         let (exitCode, stderr) = TryCompile(source)
         Assert.NotEqual(0, exitCode)
-        Assert.True(
-            stderr.Contains("GS0154") || stderr.Contains("GS0155") || stderr.Contains("Cannot convert"),
-            (`expected a null-safety diagnostic, got:
-` + "$stderr")
-        )
+        Assert.True(stderr.Contains("GS0154") || stderr.Contains("GS0155") || stderr.Contains("Cannot convert"), (`expected a null-safety diagnostic, got:
+` + "$stderr"))
     }
 
     @Fact

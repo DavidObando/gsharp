@@ -103,7 +103,7 @@ Console.WriteLine((value & 1) == 0)
                 return "($left % ${random.Next(1, 17).ToString(CultureInfo.InvariantCulture)})"
             }
             let right = GenerateExpression(random, depth - 1, variables)
-            let operation = []string{"+", "-", "*", "^", "&", "|"}[random.Next(6)]
+            let operation = []string{"+", "-", "*", "^", "&", "|"} [random.Next(6)]
             return "($left $operation $right)"
         }
 
@@ -112,8 +112,8 @@ Console.WriteLine((value & 1) == 0)
             let right = GenerateExpression(random, depth: 1, variables)
             let otherLeft = GenerateExpression(random, depth: 1, variables)
             let otherRight = GenerateExpression(random, depth: 1, variables)
-            let comparison = []string{"<", "<=", "==", "!=", ">=", ">"}[random.Next(6)]
-            let otherComparison = []string{"<", "<=", "==", "!=", ">=", ">"}[random.Next(6)]
+            let comparison = []string{"<", "<=", "==", "!=", ">=", ">"} [random.Next(6)]
+            let otherComparison = []string{"<", "<=", "==", "!=", ">=", ">"} [random.Next(6)]
             let junction = if random.Next(2) == 0 { "&&" } else { "||" }
             return "(($left $comparison $right) $junction ($otherLeft $otherComparison $otherRight))"
         }

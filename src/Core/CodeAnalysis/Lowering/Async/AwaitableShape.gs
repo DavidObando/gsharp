@@ -187,8 +187,7 @@ class AwaitableShape {
             var implementsCritical = false
             for interfaceType in awaiterType.GetInterfaces() {
                 implementsNotify |= interfaceType.FullName == "System.Runtime.CompilerServices.INotifyCompletion"
-                implementsCritical |= interfaceType.FullName ==
-                    "System.Runtime.CompilerServices.ICriticalNotifyCompletion"
+                implementsCritical |= interfaceType.FullName == "System.Runtime.CompilerServices.ICriticalNotifyCompletion"
             }
             if !implementsNotify {
                 // Not awaitable — must at minimum implement INotifyCompletion.

@@ -816,8 +816,9 @@ Console.WriteLine("${a} ${b}")`
                     Assert.True(getterParams[0].IsIn)
                     Assert.Contains(
                         getterParams[0].CustomAttributes,
-                        (a CustomAttributeData) -> a.AttributeType.FullName ==
-                            "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                        (a CustomAttributeData) -> a
+                            .AttributeType
+                            .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
                     )
 
                     let setterParams = prop.SetMethod!!.GetParameters()
@@ -826,8 +827,9 @@ Console.WriteLine("${a} ${b}")`
                     Assert.True(setterParams[0].IsIn)
                     Assert.Contains(
                         setterParams[0].CustomAttributes,
-                        (a CustomAttributeData) -> a.AttributeType.FullName ==
-                            "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                        (a CustomAttributeData) -> a
+                            .AttributeType
+                            .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
                     )
                 }
             } finally {

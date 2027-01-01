@@ -157,10 +157,12 @@ open class Issue835TypeofIdentityRegressionGuardTests {
                     (i + 1 < line.Length && line[i + 1] == '"')
                 } else {
                     (
-                        i + 1 < line.Length &&
+                        i +
+                            1 < line.Length &&
                             line[i] == '$' &&
                             line[i + 1] == '@' &&
-                            i + 2 < line.Length &&
+                            i +
+                            2 < line.Length &&
                             line[i + 2] == '"'
                     )
                 }

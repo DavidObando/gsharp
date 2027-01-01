@@ -1213,8 +1213,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -1389,8 +1390,9 @@ namespace Library
                 CSharpToGSharpTranslator().TranslateDocument(document, context)
                 reported.AddRange(
                     context.Diagnostics.Where(
-                        (d TranslationDiagnostic) -> d.DiagnosticId ==
-                            CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                        (
+                            d TranslationDiagnostic
+                        ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                     )
                 )
             }
@@ -1670,8 +1672,9 @@ namespace Library
                 CSharpToGSharpTranslator().TranslateDocument(document, context)
                 reported.AddRange(
                     context.Diagnostics.Where(
-                        (d TranslationDiagnostic) -> d.DiagnosticId ==
-                            CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                        (
+                            d TranslationDiagnostic
+                        ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                     )
                 )
             }
@@ -1918,8 +1921,9 @@ namespace Library
             let diagnostics = context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             return (
@@ -2942,8 +2946,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4088,8 +4093,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4223,8 +4229,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4382,8 +4389,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4589,8 +4597,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4725,8 +4734,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -4836,8 +4846,9 @@ namespace Library
             let diags = context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             return (Diagnostics: diags, AliasEdgeVisits: edgeVisits)
@@ -4958,8 +4969,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -5096,8 +5108,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -5255,8 +5268,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -5389,8 +5403,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -10414,8 +10429,9 @@ class P
                     )
                 )
                 .Where(
-                    (a TriageArtifact) -> a.Diagnostic?.Id ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             let contractArtifact = Assert.Single(triageArtifacts)
@@ -10558,8 +10574,9 @@ class P { static void Main() { _ = new Value(); } }
                     )
                 )
                 .Where(
-                    (a TriageArtifact) -> a.Diagnostic?.Id ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             let assignNilDiag = Assert.Single(assignNilArtifacts)
@@ -10604,8 +10621,9 @@ class P { static void Main() { _ = new Value(); } }
                     )
                 )
                 .Where(
-                    (a TriageArtifact) -> a.Diagnostic?.Id ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             let repeatedHelperDiag = Assert.Single(repeatedHelperArtifacts)
@@ -10650,8 +10668,9 @@ class P { static void Main() { _ = new Value(); } }
                     )
                 )
                 .Where(
-                    (a TriageArtifact) -> a.Diagnostic?.Id ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
             let coalesceUdcDiag = Assert.Single(coalesceUdcArtifacts)
@@ -10834,8 +10853,9 @@ class P
                 }
                 let diags = artifacts
                     .Where(
-                        (a TriageArtifact) -> a.Diagnostic?.Id ==
-                            CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                        (a TriageArtifact) -> a
+                            .Diagnostic
+                            ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                     )
                     .ToList()
                 Assert.True(
@@ -11697,7 +11717,8 @@ class P
                             "True",
                             "True"
                         }
-                    ) + Environment.NewLine
+                    ) +
+                        Environment.NewLine
                 ),
                 LiteralConstructionRuntimeParity.RunDotnet(
                     []string{
@@ -12427,7 +12448,8 @@ class P
                             "73",
                             "74"
                         }
-                    ) + Environment.NewLine
+                    ) +
+                        Environment.NewLine
                 ),
                 round6NativeStdout
             )
@@ -12817,7 +12839,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "1"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -12848,7 +12871,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "null", "6"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -12879,7 +12903,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "3"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Theory
@@ -12919,7 +12944,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "null", "2:2"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Theory
@@ -12956,7 +12982,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "1"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -12982,7 +13009,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "2"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13016,7 +13044,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "7", "3"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13055,7 +13084,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "7", "2"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13091,7 +13121,8 @@ public static class P
 }`, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "null", "2"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13151,12 +13182,18 @@ public static class P
         Console.WriteLine(Payload().GetAwaiter().GetResult() == null);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Payload()!!", printed)
+}`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Payload()!!",
+                printed
+            )
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"null", "3", "3", "null", "True", "5"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13183,15 +13220,30 @@ public static class P
         Console.WriteLine(StructResult().Result == null);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (printed string) -> {
-            Assert.Contains("func Empty() Task[string]?", printed)
-            Assert.DoesNotContain("func Empty() Task[string?]?", printed)
-            Assert.Contains("func Both() Task[string?]?", printed)
-            Assert.DoesNotContain("ValueTask[string?]?", printed)
+}`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Empty() Task[string]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Empty() Task[string?]?",
+                printed
+            )
+            Assert.Contains(
+                "func Both() Task[string?]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "ValueTask[string?]?",
+                printed
+            )
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "2"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13224,13 +13276,22 @@ public static class P
         Console.WriteLine(NonNull().Result);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("Empty()!!", printed)
-            Assert.DoesNotContain("func NonNull() Task[int32]?", printed)
+}`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "Empty()!!",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func NonNull() Task[int32]?",
+                printed
+            )
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "2", "1"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     shared {
@@ -13283,8 +13344,9 @@ namespace Library
             return context
                 .Diagnostics
                 .Where(
-                    (d TranslationDiagnostic) -> d.DiagnosticId ==
-                        CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                 .ToList()
         }
@@ -13429,7 +13491,8 @@ public static class P
                             } else {
                                 []string{"True", "3", "null", "3"}
                             }
-                        ) + Environment.NewLine
+                        ) +
+                            Environment.NewLine
                     ),
                     expected
                 )
@@ -13559,17 +13622,38 @@ public static class P
         Console.WriteLine(Fallback().Result);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (printed string) -> {
-            Assert.Contains("func Forward() Task[int32]?", printed)
-            Assert.Contains("func Again() Task[int32]?", printed)
-            Assert.Contains("func TextForward() Task[string]?", printed)
-            Assert.DoesNotContain("Task[string?]", printed)
-            Assert.DoesNotContain("Empty()!!", printed)
-            Assert.DoesNotContain("func Fallback() Task[int32]?", printed)
+}`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Forward() Task[int32]?",
+                printed
+            )
+            Assert.Contains(
+                "func Again() Task[int32]?",
+                printed
+            )
+            Assert.Contains(
+                "func TextForward() Task[string]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Task[string?]",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Empty()!!",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Fallback() Task[int32]?",
+                printed
+            )
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "True", "True", "9", "5"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13648,16 +13732,34 @@ public static class P
         Console.WriteLine(AsyncForward().GetAwaiter().GetResult() == null);
         Console.WriteLine(calls);
     }
-}`, verifyTranslation: (printed string) -> {
-            Assert.Contains("func Empty() Task[string]?", printed)
-            Assert.DoesNotContain("func Empty() Task[string?]?", printed)
-            Assert.Contains("func Outer() Task[string?]?", printed)
-            Assert.Contains("func ResultOnly() Task[string?]", printed)
-            Assert.DoesNotContain("func ResultOnly() Task[string?]?", printed)
+}`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Empty() Task[string]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Empty() Task[string?]?",
+                printed
+            )
+            Assert.Contains(
+                "func Outer() Task[string?]?",
+                printed
+            )
+            Assert.Contains(
+                "func ResultOnly() Task[string?]",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func ResultOnly() Task[string?]?",
+                printed
+            )
         }, nullableContextOptions: NullableContextOptions.Disable, expectedOutput: string.Join(
             Environment.NewLine,
             []string{"True", "True", "True", "True", "4"}
-        ) + Environment.NewLine)
+        ) +
+            Environment.NewLine)
     }
 
     @Fact
@@ -13690,9 +13792,17 @@ public static class P
         Console.WriteLine(Local() == null);
         Console.WriteLine(reader() == null);
     }
-}`, verifyTranslation: (printed string) -> {
-            Assert.Contains("@return:MaybeNull", printed)
-            Assert.DoesNotContain("Value()!!", printed)
+}`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "@return:MaybeNull",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Value()!!",
+                printed
+            )
         })
     }
 
@@ -13732,19 +13842,57 @@ public static class P
         Console.WriteLine(Envelope() == null);
         Console.WriteLine(Plain());
     }
-}`, verifyTranslation: (printed string) -> {
-            Assert.Contains("func Missing() []?string", printed)
-            Assert.Contains("func Nested() []?string?", printed)
-            Assert.Contains("func Number() int32", printed)
-            Assert.DoesNotContain("func Number() int32?", printed)
-            Assert.Contains("func Reference[T class]() T?", printed)
-            Assert.Contains("func Identity[T](value T) T", printed)
-            Assert.DoesNotContain("func Identity[T](value T) T?", printed)
-            Assert.Contains("func StructIdentity[T struct](value T) T", printed)
-            Assert.Contains("func Envelope() Task[string]?", printed)
-            Assert.DoesNotContain("Task[string?]", printed)
-            Assert.Contains("func Plain() string", printed)
-            Assert.DoesNotContain("func Plain() string?", printed)
+}`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Missing() []?string",
+                printed
+            )
+            Assert.Contains(
+                "func Nested() []?string?",
+                printed
+            )
+            Assert.Contains(
+                "func Number() int32",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Number() int32?",
+                printed
+            )
+            Assert.Contains(
+                "func Reference[T class]() T?",
+                printed
+            )
+            Assert.Contains(
+                "func Identity[T](value T) T",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Identity[T](value T) T?",
+                printed
+            )
+            Assert.Contains(
+                "func StructIdentity[T struct](value T) T",
+                printed
+            )
+            Assert.Contains(
+                "func Envelope() Task[string]?",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Task[string?]",
+                printed
+            )
+            Assert.Contains(
+                "func Plain() string",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Plain() string?",
+                printed
+            )
         })
     }
 
@@ -13784,10 +13932,21 @@ public static class P
         Console.WriteLine(new Value().Read() == null);
         Console.WriteLine(new InheritedValue().Read());
     }
-}`, verifyTranslation: (printed string) -> {
-            Assert.Contains("func Read() string?", printed)
-            Assert.Contains("func Read() string? -> \"value\"", printed)
-            Assert.DoesNotContain("Read()!!", printed)
+}`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.Contains(
+                "func Read() string?",
+                printed
+            )
+            Assert.Contains(
+                "func Read() string? -> \"value\"",
+                printed
+            )
+            Assert.DoesNotContain(
+                "Read()!!",
+                printed
+            )
         })
     }
 
@@ -13828,14 +13987,34 @@ namespace Other
         public override string Covariant() => "covariant";
     }
 }
-`, verifyTranslation: (printed string) -> {
-            if printed.Contains("shared class Source") {
-                Assert.Contains("func Value() string? -> nil", printed)
-                Assert.Contains("func Value() string -> \"value\"", printed)
-                Assert.Contains("func Covariant() string -> \"covariant\"", printed)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            if printed
+                .Contains(
+                    "shared class Source"
+                ) {
+                Assert.Contains(
+                    "func Value() string? -> nil",
+                    printed
+                )
+                Assert.Contains(
+                    "func Value() string -> \"value\"",
+                    printed
+                )
+                Assert.Contains(
+                    "func Covariant() string -> \"covariant\"",
+                    printed
+                )
             }
-            Assert.Contains("func Read() string", printed)
-            Assert.DoesNotContain("func Read() string?", printed)
+            Assert.Contains(
+                "func Read() string",
+                printed
+            )
+            Assert.DoesNotContain(
+                "func Read() string?",
+                printed
+            )
         }, librarySource: `
 #nullable enable
 namespace Library

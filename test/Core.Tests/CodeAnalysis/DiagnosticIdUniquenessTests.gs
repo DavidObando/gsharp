@@ -66,14 +66,11 @@ open class DiagnosticIdUniquenessTests {
                 )
             )
             .ToArray()
-        Assert.True(
-            collisions.Length == 0,
-            `Duplicate diagnostic IDs found (each GS#### must map to exactly one message shape):
+        Assert.True(collisions.Length == 0, `Duplicate diagnostic IDs found (each GS#### must map to exactly one message shape):
 
 ` + string.Join(`
 
-`, collisions)
-        )
+`, collisions))
     }
 
     @Fact
@@ -139,8 +136,9 @@ open class DiagnosticIdUniquenessTests {
                     .DescendantNodes()
                     .OfType[AccessorExpressionSyntax]()
                     .Where(
-                        (access AccessorExpressionSyntax) -> GSharpSourceSyntax.SimpleName(access.LeftPart) ==
-                            "DiagnosticDescriptors"
+                        (access AccessorExpressionSyntax) -> GSharpSourceSyntax.SimpleName(
+                            access.LeftPart
+                        ) == "DiagnosticDescriptors"
                     ) {
                     let descriptorName = GSharpSourceSyntax.SimpleName(access.RightPart)
                     if descriptorNames.Contains(descriptorName) {
@@ -279,11 +277,8 @@ open class DiagnosticIdUniquenessTests {
                 .Where((group IGrouping[string, Match]) -> group.Count() != 1)
                 .Select((group IGrouping[string, Match]) -> "${group.Key}: ${group.Count()} rows")
                 .ToArray()
-            Assert.True(
-                documentedRows.Length == documentedSeverityGroups.Length,
-                ("$referencePath" + ` contains duplicate diagnostic rows:
-`) + string.Join("\n", duplicateRows)
-            )
+            Assert.True(documentedRows.Length == documentedSeverityGroups.Length, ("$referencePath" + ` contains duplicate diagnostic rows:
+`) + string.Join("\n", duplicateRows))
             let conflictingSeverities = documentedSeverityGroups
                 .Select(
                     (group IGrouping[string, Match]) -> (
@@ -294,11 +289,8 @@ open class DiagnosticIdUniquenessTests {
                 .Where((item(Id string, Severities[]string)) -> item.Item2.Length > 1)
                 .Select((item(Id string, Severities[]string)) -> "${item.Item1}: ${string.Join(", ", item.Item2)}")
                 .ToArray()
-            Assert.True(
-                conflictingSeverities.Length == 0,
-                ("$referencePath" + ` documents diagnostics with conflicting severities:
-`) + string.Join("\n", conflictingSeverities)
-            )
+            Assert.True(conflictingSeverities.Length == 0, ("$referencePath" + ` documents diagnostics with conflicting severities:
+`) + string.Join("\n", conflictingSeverities))
             let documentedSeverities = documentedSeverityGroups.ToDictionary(
                 func(group IGrouping[string, Match]) string {
                     return group.Key
@@ -323,14 +315,11 @@ open class DiagnosticIdUniquenessTests {
                 .OrderBy((id string) -> id, StringComparer.Ordinal)
                 .Select((id string) -> "$id: expected ${expectedSeverities[id]}, found ${documentedSeverities[id]}")
                 .ToArray()
-            Assert.True(
-                missing.Length == 0 && unexpected.Length == 0 && mismatched.Length == 0,
-                ("$referencePath" + ` is out of sync with compiler diagnostics:
+            Assert.True(missing.Length == 0 && unexpected.Length == 0 && mismatched.Length == 0, ("$referencePath" + ` is out of sync with compiler diagnostics:
 `) + (`Missing from ` + "$referencePath" + `: ` + "${string.Join(", ", missing)}" + `
 `) + (`Unexpected in ` + "$referencePath" + `: ` + "${string.Join(", ", unexpected)}" + `
 `) + (`Severity mismatches in ` + "$referencePath" + `:
-` + "${string.Join("\n", mismatched)}")
-            )
+` + "${string.Join("\n", mismatched)}"))
             return documentedSeverityGroups.ToDictionary(
                 func(group IGrouping[string, Match]) string {
                     return group.Key

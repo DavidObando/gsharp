@@ -57,12 +57,9 @@ public static class Resolver
         Assert.Contains("trailingParameterCountToIgnore((MethodBase)->int32)?=nil", compact, StringComparison.Ordinal)
         Assert.DoesNotContain("trailingParameterCountToIgnore((T)->int32)?", compact, StringComparison.Ordinal)
         let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
-        Assert.True(
-            result!!.Success,
-            "Translated G# must round-trip. Errors:\n" + string.Join("\n", result!!.Errors) + `
+        Assert.True(result!!.Success, "Translated G# must round-trip. Errors:\n" + string.Join("\n", result!!.Errors) + `
 
 Printed:
-` + printed
-        )
+` + printed)
     }
 }

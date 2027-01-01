@@ -285,7 +285,7 @@ func Issue1631IdUse(n int32) int32 -> Issue1631IdF(n)
             .Binding
             .OverloadResolution
             .ClrOverloadResolution
-            .Resolve([]System.Reflection.MethodInfo{b1In, b1Val}, []System.Type?{typeof(int32), typeof(int32)})
+            .Resolve([]System.Reflection.MethodInfo{b1In, b1Val}, []System.Type? {typeof(int32), typeof(int32)})
         Assert.Equal(
             GSharp.Core.CodeAnalysis.Binding.OverloadResolution.ClrOverloadResolution.ResolutionOutcome.Resolved,
             b1Res.Outcome
@@ -304,7 +304,7 @@ func Issue1631IdUse(n int32) int32 -> Issue1631IdF(n)
             .Binding
             .OverloadResolution
             .ClrOverloadResolution
-            .Resolve([]System.Reflection.MethodInfo{split1, split2}, []System.Type?{typeof(int32), typeof(int32)})
+            .Resolve([]System.Reflection.MethodInfo{split1, split2}, []System.Type? {typeof(int32), typeof(int32)})
         Assert.Equal(
             GSharp.Core.CodeAnalysis.Binding.OverloadResolution.ClrOverloadResolution.ResolutionOutcome.Ambiguous,
             splitRes.Outcome

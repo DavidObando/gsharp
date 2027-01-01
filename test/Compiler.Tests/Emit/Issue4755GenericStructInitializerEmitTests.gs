@@ -375,10 +375,7 @@ class Api {
                 Assert.Equal(tree.ReturnType, hidden!!.DeclaringType)
                 AssertNativeConsumer(directory, emitted, "MarkerTree4755.Api", expected, native)
                 if markers > 0 {
-                    let consumer = EmitCSharp(
-                        directory,
-                        "NativeAuthoredMarkerControl4755",
-                        (`public static class NativeAuthoredMarkerControl4755
+                    let consumer = EmitCSharp(directory, "NativeAuthoredMarkerControl4755", (`public static class NativeAuthoredMarkerControl4755
 {
     public static string Run()
     {
@@ -388,10 +385,7 @@ class Api {
         return NativeMarkerTree4755.Effects.Describe(
             first.Value, second.Value, first.ReadHidden(), second.ReadHidden());
     }
-}`),
-                        native,
-                        emitted
-                    )
+}`), native, emitted)
                     IlVerifier.Verify(consumer, []string{native, emitted})
                     Assert.Equal(
                         "99/99/3/3/HICHIC/4/0/2",

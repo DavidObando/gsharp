@@ -6,6 +6,8 @@
 - **Supersedes (partially)**: ADR-0086 §2 — the v1 marshalling table is no longer the only way to override CLR marshalling defaults; the per-parameter `@MarshalAs(UnmanagedType.…)` annotation lets users opt into LPWStr/UTF8Str/SafeArray/etc.
 - **Related**: ADR-0086 (`@DllImport` P/Invoke), ADR-0092 (`@LibraryImport` source-generator-shaped P/Invoke), ADR-0093 (struct / class marshalling), ADR-0094 (`ref` / `out` / `in` parameter marshalling), ADR-0095 (function-pointer marshalling), issue #762, parent #706, prior PRs #727 (ADR-0086), #758 (ADR-0092), #759 (ADR-0093), #760 (ADR-0094), #761 (ADR-0095).
 
+> [ADR-0243](0243-runtime-marshalling-formatted-nonblittable-aggregates.md) defines the `MarshalAs` rules for formatted aggregates and for declarations with runtime marshalling disabled.
+
 ## Context
 
 ADR-0086 v1 fixed each parameter's unmanaged form to the CLR default for the parameter's G# type — `string` ⇒ `LPSTR` (per `CharSet`), `bool` ⇒ `BOOL` (4-byte Windows BOOL), `[]T` ⇒ `LPArray`, etc. That covers the bulk of POSIX / Windows API surface but misses several common cases that real interop code needs:

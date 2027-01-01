@@ -69,9 +69,7 @@ class Issue3848GeneratedArrayElementPromotionTests {
     /// `!!`, so the assertion is on what the driver gets back.
     @Fact
     func TranslatedGeneratedArrayElement_HoldsTheNullInsteadOfThrowing() {
-        Assert.Equal(
-            DriverNullResult,
-            RunDriver("TranslatedGeneratedArrayElement_HoldsTheNullInsteadOfThrowing", `namespace Repro
+        Assert.Equal(DriverNullResult, RunDriver("TranslatedGeneratedArrayElement_HoldsTheNullInsteadOfThrowing", `namespace Repro
 {
     public static class Driver
     {
@@ -88,8 +86,7 @@ class Issue3848GeneratedArrayElementPromotionTests {
             }
         }
     }
-}`, ("Models.cs", GeneratedModelSource), ("Lens.cs", LensSource))
-        )
+}`, ("Models.cs", GeneratedModelSource), ("Lens.cs", LensSource)))
     }
 
     /// The same repro read as shapes, and the ADR-0132 axis decision. The
@@ -147,9 +144,7 @@ class Issue3848GeneratedArrayElementPromotionTests {
     /// #3787/#3771 failure mode this rule must not reintroduce.
     @Fact
     func TranslatedHandAuthoredArraySink_StillThrowsOnTheNullElement() {
-        Assert.Equal(
-            DriverThrewResult,
-            RunDriver("TranslatedHandAuthoredArraySink_StillThrowsOnTheNullElement", `namespace Repro
+        Assert.Equal(DriverThrewResult, RunDriver("TranslatedHandAuthoredArraySink_StillThrowsOnTheNullElement", `namespace Repro
 {
     public static class Driver
     {
@@ -166,8 +161,7 @@ class Issue3848GeneratedArrayElementPromotionTests {
             }
         }
     }
-}`, ("Handwritten.cs", HandAuthoredModelSource), ("HandLens.cs", HandAuthoredLensSource))
-        )
+}`, ("Handwritten.cs", HandAuthoredModelSource), ("HandLens.cs", HandAuthoredLensSource)))
     }
 
     /// SYMMETRY, and the reason the write-site half is gated on the DECLARATION
@@ -179,10 +173,7 @@ class Issue3848GeneratedArrayElementPromotionTests {
     /// of break #3930's conversion-operator regression was.
     @Fact
     func SecondWriteWithoutANullElement_WidensWithThePromotedSlot() {
-        let printed = Translate(
-            ("Models.cs", GeneratedModelSource),
-            ("Lens.cs", LensSource),
-            ("Other.cs", `namespace Repro
+        let printed = Translate(("Models.cs", GeneratedModelSource), ("Lens.cs", LensSource), ("Other.cs", `namespace Repro
 {
     public static class Other
     {
@@ -194,8 +185,7 @@ class Issue3848GeneratedArrayElementPromotionTests {
             Offsets = [1],
         };
     }
-}`)
-        )
+}`))
         Assert.Contains("Arguments: []object?{\"a\", 1}", printed["Other.cs"], StringComparison.Ordinal)
         // ... and only the slot the evidence names. `Tags` has no maybe-null
         // write anywhere in the run, so its literal stays narrow.

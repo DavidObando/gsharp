@@ -96,7 +96,8 @@ internal shared class SelfMigratedCompilerSource {
     private func IsDefaultRootPath(fullPath string) bool {
         let root = Path
             .GetFullPath(TestFixtureSource.Root)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+            Path.DirectorySeparatorChar
         return fullPath.StartsWith(root, StringComparison.Ordinal)
     }
 

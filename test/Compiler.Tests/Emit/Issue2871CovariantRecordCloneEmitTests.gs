@@ -145,8 +145,9 @@ open class Middle : Base {
                     Assert.True((middleDefinition.Attributes & TypeAttributes.Abstract) != 0)
                     Assert.DoesNotContain(
                         middleDefinition.GetMethods(),
-                        (handle MethodDefinitionHandle) -> reader.GetString(reader.GetMethodDefinition(handle).Name) ==
-                            "<Clone>$$"
+                        (handle MethodDefinitionHandle) -> reader.GetString(
+                            reader.GetMethodDefinition(handle).Name
+                        ) == "<Clone>$$"
                     )
                 }
             }
@@ -451,8 +452,9 @@ public static class Probe
                 .GetTypeDefinition(typeHandle)
                 .GetMethods()
                 .Where(
-                    (handle MethodDefinitionHandle) -> reader.GetString(reader.GetMethodDefinition(handle).Name) ==
-                        ".ctor"
+                    (handle MethodDefinitionHandle) -> reader.GetString(
+                        reader.GetMethodDefinition(handle).Name
+                    ) == ".ctor"
                 )
                 .Single(
                     (handle MethodDefinitionHandle) -> {

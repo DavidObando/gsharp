@@ -1061,7 +1061,7 @@ class BAttribute : Attribute {}`
                     expected = contracts
                 }
                 let probe = types.Single((type Type) -> type.Name == "Probe`1").MakeGenericType(typeof(int32))
-                Assert.Equal(42, probe.GetMethod("Identity")!!.Invoke(nil, []object?{42}))
+                Assert.Equal(42, probe.GetMethod("Identity")!!.Invoke(nil, []object? {42}))
                 Assert.Equal(
                     17,
                     probe
@@ -1193,7 +1193,7 @@ class BAttribute : Attribute {}`
                 let read = contract.GetMethod("Read")!!
                 Assert.Equal(nested, Assert.Single(read.GetParameters()).ParameterType)
                 let implementation = types.Single((type Type) -> type.Name == "Implementation")
-                read.Invoke(Activator.CreateInstance(implementation), []object?{Activator.CreateInstance(nested)!!})
+                read.Invoke(Activator.CreateInstance(implementation), []object? {Activator.CreateInstance(nested)!!})
             } else {
                 let result = types.Single(
                     (type Type) -> type.Name == if kind == "constraint" { "Consumer`1" } else { "Consumer" }

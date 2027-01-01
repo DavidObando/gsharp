@@ -1923,7 +1923,7 @@ partial class CSharpToGSharpTranslator {
                         .GetAttributes()
                         .Any(
                             (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() ==
-                                "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
+                            "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
                         )
                 )
         }
@@ -1937,7 +1937,7 @@ partial class CSharpToGSharpTranslator {
                 .GetAttributes()
                 .Any(
                     (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() ==
-                        "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
+                    "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
                 )
 
         private func UsesRecordDeconstructionAdapter(
@@ -3473,8 +3473,12 @@ partial class CSharpToGSharpTranslator {
                             ?.GetSyntax() is VariableDeclaratorSyntax{
                                 Initializer: {Value: {} initializer}
                             } declarator &&
-                        declarator.Ancestors().OfType[VariableDeclarationSyntax]().FirstOrDefault()?.Type.IsVar ==
-                            true {
+                        declarator
+                            .Ancestors()
+                            .OfType[VariableDeclarationSyntax]()
+                            .FirstOrDefault()
+                            ?.Type
+                            .IsVar == true {
                         targetType = this.context.GetRawCSharpExpressionType(
                             initializer,
                             RawRoslynTypeReason.SyntaxDispatch
@@ -3574,7 +3578,8 @@ partial class CSharpToGSharpTranslator {
                 discardCandidate.Identifier.ValueText == "_" &&
                 this.IsTrueDiscard(discardCandidate)
         ) ||
-            targetExpr is DeclarationExpressionSyntax && targetExpr.Designation is DiscardDesignationSyntax
+            targetExpr is DeclarationExpressionSyntax &&
+            targetExpr.Designation is DiscardDesignationSyntax
 
         // True when every immediate element is a discard. A nested tuple must
         // recurse because its corresponding value may use a custom Deconstruct.
@@ -3881,7 +3886,8 @@ partial class CSharpToGSharpTranslator {
                         TranslationContext.GetRawCSharpFieldType(
                             rhsTupleType.TupleElements[i],
                             RawRoslynTypeReason.SyntaxDispatch
-                        ) is INamedTypeSymbol and {IsTupleType: true}
+                        ) is INamedTypeSymbol and
+                            {IsTupleType: true}
                     )
                 let needsRealTemp = forceRealTemps ||
                     (!sideEffectFreeAllDiscardTuple && !this.IsDeconstructionDiscard(targetExpr))
@@ -4225,7 +4231,8 @@ partial class CSharpToGSharpTranslator {
             }
             let structural = anchor is TupleExpressionSyntax ||
                 anchor is ParenthesizedVariableDesignationSyntax ||
-                anchor is DeclarationExpressionSyntax && anchor.Designation is ParenthesizedVariableDesignationSyntax
+                anchor is DeclarationExpressionSyntax &&
+                anchor.Designation is ParenthesizedVariableDesignationSyntax
             return leaf + (if structural { "Tuple" } else { "Value" })
         }
 
@@ -4418,8 +4425,8 @@ partial class CSharpToGSharpTranslator {
                         TranslationContext
                             .GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
                             .IsReferenceType &&
-                            this.TryGetRefStorageSlot(local, 0) is {} slot &&
-                            this.RefStorageIsNullable(slot, includeArrays: true)
+                        this.TryGetRefStorageSlot(local, 0) is {} slot &&
+                        this.RefStorageIsNullable(slot, includeArrays: true)
                 ) {
                 return false
             }
@@ -5347,7 +5354,8 @@ partial class CSharpToGSharpTranslator {
         shared {
             private func OperationExpression(operation IOperation) ExpressionSyntax? {
                 var operation = operation
-                if operation is IInstanceReferenceOperation && operation.IsImplicit == true ||
+                if operation is IInstanceReferenceOperation &&
+                    operation.IsImplicit == true ||
                     operation is IMethodReferenceOperation {
                     return nil
                 }

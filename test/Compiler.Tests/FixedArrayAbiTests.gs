@@ -294,8 +294,9 @@ using System.Reflection;
             newer
                 .GetCustomAttributesData()
                 .Single(
-                    (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                        "System.Reflection.AssemblyFileVersionAttribute"
+                    (attribute CustomAttributeData) -> attribute
+                        .AttributeType
+                        .FullName == "System.Reflection.AssemblyFileVersionAttribute"
                 )
                 .ConstructorArguments[0]
                 .Value
@@ -328,7 +329,7 @@ using System.Reflection;
             let foreignList = Activator.CreateInstance(typeof(List[_]).MakeGenericType(foreign))!!
             Assert.Throws[ArgumentException](
                 () ->
-                loaded[2].GetType("FixedConsumer.Consumer")!!.GetMethod("Take1")!!.Invoke(nil, []object?{foreignList})
+                loaded[2].GetType("FixedConsumer.Consumer")!!.GetMethod("Take1")!!.Invoke(nil, []object? {foreignList})
             )
         } finally {
             other.Unload()
@@ -2214,10 +2215,8 @@ namespace ValidTypeAttrNs {
             .MethodSignature(isInstanceMethod: true)
             .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let flowCtorHandle = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(flowCtorSig),
@@ -2358,10 +2357,8 @@ namespace ValidTypeAttrNs {
             .MethodSignature(isInstanceMethod: true)
             .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let flowCtorHandle = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(flowCtorSig),
@@ -2639,10 +2636,8 @@ namespace ValidTypeAttrNs {
         ctorSig.WriteCompressedInteger(MetadataTokens.GetRowNumber(wideEnumType) << 2)
         ctorSig.WriteByte(0x1C)
         let attrCtorHandle = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(ctorSig),
@@ -3104,7 +3099,7 @@ public static class ValidDecimalOptionalApi {
             System
                 .Reflection
                 .Emit
-                .CustomAttributeBuilder(metaCtor, []object?{FixedArrayAbi.CapabilityKey, FixedArrayAbi.Revision})
+                .CustomAttributeBuilder(metaCtor, []object? {FixedArrayAbi.CapabilityKey, FixedArrayAbi.Revision})
         )
         let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(asmBuilder).ToImmutableArray()
         using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
@@ -3207,10 +3202,8 @@ public static class ValidDecimalOptionalApi {
             .MethodSignature(isInstanceMethod: true)
             .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let decCtorHandle = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(decCtorSig),
@@ -3355,10 +3348,8 @@ public static class ValidDecimalOptionalApi {
             .MethodSignature(isInstanceMethod: true)
             .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Object())
         let nullableCtorHandle = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(nullableCtorSig),
@@ -3994,17 +3985,17 @@ using System.Runtime.CompilerServices;
             BindingFlags.Static | BindingFlags.NonPublic
         )!!
         let parsedTargetsType = validateClosure.GetParameters()[2].ParameterType
-        let parsedTargets = Activator.CreateInstance(parsedTargetsType, []object?{StringComparer.OrdinalIgnoreCase})!!
+        let parsedTargets = Activator.CreateInstance(parsedTargetsType, []object? {StringComparer.OrdinalIgnoreCase})!!
         let validatedKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
         let resolvedTargetsType = validateClosure.GetParameters()[4].ParameterType
         let resolvedTargets = Activator.CreateInstance(resolvedTargetsType)!!
-        validateClosure.Invoke(nil, []object?{facade, resolver, parsedTargets, validatedKeys, resolvedTargets})
+        validateClosure.Invoke(nil, []object? {facade, resolver, parsedTargets, validatedKeys, resolvedTargets})
         let _ = alc.LoadFromStream(MemoryStream(replacementBytes, writable: false))
         let abi = FixedArrayAbi(owner)
         let sigArgs = if validateSigs.GetParameters().Length == 5 {
-            []object?{facade, resolver, abi, parsedTargets, resolvedTargets}
+            []object? {facade, resolver, abi, parsedTargets, resolvedTargets}
         } else {
-            []object?{facade, resolver, abi, parsedTargets}
+            []object? {facade, resolver, abi, parsedTargets}
         }
         let ex = Assert.Throws[TargetInvocationException](() -> validateSigs.Invoke(nil, sigArgs))
         Assert.True(
@@ -4093,11 +4084,11 @@ using System.Runtime.CompilerServices;
             BindingFlags.Static | BindingFlags.NonPublic
         )!!
         let parsedTargetsType = validateClosure.GetParameters()[2].ParameterType
-        let parsedTargets = Activator.CreateInstance(parsedTargetsType, []object?{StringComparer.OrdinalIgnoreCase})!!
+        let parsedTargets = Activator.CreateInstance(parsedTargetsType, []object? {StringComparer.OrdinalIgnoreCase})!!
         let validatedKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
         let resolvedTargetsType = validateClosure.GetParameters()[4].ParameterType
         let resolvedTargets = Activator.CreateInstance(resolvedTargetsType)!!
-        validateClosure.Invoke(nil, []object?{facade, resolver, parsedTargets, validatedKeys, resolvedTargets})
+        validateClosure.Invoke(nil, []object? {facade, resolver, parsedTargets, validatedKeys, resolvedTargets})
         let facadeKey = resolver.GetAssemblyIdentityKey(facade)
         let serializedSpec = if rollForward {
             targetName + ", Version=3.0.0.0, Culture=neutral, PublicKeyToken=null"
@@ -4108,13 +4099,13 @@ using System.Runtime.CompilerServices;
         if injectConcurrent {
             let _ = alc.LoadFromStream(MemoryStream(replacementBytes, writable: false))
             let ex = Assert.Throws[TargetInvocationException](
-                () -> resolveSerialized.Invoke(nil, []object?{facade, facadeKey, asmInfo, resolver, resolvedTargets})
+                () -> resolveSerialized.Invoke(nil, []object? {facade, facadeKey, asmInfo, resolver, resolvedTargets})
             )
             Assert.IsType[InvalidDataException](ex.InnerException)
             Assert.Contains("changed after preflight", ex.InnerException!!.Message, StringComparison.Ordinal)
             let abi = FixedArrayAbi(owner)
             let sigEx = Assert.Throws[TargetInvocationException](
-                () -> validateSigs.Invoke(nil, []object?{facade, resolver, abi, parsedTargets, resolvedTargets})
+                () -> validateSigs.Invoke(nil, []object? {facade, resolver, abi, parsedTargets, resolvedTargets})
             )
             Assert.True(
                 sigEx.InnerException is FileLoadException || sigEx.InnerException is InvalidDataException,
@@ -4124,11 +4115,11 @@ using System.Runtime.CompilerServices;
         } else {
             let resolved = resolveSerialized.Invoke(
                 nil,
-                []object?{facade, facadeKey, asmInfo, resolver, resolvedTargets}
+                []object? {facade, facadeKey, asmInfo, resolver, resolvedTargets}
             )
             Assert.NotNull(resolved)
             let abi = FixedArrayAbi(owner)
-            let _ = validateSigs.Invoke(nil, []object?{facade, resolver, abi, parsedTargets, resolvedTargets})
+            let _ = validateSigs.Invoke(nil, []object? {facade, resolver, abi, parsedTargets, resolvedTargets})
         }
     }
 
@@ -6199,7 +6190,7 @@ using System.Runtime.CompilerServices;
             var rejected = false
             start.SignalAndWait()
             try {
-                capturedAsm = cast[Assembly](loadCaptured.Invoke(alc, []object?{probeTargetPath, v1Bytes})!!)
+                capturedAsm = cast[Assembly](loadCaptured.Invoke(alc, []object? {probeTargetPath, v1Bytes})!!)
             } catch (ex TargetInvocationException) when ex.InnerException is InvalidDataException {
                 rejected = true
             }
@@ -6664,7 +6655,7 @@ using System.Runtime.CompilerServices;
         // DriverReferenceLoadContext after preflight captured v1Bytes.
         let alc = AssemblyLoadContext.GetLoadContext(facade)!!
         let loadReference = alc.GetType().GetMethod("LoadReference", BindingFlags.Instance | BindingFlags.Public)!!
-        let otherLoaded = cast[Assembly](loadReference.Invoke(alc, []object?{otherTargetPath})!!)
+        let otherLoaded = cast[Assembly](loadReference.Invoke(alc, []object? {otherTargetPath})!!)
         Assert.Equal(ReadPeModuleVersionId(v1Bytes), otherLoaded.ManifestModule.ModuleVersionId)
         let ex = Assert.Throws[InvalidDataException](() -> resolved.ResolveType("SameMvidApi"))
         Assert.Contains("changed after preflight", ex.Message, StringComparison.Ordinal)
@@ -6812,7 +6803,7 @@ using System.Runtime.CompilerServices;
             alc.LoadFromStream(MemoryStream(v2Bytes, writable: false))
         } else {
             let loadReference = alc.GetType().GetMethod("LoadReference", BindingFlags.Instance | BindingFlags.Public)!!
-            cast[Assembly](loadReference.Invoke(alc, []object?{otherTargetPath})!!)
+            cast[Assembly](loadReference.Invoke(alc, []object? {otherTargetPath})!!)
         }
         Assert.Equal(0x55667788, cast[int32](otherLoaded.GetType("IlMutApi")!!.GetMethod("Tag")!!.Invoke(nil, nil)!!))
         let ex = Assert.Throws[InvalidDataException](() -> resolved.ResolveType("IlMutApi"))
@@ -9784,10 +9775,8 @@ try {
             }
         )
         let ctorHandle = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(ctorSig),
@@ -10062,10 +10051,8 @@ try {
             }
         )
         let ctorHandle = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(ctorSig),
@@ -10148,10 +10135,8 @@ try {
             (_ ParametersEncoder) -> { }
         )
         let cyclicCtor = metadata.AddMethodDefinition(
-            MethodAttributes.Public |
-                MethodAttributes.HideBySig |
-                MethodAttributes.SpecialName |
-                MethodAttributes.RTSpecialName,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
             MethodImplAttributes.IL,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(ctorSig),
@@ -10874,7 +10859,9 @@ public class Child: Parent<` + (if valid { "string?" } else { "string" }) + `> {
         let foreign = fixture.CompileCSharpWithReference(`
 using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
-` + (if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }) + (
+` + (
+            if marked { "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]" } else { "" }
+        ) + (
             if memberCarrier {
                 `
 public interface Parent<T> { Leaf<T> Item { get; } }
@@ -10918,7 +10905,11 @@ public interface Child: Left,Right { }
 namespace MultipleInterfaces {
     public interface Parent<T> { T Echo(T value); }
     public interface Child: ` + (
-            if reverse { "Parent<string>,Parent<int>" } else { "Parent<int>,Parent<string>" }
+            if reverse {
+                "Parent<string>,Parent<int>"
+            } else {
+                "Parent<int>,Parent<string>"
+            }
         ) + ` { }
     public sealed class Implementation: Child {
         public int Echo(int value) => value + 1;
@@ -11982,14 +11973,14 @@ public static class FixedClient {
             let gpL = metadata.AddGenericParameter(
                 branchType,
                 GenericParameterAttributes.NotNullableValueTypeConstraint |
-                    GenericParameterAttributes.DefaultConstructorConstraint,
+                GenericParameterAttributes.DefaultConstructorConstraint,
                 metadata.GetOrAddString("L"),
                 1
             )
             let gpR = metadata.AddGenericParameter(
                 branchType,
                 GenericParameterAttributes.NotNullableValueTypeConstraint |
-                    GenericParameterAttributes.DefaultConstructorConstraint,
+                GenericParameterAttributes.DefaultConstructorConstraint,
                 metadata.GetOrAddString("R"),
                 2
             )

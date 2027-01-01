@@ -31,10 +31,8 @@ internal shared class GSharpSourceSyntax {
         let errors = tree.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError).ToList()
         let compilerSource = TestSource.RelativeStem(path).StartsWith("src/Core/", StringComparison.Ordinal)
         if compilerSource && errors.Count > 0 {
-            throw InvalidOperationException(
-                ("$path" + ` does not parse, so a source guard cannot trust what it finds there:
-  `) + string.Join("\n  ", errors.Take(5))
-            )
+            throw InvalidOperationException(("$path" + ` does not parse, so a source guard cannot trust what it finds there:
+  `) + string.Join("\n  ", errors.Take(5)))
         }
         return tree
     }
@@ -70,8 +68,8 @@ internal shared class GSharpSourceSyntax {
     /// @param expression The expression.
     /// @returns The name, or an empty string.
     internal func SimpleName(expression SyntaxNode?) string -> switch expression {
-        case call is CallExpressionSyntax
-            when call.Callee == nil && call.ConversionTypeClause == nil: call.Identifier.Text
+        case call is CallExpressionSyntax when call.Callee == nil &&
+            call.ConversionTypeClause == nil: call.Identifier.Text
         case access is AccessorExpressionSyntax: SimpleName(access.RightPart)
         case name is NameExpressionSyntax: name.IdentifierToken.Text
         default: string.Empty

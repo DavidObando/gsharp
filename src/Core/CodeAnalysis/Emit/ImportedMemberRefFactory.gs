@@ -202,7 +202,7 @@ internal class ImportedMemberRefFactory {
             }
             if !NullableLifting.RequiresSymbolicNullableGetValue(element) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(nullableUnderlying, out var nullableInnerClr) &&
-                nullableInnerClr.IsValueType {
+                ClrTypeUtilities.SafeIsValueType(nullableInnerClr) {
                 if !NullableLifting.TryConstructNullable(
                     this.emitCtx.References,
                     nullableInnerClr,
@@ -484,21 +484,24 @@ internal class ImportedMemberRefFactory {
                 handle = structHandle
                 return true
             }
-            case interfaceSym is InterfaceSymbol
-                when this.cache.InterfaceTypeDefs.TryGetValue(interfaceSym, out var interfaceHandle) {
+            case interfaceSym is InterfaceSymbol when this
+                .cache
+                .InterfaceTypeDefs
+                .TryGetValue(interfaceSym, out var interfaceHandle) {
                 handle = interfaceHandle
                 return true
             }
-            case enumSym is EnumSymbol
-                when this.cache.EnumTypeDefs.TryGetValue(enumSym.Definition ?? enumSym, out var enumHandle) {
+            case enumSym is EnumSymbol when this
+                .cache
+                .EnumTypeDefs
+                .TryGetValue(enumSym.Definition ?? enumSym, out var enumHandle) {
                 handle = enumHandle
                 return true
             }
-            case delegateSym is DelegateTypeSymbol
-                when this
-                    .cache
-                    .DelegateTypeDefs
-                    .TryGetValue(delegateSym.Definition ?? delegateSym, out var delegateHandle) {
+            case delegateSym is DelegateTypeSymbol when this
+                .cache
+                .DelegateTypeDefs
+                .TryGetValue(delegateSym.Definition ?? delegateSym, out var delegateHandle) {
                 handle = delegateHandle
                 return true
             }
@@ -2475,9 +2478,8 @@ internal class ImportedMemberRefFactory {
                     typeArguments = ImmutableArray.Create[TypeSymbol](aseq.ElementType)
                     return true
                 }
-                case channel is ChannelTypeSymbol
-                    when !MetadataTypeSymbolQueries.HasLegacyClrType(channel) ||
-                        TypeSymbol.RequiresSymbolicProjection(channel.ElementType) {
+                case channel is ChannelTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(channel) ||
+                    TypeSymbol.RequiresSymbolicProjection(channel.ElementType) {
                     openDefinition = if MetadataTypeSymbolQueries.TryGetLegacyClrType(channel, out var channelClr) &&
                         channelClr.IsGenericType {
                         channelClr.GetGenericTypeDefinition()
@@ -2487,10 +2489,9 @@ internal class ImportedMemberRefFactory {
                     typeArguments = ImmutableArray.Create[TypeSymbol](channel.ElementType)
                     return true
                 }
-                case map_ is MapTypeSymbol
-                    when !MetadataTypeSymbolQueries.HasLegacyClrType(map_) ||
-                        TypeSymbol.RequiresSymbolicProjection(map_.KeyType) ||
-                        TypeSymbol.RequiresSymbolicProjection(map_.ValueType) {
+                case map_ is MapTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(map_) ||
+                    TypeSymbol.RequiresSymbolicProjection(map_.KeyType) ||
+                    TypeSymbol.RequiresSymbolicProjection(map_.ValueType) {
                     openDefinition = if MetadataTypeSymbolQueries.TryGetLegacyClrType(map_, out var mapClr) &&
                         mapClr.IsGenericType {
                         mapClr.GetGenericTypeDefinition()

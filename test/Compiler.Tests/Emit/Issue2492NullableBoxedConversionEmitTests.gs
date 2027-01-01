@@ -26,11 +26,11 @@ func Convert(value object?) uint32? -> uint32?(value)`
         let assembly = CompileLibrary(source)
         let method = GetProgramMethod(assembly, "Convert")
         Assert.Equal(typeof(uint32?), method.ReturnType)
-        Assert.Null(method.Invoke(nil, []object?{nil}))
-        Assert.Equal(2492u, method.Invoke(nil, []object?{2492u}))
+        Assert.Null(method.Invoke(nil, []object? {nil}))
+        Assert.Equal(2492u, method.Invoke(nil, []object? {2492u}))
         let exception = Assert.Throws[TargetInvocationException](
             func() object? {
-                return method.Invoke(nil, []object?{2492})
+                return method.Invoke(nil, []object? {2492})
             }
         )
         Assert.IsType[InvalidCastException](exception.InnerException)
@@ -48,8 +48,8 @@ func Convert(value object?) Guid? -> Guid?(value)`
         let method = GetProgramMethod(assembly, "Convert")
         let expected = Guid.NewGuid()
         Assert.Equal(typeof(Guid?), method.ReturnType)
-        Assert.Null(method.Invoke(nil, []object?{nil}))
-        Assert.Equal(expected, method.Invoke(nil, []object?{expected}))
+        Assert.Null(method.Invoke(nil, []object? {nil}))
+        Assert.Equal(expected, method.Invoke(nil, []object? {expected}))
     }
 
     @Fact
@@ -63,10 +63,10 @@ func ConvertEnum(value Enum?) DayOfWeek? -> DayOfWeek?(value)`
         let convertValue = GetProgramMethod(assembly, "ConvertValue")
         let convertEnum = GetProgramMethod(assembly, "ConvertEnum")
         let guid = Guid.NewGuid()
-        Assert.Null(convertValue.Invoke(nil, []object?{nil}))
-        Assert.Equal(guid, convertValue.Invoke(nil, []object?{guid}))
-        Assert.Null(convertEnum.Invoke(nil, []object?{nil}))
-        Assert.Equal(DayOfWeek.Friday, convertEnum.Invoke(nil, []object?{DayOfWeek.Friday}))
+        Assert.Null(convertValue.Invoke(nil, []object? {nil}))
+        Assert.Equal(guid, convertValue.Invoke(nil, []object? {guid}))
+        Assert.Null(convertEnum.Invoke(nil, []object? {nil}))
+        Assert.Equal(DayOfWeek.Friday, convertEnum.Invoke(nil, []object? {DayOfWeek.Friday}))
     }
 
     @Fact

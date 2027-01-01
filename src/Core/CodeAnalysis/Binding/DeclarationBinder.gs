@@ -46,11 +46,7 @@ internal partial class DeclarationBinder {
     private let refKindToString(RefKind) -> string
     private let getCurrentFunction() -> FunctionSymbol?
     private let setCurrentFunction(FunctionSymbol?) -> void
-    private let selectBestConstructor(
-        ImmutableArray[ConstructorSymbol],
-        StructSymbol,
-        ImmutableArray[BoundExpression]
-    ) -> ConstructorSymbol?
+    private let overloads OverloadResolver
     private let pendingInterfaceImplementationChecks List[(Syntax StructDeclarationSyntax, Symbol StructSymbol)] = List[
         (StructDeclarationSyntax, StructSymbol)
     ]()
@@ -212,11 +208,7 @@ internal partial class DeclarationBinder {
         refKindToString(RefKind) -> string,
         getCurrentFunction() -> FunctionSymbol?,
         setCurrentFunction(FunctionSymbol?) -> void,
-        selectBestConstructor(
-            ImmutableArray[ConstructorSymbol],
-            StructSymbol,
-            ImmutableArray[BoundExpression]
-        ) -> ConstructorSymbol?,
+        overloads OverloadResolver,
         bindInterpolatedStringAsFormattable DeclarationBinder_BindInterpolatedStringAsFormattableDelegate? = nil
     ) {
         this.binderCtx = binderCtx ?? throw ArgumentNullException("binderCtx")
@@ -252,7 +244,7 @@ internal partial class DeclarationBinder {
         this.refKindToString = refKindToString ?? throw ArgumentNullException("refKindToString")
         this.getCurrentFunction = getCurrentFunction ?? throw ArgumentNullException("getCurrentFunction")
         this.setCurrentFunction = setCurrentFunction ?? throw ArgumentNullException("setCurrentFunction")
-        this.selectBestConstructor = selectBestConstructor ?? throw ArgumentNullException("selectBestConstructor")
+        this.overloads = overloads
     }
 
     private prop Diagnostics DiagnosticBag -> binderCtx.Diagnostics
@@ -685,6 +677,7 @@ internal partial class DeclarationBinder {
                     // lookup, the emitter, etc.) terminate. Binding already
                     // failed, so the program will not be emitted.
                     currentDef.SetBaseClass(nil)
+                    currentDef.HasInvalidBaseClause = true
                     break
                 }
                 if acyclic.Contains(currentDef) {
@@ -831,7 +824,8 @@ internal partial class DeclarationBinder {
                     // overflow.
                     if unary.OperatorToken.Kind == SyntaxKind.MinusToken &&
                         unary.Operand is LiteralExpressionSyntax{Value: uint32 negatedLiteral} &&
-                        negatedLiteral <= uint32(int32.MaxValue) + uint32(1) {
+                        negatedLiteral <= uint32(int32.MaxValue) +
+                        uint32(1) {
                         value = unchecked(int32(-int64(negatedLiteral)))
                         return true
                     }

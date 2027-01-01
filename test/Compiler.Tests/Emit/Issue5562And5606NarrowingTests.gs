@@ -262,9 +262,7 @@ func Run(ref text string?) int32 {
 }
 var s string? = "abc"
 Console.WriteLine(Run(ref s))`, "GS0158@80:27", "reject", ""}
-            yield []object{
-                "r5562_control_lambda_in_earlier_field_initializer_removes_ref_parameter_narrowing",
-                `import System
+            yield []object{"r5562_control_lambda_in_earlier_field_initializer_removes_ref_parameter_narrowing", `import System
 
 class Box {
     shared {
@@ -283,11 +281,7 @@ class Box {
     })
 }
 let b = Box()
-Console.WriteLine(b.Probe(ref Box.G))`,
-                "GS0158@12:21",
-                "reject",
-                ""
-            }
+Console.WriteLine(b.Probe(ref Box.G))`, "GS0158@12:21", "reject", ""}
             yield []object{"r5606_if_condition_gained_alias_carried_into_then_branch", `import System
 
 func Run(callback () -> string) int32 {

@@ -197,12 +197,10 @@ true`
 
     @Fact
     func ShadowedClrAlias_UsesStaticTypeOrInstanceValueByMemberKind() {
-        let result = Evaluate(
-            `func Same(object string, left object, right object) bool -> object.ReferenceEquals(left, right)
+        let result = Evaluate(`func Same(object string, left object, right object) bool -> object.ReferenceEquals(left, right)
 func Length(object string) int32 -> object.Length
 let value object = "same"
-Same("shadow", value, value) && Length("shadow") == 6`
-        )
+Same("shadow", value, value) && Length("shadow") == 6`)
         Assert.Empty(result.Diagnostics)
         Assert.True(bool(result.Value))
     }

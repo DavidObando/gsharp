@@ -266,7 +266,7 @@ async func doIt() {
                         if entry!!.GetParameters().Length == 0 {
                             default([]?object?)
                         } else {
-                            []object?{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } catch (ex TargetInvocationException) when ex.InnerException is AggregateException agg {
@@ -306,7 +306,7 @@ async func doIt() {
                 // Use reflection to consume IAsyncEnumerable<T>.
                 let enumerableType = typeof(IAsyncEnumerable[_]).MakeGenericType(typeof(T))
                 let getEnumeratorMethod MethodInfo? = enumerableType.GetMethod("GetAsyncEnumerator")
-                let enumerator object? = getEnumeratorMethod!!.Invoke(enumerable, []object?{CancellationToken.None})
+                let enumerator object? = getEnumeratorMethod!!.Invoke(enumerable, []object? {CancellationToken.None})
                 let enumeratorType = typeof(IAsyncEnumerator[_]).MakeGenericType(typeof(T))
                 let moveNextMethod = typeof(IAsyncEnumerator[T])
                     .GetInterfaces()

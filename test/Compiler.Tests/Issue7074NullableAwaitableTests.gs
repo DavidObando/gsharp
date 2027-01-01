@@ -21,9 +21,7 @@ class Issue7074NullableAwaitableTests {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let pack = ReferenceClosure.RefPackAssemblies().ToArray()
         let contract = Path.Combine(fixture.Directory, "AwaitableContract.dll")
-        let library = CSharpCompilation.Create(
-            "AwaitableContract",
-            []SyntaxTree{CSharpSyntaxTree.ParseText(`using System.Threading.Tasks;
+        let library = CSharpCompilation.Create("AwaitableContract", []SyntaxTree{CSharpSyntaxTree.ParseText(`using System.Threading.Tasks;
 namespace Contract;
 public struct Custom {
     public System.Runtime.CompilerServices.ValueTaskAwaiter GetAwaiter() => default(ValueTask).GetAwaiter();
@@ -35,10 +33,9 @@ public class Stream {
 }
 public class Resource {
     public ValueTask? DisposeAsync() => null;
-}`)},
-            pack.Select((p string) -> MetadataReference.CreateFromFile(p)),
-            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-        )
+}`)}, pack.Select(
+            (p string) -> MetadataReference.CreateFromFile(p)
+        ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
         let emitted = library.Emit(contract)
         Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
         let refs = pack.Select((p string) -> "/r:" + p).Append("/r:" + contract).ToArray()

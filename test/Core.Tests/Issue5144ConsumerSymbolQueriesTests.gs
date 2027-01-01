@@ -150,7 +150,7 @@ namespace Demo
         Assert.Single(
             sbToStrings,
             (m Symbol) -> SymbolDisplay.ToImportedDisplayString(m, SymbolDisplayFormat.Hover, compilation) ==
-                "func (System.Text.StringBuilder) ToString() string"
+            "func (System.Text.StringBuilder) ToString() string"
         )
     }
 

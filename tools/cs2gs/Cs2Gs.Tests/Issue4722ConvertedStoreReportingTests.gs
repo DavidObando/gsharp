@@ -64,8 +64,8 @@ public sealed class ReportBox
                 NullabilityState.NotNull,
                 nullability.Create(Assert.Single(conversion!!.GetParameters())).ReadState
             )
-            Assert.Null(conversion!!.Invoke(nil, []object?{"nil"}))
-            Assert.NotNull(conversion!!.Invoke(nil, []object?{"present"}))
+            Assert.Null(conversion!!.Invoke(nil, []object? {"nil"}))
+            Assert.NotNull(conversion!!.Invoke(nil, []object? {"present"}))
             let project = CSharpProjectLoader.LoadInMemory(
                 [](string, source string){("Probe.cs", source)},
                 CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(fixture)).ToArray()
@@ -77,8 +77,9 @@ public sealed class ReportBox
             let sites = context
                 .Diagnostics
                 .Where(
-                    (site TranslationDiagnostic) -> site.DiagnosticId ==
-                        CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                    (
+                        site TranslationDiagnostic
+                    ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
                 )
                 .ToArray()
             Assert.DoesNotContain(
@@ -144,8 +145,9 @@ public static class C
         Assert.DoesNotContain("value!!!!", printed)
         let site = Assert.Single(
             context.Diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            (
+                diagnostic TranslationDiagnostic
+            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
         )
         Assert.StartsWith("kind=forgiven,constructed-generic-member", site.Message, StringComparison.Ordinal)
         Assert.Equal(4, site.Location!!.GetLineSpan().StartLinePosition.Line)

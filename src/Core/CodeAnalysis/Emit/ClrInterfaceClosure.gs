@@ -264,7 +264,7 @@ internal class ClrInterfaceClosure {
             return false
         }
         let metaRetWithoutCallConv = if metaFp.Header.CallingConvention ==
-            System.Reflection.Metadata.SignatureCallingConvention.Unmanaged {
+        System.Reflection.Metadata.SignatureCallingConvention.Unmanaged {
             StripCallingConventionReturnModifiers(metaFp.ReturnType)
         } else {
             metaFp.ReturnType

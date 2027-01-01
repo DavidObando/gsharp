@@ -394,8 +394,9 @@ Console.WriteLine(Probe.Describe(typeof(OpenNestedDefinitionTarget)))`
                         let marker = target
                             .GetCustomAttributesData()
                             .Single(
-                                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                                    "HelperLib4095.MarkerAttribute"
+                                (attribute CustomAttributeData) -> attribute
+                                    .AttributeType
+                                    .FullName == "HelperLib4095.MarkerAttribute"
                             )
                         return Describe(cast[Type](marker.ConstructorArguments[0].Value!!))
                     }

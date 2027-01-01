@@ -80,11 +80,7 @@ public open class Derived : Mid, I {
         let target = Assert.Single(derived.GetInterfaceMap(iface).TargetMethods)
         Assert.Equal(derived, target.DeclaringType)
         Assert.Equal(
-            MethodAttributes.Private |
-                MethodAttributes.HideBySig |
-                MethodAttributes.Virtual |
-                MethodAttributes.Final |
-                MethodAttributes.NewSlot,
+            MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
             target.Attributes
         )
     }

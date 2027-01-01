@@ -260,9 +260,7 @@ func T() {
     /// runtime `Type` identity.
     @Fact
     func ReportsTrimmedRawOutput_WithReferencePackReferences() {
-        let produced = AnalyzerTestHelper.RunWithReferencePack(
-            ProgramOutputNormalizationAnalyzer(),
-            Stubs + `package GSharp.Tests.Sample
+        let produced = AnalyzerTestHelper.RunWithReferencePack(ProgramOutputNormalizationAnalyzer(), Stubs + `package GSharp.Tests.Sample
 
 import GSharp.Tests
 import Xunit
@@ -275,8 +273,7 @@ func T() {
     Assert.Equal("5", result.Output.Trim())
     Assert.Equal("5\n", ProgramOutput.Text(result.Output).Trim())
 }
-`
-        )
+`)
         Assert.Equal(
             []string{
                 "GSA0011 result.Output.TrimStart()",

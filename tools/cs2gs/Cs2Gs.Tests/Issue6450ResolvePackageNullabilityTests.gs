@@ -107,8 +107,14 @@ public static class P
         Console.Write($"{a}|{b}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("GetDeclaredSymbol(member)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "GetDeclaredSymbol(member)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -184,9 +190,19 @@ public static class P
             string.Join(",", ViaReferenceEqualsAndSelectFallback(xs)));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("MaybeText(s)!!", printed, StringComparison.Ordinal)
-            Assert.DoesNotContain("MaybeItem(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain(
+                "MaybeItem(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -218,8 +234,14 @@ public static class P
         Console.Write(string.Join(",", Filtered(xs)) + "|" + string.Join(",", Replaced(xs)));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("MaybeName(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeName(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -294,8 +316,14 @@ public static class P
             string.Join(",", ViaUnrelatedSiblingNegativeControl(xs)));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("MaybeText(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -345,8 +373,14 @@ public static class P
             string.Join(",", ScalarSelectManyResultSelector(xs)));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("MaybeText(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -417,8 +451,14 @@ public static class P
         Console.Write(Run(xs));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("MaybeText(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -485,10 +525,23 @@ public static class P
         Console.Write($"{a}|{b}|{c}|{d}");
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("MaybeText(s)!!", printed, StringComparison.Ordinal)
-            if printed.Contains("RunGeneric", StringComparison.Ordinal) {
-                Assert.Contains("Unsafe.As", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
+            if printed.Contains(
+                "RunGeneric",
+                StringComparison.Ordinal
+            ) {
+                Assert.Contains(
+                    "Unsafe.As",
+                    printed,
+                    StringComparison.Ordinal
+                )
             }
         }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
@@ -534,8 +587,14 @@ public static class P
             string.Join(",", TwoLevelNestedSharedPrefix(xs)));
     }
 }
-`, verifyTranslation: (printed string) -> {
-            Assert.DoesNotContain("MaybeText(s)!!", printed, StringComparison.Ordinal)
+`, verifyTranslation: (
+            printed string
+        ) -> {
+            Assert.DoesNotContain(
+                "MaybeText(s)!!",
+                printed,
+                StringComparison.Ordinal
+            )
         }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 

@@ -499,7 +499,10 @@ func GuardedPropSet[U IProp](xs IEnumerable[U], v int32) U {
 
 func IfLetMutateMethod[U ICounter](xs IEnumerable[U]) int32 {
     if let v = xs.FirstOrDefault() {
-        v.Increment()
+        // Step 2 of #7003 changes this result for a let receiver.
+        @SuppressDiagnostic("GS0707") {
+            v.Increment()
+        }
         return v.Count
     }
     return -1
@@ -507,7 +510,10 @@ func IfLetMutateMethod[U ICounter](xs IEnumerable[U]) int32 {
 
 func IfLetMutateProp[U IProp](xs IEnumerable[U], next int32) int32 {
     if let v = xs.FirstOrDefault() {
-        v.Value = next
+        // Step 2 of #7003 changes this result for a let receiver.
+        @SuppressDiagnostic("GS0707") {
+            v.Value = next
+        }
         return v.Value
     }
     return -1

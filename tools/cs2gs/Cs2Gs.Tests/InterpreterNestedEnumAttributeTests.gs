@@ -46,8 +46,9 @@ open class InterpreterNestedEnumAttributeTests {
             .Members
             .OfType[MethodDeclarationSyntax]()
             .Single(
-                (method MethodDeclarationSyntax) -> method.Identifier.ValueText ==
-                    "InheritedDeinitializersRunOnEveryDriver"
+                (method MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "InheritedDeinitializersRunOnEveryDriver"
             )
         Assert.Equal(
             3,

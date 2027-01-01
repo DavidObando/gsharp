@@ -928,11 +928,7 @@ internal shared class CompilerFeatureRequiredMetadata {
             return nil
         }
         try {
-            const All = BindingFlags.Public |
-                BindingFlags.NonPublic |
-                BindingFlags.Instance |
-                BindingFlags.Static |
-                BindingFlags.DeclaredOnly
+            const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
             return ClrTypeUtilities.FindMetadataDefinition(declaringType.GetGenericTypeDefinition(), current, All) ??
                 current
         } catch (exception Exception) when IsMetadataException(exception) {
@@ -1090,10 +1086,8 @@ internal shared class CompilerFeatureRequiredMetadata {
             if pos + 4 > blob.Length {
                 return false
             }
-            value = ((first & 0x1F) << 24) |
-                (int32(blob[pos + 1]) << 16) |
-                (int32(blob[pos + 2]) << 8) |
-                int32(blob[pos + 3])
+            value = ((first & 0x1F) << 24) | (int32(blob[pos + 1]) << 16) | (int32(blob[pos + 2]) << 8) |
+            int32(blob[pos + 3])
             pos += 4
             return true
         }

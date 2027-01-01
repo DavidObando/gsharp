@@ -1469,8 +1469,9 @@ namespace FeatureLib6331 {
             using let pe = PEReader(stream)
             let reader = pe.GetMetadataReader()
             let property = reader.PropertyDefinitions.Single(
-                (handle PropertyDefinitionHandle) -> reader.GetString(reader.GetPropertyDefinition(handle).Name) ==
-                    oldName
+                (handle PropertyDefinitionHandle) -> reader.GetString(
+                    reader.GetPropertyDefinition(handle).Name
+                ) == oldName
             )
             let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
             let section = pe
@@ -1480,8 +1481,7 @@ namespace FeatureLib6331 {
                     (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
                 )
             let offset = section.PointerToRawData +
-                rva -
-                section.VirtualAddress +
+                rva - section.VirtualAddress +
                 reader.GetHeapMetadataOffset(HeapIndex.String) +
                 MetadataTokens.GetHeapOffset(reader.GetPropertyDefinition(property).Name)
             let nameBytes = Encoding.UTF8.GetBytes(newName)
@@ -1507,8 +1507,7 @@ namespace FeatureLib6331 {
                     (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
                 )
             let offset = section.PointerToRawData +
-                rva -
-                section.VirtualAddress +
+                rva - section.VirtualAddress +
                 reader.GetTableMetadataOffset(TableIndex.MethodDef) +
                 (MetadataTokens.GetRowNumber(setter) - 1) * reader.GetTableRowSize(TableIndex.MethodDef) +
                 6
@@ -1516,16 +1515,13 @@ namespace FeatureLib6331 {
             File.WriteAllBytes(path, bytes)
         }
 
-        private func CompileMarkerShim(fixture NativeSliceLanguageTests.Fixture) string -> fixture.CompileCSharp(
-            `using System;
+        private func CompileMarkerShim(fixture NativeSliceLanguageTests.Fixture) string -> fixture.CompileCSharp(`using System;
 namespace RequiredConstraintShim {
     [AttributeUsage(AttributeTargets.All)]
     public sealed class FeatureMarkerAttribute : Attribute {
         public FeatureMarkerAttribute(string name) { }
     }
-}`,
-            "RequiredConstraintShim"
-        )
+}`, "RequiredConstraintShim")
 
         private func DemoteRequiredConstructorMarker(path string) {
             let bytes = File.ReadAllBytes(path)
@@ -1540,8 +1536,9 @@ namespace RequiredConstraintShim {
                 (handle MemberReferenceHandle) -> {
                     let member = reader.GetMemberReference(handle)
                     return member.Parent.Kind == HandleKind.TypeReference &&
-                        reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
-                            "CompilerFeatureRequiredAttribute" &&
+                        reader.GetString(
+                            reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
+                        ) == "CompilerFeatureRequiredAttribute" &&
                         reader.GetString(member.Name) == ".ctor"
                 }
             )
@@ -1555,8 +1552,7 @@ namespace RequiredConstraintShim {
             let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
             Assert.Equal(6, rowSize)
             let offset = section.PointerToRawData +
-                rva -
-                section.VirtualAddress +
+                rva - section.VirtualAddress +
                 reader.GetTableMetadataOffset(TableIndex.MemberRef) +
                 (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
             let parent = (MetadataTokens.GetRowNumber(replacement) << 3) | 1
@@ -1579,8 +1575,7 @@ namespace RequiredConstraintShim {
                     let member = reader.GetMemberReference(handle)
                     return member.Parent.Kind == HandleKind.TypeReference &&
                         reader.GetString(reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name) ==
-                            "FeatureMarkerAttribute" &&
-                        reader.GetString(member.Name) == ".ctor"
+                    "FeatureMarkerAttribute" && reader.GetString(member.Name) == ".ctor"
                 }
             )
             let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
@@ -1593,8 +1588,7 @@ namespace RequiredConstraintShim {
             let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
             Assert.Equal(6, rowSize)
             let offset = section.PointerToRawData +
-                rva -
-                section.VirtualAddress +
+                rva - section.VirtualAddress +
                 reader.GetTableMetadataOffset(TableIndex.MemberRef) +
                 (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
             let parent = (MetadataTokens.GetRowNumber(feature) << 3) | 1

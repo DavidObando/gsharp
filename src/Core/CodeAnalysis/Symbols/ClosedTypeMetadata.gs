@@ -150,9 +150,9 @@ internal shared class ClosedTypeMetadata {
                         return false
                     }
                     let length = int32(blob[pos]) |
-                        (int32(blob[pos + 1]) << 8) |
-                        (int32(blob[pos + 2]) << 16) |
-                        (int32(blob[pos + 3]) << 24)
+                    (int32(blob[pos + 1]) << 8) |
+                    (int32(blob[pos + 2]) << 16) |
+                    (int32(blob[pos + 3]) << 24)
                     pos += 4
                     if length <= 0 {
                         derivedTypeNames = ImmutableArray[string].Empty
@@ -470,9 +470,9 @@ internal shared class ClosedTypeMetadata {
                 return false
             }
             value = (uint32(first & 0x1F) << 24) |
-                (uint32(blob[pos + 1]) << 16) |
-                (uint32(blob[pos + 2]) << 8) |
-                uint32(blob[pos + 3])
+            (uint32(blob[pos + 1]) << 16) |
+            (uint32(blob[pos + 2]) << 8) |
+            uint32(blob[pos + 3])
             pos += 4
             return true
         }

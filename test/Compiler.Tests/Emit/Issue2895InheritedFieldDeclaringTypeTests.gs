@@ -326,11 +326,7 @@ Console.WriteLine(value.Read())`
         private func GetReferencedFields(assembly Assembly) sequence[FieldInfo] {
             for type in assembly.GetTypes() {
                 for method in type.GetMethods(
-                    BindingFlags.Public |
-                        BindingFlags.NonPublic |
-                        BindingFlags.Static |
-                        BindingFlags.Instance |
-                        BindingFlags.DeclaredOnly
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
                 ) {
                     let body MethodBody? = method.GetMethodBody()
                     let il []?uint8 = body?.GetILAsByteArray()

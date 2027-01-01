@@ -28,6 +28,27 @@ import GSharp.Compiler.Tests
 /// assembly, runs it, and asserts the correct result.
 open class Issue1619SpillCompositeAwaitEmitTests {
     @Fact
+    func NilCoalescedWithAwaitedSourceClassTuple() {
+        let source = `package P7234
+import System.Threading.Tasks
+
+class C {}
+
+async func getTuple() (C, int32) {
+    await Task.Yield()
+    return (C(), 2)
+}
+
+async func choose() (C, int32) -> nil ?? await getTuple()
+
+public var selected = choose().Result.Item2
+`
+        let assembly = CompileAndInvokeEntry(source)
+        let program = assembly.GetTypes().Single((t Type) -> t.Name == "<Program>")
+        Assert.Equal(2, ReadInt(program, "selected"))
+    }
+
+    @Fact
     func Await_In_Ternary_Arm_Evaluates_Only_Taken_Branch() {
         let source = `package P1619A
 
@@ -838,7 +859,7 @@ stderr:
                     if entry!!.GetParameters().Length == 0 {
                         default([]?object?)
                     } else {
-                        []object?{Array.Empty[string]()}
+                        []object? {Array.Empty[string]()}
                     }
                 )
                 return assembly

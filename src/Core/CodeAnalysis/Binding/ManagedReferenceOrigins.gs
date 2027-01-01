@@ -25,49 +25,40 @@ internal shared class ManagedReferenceOrigins {
             } else {
                 block
             }
-            case variable is BoundVariableExpression
-                when BinderContext.NarrowedReadChangesRuntimeType(
-                    variable.Variable.Type,
-                    variable.NarrowedType
-                ): BoundVariableExpression(variable.Syntax, variable.Variable)
-            case field is BoundFieldAccessExpression
-                when BinderContext.NarrowedReadChangesRuntimeType(
-                    field.SubstitutedType ?? field.Field.Type,
+            case variable is BoundVariableExpression when BinderContext.NarrowedReadChangesRuntimeType(
+                variable.Variable.Type,
+                variable.NarrowedType
+            ): BoundVariableExpression(variable.Syntax, variable.Variable)
+            case field is BoundFieldAccessExpression when BinderContext.NarrowedReadChangesRuntimeType(
+                field.SubstitutedType ?? field.Field.Type,
+                field.NarrowedType
+            ): if field.InterfaceType is {} owner {
+                BoundFieldAccessExpression(field.Syntax, field.Field, owner, field.SubstitutedType, narrowedType: nil)
+            } else {
+                BoundFieldAccessExpression(
+                    field.Syntax,
+                    field.Receiver,
+                    field.StructType,
+                    field.Field,
+                    field.SubstitutedType,
+                    narrowedType: nil
+                )
+            }
+            case field is BoundClrPropertyAccessExpression when field.Member is FieldInfo &&
+                BinderContext.NarrowedReadChangesRuntimeType(
+                    field.EffectiveDeclaredType,
                     field.NarrowedType
-                ): if field.InterfaceType is {} owner {
-                    BoundFieldAccessExpression(
-                        field.Syntax,
-                        field.Field,
-                        owner,
-                        field.SubstitutedType,
-                        narrowedType: nil
-                    )
-                } else {
-                    BoundFieldAccessExpression(
-                        field.Syntax,
-                        field.Receiver,
-                        field.StructType,
-                        field.Field,
-                        field.SubstitutedType,
-                        narrowedType: nil
-                    )
-                }
-            case field is BoundClrPropertyAccessExpression
-                when field.Member is FieldInfo &&
-                    BinderContext.NarrowedReadChangesRuntimeType(
-                        field.EffectiveDeclaredType,
-                        field.NarrowedType
-                    ): BoundClrPropertyAccessExpression(
-                        field.Syntax,
-                        field.Receiver,
-                        field.Member,
-                        field.EffectiveDeclaredType,
-                        field.StaticContainerType,
-                        field.ConstrainedReceiverTypeParameter,
-                        field.ConstrainedInterfaceType,
-                        field.IsAddressableStaticField,
-                        field.IsReadOnlySubmissionGlobal
-                    )
+                ): BoundClrPropertyAccessExpression(
+                    field.Syntax,
+                    field.Receiver,
+                    field.Member,
+                    field.EffectiveDeclaredType,
+                    field.StaticContainerType,
+                    field.ConstrainedReceiverTypeParameter,
+                    field.ConstrainedInterfaceType,
+                    field.IsAddressableStaticField,
+                    field.IsReadOnlySubmissionGlobal
+                )
             default: current
         }
     }
@@ -78,16 +69,17 @@ internal shared class ManagedReferenceOrigins {
             return "byref, pointer, and ref-like storage cannot be retained"
         }
         return switch expression {
-            case boundVariableExpression is BoundVariableExpression
-                when boundVariableExpression.Variable is ParameterSymbol &&
-                    boundVariableExpression.Variable.IsReceiverParameter ==
-                        true: "borrowed this is not compiler-owned storage"
-            case boundVariableExpression is BoundVariableExpression
-                when boundVariableExpression.Variable is ParameterSymbol &&
-                    boundVariableExpression.Variable.RefKind !=
-                        RefKind.None: "incoming ref/in/out storage has no retained owner"
-            case BoundVariableExpression{Variable: LocalVariableSymbol local}
-                when ExplicitlyScoped(local): "scoped storage cannot be retained"
+            case boundVariableExpression is BoundVariableExpression when boundVariableExpression.Variable is ParameterSymbol &&
+                boundVariableExpression
+                    .Variable
+                    .IsReceiverParameter == true: "borrowed this is not compiler-owned storage"
+            case boundVariableExpression is BoundVariableExpression when boundVariableExpression.Variable is ParameterSymbol &&
+                boundVariableExpression
+                    .Variable
+                    .RefKind != RefKind.None: "incoming ref/in/out storage has no retained owner"
+            case BoundVariableExpression{Variable: LocalVariableSymbol local} when ExplicitlyScoped(
+                local
+            ): "scoped storage cannot be retained"
             case BoundVariableExpression{
                 Variable: LocalVariableSymbol{RefKind: not RefKind.None} local
             }: if local.ManagedReferenceOrigin is {} origin {
@@ -95,10 +87,14 @@ internal shared class ManagedReferenceOrigins {
             } else {
                 "the borrowed alias has no proven owner"
             }
-            case boundVariableExpression is BoundVariableExpression
-                when boundVariableExpression.Variable is LocalVariableSymbol: default(string?)
-            case BoundFieldAccessExpression{Receiver: {} receiver} field
-                when !field.Field.IsStatic: if field.Field.ExplicitOffset != nil {
+            case boundVariableExpression is BoundVariableExpression when boundVariableExpression.Variable is LocalVariableSymbol: default(
+                string?
+            )
+            case BoundFieldAccessExpression{Receiver: {} receiver} field when !field
+                .Field
+                .IsStatic: if field
+                .Field
+                .ExplicitOffset != nil {
                     "explicit-layout fields are not supported"
                 } else {
                     ReceiverRejection(receiver)
@@ -113,17 +109,13 @@ internal shared class ManagedReferenceOrigins {
             } else {
                 ReceiverRejection(receiver)
             }
-            case index is BoundIndexExpression
-                when index.IsArrayBackedElementAccess &&
-                    index.Indices.Length == 1 &&
-                    !(index.Target.Type is RectangularArrayTypeSymbol): default(string?)
+            case index is BoundIndexExpression when index.IsArrayBackedElementAccess &&
+                index.Indices.Length == 1 &&
+                !(index.Target.Type is RectangularArrayTypeSymbol): default(string?)
             case block is BoundBlockExpression: Rejection(block.Expression)
-            case BoundDereferenceExpression{Operand: BoundImportedInstanceCallExpression call}
-                when IsHandleBorrow(call): if IsScopedHandle(call.Receiver) {
-                    "scoped handles cannot escape their scope"
-                } else {
-                    default(string?)
-                }
+            case BoundDereferenceExpression{Operand: BoundImportedInstanceCallExpression call} when IsHandleBorrow(
+                call
+            ): if IsScopedHandle(call.Receiver) { "scoped handles cannot escape their scope" } else { default(string?) }
             case dereference is BoundDereferenceExpression: PointerRejection(dereference.Operand)
             default: "this origin has no supported stable owner (static, temporary, property, or unknown borrowed storage)"
         }
@@ -190,8 +182,11 @@ internal shared class ManagedReferenceOrigins {
             access.WhenNotNull,
             captures.SetItem(access.Capture, IsScopedResult(access.Receiver, captures))
         )
-        case call is BoundImportedInstanceCallExpression
-            when ManagedReferenceTypes.TryGetElement(call.Type, out _, out _): IsScopedResult(call.Receiver, captures)
+        case call is BoundImportedInstanceCallExpression when ManagedReferenceTypes.TryGetElement(
+            call.Type,
+            out _,
+            out _
+        ): IsScopedResult(call.Receiver, captures)
         default: false
     }
 
@@ -205,8 +200,9 @@ internal shared class ManagedReferenceOrigins {
             case BoundVariableExpression{Variable: LocalVariableSymbol{RefKind: not RefKind.None} alias} {
                 return PrepareAlias(alias, location.Syntax, references)
             }
-            case BoundFieldAccessExpression{Receiver: {} receiver} field
-                when !Binder.IsReferenceTypeForConstraint(receiver.Type) {
+            case BoundFieldAccessExpression{Receiver: {} receiver} field when !Binder.IsReferenceTypeForConstraint(
+                receiver.Type
+            ) {
                 return BoundFieldAccessExpression(
                     field.Syntax,
                     PrepareAliases(receiver, references),
@@ -216,8 +212,10 @@ internal shared class ManagedReferenceOrigins {
                     field.NarrowedType
                 )
             }
-            case BoundClrPropertyAccessExpression{Receiver: {} receiver, Member: FieldInfo} field
-                when !Binder.IsReferenceTypeForConstraint(receiver.Type) {
+            case BoundClrPropertyAccessExpression{
+                Receiver: {} receiver,
+                Member: FieldInfo
+            } field when !Binder.IsReferenceTypeForConstraint(receiver.Type) {
                 return field.WithReceiver(PrepareAliases(receiver, references))
             }
             case block is BoundBlockExpression {
@@ -279,12 +277,15 @@ internal shared class ManagedReferenceOrigins {
             case BoundVariableExpression{Variable: LocalVariableSymbol local} {
                 roots.Add(local)
             }
-            case BoundFieldAccessExpression{Receiver: {} receiver}
-                when !Binder.IsReferenceTypeForConstraint(receiver.Type) {
+            case BoundFieldAccessExpression{Receiver: {} receiver} when !Binder.IsReferenceTypeForConstraint(
+                receiver.Type
+            ) {
                 CollectRoots(receiver, roots)
             }
-            case BoundClrPropertyAccessExpression{Receiver: {} receiver, Member: FieldInfo}
-                when !Binder.IsReferenceTypeForConstraint(receiver.Type) {
+            case BoundClrPropertyAccessExpression{
+                Receiver: {} receiver,
+                Member: FieldInfo
+            } when !Binder.IsReferenceTypeForConstraint(receiver.Type) {
                 CollectRoots(receiver, roots)
             }
             case block is BoundBlockExpression {
@@ -323,8 +324,11 @@ internal shared class ManagedReferenceOrigins {
             Variable: LocalVariableSymbol{IsReadOnly: true, ManagedReferenceOrigin: {} origin} local
         }: if ExplicitlyScoped(local) { "scoped borrowed storage cannot be retained" } else { Rejection(origin) }
         case block is BoundBlockExpression: PointerRejection(block.Expression)
-        case index is BoundClrIndexExpression
-            when NativeSliceTypes.TryGetElement(index.Target.Type, out _, out _): default(string?)
+        case index is BoundClrIndexExpression when NativeSliceTypes.TryGetElement(
+            index.Target.Type,
+            out _,
+            out _
+        ): default(string?)
         case address is BoundAddressOfExpression: Rejection(address.Operand)
         default: "the borrowed result has no recoverable owner; copying its value would not preserve its location"
     }

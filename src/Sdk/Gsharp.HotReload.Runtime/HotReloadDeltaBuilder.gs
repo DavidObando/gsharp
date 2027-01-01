@@ -604,8 +604,9 @@ internal class HotReloadDeltaBuilder {
             let count = left.GetTableRowCount(TableIndex.InterfaceImpl)
             for var row = 1; row <= count; row++ {
                 let handle = MetadataTokens.InterfaceImplementationHandle(row)
-                if MetadataTokens.GetToken(left.GetInterfaceImplementation(handle).Interface) !=
-                    MetadataTokens.GetToken(right.GetInterfaceImplementation(handle).Interface) {
+                if MetadataTokens.GetToken(
+                    left.GetInterfaceImplementation(handle).Interface
+                ) != MetadataTokens.GetToken(right.GetInterfaceImplementation(handle).Interface) {
                     return false
                 }
             }

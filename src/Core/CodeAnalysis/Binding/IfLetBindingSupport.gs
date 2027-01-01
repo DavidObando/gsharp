@@ -417,15 +417,15 @@ internal shared class IfLetBindingSupport {
                 continue
             }
             switch value {
-                case defaultValue is BoundDefaultExpression
-                    when defaultValue.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+                case defaultValue is BoundDefaultExpression when defaultValue.Syntax is DefaultExpressionSyntax{
+                    TypeClause: nil
+                } {
                     // A bare default has no intrinsic nullable type: its
                     // contextual target cannot rule out a Boolean value.
                     continue
                 }
-                case conversion is BoundConversionExpression
-                    when conversion.Syntax == nil ||
-                        object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) {
+                case conversion is BoundConversionExpression when conversion.Syntax == nil ||
+                    object.ReferenceEquals(conversion.Syntax, conversion.Expression.Syntax) {
                     pending.Push(conversion.Expression)
                 }
                 case conditional is BoundConditionalExpression {
@@ -450,8 +450,9 @@ internal shared class IfLetBindingSupport {
                     while left.ImplicitConversionOperand is BoundExpression originalLeft {
                         left = originalLeft
                     }
-                    if BoundBinaryOperator.Bind(SyntaxKind.QuestionQuestionToken, left.Type, TypeSymbol.Bool)?.Type !=
-                        TypeSymbol.Bool {
+                    if BoundBinaryOperator
+                        .Bind(SyntaxKind.QuestionQuestionToken, left.Type, TypeSymbol.Bool)
+                        ?.Type != TypeSymbol.Bool {
                         return false
                     }
                     pending.Push(coalesce.Right)

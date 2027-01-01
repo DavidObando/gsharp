@@ -579,7 +579,7 @@ class Converted {
             Assert.Equal([]object{1, 7, "d"}, ConstructorArguments(appPath, libPath, "Defaulted"))
             // The `Type` argument reifies; the omitted `string format` is nil,
             // which is what `format = null` means.
-            Assert.Equal([]object?{"P.Status", nil}, ConstructorArguments(appPath, libPath, "Converted"))
+            Assert.Equal([]object? {"P.Status", nil}, ConstructorArguments(appPath, libPath, "Converted"))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }

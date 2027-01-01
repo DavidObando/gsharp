@@ -136,6 +136,9 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 return BuildClrPropertyAccessExpression(clrProperty, parameterMap)
             }
             case index is BoundIndexExpression {
+                if index.Target.Type is MapTypeSymbol mapType {
+                    return this.BuildMapIndexExpression(index, mapType.KeyType, mapType.ValueType, parameterMap)
+                }
                 if index.Target.Type == TypeSymbol.String {
                     return BuildImportedInstanceCallExpression(
                         BoundImportedInstanceCallExpression(
@@ -309,8 +312,11 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             case block is BoundBlockExpression when BoundStructLiteralExpression.IsStagedConstruction(block) {
                 return this.BuildStagedConstructionExpression(block, parameterMap)
             }
-            case block is BoundBlockExpression
-                when this.TryBuildObjectInitializerExpression(block, parameterMap, out var objectInitializer) {
+            case block is BoundBlockExpression when this.TryBuildObjectInitializerExpression(
+                block,
+                parameterMap,
+                out var objectInitializer
+            ) {
                 return objectInitializer
             }
             default {
@@ -389,6 +395,79 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             receiver.TypeArguments
         }
         return StructSymbol.ConstructNestedGeneric(receiver, enclosing, arguments, this.mapClrType) ?? receiver
+    }
+
+    private func BuildMapIndexExpression(
+        index BoundIndexExpression,
+        keyType TypeSymbol,
+        valueType TypeSymbol,
+        parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
+    ) BoundExpression {
+        let value = LocalVariableSymbol("<>exprMap${this.counter++}", isReadOnly: true, ParameterExpressionTypeSymbol)
+        let localRead = BoundVariableExpression(index.Syntax, value)
+        let declaration = BoundVariableDeclaration(
+            index.Syntax,
+            value,
+            BoundClrStaticCallExpression(
+                index.Syntax,
+                ExpressionParameterMethod,
+                ParameterExpressionTypeSymbol,
+                ImmutableArray.Create[BoundExpression](
+                    CreateTypeOf(valueType),
+                    BoundLiteralExpression(nil, value.Name, TypeSymbol.String)
+                )
+            )
+        )
+        // Dictionary.Item would throw on a miss. Match the native map's TryGetValue read.
+        let lookup = BoundClrStaticCallExpression(
+            index.Syntax,
+            ExpressionCallByNameMethod,
+            TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
+            ImmutableArray.Create[BoundExpression](
+                UpcastToExpression(this.TranslateExpression(index.Target, parameterMap)),
+                BoundLiteralExpression(nil, "TryGetValue", TypeSymbol.String),
+                BoundLiteralExpression(nil, nil, TypeSymbol.Null),
+                BuildExpressionArray(
+                    ImmutableArray.Create[BoundExpression](
+                        this.TranslateArgument(index.Index, keyType, parameterMap),
+                        localRead
+                    )
+                )
+            )
+        )
+        let body = if valueType == TypeSymbol.String {
+            ImmutableArray.Create[BoundExpression](
+                BoundClrStaticCallExpression(
+                    index.Syntax,
+                    ExpressionConditionMethod,
+                    ExpressionTypeSymbol,
+                    ImmutableArray.Create[BoundExpression](
+                        UpcastToExpression(lookup),
+                        UpcastToExpression(localRead),
+                        UpcastToExpression(
+                            BuildLiteralExpressionNode(
+                                BoundLiteralExpression(index.Syntax, string.Empty, TypeSymbol.String)
+                            )
+                        )
+                    )
+                )
+            )
+        } else {
+            ImmutableArray.Create[BoundExpression](lookup, localRead)
+        }
+        return BoundBlockExpression(
+            index.Syntax,
+            ImmutableArray.Create[BoundStatement](declaration),
+            BoundClrStaticCallExpression(
+                index.Syntax,
+                ExpressionBlockMethod,
+                ExpressionTypeSymbol,
+                ImmutableArray.Create[BoundExpression](
+                    BuildParameterArray(ImmutableArray.Create(value)),
+                    BuildExpressionArray(body)
+                )
+            )
+        )
     }
 
     private func BuildFieldAccessExpression(
@@ -552,14 +631,13 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         let leftExpr = UpcastToExpression(this.TranslateExpression(left, parameterMap))
         let rightExpr = UpcastToExpression(this.TranslateExpression(binary.Right, parameterMap))
         let method = switch binary.Op.Kind {
-            case BoundBinaryOperatorKind.Sum
-                when binary.Type == TypeSymbol.String: GetRequiredMethod(
-                    typeof(Expression),
-                    "Add",
-                    typeof(Expression),
-                    typeof(Expression),
-                    typeof(MethodInfo)
-                )
+            case BoundBinaryOperatorKind.Sum when binary.Type == TypeSymbol.String: GetRequiredMethod(
+                typeof(Expression),
+                "Add",
+                typeof(Expression),
+                typeof(Expression),
+                typeof(MethodInfo)
+            )
             case BoundBinaryOperatorKind.Sum: GetRequiredMethod(
                 typeof(Expression),
                 "Add",
@@ -981,8 +1059,11 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 literal.StructType.ValueStructDefaultCtorIsZeroInitialization &&
                 markerCount > 0 &&
                 initializer.Field is {} zeroField &&
-                MagicCollectionZeroValue.TrySynthesizeInTypeZeroField(literal.Syntax, literal.StructType, zeroField) !=
-                    nil {
+                MagicCollectionZeroValue.TrySynthesizeInTypeZeroField(
+                    literal.Syntax,
+                    literal.StructType,
+                    zeroField
+                ) != nil {
                 continue
             }
             let member = if initializer.Field != nil {
@@ -1786,20 +1867,23 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 assignment = spilled.Expression
             }
             let target BoundExpression? = switch assignment {
-                case field is BoundFieldAssignmentExpression
-                    when field.Receiver != nil && receivers.Contains(field.Receiver) ||
-                        ReferencesReceiver(field.ReceiverExpression, receivers): this.BuildFieldAccessExpression(
-                            BoundFieldAccessExpression(
-                                field.Syntax,
-                                field.ReceiverExpression ??
-                                    BoundVariableExpression(field.Syntax, field.Receiver ?? receiver),
-                                BoundNodeForm.DeclaringType(field),
-                                field.Field
-                            ),
-                            scopedMap
-                        )
-                case property is BoundPropertyAssignmentExpression
-                    when ReferencesReceiver(property.Receiver, receivers): this.BuildPropertyAccessExpression(
+                case field is BoundFieldAssignmentExpression when field.Receiver != nil &&
+                    receivers.Contains(field.Receiver) ||
+                    ReferencesReceiver(field.ReceiverExpression, receivers): this.BuildFieldAccessExpression(
+                        BoundFieldAccessExpression(
+                            field.Syntax,
+                            field.ReceiverExpression ??
+                                BoundVariableExpression(field.Syntax, field.Receiver ?? receiver),
+                            BoundNodeForm.DeclaringType(field),
+                            field.Field
+                        ),
+                        scopedMap
+                    )
+                case property is BoundPropertyAssignmentExpression when ReferencesReceiver(
+                    property.Receiver,
+                    receivers
+                ): this
+                    .BuildPropertyAccessExpression(
                         BoundPropertyAccessExpression(
                             property.Syntax,
                             property.Receiver,
@@ -1808,8 +1892,11 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                         ),
                         scopedMap
                     )
-                case clrProperty is BoundClrPropertyAssignmentExpression
-                    when ReferencesReceiver(clrProperty.Receiver, receivers): this.BuildClrPropertyAccessExpression(
+                case clrProperty is BoundClrPropertyAssignmentExpression when ReferencesReceiver(
+                    clrProperty.Receiver,
+                    receivers
+                ): this
+                    .BuildClrPropertyAccessExpression(
                         BoundClrPropertyAccessExpression(
                             clrProperty.Syntax,
                             clrProperty.Receiver,
@@ -1862,39 +1949,37 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         @NotNullWhen(true) out binding BoundExpression?
     ) bool {
         binding = switch expression {
-            case field is BoundFieldAssignmentExpression
-                when ReferencesReceiver(field, receiver): BoundClrStaticCallExpression(
-                    field.Syntax,
-                    ExpressionBindMethod,
-                    TypeSymbol.FromClrTypeWithoutNullability(
-                        typeof(MemberAssignment),
-                        NullabilityFreeReason.TypeLiteral
-                    ),
-                    ImmutableArray.Create[BoundExpression](
-                        BuildUserFieldInfoLookup(BoundNodeForm.DeclaringType(field), field.Field.Name),
-                        UpcastToExpression(this.TranslateExpression(field.Value, parameterMap))
-                    )
+            case field is BoundFieldAssignmentExpression when ReferencesReceiver(
+                field,
+                receiver
+            ): BoundClrStaticCallExpression(
+                field.Syntax,
+                ExpressionBindMethod,
+                TypeSymbol.FromClrTypeWithoutNullability(typeof(MemberAssignment), NullabilityFreeReason.TypeLiteral),
+                ImmutableArray.Create[BoundExpression](
+                    BuildUserFieldInfoLookup(BoundNodeForm.DeclaringType(field), field.Field.Name),
+                    UpcastToExpression(this.TranslateExpression(field.Value, parameterMap))
                 )
-            case property is BoundPropertyAssignmentExpression
-                when ReferencesReceiver(property.Receiver, receiver): BoundClrStaticCallExpression(
-                    property.Syntax,
-                    ExpressionBindMethod,
-                    TypeSymbol.FromClrTypeWithoutNullability(
-                        typeof(MemberAssignment),
-                        NullabilityFreeReason.TypeLiteral
-                    ),
-                    ImmutableArray.Create[BoundExpression](
-                        BuildUserPropertyInfoLookup(
-                            Invariant.Required(
-                                property.StructType ?? property.Receiver?.Type,
-                                "a property assignment has an expression-tree owner type",
-                                expression: "property.StructType ?? property.Receiver?.Type"
-                            ),
-                            property.Property
+            )
+            case property is BoundPropertyAssignmentExpression when ReferencesReceiver(
+                property.Receiver,
+                receiver
+            ): BoundClrStaticCallExpression(
+                property.Syntax,
+                ExpressionBindMethod,
+                TypeSymbol.FromClrTypeWithoutNullability(typeof(MemberAssignment), NullabilityFreeReason.TypeLiteral),
+                ImmutableArray.Create[BoundExpression](
+                    BuildUserPropertyInfoLookup(
+                        Invariant.Required(
+                            property.StructType ?? property.Receiver?.Type,
+                            "a property assignment has an expression-tree owner type",
+                            expression: "property.StructType ?? property.Receiver?.Type"
                         ),
-                        UpcastToExpression(this.TranslateExpression(property.Value, parameterMap))
-                    )
+                        property.Property
+                    ),
+                    UpcastToExpression(this.TranslateExpression(property.Value, parameterMap))
                 )
+            )
             default: default(BoundClrStaticCallExpression?)
         }
         return binding != nil
@@ -1956,7 +2041,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
             (
                 argument is BoundFunctionLiteralExpression ||
-                    argument is BoundConversionExpression && argument.Expression is BoundFunctionLiteralExpression
+                    argument is BoundConversionExpression &&
+                    argument.Expression is BoundFunctionLiteralExpression
             ) {
             let lambda = if argument is BoundFunctionLiteralExpression directLambda {
                 directLambda
@@ -1976,11 +2062,11 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             (
                 argument is BoundFunctionLiteralExpression ||
                     argument is BoundConversionExpression &&
-                        (
-                            argument.Expression is BoundFunctionLiteralExpression ||
-                                argument.Expression is BoundMethodGroupExpression ||
-                                argument.Expression is BoundClrMethodGroupExpression
-                        ) ||
+                    (
+                        argument.Expression is BoundFunctionLiteralExpression ||
+                            argument.Expression is BoundMethodGroupExpression ||
+                            argument.Expression is BoundClrMethodGroupExpression
+                    ) ||
                     argument is BoundMethodGroupExpression ||
                     argument is BoundClrMethodGroupExpression
             ) {
@@ -2112,6 +2198,14 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof([]Expression)
         )
         private let StringCharsGetter MethodInfo = GetRequiredMethod(typeof(string), "get_Chars", typeof(int32))
+        private let ExpressionCallByNameMethod MethodInfo = GetRequiredMethod(
+            typeof(Expression),
+            "Call",
+            typeof(Expression),
+            typeof(string),
+            typeof([]Type),
+            typeof([]Expression)
+        )
 
         private let ExpressionCallInstanceMethodInfoMethod MethodInfo = GetRequiredMethod(
             typeof(Expression),
@@ -2451,11 +2545,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                         TypeSymbol.String
                     ),
                     BuildBindingFlagsConstant(
-                        BindingFlags.Instance |
-                            BindingFlags.Static |
-                            BindingFlags.Public |
-                            BindingFlags.NonPublic |
-                            BindingFlags.DeclaredOnly
+                        BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
                     )
                 )
             )

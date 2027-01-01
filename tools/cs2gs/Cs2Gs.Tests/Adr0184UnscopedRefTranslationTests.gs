@@ -50,8 +50,9 @@ namespace Demo
         Assert.Contains("@UnscopedRef", printed)
         Assert.DoesNotContain(
             diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+            (
+                diagnostic TranslationDiagnostic
+            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
         )
     }
 
@@ -76,8 +77,9 @@ namespace Demo
         Assert.Contains("@UnscopedRef", printed)
         Assert.DoesNotContain(
             diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+            (
+                diagnostic TranslationDiagnostic
+            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
         )
     }
 
@@ -104,8 +106,9 @@ namespace Demo
         Assert.DoesNotContain("@System.Diagnostics.CodeAnalysis.UnscopedRef", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+            (
+                diagnostic TranslationDiagnostic
+            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
         )
     }
 
@@ -135,8 +138,9 @@ namespace Demo
         Assert.Contains("@U", printed, StringComparison.Ordinal)
         Assert.DoesNotContain(
             diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+            (
+                diagnostic TranslationDiagnostic
+            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
         )
     }
 
@@ -324,8 +328,9 @@ namespace Demo
         Assert.DoesNotContain("@AllowNull", printed, StringComparison.Ordinal)
         let dropped = diagnostics
             .Where(
-                (d TranslationDiagnostic) -> d.DiagnosticId ==
-                    CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.AccessorAttributeDroppedDiagnosticId
             )
             .ToArray()
         Assert.Equal(2, dropped.Length)

@@ -283,8 +283,9 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]()
             .Single(
-                (ctor Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> ctor.Identifier.ValueText ==
-                    "Pair"
+                (ctor Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> ctor
+                    .Identifier
+                    .ValueText == "Pair"
             )
         let special = CreateSpeculativeBodyModel(
             normal,
@@ -478,8 +479,9 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]()
             .Single(
-                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method.Identifier.ValueText ==
-                    "Items"
+                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "Items"
             )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
@@ -574,8 +576,9 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]()
             .Single(
-                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method.Identifier.ValueText ==
-                    "Change"
+                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "Change"
             )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
@@ -650,8 +653,9 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]()
             .Single(
-                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method.Identifier.ValueText ==
-                    "Change"
+                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "Change"
             )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
@@ -732,8 +736,9 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]()
             .Single(
-                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method.Identifier.ValueText ==
-                    "Change"
+                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "Change"
             )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration("public static void Change() { " + replacementWrite + " }")
@@ -800,8 +805,9 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]()
             .Single(
-                (access Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax) -> access.ToString() ==
-                    "Secret.Value"
+                (
+                    access Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
+                ) -> access.ToString() == "Secret.Value"
             )
         using let cancellation = CancellationTokenSource()
         let catalog = List[CSharpCompilation]{compilation, producer}
@@ -920,8 +926,9 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]()
             .First(
-                (member Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax) -> member.ToString() ==
-                    "Secrets.Value"
+                (
+                    member Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
+                ) -> member.ToString() == "Secrets.Value"
             )
         Assert.Null(normal.GetSymbolInfo(access).Symbol)
         Assert.NotNull(special.GetSymbolInfo(access).Symbol)
@@ -1161,16 +1168,18 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]()
             .Single(
-                (call Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax) -> call.ToString() ==
-                    "Secrets.Make()"
+                (
+                    call Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax
+                ) -> call.ToString() == "Secrets.Make()"
             )
         let projected = tree
             .GetRoot()
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]()
             .Single(
-                (call Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax) -> call.ToString() ==
-                    "bucket.Observe()"
+                (
+                    call Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax
+                ) -> call.ToString() == "bucket.Observe()"
             )
         Assert.Null(normal.GetSymbolInfo(factory).Symbol)
         Assert.NotNull(special.GetSymbolInfo(factory).Symbol)
@@ -3410,12 +3419,15 @@ public static class Caller {
         public int GetHashCode(int x) { clear(); return x; }
     }
     public static Dictionary<int,int> Create(Action clear) => new Dictionary<int,int>(new Comparer(clear)) { [1] = 1 };
-}`, runtimeOnlyLibrary: true, inspect: (context TranslationContext) -> {
-            Assert.DoesNotContain(
-                context.Compilation.References,
-                (reference MetadataReference) ->
-                context.Compilation.GetAssemblyOrModuleSymbol(reference)?.Name == "HiddenCaller5326"
-            )
+}`, runtimeOnlyLibrary: true, inspect: (
+            context TranslationContext
+        ) -> {
+            Assert
+                .DoesNotContain(
+                    context.Compilation.References,
+                    (reference MetadataReference) ->
+                    context.Compilation.GetAssemblyOrModuleSymbol(reference)?.Name == "HiddenCaller5326"
+                )
         })
         Assert.Contains("return value!!.Length", printed)
     }
@@ -3500,8 +3512,9 @@ public static class Demo {
             let references = CSharpProjectLoader
                 .RuntimeReferences()
                 .Where(
-                    (item MetadataReference) -> (item as PortableExecutableReference)?.FilePath !=
-                        typeof(Console).Assembly.Location
+                    (item MetadataReference) -> (item as PortableExecutableReference)?.FilePath != typeof(Console)
+                        .Assembly
+                        .Location
                 )
                 .Append(cast[MetadataReference](reference))
             let tree = CSharpSyntaxTree.ParseText(`
@@ -5904,7 +5917,8 @@ public class Demo
             ).MetadataDirectory
             let section = headers.SectionHeaders.First(
                 (value SectionHeader) -> metadata.RelativeVirtualAddress >= value.VirtualAddress &&
-                    metadata.RelativeVirtualAddress < value.VirtualAddress + value.SizeOfRawData
+                    metadata.RelativeVirtualAddress < value.VirtualAddress +
+                    value.SizeOfRawData
             )
             let offset = section.PointerToRawData + metadata.RelativeVirtualAddress - section.VirtualAddress
             Array.Clear(image, offset, 4)

@@ -252,8 +252,7 @@ Console.WriteLine("x")`
             )
             Assert.False(
                 File.Exists(unforwardedPath),
-                "the unforwarded declaration must not reach the emitter — that assembly is what ILVerify " +
-                    (`rejected with UnsatisfiedMethodParentInst. Log:
+                "the unforwarded declaration must not reach the emitter — that assembly is what ILVerify " + (`rejected with UnsatisfiedMethodParentInst. Log:
 ` + "$unforwardedLog")
             )
             let forwardedPath = Path.Combine(tempDir, "Forwarded.dll")

@@ -133,8 +133,8 @@ internal shared class NativeProtocolMetadata {
 
     internal func TypesMatch(left TypeSymbol, right TypeSymbol) bool -> left == right ||
         MetadataTypeSymbolQueries.IsImportedOrBuiltInType(left) &&
-            MetadataTypeSymbolQueries.IsImportedOrBuiltInType(right) &&
-            TypeSignature(left, string.Empty) == TypeSignature(right, string.Empty)
+        MetadataTypeSymbolQueries.IsImportedOrBuiltInType(right) &&
+        TypeSignature(left, string.Empty) == TypeSignature(right, string.Empty)
 
     private func TypeShape(type TypeSymbol, localAssembly string) string {
         if type is MetadataModifiedTypeSymbol modified {
@@ -219,7 +219,7 @@ internal shared class NativeProtocolMetadata {
         }
         if type is TupleTypeSymbol ||
             definition?.FullName is {} definitionName &&
-                definitionName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) {
+            definitionName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) {
             return "tuple(" +
                 string.Join(",", positions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))) +
                 ")"

@@ -40,8 +40,9 @@ open class Issue6231ConditionalSymbolPreservationTests {
         } else {
             let diagnostic = Assert.Single(
                 context.Diagnostics.Where(
-                    (item TranslationDiagnostic) -> item.DiagnosticId ==
-                        CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId
+                    (
+                        item TranslationDiagnostic
+                    ) -> item.DiagnosticId == CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId
                 )
             )
             Assert.True(diagnostic.IsUnsupported)
@@ -196,8 +197,9 @@ public static class Extensions {
                 .Context
                 .Diagnostics
                 .Where(
-                    (item TranslationDiagnostic) -> item.DiagnosticId ==
-                        CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId
+                    (
+                        item TranslationDiagnostic
+                    ) -> item.DiagnosticId == CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId
                 )
         )
         Assert.True(diagnostic.IsUnsupported)
@@ -247,8 +249,9 @@ public static partial class Demo {
         }.TranslateDocument(primary, mergedContext)
         Assert.Contains(
             mergedContext.Diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId ==
-                CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId &&
+            (
+                diagnostic TranslationDiagnostic
+            ) -> diagnostic.DiagnosticId == CSharpToGSharpTranslator.ConditionalSymbolsDiagnosticId &&
                 diagnostic.IsUnsupported
         )
     }

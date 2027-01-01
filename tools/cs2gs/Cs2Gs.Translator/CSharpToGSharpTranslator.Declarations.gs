@@ -164,8 +164,10 @@ partial class CSharpToGSharpTranslator {
             let statements = List[GNode]()
             for member in node.Members {
                 switch member {
-                    case method is MethodDeclarationSyntax
-                        when SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(method), entryPoint) {
+                    case method is MethodDeclarationSyntax when SymbolEqualityComparer.Default.Equals(
+                        this.context.GetDeclaredSymbol(method),
+                        entryPoint
+                    ) {
                         // Issue #7051: G# top-level statements already declare `args`.
                         // Keep an explicit `func Main` when the entry body declares that name.
                         if this.EntryMethodDeclaresArgs(method) {
@@ -1443,8 +1445,9 @@ partial class CSharpToGSharpTranslator {
             let isFlags = namedEnum
                 .GetAttributes()
                 .Any(
-                    (a AttributeData) -> a.AttributeClass?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ==
-                        "global::System.FlagsAttribute"
+                    (a AttributeData) -> a.AttributeClass?.ToDisplayString(
+                        SymbolDisplayFormat.FullyQualifiedFormat
+                    ) == "global::System.FlagsAttribute"
                 )
             if isFlags && target != uint64(0) {
                 var remaining = target
@@ -3113,9 +3116,10 @@ partial class CSharpToGSharpTranslator {
                     PostfixUnaryExpressionSyntax {
                         return true
                     }
-                    case prefix is PrefixUnaryExpressionSyntax
-                        when prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
-                            prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression) {
+                    case prefix is PrefixUnaryExpressionSyntax when prefix.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression
+                    ) ||
+                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression) {
                         return true
                     }
                 }

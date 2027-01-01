@@ -97,30 +97,27 @@ class SequenceTypeSymbol : TypeSymbol {
                     elementType = sequence_.ElementType
                     return true
                 }
-                case imported is ImportedTypeSymbol
-                    when imported.OpenDefinition != nil &&
-                        imported.TypeArguments.Length == 1 &&
-                        IsEnumerableInterfaceDefinition(imported.OpenDefinition) {
+                case imported is ImportedTypeSymbol when imported.OpenDefinition != nil &&
+                    imported.TypeArguments.Length == 1 &&
+                    IsEnumerableInterfaceDefinition(imported.OpenDefinition) {
                     openDefinition = imported.OpenDefinition
                     elementType = imported.TypeArguments[0]
                     return true
                 }
-                case constructed is ConstructedMetadataTypeSymbol
-                    when constructed.TypeArguments.Length == 1 &&
-                        MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                            constructed.Definition,
-                            "System.Collections.Generic.IEnumerable`1"
-                        ) {
+                case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 1 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                        constructed.Definition,
+                        "System.Collections.Generic.IEnumerable`1"
+                    ) {
                     openDefinition = typeof(IEnumerable[_])
                     elementType = constructed.TypeArguments[0]
                     return true
                 }
-                case constructed is ConstructedMetadataTypeSymbol
-                    when constructed.TypeArguments.Length == 1 &&
-                        MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                            constructed.Definition,
-                            "System.Collections.Generic.IAsyncEnumerable`1"
-                        ) {
+                case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 1 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                        constructed.Definition,
+                        "System.Collections.Generic.IAsyncEnumerable`1"
+                    ) {
                     openDefinition = typeof(IAsyncEnumerable[_])
                     elementType = constructed.TypeArguments[0]
                     return true

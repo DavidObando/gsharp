@@ -40,7 +40,7 @@ func Value() int {
 }
 `))
         try {
-            let arguments = []string?{"/out:" + outputPath, "/target:library", debugFlag, optimizeFlag, sourcePath}
+            let arguments = []string? {"/out:" + outputPath, "/target:library", debugFlag, optimizeFlag, sourcePath}
                 .OfType[string]()
                 .ToArray()
             let exit = Program.Main(arguments)

@@ -1470,8 +1470,8 @@ partial class CSharpToGSharpTranslator {
                     userConvOp == nil &&
                         this.SourceAndTargetShareElementType(effectiveSourceType, targetType) &&
                         unwrapped is CollectionExpressionSyntax or
-                            ArrayCreationExpressionSyntax or
-                            ImplicitArrayCreationExpressionSyntax
+                        ArrayCreationExpressionSyntax or
+                        ImplicitArrayCreationExpressionSyntax
                 ) {
                 let widenedTargetNamed = targetNamed.OriginalDefinition.Construct(
                     NullabilityImportAdapter.WithDeclaredNullable(targetNamed.TypeArguments[0])
@@ -1930,11 +1930,10 @@ partial class CSharpToGSharpTranslator {
                         case constant is ConstantPatternSyntax: IsNullOrDefaultLiteral(
                             Unparenthesize(constant.Expression)
                         )
-                        case unary is UnaryPatternSyntax
-                            when unary.IsKind(SyntaxKind.NotPattern) &&
-                                unary.Pattern is ConstantPatternSyntax inner: IsNullOrDefaultLiteral(
-                                    Unparenthesize(inner.Expression)
-                                )
+                        case unary is UnaryPatternSyntax when unary.IsKind(SyntaxKind.NotPattern) &&
+                            unary.Pattern is ConstantPatternSyntax inner: IsNullOrDefaultLiteral(
+                                Unparenthesize(inner.Expression)
+                            )
                         default: false
                     }
                 }

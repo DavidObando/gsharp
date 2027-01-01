@@ -173,9 +173,10 @@ internal shared class ConstantExpressionEvaluator {
             case literal is BoundLiteralExpression {
                 return TryBuildConstant(literal.Value, literal.Type, out built)
             }
-            case defaultValue is BoundDefaultExpression
-                when Conversion.IsReferenceLikeTarget(defaultValue.Type.StripToBareShape()) ||
-                    UsesObjectNullCarrier(defaultValue.Type) {
+            case defaultValue is BoundDefaultExpression when Conversion.IsReferenceLikeTarget(
+                defaultValue.Type.StripToBareShape()
+            ) ||
+                UsesObjectNullCarrier(defaultValue.Type) {
                 return TryBuildConstant(nil, defaultValue.Type, out built)
             }
             case BoundClrPropertyAccessExpression{Receiver: nil, Member: FieldInfo field} fieldAccess when
@@ -195,18 +196,21 @@ internal shared class ConstantExpressionEvaluator {
                 }
                 return TryConvert(operand, conversion.Type, conversion.IsChecked, out built)
             }
-            case call is BoundImportedCallExpression
-                when call.Function.Method.DeclaringType?.IsSameAs(typeof(Convert)) == true &&
-                    call.Function.Method.Name == "ToString" &&
-                    call.Function.Method.GetParameters() is [{ParameterType: var parameterType}] &&
-                    parameterType.IsSameAs(typeof(char)) &&
-                    call.Arguments is [{} argument] &&
-                    TryBuild(argument, out var charOperand) {
+            case call is BoundImportedCallExpression when call
+                .Function
+                .Method
+                .DeclaringType
+                ?.IsSameAs(typeof(Convert)) == true &&
+                call.Function.Method.Name == "ToString" &&
+                call.Function.Method.GetParameters() is [{ParameterType: var parameterType}] &&
+                parameterType.IsSameAs(typeof(char)) &&
+                call.Arguments is [{} argument] &&
+                TryBuild(argument, out var charOperand) {
                 built = Expression.Call(ConvertCharToString, charOperand)
                 return true
             }
-            case fieldAccess is BoundFieldAccessExpression
-                when fieldAccess.Field.IsConst && fieldAccess.Field.HasConstantValue {
+            case fieldAccess is BoundFieldAccessExpression when fieldAccess.Field.IsConst &&
+                fieldAccess.Field.HasConstantValue {
                 return TryBuildConstant(fieldAccess.Field.ConstantValue, fieldAccess.Field.Type, out built)
             }
             case BoundVariableExpression{Variable: GlobalVariableSymbol{IsConst: true} global} {
@@ -243,8 +247,9 @@ internal shared class ConstantExpressionEvaluator {
         let checkedNegation = unary.IsChecked && IsSignedIntegral(unary.Op.OperandType)
         let operation Expression? = switch unary.Op.Kind {
             case BoundUnaryOperatorKind.Identity: operand
-            case BoundUnaryOperatorKind.Negation
-                when checkedNegation: cast[Expression](Expression.NegateChecked(operand))
+            case BoundUnaryOperatorKind.Negation when checkedNegation: cast[Expression](
+                Expression.NegateChecked(operand)
+            )
             case BoundUnaryOperatorKind.Negation: cast[Expression](Expression.Negate(operand))
             case BoundUnaryOperatorKind.OnesComplement: cast[Expression](Expression.Not(operand))
             default: default(Expression?)

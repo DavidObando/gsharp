@@ -203,6 +203,9 @@ partial class CSharpToGSharpTranslator {
                     lambdaSymbol
                 )
             }
+            let explicitSelectorResult = this.ExplicitWidenedLocalListSelectorResult(lambda)
+            let useFunctionLiteral = exactTargetInvoke != nil || explicitSelectorResult != nil
+            exactReturnType = explicitSelectorResult ?? exactReturnType
             let hasUnderscoreParameter = (
                 lambda is SimpleLambdaExpressionSyntax simpleLambda &&
                     simpleLambda.Parameter.Identifier.ValueText == "_"
@@ -315,7 +318,7 @@ partial class CSharpToGSharpTranslator {
                         blockBody: translatedBlock,
                         isAsync: isAsync,
                         returnType: exactReturnType,
-                        isFunctionLiteral: exactTargetInvoke != nil
+                        isFunctionLiteral: useFunctionLiteral
                     )
                 }
                 // A void static-helper `?.` call needs a guarded statement, not
@@ -398,7 +401,8 @@ partial class CSharpToGSharpTranslator {
                     this
                         .context
                         .GetRawCSharpExpressionType(voidAsyncBody, RawRoslynTypeReason.SyntaxDispatch)
-                        ?.SpecialType == SpecialType.System_Void {
+                        ?.SpecialType == SpecialType
+                        .System_Void {
                     return LambdaExpression(
                         parameters,
                         blockBody: this.WithParameterShadows(
@@ -497,6 +501,10 @@ partial class CSharpToGSharpTranslator {
                             includePromotedValue: this.LambdaTargetIsTranslatedSourceOrSiblingSlot(lambda)
                         )
                     }
+                    if expressionBody is NonNullAssertionExpression &&
+                        bodyExpression is not PostfixUnaryExpressionSyntax {
+                        this.ReportFixedLocalListSelector(lambda, bodyExpression)
+                    }
                 } finally {
                     this.state.PendingSpillPrologue = savedSeam
                     this.state.FunctionArgumentOutDeclarations = savedOutDeclarations
@@ -508,7 +516,7 @@ partial class CSharpToGSharpTranslator {
                     IsMutationLambdaValue(expressionBody)
                 let hasParameterCell = this.HasSharedCaptureCellParameter(lambda)
                 if spillPrologue.Count == 0 && !hasParameterCell && !needsValueReturn {
-                    if exactTargetInvoke != nil {
+                    if useFunctionLiteral {
                         return LambdaExpression(
                             parameters,
                             blockBody: BlockStatement([]GStatement{ReturnStatement(expressionBody)}),
@@ -525,7 +533,7 @@ partial class CSharpToGSharpTranslator {
                     blockBody: this.WithParameterShadows(lambda, BlockStatement(bodyStatements)),
                     isAsync: isAsync,
                     returnType: exactReturnType,
-                    isFunctionLiteral: exactTargetInvoke != nil
+                    isFunctionLiteral: useFunctionLiteral
                 )
             } finally {
                 for projectedParameter in projectedParameters {
@@ -557,7 +565,7 @@ partial class CSharpToGSharpTranslator {
                 case InvocationExpressionSyntax, ElementAccessExpressionSyntax, ConstructorInitializerSyntax: true
                 case creation is BaseObjectCreationExpressionSyntax:
                 this.context.GetRawCSharpExpressionType(creation, RawRoslynTypeReason.OverloadResolution)?.TypeKind !=
-                    TypeKind.Delegate
+                TypeKind.Delegate
                 default: false
             }
         }
@@ -1909,8 +1917,9 @@ partial class CSharpToGSharpTranslator {
                     case valueLabel is CaseSwitchLabelSyntax {
                         RemoveConstantValue(valueLabel.Value, missingValues)
                     }
-                    case CasePatternSwitchLabelSyntax{WhenClause: nil} patternLabel
-                        when IsTotalPattern(patternLabel.Pattern) {
+                    case CasePatternSwitchLabelSyntax{WhenClause: nil} patternLabel when IsTotalPattern(
+                        patternLabel.Pattern
+                    ) {
                         return false
                     }
                     case CasePatternSwitchLabelSyntax{WhenClause: nil} patternLabel {
@@ -1939,8 +1948,9 @@ partial class CSharpToGSharpTranslator {
                 case constant is Microsoft.CodeAnalysis.CSharp.Syntax.ConstantPatternSyntax {
                     this.RemoveConstantValue(constant.Expression, values)
                 }
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryPatternSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OrPattern) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryPatternSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.OrPattern
+                ) {
                     this.RemoveCoveredPatternValues(binary.Left, values)
                     this.RemoveCoveredPatternValues(binary.Right, values)
                 }
@@ -2305,11 +2315,12 @@ partial class CSharpToGSharpTranslator {
                         projectedBindings
                     )
                 }
-                case tuple is TupleExpressionSyntax
-                    when projectedSource is INamedTypeSymbol{IsTupleType: true} sourceTuple &&
-                        destination is INamedTypeSymbol{IsTupleType: true} destinationTuple &&
-                        tuple.Arguments.Count == sourceTuple.TupleElements.Length &&
-                        tuple.Arguments.Count == destinationTuple.TupleElements.Length {
+                case tuple is TupleExpressionSyntax when projectedSource is INamedTypeSymbol{
+                    IsTupleType: true
+                } sourceTuple &&
+                    destination is INamedTypeSymbol{IsTupleType: true} destinationTuple &&
+                    tuple.Arguments.Count == sourceTuple.TupleElements.Length &&
+                    tuple.Arguments.Count == destinationTuple.TupleElements.Length {
                     for var i = 0; i < tuple.Arguments.Count; i++ {
                         this.CollectProjectedForEachVariableBindings(
                             tuple.Arguments[i].Expression,
@@ -2332,8 +2343,9 @@ partial class CSharpToGSharpTranslator {
         ) {
             var destination = destination
             switch designation {
-                case single is SingleVariableDesignationSyntax
-                    when this.context.GetDeclaredSymbol(single) is ILocalSymbol symbol {
+                case single is SingleVariableDesignationSyntax when this.context.GetDeclaredSymbol(
+                    single
+                ) is ILocalSymbol symbol {
                     destination = TranslationContext.GetRawCSharpLocalType(symbol, RawRoslynTypeReason.SyntaxDispatch)
                     let projectedType ITypeSymbol? = this.GetProjectedBindingType(
                         projectedSource,
@@ -2354,11 +2366,12 @@ partial class CSharpToGSharpTranslator {
                         nullableBindings.Add(symbol)
                     }
                 }
-                case tuple is ParenthesizedVariableDesignationSyntax
-                    when projectedSource is INamedTypeSymbol{IsTupleType: true} sourceTuple &&
-                        destination is INamedTypeSymbol{IsTupleType: true} destinationTuple &&
-                        tuple.Variables.Count == sourceTuple.TupleElements.Length &&
-                        tuple.Variables.Count == destinationTuple.TupleElements.Length {
+                case tuple is ParenthesizedVariableDesignationSyntax when projectedSource is INamedTypeSymbol{
+                    IsTupleType: true
+                } sourceTuple &&
+                    destination is INamedTypeSymbol{IsTupleType: true} destinationTuple &&
+                    tuple.Variables.Count == sourceTuple.TupleElements.Length &&
+                    tuple.Variables.Count == destinationTuple.TupleElements.Length {
                     for var i = 0; i < tuple.Variables.Count; i++ {
                         this.CollectProjectedForEachVariableBindings(
                             tuple.Variables[i],
@@ -2790,8 +2803,7 @@ partial class CSharpToGSharpTranslator {
             var climbing = true
             while climbing {
                 switch current.Parent {
-                    case nested is ParenthesizedVariableDesignationSyntax
-                        when current is VariableDesignationSyntax variable {
+                    case nested is ParenthesizedVariableDesignationSyntax when current is VariableDesignationSyntax variable {
                         indexes.Insert(0, nested.Variables.IndexOf(variable))
                         current = nested
                     }
@@ -2868,8 +2880,11 @@ partial class CSharpToGSharpTranslator {
             mutableBindings List[(Symbol ILocalSymbol, MatchedValue GExpression)]? = nil
         ) GPattern? {
             switch pattern {
-                case constant is Microsoft.CodeAnalysis.CSharp.Syntax.ConstantPatternSyntax
-                    when this.IsTypeReferencePattern(constant.Expression) {
+                case constant is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConstantPatternSyntax when this.IsTypeReferencePattern(constant.Expression) {
                     return this.BuildPatternTypeTest("_", constant.Expression, constant)
                 }
                 case constant is Microsoft.CodeAnalysis.CSharp.Syntax.ConstantPatternSyntax {
@@ -2885,8 +2900,7 @@ partial class CSharpToGSharpTranslator {
                     // The discard arm (`_ =>`) is the G# `default:` arm.
                     return nil
                 }
-                case declaration is DeclarationPatternSyntax
-                    when declaration.Designation is SingleVariableDesignationSyntax variable {
+                case declaration is DeclarationPatternSyntax when declaration.Designation is SingleVariableDesignationSyntax variable {
                     let designator = this.SwitchPatternCaptureName(
                         declaration,
                         variable,
@@ -2925,8 +2939,8 @@ partial class CSharpToGSharpTranslator {
                         }
                     )
                 }
-                case RecursivePatternSyntax{Type: {} type} recursive
-                    when this.state.TranslatingBooleanPattern && !PatternIntroducesBinding(recursive) {
+                case RecursivePatternSyntax{Type: {} type} recursive when this.state.TranslatingBooleanPattern &&
+                    !PatternIntroducesBinding(recursive) {
                     let nativeTypePattern = this.BuildPatternTypeTest("_", type, recursive)
                     if recursive.PropertyPatternClause == nil && recursive.PositionalPatternClause == nil {
                         return nativeTypePattern
@@ -2955,9 +2969,14 @@ partial class CSharpToGSharpTranslator {
                         mutableBindings
                     )
                 }
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryPatternSyntax
-                    when binary.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AndKeyword) ||
-                        binary.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OrKeyword) {
+                case binary is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .BinaryPatternSyntax when binary
+                    .OperatorToken
+                    .IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AndKeyword) ||
+                    binary.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OrKeyword) {
                     return BinaryPattern(
                         binary.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AndKeyword),
                         this.TranslatePattern(
@@ -2978,8 +2997,9 @@ partial class CSharpToGSharpTranslator {
                         )
                     )
                 }
-                case unary is UnaryPatternSyntax
-                    when unary.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotKeyword) {
+                case unary is UnaryPatternSyntax when unary.OperatorToken.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotKeyword
+                ) {
                     return NotPattern(
                         this.TranslatePattern(
                             unary.Pattern,
@@ -3239,12 +3259,18 @@ partial class CSharpToGSharpTranslator {
                     }
                     return SlicePattern(this.EmittedName(variable, variable.Identifier))
                 }
-                case varPatternSyntax is Microsoft.CodeAnalysis.CSharp.Syntax.VarPatternSyntax
-                    when varPatternSyntax.Designation is DiscardDesignationSyntax {
+                case varPatternSyntax is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .VarPatternSyntax when varPatternSyntax.Designation is DiscardDesignationSyntax {
                     return SlicePattern(designator: nil)
                 }
-                case varTuple is Microsoft.CodeAnalysis.CSharp.Syntax.VarPatternSyntax
-                    when varTuple.Designation is ParenthesizedVariableDesignationSyntax {
+                case varTuple is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .VarPatternSyntax when varTuple.Designation is ParenthesizedVariableDesignationSyntax {
                     this.context.ReportUnsupported(
                         varTuple,
                         "var pattern with tuple designation ('var (a, b)') has no canonical G# form yet (ADR-0115 §B)."
@@ -4011,7 +4037,10 @@ partial class CSharpToGSharpTranslator {
             let previousQueryNode QueryExpressionSyntax? = this.state.CurrentQueryNode
             let previousQuotedScope = this.state.CurrentQueryUsesQuotedScope
             this.state.CurrentQueryNode = query
-            this.state.CurrentQueryUsesQuotedScope = this.QueryUsesQuotedScope(query.Body)
+            this.state.CurrentQueryUsesQuotedScope = CSharpTypeMapper.QueryUsesQuotedScope(
+                query.Body,
+                this.context.SemanticModel
+            )
             try {
                 current = this.LowerQueryBody(query.Body, scope_, current)
             } finally {
@@ -4019,26 +4048,6 @@ partial class CSharpToGSharpTranslator {
                 this.state.CurrentQueryUsesQuotedScope = previousQuotedScope
             }
             return current
-        }
-
-        private func QueryUsesQuotedScope(body QueryBodySyntax) bool {
-            for clause in body.Clauses {
-                if clause is not(LetClauseSyntax or FromClauseSyntax or JoinClauseSyntax) {
-                    continue
-                }
-                if this.context.SemanticModel.GetQueryClauseInfo(clause).OperationInfo.Symbol is IMethodSymbol op &&
-                    op.Parameters.Any(
-                        (parameter IParameterSymbol) -> IsExpressionTreeType(
-                            TranslationContext.GetRawCSharpParameterType(
-                                parameter,
-                                RawRoslynTypeReason.OverloadResolution
-                            )
-                        )
-                    ) {
-                    return true
-                }
-            }
-            return body.Continuation is {} continuation && this.QueryUsesQuotedScope(continuation.Body)
         }
 
         // Determines a query range variable's element type. The emitted
@@ -4133,28 +4142,27 @@ partial class CSharpToGSharpTranslator {
                     joinClause.InExpression,
                     joinClause
                 )
-                case joinInto is JoinIntoClauseSyntax
-                    when joinInto.Parent is JoinClauseSyntax parentJoin: if this.ResolveRangeVariableTypeSymbol(
-                        parentJoin.Type,
-                        parentJoin.InExpression,
-                        parentJoin
-                    ) is {} innerType &&
-                        this
-                            .context
-                            .Compilation
-                            .GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") is {} enumerableType {
-                        cast[ITypeSymbol](enumerableType.Construct(innerType))
-                    } else {
-                        default(ITypeSymbol?)
-                    }
-                case continuation is QueryContinuationSyntax
-                    when continuation.Parent is QueryBodySyntax body: switch body.SelectOrGroup {
-                        case selectClause is SelectClauseSyntax: this
-                            .effectiveTypes
-                            .GetExpressionType(selectClause.Expression)
-                            .StructuralProjectedRoslynType
-                        default: default(ITypeSymbol?)
-                    }
+                case joinInto is JoinIntoClauseSyntax when joinInto.Parent is JoinClauseSyntax parentJoin: if this.ResolveRangeVariableTypeSymbol(
+                    parentJoin.Type,
+                    parentJoin.InExpression,
+                    parentJoin
+                ) is {} innerType &&
+                    this
+                        .context
+                        .Compilation
+                        .GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") is {} enumerableType {
+                    cast[ITypeSymbol](enumerableType.Construct(innerType))
+                } else {
+                    default(ITypeSymbol?)
+                }
+                case continuation is QueryContinuationSyntax when continuation.Parent is QueryBodySyntax body: switch body
+                    .SelectOrGroup {
+                    case selectClause is SelectClauseSyntax: this
+                        .effectiveTypes
+                        .GetExpressionType(selectClause.Expression)
+                        .StructuralProjectedRoslynType
+                    default: default(ITypeSymbol?)
+                }
                 default: default(ITypeSymbol?)
             }
         }
@@ -4535,6 +4543,25 @@ partial class CSharpToGSharpTranslator {
                 out var effectiveLetType,
                 param
             )
+            let useQuotedLetContract = this.state.CurrentQueryUsesQuotedScope &&
+                this.state.CurrentQueryNode?.Body.Continuation == nil &&
+                CSharpTypeMapper.IsQueryableQueryClause($let, this.context.SemanticModel) &&
+                !this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext($let.Expression.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled)
+            if useQuotedLetContract && effectiveLetType is {IsReferenceType: true} reference {
+                if CSharpTypeMapper.QuotedLetReadIsGuarded(
+                    Unparenthesize($let.Expression),
+                    this.context.SemanticModel
+                ) {
+                    effectiveLetType = NullabilityImportAdapter.WithDeclaredNonNull(reference)
+                } else if this.AnonymousInitializerAcceptsNil($let.Expression) ||
+                    this.IsNullablePromotedValue($let.Expression) {
+                    effectiveLetType = NullabilityImportAdapter.WithDeclaredNullable(reference)
+                }
+            }
             let letType GTypeReference? = if effectiveLetType is {} t {
                 this.typeMapper.Map(t, this.context, $let.GetLocation())
             } else {
@@ -4548,7 +4575,8 @@ partial class CSharpToGSharpTranslator {
                 letValue!!,
                 []Parameter{param},
                 prologue,
-                inferQuotedMemberType: effectiveLetType?.IsReferenceType == true
+                inferQuotedMemberType: effectiveLetType?.IsReferenceType == true &&
+                    (!useQuotedLetContract || letType?.IsNullable != true)
             )
             current = InvocationExpression(MemberAccessExpression(current, "Select"), List[GExpression]{lambda})
             $scope.Add(letBinding)

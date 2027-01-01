@@ -105,14 +105,11 @@ stderr:
             let stdout = proc!!.StandardOutput.ReadToEnd()
             let stderr = proc!!.StandardError.ReadToEnd()
             Assert.True(proc!!.WaitForExit(30_000), "dotnet exec timed out")
-            Assert.True(
-                proc!!.ExitCode == 0,
-                (`sample exited ` + "${proc!!.ExitCode}" + ` (invalid IL would surface as InvalidProgramException)
+            Assert.True(proc!!.ExitCode == 0, (`sample exited ` + "${proc!!.ExitCode}" + ` (invalid IL would surface as InvalidProgramException)
 stdout:
 ` + "$stdout" + `
 stderr:
-` + "$stderr")
-            )
+` + "$stderr"))
             let lines = stdout
                 .ReplaceLineEndings(Environment.NewLine)
                 .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)

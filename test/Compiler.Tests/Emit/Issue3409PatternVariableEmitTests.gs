@@ -43,7 +43,7 @@ Console.WriteLine(HasHeapReceiver(FieldAccess{Receiver: nil}))`
         let result = CompileAndRun(Source)
         Assert.Equal(0, result.ExitCode)
         Assert.Equal(
-            string.Join(Environment.NewLine, []string?{"True", "False", "False", "False", string.Empty}),
+            string.Join(Environment.NewLine, []string? {"True", "False", "False", "False", string.Empty}),
             result.Stdout
         )
     }
@@ -228,7 +228,7 @@ Console.WriteLine(AreaExpression(Square{Side: 4}))`
         Assert.Equal(
             string.Join(
                 Environment.NewLine,
-                []string?{
+                []string? {
                     "long string hello",
                     "the dog Rex:woof",
                     "dog Buddy",
@@ -334,7 +334,7 @@ Console.WriteLine(Resource.Disposed)`
         Assert.Equal(
             string.Join(
                 Environment.NewLine,
-                []string?{
+                []string? {
                     "closed",
                     "kept 42",
                     "nil",

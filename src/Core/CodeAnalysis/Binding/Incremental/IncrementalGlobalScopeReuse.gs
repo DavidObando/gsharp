@@ -415,17 +415,16 @@ internal shared class IncrementalGlobalScopeReuse {
                     continue
                 }
                 let updated SyntaxNode? = switch declaration {
-                    case fieldDeclaration is FieldDeclarationSyntax
-                        when fieldMap.TryGetValue(fieldDeclaration, out var updatedField): cast[SyntaxNode](
-                            updatedField
+                    case fieldDeclaration is FieldDeclarationSyntax when fieldMap.TryGetValue(
+                        fieldDeclaration,
+                        out var updatedField
+                    ): cast[SyntaxNode](updatedField)
+                    case _ is ParameterSyntax when structSymbol.Declaration is {} structDeclaration &&
+                        TryMapStruct(structDeclaration, structMap, out var updatedStruct): (
+                            updatedStruct.PrimaryConstructorParameters?.FirstOrDefault(
+                                (parameter ParameterSyntax) -> parameter.Identifier!!.ValueText == field.Name
+                            ) as SyntaxNode?
                         )
-                    case _ is ParameterSyntax
-                        when structSymbol.Declaration is {} structDeclaration &&
-                            TryMapStruct(structDeclaration, structMap, out var updatedStruct): (
-                                updatedStruct.PrimaryConstructorParameters?.FirstOrDefault(
-                                    (parameter ParameterSyntax) -> parameter.Identifier!!.ValueText == field.Name
-                                ) as SyntaxNode?
-                            )
                     default: nil
                 }
                 if updated == nil {
@@ -1030,8 +1029,10 @@ internal shared class IncrementalGlobalScopeReuse {
             // is set (prefix-bind chains, #6426), fall back to a full rebuild or fork.
             if !allowPartialTypes &&
                 (
-                    node is StructDeclarationSyntax and {IsPartial: true} or
-                        InterfaceDeclarationSyntax and {IsPartial: true}
+                    node is StructDeclarationSyntax and
+                        {IsPartial: true} or
+                        InterfaceDeclarationSyntax and
+                        {IsPartial: true}
                 ) {
                 return true
             }
@@ -1074,7 +1075,9 @@ internal shared class IncrementalGlobalScopeReuse {
 
     private func HasSameShape(left StructDeclarationSyntax, right StructDeclarationSyntax) bool -> left
         .Fields
-        .Length == right.Fields.Length &&
+        .Length == right
+        .Fields
+        .Length &&
         left.Properties.Length == right.Properties.Length &&
         left.Events.Length == right.Events.Length &&
         left.Methods.Length == right.Methods.Length &&

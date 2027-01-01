@@ -267,7 +267,8 @@ class DiagnosticCodeConverter : JsonConverter[DiagnosticCode] {
         ref reader Utf8JsonReader,
         typeToConvert Type,
         options JsonSerializerOptions
-    ) DiagnosticCode -> if reader.TokenType == JsonTokenType.Number {
+    ) DiagnosticCode -> if reader.TokenType == JsonTokenType
+        .Number {
         // LSP allows an integer code.
         DiagnosticCode(reader.GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture))
     } else {

@@ -226,7 +226,8 @@ public static class Repro
                     }
                     let boundedByTokens = start > 0 &&
                         IsToken(expected[start - 1]) &&
-                        i + 1 < expected.Length &&
+                        i +
+                        1 < expected.Length &&
                         IsToken(expected[i + 1])
                     pattern.Append(if boundedByTokens { "\\s+" } else { "\\s*" })
                     continue

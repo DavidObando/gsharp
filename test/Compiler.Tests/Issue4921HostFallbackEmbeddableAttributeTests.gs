@@ -365,11 +365,7 @@ open class Issue4921HostFallbackEmbeddableAttributeTests {
             {
                 using let mlc = MetadataLoadContext(resolver, "netstandard")
                 let loaded = mlc.LoadFromAssemblyPath(libPath)
-                let allFlags = BindingFlags.Public |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Instance |
-                    BindingFlags.Static |
-                    BindingFlags.DeclaredOnly
+                let allFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
                 for type in loaded.GetTypes() {
                     let _ = type
                         .GetCustomAttributesData()
@@ -549,11 +545,7 @@ public class Box {
                 let resolver = PathAssemblyResolver(Directory.GetFiles(refDir, "*.dll").Concat([]string{dllPath}))
                 using let mlc = MetadataLoadContext(resolver, "netstandard")
                 let loaded = mlc.LoadFromAssemblyPath(dllPath)
-                let allFlags = BindingFlags.Public |
-                    BindingFlags.NonPublic |
-                    BindingFlags.Instance |
-                    BindingFlags.Static |
-                    BindingFlags.DeclaredOnly
+                let allFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
                 var foundReadOnlyStamp = false
                 for type in loaded.GetTypes() {
                     for method in type.GetMethods(allFlags) {
@@ -562,7 +554,7 @@ public class Box {
                             .GetCustomAttributesData()
                             .Any(
                                 (a CustomAttributeData) -> a.AttributeType.FullName ==
-                                    "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                                "System.Runtime.CompilerServices.IsReadOnlyAttribute"
                             ) {
                             foundReadOnlyStamp = true
                         }
@@ -571,7 +563,7 @@ public class Box {
                                 .GetCustomAttributesData()
                                 .Any(
                                     (a CustomAttributeData) -> a.AttributeType.FullName ==
-                                        "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                                    "System.Runtime.CompilerServices.IsReadOnlyAttribute"
                                 ) {
                                 foundReadOnlyStamp = true
                             }

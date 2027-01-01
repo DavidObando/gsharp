@@ -647,10 +647,8 @@ partial class Binder {
                 RequireNoNamedArgs(ref valBlob)
                 return
             }
-            if paramCount != 1 ||
-                sigBlob.RemainingBytes != 2 ||
-                sigBlob.ReadByte() != 0x1D ||
-                sigBlob.ReadByte() != 0x0E {
+            if paramCount != 1 || sigBlob.RemainingBytes != 2 || sigBlob.ReadByte() != 0x1D || sigBlob.ReadByte() !=
+            0x0E {
                 throw BadImageFormatException("invalid TupleElementNamesAttribute constructor signature")
             }
             if valBlob.RemainingBytes < 4 {
@@ -670,10 +668,8 @@ partial class Binder {
 
         private func ValidateAssemblyMetadataAttribute(sigHandle BlobHandle, valueHandle BlobHandle) {
             let paramCount = ReadAttributeCtorParamCount(sigHandle, out var sigBlob)
-            if paramCount != 2 ||
-                sigBlob.RemainingBytes != 2 ||
-                sigBlob.ReadByte() != 0x0E ||
-                sigBlob.ReadByte() != 0x0E {
+            if paramCount != 2 || sigBlob.RemainingBytes != 2 || sigBlob.ReadByte() != 0x0E || sigBlob.ReadByte() !=
+            0x0E {
                 throw BadImageFormatException("invalid AssemblyMetadataAttribute constructor signature")
             }
             ReadCustomAttributeProlog(valueHandle, out var valBlob)
@@ -2103,7 +2099,8 @@ partial class Binder {
                                         maxArgHeight = argHeight
                                     }
                                     if totalSize > MaxFixedArraySignatureNodes ||
-                                        maxArgHeight + 1 > MaxFixedArraySignatureDepth {
+                                        maxArgHeight +
+                                        1 > MaxFixedArraySignatureDepth {
                                         throw BadImageFormatException(
                                             "fixed-array generic inheritance exceeds the metadata complexity limit"
                                         )
@@ -3022,8 +3019,8 @@ partial class Binder {
                                 reader.GetString(definition.Name)
                             )
                             meta.TopLevelDefinitions.TryAdd(topName, handle)
-                        } else if (definition.Attributes & TypeAttributes.VisibilityMask) ==
-                            TypeAttributes.NestedPublic {
+                        } else if (definition.Attributes & TypeAttributes.VisibilityMask) == TypeAttributes
+                            .NestedPublic {
                             let escaped = MetadataTypeNameReader.Escape(reader.GetString(definition.Name))
                             if !meta.PublicNestedChildren.TryGetValue(declaring, out var children) {
                                 children = List[(Handle TypeDefinitionHandle, EscapedName string)]()
@@ -3110,10 +3107,10 @@ partial class Binder {
                 for propSym in metaDef.Properties {
                     let isPublicGetter = !propSym.Getter.IsNil &&
                         (metaDef.Module.GetMethodSymbol(propSym.Getter).Flags & MethodAttributes.MemberAccessMask) ==
-                            MethodAttributes.Public
+                    MethodAttributes.Public
                     let isPublicSetter = !propSym.Setter.IsNil &&
                         (metaDef.Module.GetMethodSymbol(propSym.Setter).Flags & MethodAttributes.MemberAccessMask) ==
-                            MethodAttributes.Public
+                    MethodAttributes.Public
                     if isPublicGetter || isPublicSetter {
                         fixedBearing = ValidateFixedArraySignature(
                             MetadataNullability.ApplyPropertyType(propSym, typeArgs, context),
@@ -3125,10 +3122,10 @@ partial class Binder {
                 for ev in metaDef.Events {
                     let isPublicAdder = !ev.Adder.IsNil &&
                         (metaDef.Module.GetMethodSymbol(ev.Adder).Flags & MethodAttributes.MemberAccessMask) ==
-                            MethodAttributes.Public
+                    MethodAttributes.Public
                     let isPublicRemover = !ev.Remover.IsNil &&
                         (metaDef.Module.GetMethodSymbol(ev.Remover).Flags & MethodAttributes.MemberAccessMask) ==
-                            MethodAttributes.Public
+                    MethodAttributes.Public
                     if isPublicAdder || isPublicRemover {
                         fixedBearing = ValidateFixedArraySignature(
                             MetadataNullability.ApplyEventHandlerType(ev, typeArgs, context),

@@ -261,7 +261,8 @@ run()`)
                 "True -1",
                 "True -1",
                 "True"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             result.Output
         )
         AssertEveryCalliUnwrapsItsPointer(result.MethodIl, result.MethodTokens, narrowedMethods)

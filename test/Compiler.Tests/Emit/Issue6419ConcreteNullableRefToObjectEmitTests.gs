@@ -219,7 +219,8 @@ func Main() {
                 "True",
                 "ok",
                 "platform-nre"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             output
         )
     }

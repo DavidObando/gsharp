@@ -22,10 +22,10 @@ import System.Reflection.Metadata.Ecma335
 /// The grain is the member, not the type (table 7b). One function spells each part for both sides.
 internal shared class MetadataMemberComparison {
     private let AllDeclared BindingFlags = BindingFlags.DeclaredOnly |
-        BindingFlags.Instance |
-        BindingFlags.Static |
-        BindingFlags.Public |
-        BindingFlags.NonPublic
+    BindingFlags.Instance |
+    BindingFlags.Static |
+    BindingFlags.Public |
+    BindingFlags.NonPublic
 
     /// Compares the members of each type of each searched module.
     internal func Compare(
@@ -156,7 +156,7 @@ internal shared class MetadataMemberComparison {
     // CoreCLR runtime reflection omits COM vtable-gap placeholder methods (`_VtblGap*`) from `GetMethods()`.
     private func IsRuntimeHiddenComVtblGap(method MetadataMethodSymbol) bool ->
     (method.Flags & (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName)) ==
-        (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName) &&
+    (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName) &&
         method.Name.StartsWith("_VtblGap", StringComparison.Ordinal)
 
     internal func TypeMembers(type Type, module MetadataModule) List[string]? {

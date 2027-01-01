@@ -474,9 +474,7 @@ func RunSpan(n int32) int32 {
 
 var g C? = C{}
 Console.WriteLine(RunLoop(2) + RunSpan(2))`, "GS0158@17:27 GS0158@17:37 GS0158@32:23", "reject", ""}
-            yield []object{
-                "dereference_unary_and_enum_extension_operators_in_loop_and_span_rejected_5549",
-                `import System
+            yield []object{"dereference_unary_and_enum_extension_operators_in_loop_and_span_rejected_5549", `import System
 
 class C {
     var Value int32 = 1
@@ -651,11 +649,7 @@ func CallDeref(n int32) int32 {
 }
 
 var g C? = C{}
-Console.WriteLine(CallDeref(2) + RunEnumUnaryInLoop(2) + RunNestedEnumUnaryInLoop(2) + RunNestedEnumUnaryInSpan(2) + RunNullableWrapperValueUnaryInLoop(Token{N: 1, Value: 1}, 2) + RunNullableWrapperValueUnaryInSpan(Token{N: 1, Value: 1}, 2) + RunEnumNilCompareInLoop(Holder{}, 2) + RunEnumNilCompareInSpan(Holder{}, 2) + RunIntNilCompareInLoop(Holder{}, 2) + RunIntNilCompareInSpan(Holder{}, 2) + RunNarrowedMemberNilCompareInLoop(Holder{}, 2) + RunEntryNarrowedMemberNilCompareInSpan(Holder{}, 2))`,
-                "GS0158@48:27 GS0158@57:27 GS0158@66:27 GS0158@76:23 GS0158@86:27 GS0158@96:23 GS0158@106:27 GS0158@117:23 GS0158@128:27 GS0158@139:23 GS0158@150:27 GS0158@163:23",
-                "reject",
-                ""
-            }
+Console.WriteLine(CallDeref(2) + RunEnumUnaryInLoop(2) + RunNestedEnumUnaryInLoop(2) + RunNestedEnumUnaryInSpan(2) + RunNullableWrapperValueUnaryInLoop(Token{N: 1, Value: 1}, 2) + RunNullableWrapperValueUnaryInSpan(Token{N: 1, Value: 1}, 2) + RunEnumNilCompareInLoop(Holder{}, 2) + RunEnumNilCompareInSpan(Holder{}, 2) + RunIntNilCompareInLoop(Holder{}, 2) + RunIntNilCompareInSpan(Holder{}, 2) + RunNarrowedMemberNilCompareInLoop(Holder{}, 2) + RunEntryNarrowedMemberNilCompareInSpan(Holder{}, 2))`, "GS0158@48:27 GS0158@57:27 GS0158@66:27 GS0158@76:23 GS0158@86:27 GS0158@96:23 GS0158@106:27 GS0158@117:23 GS0158@128:27 GS0158@139:23 GS0158@150:27 GS0158@163:23", "reject", ""}
         }
 
         private func RunDotnet(assemblyPath string)(Exit int32, Stdout string, Stderr string) {

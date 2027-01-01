@@ -115,10 +115,10 @@ open class Issue1679TypeIdentityAqnCacheTests {
         // run, so we can observe the cache transition from empty to populated
         // for this specific key.
         let type = typeof(Issue1679TypeIdentityAqnCacheTests)
-        let argsBefore = []object?{type, nil}
+        let argsBefore = []object? {type, nil}
         let foundBefore = bool(tryGetValue!!.Invoke(cache, argsBefore))
         TypeIdentityComparer.Instance.GetHashCode(type)
-        let argsAfter = []object?{type, nil}
+        let argsAfter = []object? {type, nil}
         let foundAfter = bool(tryGetValue!!.Invoke(cache, argsAfter))
         Assert.False(foundBefore)
         Assert.True(foundAfter)

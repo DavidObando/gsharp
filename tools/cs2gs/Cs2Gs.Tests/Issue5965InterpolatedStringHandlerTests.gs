@@ -231,7 +231,9 @@ public static class Api {
         Result = object.ReferenceEquals(value, handler.Value) + ":" + Box.Count;
     }
 }
-`, inspect: (context TranslationContext) -> {
+`, inspect: (
+            context TranslationContext
+        ) -> {
             Assert
                 .Empty(
                     context.Diagnostics.Where(

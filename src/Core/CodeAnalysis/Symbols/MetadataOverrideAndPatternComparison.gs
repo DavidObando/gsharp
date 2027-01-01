@@ -20,9 +20,9 @@ import System.Reflection.Metadata.Ecma335
 /// @remarks Runs only under `GSHARP_METADATA_MODEL=compare`; zero overhead in default `mlc` mode.
 internal shared class MetadataOverrideAndPatternComparison {
     private const AllInstanceFlags BindingFlags = BindingFlags.DeclaredOnly |
-        BindingFlags.Instance |
-        BindingFlags.Public |
-        BindingFlags.NonPublic
+    BindingFlags.Instance |
+    BindingFlags.Public |
+    BindingFlags.NonPublic
 
     /// Compares Q11, Q23, and Q29 answers between the handle model and the `MetadataLoadContext` oracle.
     internal func Compare(
@@ -648,20 +648,14 @@ internal shared class MetadataOverrideAndPatternComparison {
             clrMembers = List[MethodBase]()
             clrMembers.AddRange(
                 clrType.GetMethods(
-                    BindingFlags.DeclaredOnly |
-                        BindingFlags.Instance |
-                        BindingFlags.Static |
-                        BindingFlags.Public |
-                        BindingFlags.NonPublic
+                    BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public |
+                    BindingFlags.NonPublic
                 )
             )
             clrMembers.AddRange(
                 clrType.GetConstructors(
-                    BindingFlags.DeclaredOnly |
-                        BindingFlags.Instance |
-                        BindingFlags.Static |
-                        BindingFlags.Public |
-                        BindingFlags.NonPublic
+                    BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public |
+                    BindingFlags.NonPublic
                 )
             )
         } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {

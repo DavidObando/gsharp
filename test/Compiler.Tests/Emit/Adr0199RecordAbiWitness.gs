@@ -207,11 +207,7 @@ stderr:
         for iface in type.GetInterfaces().Select(DescribeType).OrderBy((n string) -> n, StringComparer.Ordinal) {
             lines.Add("  interface " + iface)
         }
-        const All = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.DeclaredOnly
+        const All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
         for ctor in type
             .GetConstructors(All)
             .Where((c ConstructorInfo) -> !c.IsStatic)

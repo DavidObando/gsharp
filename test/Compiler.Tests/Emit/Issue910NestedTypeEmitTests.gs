@@ -38,7 +38,8 @@ open class Issue910NestedTypeEmitTests {
             source.Replace(
                 "    private class Nested {",
                 "    func Run() int32 -> Nested().Read()\n    private class Nested {"
-            ) + "\nSystem.Console.Write(Enclosing().Run())",
+            ) +
+                "\nSystem.Console.Write(Enclosing().Run())",
             "Read5262",
             true
         )

@@ -38,7 +38,8 @@ open class Issue4214ClrRuntimeParityTests {
     func AssemblyIdentity_UsesDeclaredAssemblyVersionInsteadOfProductVersion(declaredVersion bool) {
         let source = (
             if declaredVersion { "@assembly: System.Reflection.AssemblyVersion(\"2.3.0.0\")\n" } else { string.Empty }
-        ) + "class Identity {}"
+        ) +
+            "class Identity {}"
         using let stream = MemoryStream()
         let compilation = Compilation(SyntaxTree.Parse(source)){IsLibrary = true}
         let result = compilation.Emit(

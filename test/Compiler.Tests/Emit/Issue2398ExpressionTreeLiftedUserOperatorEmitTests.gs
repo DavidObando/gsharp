@@ -211,7 +211,7 @@ func Conversion() Expression[Func[int32?, BigInteger?]] {
             Assert.Equal(typeof(BigInteger), conversion.Method?.DeclaringType)
             let compiled = lambda.Compile()
             Assert.Equal(BigInteger(7), compiled.DynamicInvoke(7))
-            Assert.Null(compiled.DynamicInvoke([]object?{nil}))
+            Assert.Null(compiled.DynamicInvoke([]object? {nil}))
         } finally {
             loadContext.Unload()
         }
@@ -254,7 +254,7 @@ func Conversion() Expression[Func[Box[string]?, int32?]] {
             boxType.GetField("Rank")!!.SetValue(value, 7)
             let compiled = lambda.Compile()
             Assert.Equal(7, compiled.DynamicInvoke(value))
-            Assert.Null(compiled.DynamicInvoke([]object?{nil}))
+            Assert.Null(compiled.DynamicInvoke([]object? {nil}))
         } finally {
             loadContext.Unload()
         }

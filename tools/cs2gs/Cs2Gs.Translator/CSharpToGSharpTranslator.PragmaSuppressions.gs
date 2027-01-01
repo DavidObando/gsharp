@@ -267,11 +267,11 @@ partial class CSharpToGSharpTranslator {
                             ownerNode.Span.Contains(use.Start) &&
                             this.IsWholeSpanPragmaDisabled(tree, ownerNode.Span, use.SourceId) &&
                             // The type keeps the annotation only when its whole
-                            // emitted scope is safe (RemoveUnmatchedSuppressions).
-                            this.IsEmittedScopeSafe(
-                                List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{(tree, ownerNode.Span)},
-                                use.EmittedId
-                            )
+                        // emitted scope is safe (RemoveUnmatchedSuppressions).
+                        this.IsEmittedScopeSafe(
+                            List[(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan)]{(tree, ownerNode.Span)},
+                            use.EmittedId
+                        )
                     ) {
                     ids.Add(use.EmittedId)
                 }
@@ -410,8 +410,9 @@ partial class CSharpToGSharpTranslator {
             for span in spans {
                 if span.Contains(position) &&
                     !this.movedPragmaSpans.Any(
-                        (moved(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan, Owner ISymbol?)) -> moved.Tree ==
-                            tree &&
+                        (
+                            moved(Tree Microsoft.CodeAnalysis.SyntaxTree, Span TextSpan, Owner ISymbol?)
+                        ) -> moved.Tree == tree &&
                             moved.Span.Contains(position) &&
                             !moved.Span.Contains(span)
                     ) {
@@ -1236,12 +1237,9 @@ partial class CSharpToGSharpTranslator {
                     }
                     return true
                 }
-                case value is ExpressionSyntax
-                    when value.Parent is EqualsValueClauseSyntax{
-                        Parent: VariableDeclaratorSyntax{
-                            Parent: VariableDeclarationSyntax{Parent: FixedStatementSyntax}
-                        }
-                    } {
+                case value is ExpressionSyntax when value.Parent is EqualsValueClauseSyntax{
+                    Parent: VariableDeclaratorSyntax{Parent: VariableDeclarationSyntax{Parent: FixedStatementSyntax}}
+                } {
                     // The pinned value's conversion; its fixed statement
                     // inventories GetPinnableReference.
                     return true
@@ -1852,7 +1850,8 @@ partial class CSharpToGSharpTranslator {
                 node is PrimaryConstructorBaseTypeSyntax ||
                 node is CompilationUnitSyntax ||
                 node.Parent is GlobalStatementSyntax ||
-                node is TypeDeclarationSyntax typeWithParameters && typeWithParameters.ParameterList != nil
+                node is TypeDeclarationSyntax typeWithParameters &&
+                typeWithParameters.ParameterList != nil
 
             // Where Roslyn reports a use: the called expression of an invocation,
             // and the constructor name of an implicit base-constructor call.

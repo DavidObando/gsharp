@@ -228,10 +228,10 @@ public class C {
             (t Type) -> t.Name == "C"
         )
         let method = type_.GetMethod("Use")!!
-        Assert.Equal(42, Convert.ToInt32(method.Invoke(nil, []object?{0, 0})))
+        Assert.Equal(42, Convert.ToInt32(method.Invoke(nil, []object? {0, 0})))
         let error = Assert.Throws[System.Reflection.TargetInvocationException](
             func() object? {
-                return method.Invoke(nil, []object?{1, 0})
+                return method.Invoke(nil, []object? {1, 0})
             }
         )
         Assert.IsType[System.NullReferenceException](error.InnerException)
@@ -394,8 +394,8 @@ public class C {
             (t Type) -> t.Name == "C"
         )
         let use = type_.GetMethod("Use")!!
-        Assert.Null(use.Invoke(nil, []object?{nil}))
-        Assert.Equal(3, Convert.ToInt32(use.Invoke(nil, []object?{Activator.CreateInstance(type_)})))
+        Assert.Null(use.Invoke(nil, []object? {nil}))
+        Assert.Equal(3, Convert.ToInt32(use.Invoke(nil, []object? {Activator.CreateInstance(type_)})))
     }
 
     @Theory

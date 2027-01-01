@@ -333,7 +333,7 @@ open class BuildTask : Task, ICancelableTask {
         ) {
             args.Add("/deterministic-source-paths+")
         }
-        for pathMap in[]string?{this.SourceRootPathMap, this.PathMap, this.FallbackPathMap} {
+        for pathMap in[]string? {this.SourceRootPathMap, this.PathMap, this.FallbackPathMap} {
             if !string.IsNullOrWhiteSpace(pathMap) {
                 args.Add(QuoteIfNeeded("/pathmap:${pathMap}"))
             }

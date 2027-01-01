@@ -372,8 +372,8 @@ class BoundStructLiteralExpression : BoundExpression {
                             .SafeGetConstructors(
                                 imported,
                                 System.Reflection.BindingFlags.Instance |
-                                    System.Reflection.BindingFlags.Public |
-                                    System.Reflection.BindingFlags.NonPublic
+                                System.Reflection.BindingFlags.Public |
+                                System.Reflection.BindingFlags.NonPublic
                             )
                             .Any((candidate System.Reflection.ConstructorInfo) -> candidate.GetParameters().Length == 0)
                 }
@@ -410,8 +410,8 @@ class BoundStructLiteralExpression : BoundExpression {
                     )
                     if missingDeclarationShape ||
                         parameter.Type.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
-                            ConversionMetadataHelpers.IsAnyArrayType(parameter.Type) &&
-                            zero == nil {
+                        ConversionMetadataHelpers.IsAnyArrayType(parameter.Type) &&
+                        zero == nil {
                         valid = false
                         break
                     }

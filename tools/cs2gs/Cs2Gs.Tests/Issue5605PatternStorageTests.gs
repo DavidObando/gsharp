@@ -104,8 +104,8 @@ public static class P {
                 .GetType()
                 .GetMethod("ScrutineeStorageIsNullableInGSharp", BindingFlags.Instance | BindingFlags.NonPublic)
         )
-        Assert.Equal(true, consumer.Invoke(visitor, []object?{targets[0]}))
-        Assert.Equal(false, consumer.Invoke(visitor, []object?{targets[1]}))
+        Assert.Equal(true, consumer.Invoke(visitor, []object? {targets[0]}))
+        Assert.Equal(false, consumer.Invoke(visitor, []object? {targets[1]}))
         let stateField = Assert.IsAssignableFrom[FieldInfo](
             visitor.GetType().GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)
         )
@@ -118,7 +118,7 @@ public static class P {
                 .GetMethod("BridgeDeconstructedElementStore", BindingFlags.Instance | BindingFlags.NonPublic)
         )
         let value = IdentifierExpression("element")
-        Assert.Same(value, bridge.Invoke(visitor, []object?{targets[1], value}))
+        Assert.Same(value, bridge.Invoke(visitor, []object? {targets[1], value}))
     }
 
     @Theory
@@ -161,7 +161,7 @@ public static class P {
                 .GetType()
                 .GetMethod("ScrutineeStorageIsNullableInGSharp", BindingFlags.Instance | BindingFlags.NonPublic)
         )
-        Assert.Equal(true, consumer.Invoke(visitor, []object?{target}))
+        Assert.Equal(true, consumer.Invoke(visitor, []object? {target}))
     }
 
     @Theory

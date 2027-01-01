@@ -139,7 +139,9 @@ internal shared class EmbeddedAttributeSource {
     /// @returns `true` when the type is that framework type.
     func IsFrameworkTypeDeclaration(declared StructSymbol, fullName string) bool -> declared.ContainingType == nil &&
         declared.TypeParameters.IsDefaultOrEmpty &&
-        declared.PackageName + "." + declared.Name == fullName
+        declared.PackageName +
+        "." +
+        declared.Name == fullName
 
     /// The single decision point for "is this source declaration the framework's attribute
     /// type": a top-level, non-generic class whose package-qualified name is exactly
@@ -397,11 +399,10 @@ internal shared class IsExternalInit {
                     case prop is PropertyDeclarationSyntax when prop.ReturnReadOnlyModifier != nil {
                         return true
                     }
-                    case typeClause is TypeClauseSyntax
-                        when typeClause.ReadOnlyManagedModifier != nil ||
-                            typeClause.FunctionParameterRefKindTokens.Any(
-                                (token SyntaxToken?) -> token?.ValueText == "in"
-                            ) {
+                    case typeClause is TypeClauseSyntax when typeClause.ReadOnlyManagedModifier != nil ||
+                        typeClause.FunctionParameterRefKindTokens.Any(
+                            (token SyntaxToken?) -> token?.ValueText == "in"
+                        ) {
                         return true
                     }
                     case iface is InterfaceDeclarationSyntax when iface.IsProtocol {

@@ -45,15 +45,13 @@ var otherTuple (int64, List[string?]) = (1, List[string?]())
     /// CLR arguments. It does not block the comparison, and it is not erased to `T`.
     @Fact
     func ValueNullableArguments_MatchTheClosedNullableArgument() {
-        let types = BindGlobals(
-            `var closed List[KeyValuePair[int32?, List[string]]] = List[KeyValuePair[int32?, List[string]]]()
+        let types = BindGlobals(`var closed List[KeyValuePair[int32?, List[string]]] = List[KeyValuePair[int32?, List[string]]]()
 var annotated List[KeyValuePair[int32?, List[string?]]] = List[KeyValuePair[int32?, List[string?]]]()
 var plainKey List[KeyValuePair[int32, List[string?]]] = List[KeyValuePair[int32, List[string?]]]()
 var closedTuple List[(int32?, string)] = List[(int32?, string)]()
 var annotatedTuple List[(int32?, string?)] = List[(int32?, string?)]()
 var plainTuple List[(int32, string?)] = List[(int32, string?)]()
-`
-        )
+`)
         let closed = types["closed"]
         Assert.True(closed is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: true}})
         Assert.True(types["annotated"] is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}})
@@ -74,13 +72,11 @@ var plainTuple List[(int32, string?)] = List[(int32, string?)]()
     /// imports it; source binds these annotated shapes symbolically on both sides.
     @Fact
     func MetadataArrayAndLongTupleArguments_MatchTheClosedArguments() {
-        let types = BindGlobals(
-            `var annotatedArray List[KeyValuePair[[]int32?, List[string?]]] = List[KeyValuePair[[]int32?, List[string?]]]()
+        let types = BindGlobals(`var annotatedArray List[KeyValuePair[[]int32?, List[string?]]] = List[KeyValuePair[[]int32?, List[string?]]]()
 var plainArray List[KeyValuePair[[]int32, List[string?]]] = List[KeyValuePair[[]int32, List[string?]]]()
 var annotatedLong List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int32, List[string?])]] = List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int32, List[string?])]]()
 var otherLong List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int64, List[string?])]] = List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int64, List[string?])]]()
-`
-        )
+`)
         let closedArray = TypeSymbol.FromClrType(typeof(List[KeyValuePair[[]int32?, List[string]]]))
         let closedLong = TypeSymbol.FromClrType(
             typeof(List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int32, List[string])]])
@@ -100,14 +96,12 @@ var otherLong List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32
     /// returns `void` matches `System.Action`. The closed side comes from metadata.
     @Fact
     func MetadataSequenceMapAndFunctionArguments_MatchTheClosedArguments() {
-        let types = BindGlobals(
-            `var sequenceKey List[KeyValuePair[sequence[int32?], List[string?]]] = List[KeyValuePair[sequence[int32?], List[string?]]]()
+        let types = BindGlobals(`var sequenceKey List[KeyValuePair[sequence[int32?], List[string?]]] = List[KeyValuePair[sequence[int32?], List[string?]]]()
 var plainSequenceKey List[KeyValuePair[sequence[int32], List[string?]]] = List[KeyValuePair[sequence[int32], List[string?]]]()
 var mapKey List[KeyValuePair[map[string, int32?], List[string?]]] = List[KeyValuePair[map[string, int32?], List[string?]]]()
 var functionKey List[KeyValuePair[(int32?) -> bool, List[string?]]] = List[KeyValuePair[(int32?) -> bool, List[string?]]]()
 var actionKey List[KeyValuePair[(int32?) -> void, List[string?]]] = List[KeyValuePair[(int32?) -> void, List[string?]]]()
-`
-        )
+`)
         let closedSequence = TypeSymbol.FromClrType(typeof(List[KeyValuePair[IEnumerable[int32?], List[string]]]))
         let closedMap = TypeSymbol.FromClrType(typeof(List[KeyValuePair[Dictionary[string, int32?], List[string]]]))
         let closedFunction = TypeSymbol.FromClrType(typeof(List[KeyValuePair[Func[int32?, bool], List[string]]]))

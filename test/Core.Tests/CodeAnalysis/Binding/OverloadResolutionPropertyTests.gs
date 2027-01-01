@@ -111,7 +111,7 @@ open class OverloadResolutionPropertyTests {
             .Concat(distractors.Where((m MethodInfo) -> !MethodIdentityComparer.Instance.Equals(m, exact)))
             .Distinct(MethodIdentityComparer.Instance)
             .ToArray()
-        let result = ClrOverloadResolution.Resolve(candidates, []Type?{argumentType})
+        let result = ClrOverloadResolution.Resolve(candidates, []Type? {argumentType})
         return result.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved &&
             MethodIdentityComparer.Instance.Equals(exact, result.Best)
     }
@@ -160,7 +160,7 @@ open class OverloadResolutionPropertyTests {
         if forward != -reverse {
             return false
         }
-        let result = ClrOverloadResolution.Resolve([]MethodInfo{first, second}, []Type?{source})
+        let result = ClrOverloadResolution.Resolve([]MethodInfo{first, second}, []Type? {source})
         return result.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved &&
             MethodIdentityComparer.Instance.Equals(expected, result.Best)
     }

@@ -82,10 +82,7 @@ public class FriendlyRenderer : Renderer {
     func PrivateProtectedAbstractMethodCannotUseGSharpProtectedOverride() {
         let directory = CreateOutputDirectory()
         try {
-            let libraryPath = EmitCSharpLibrary(
-                directory,
-                "Issue3338.PrivateProtectedLibrary",
-                `using System.Runtime.CompilerServices;
+            let libraryPath = EmitCSharpLibrary(directory, "Issue3338.PrivateProtectedLibrary", `using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("Issue3338.PrivateProtectedFriend")]
 
@@ -96,16 +93,12 @@ public abstract class RestrictedRenderer
     private protected abstract void Prepare();
 
     public abstract void Render();
-}`
-            )
+}`)
             AssertMethodAttributes(
                 libraryPath,
                 "RestrictedRenderer",
                 "Prepare",
-                MethodAttributes.FamANDAssem |
-                    MethodAttributes.Abstract |
-                    MethodAttributes.Virtual |
-                    MethodAttributes.NewSlot,
+                MethodAttributes.FamANDAssem | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 MethodAttributes.Final
             )
             let external = CompileGSharp(`package Issue3338.PrivateProtectedConsumer
@@ -224,17 +217,12 @@ public abstract class Mid<U> : Root<Box<U>>
 {
     public override Box<U> Transform(Box<U> value) => value;
 }`)
-            let shadowLibraryPath = EmitGSharpLibrary(
-                directory,
-                "Issue3338.GenericShadowLibrary",
-                `package Issue3338.GenericShadowLibrary
+            let shadowLibraryPath = EmitGSharpLibrary(directory, "Issue3338.GenericShadowLibrary", `package Issue3338.GenericShadowLibrary
 import Issue3338.GenericLibrary
 
 public open class ShadowMid[U] : Root[Box[U]] {
   public open func Transform(value Box[U]) Box[U] -> value
-}`,
-                libraryPath
-            )
+}`, libraryPath)
             AssertMethodAttributes(
                 libraryPath,
                 "Root`1",

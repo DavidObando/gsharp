@@ -143,10 +143,8 @@ func Check[T](x RefPair[T, int32]) RefPair[T, string]? -> x as RefPair[T, string
 Check[bool](RefPair[bool, int32]()) == nil`)
         Assert.Single(rejectedClassPair.Diagnostics, (d Diagnostic) -> d.Id == "GS0637")
 
-        let rejectedFunctionReturnWidening = Evaluate(
-            `func Check(f (int32) -> int64) ((int32) -> int32)? -> f as (int32) -> int32
-Check((x int32) -> int64(x)) == nil`
-        )
+        let rejectedFunctionReturnWidening = Evaluate(`func Check(f (int32) -> int64) ((int32) -> int32)? -> f as (int32) -> int32
+Check((x int32) -> int64(x)) == nil`)
         Assert.Single(rejectedFunctionReturnWidening.Diagnostics, (d Diagnostic) -> d.Id == "GS0637")
 
         let rejectedInvariantInterface = Evaluate(`interface IBox[U] {}

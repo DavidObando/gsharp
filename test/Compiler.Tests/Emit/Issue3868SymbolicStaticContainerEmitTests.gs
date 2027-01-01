@@ -60,7 +60,8 @@ func Main() {
                 "variadic:mine:s:1",
                 "variadic:mine:s:2",
                 "defaulted:mine:s:d"
-            ) + Environment.NewLine,
+            ) +
+                Environment.NewLine,
             output
         )
     }

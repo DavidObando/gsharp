@@ -291,8 +291,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             case constructor is BoundClrConstructorCallExpression {
                 this.CheckConstructorArguments(constructor.Arguments, constructor: nil)
             }
-            case globalAssignment is BoundAssignmentExpression
-                when globalAssignment.Variable is not(LocalVariableSymbol and {RefKind: RefKind.None}) {
+            case globalAssignment is BoundAssignmentExpression when globalAssignment.Variable is not(
+                LocalVariableSymbol and {RefKind: RefKind.None}
+            ) {
                 this.CheckScopedStore(globalAssignment.Expression, globalAssignment)
             }
             case BoundAssignmentExpression{
@@ -346,15 +347,16 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         }
         if node is BoundCallOperationExpression operation {
             let receiver = switch operation {
-                case call is BoundImportedInstanceCallExpression
-                    when !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
-                        call.Receiver,
-                        RefCapabilities.IsReadOnlyMethod(call.Method)
-                    ): call.Receiver
-                case call is BoundUserInstanceCallExpression
-                    when !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(call.Receiver): call.Receiver
-                case call is BoundBaseInterfaceCallExpression
-                    when !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(call.Receiver): call.Receiver
+                case call is BoundImportedInstanceCallExpression when !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
+                    call.Receiver,
+                    RefCapabilities.IsReadOnlyMethod(call.Method)
+                ): call.Receiver
+                case call is BoundUserInstanceCallExpression when !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
+                    call.Receiver
+                ): call.Receiver
+                case call is BoundBaseInterfaceCallExpression when !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
+                    call.Receiver
+                ): call.Receiver
                 default: default(BoundExpression?)
             }
             this.CheckArguments(operation.Arguments, operation.CalledFunction as FunctionSymbol, receiver)
@@ -739,7 +741,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                             node.StructType.NeedsSynthesizedValueStructDefaultCtor == true
                     )
             )
-        let callsPrimary = node is BoundStructLiteralExpression && node.CallsPrimaryConstructor == true ||
+        let callsPrimary = node is BoundStructLiteralExpression &&
+            node.CallsPrimaryConstructor == true ||
             (
                 node is BoundConstructorCallExpression{SelectedConstructor: nil} call &&
                     type.HasDeclaredPrimaryConstructor &&
@@ -883,7 +886,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             (
                 if owner.IsClass ||
                     owner.IsData ||
-                    site is BoundStructLiteralExpression && site.IsZeroInitialization == true {
+                    site is BoundStructLiteralExpression &&
+                    site.IsZeroInitialization == true {
                     site.Syntax
                 } else {
                     default(SyntaxNode?)
@@ -1341,14 +1345,17 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 .Concat(
                     properties
                         .SelectMany(
-                            (property PropertySymbol) -> []FunctionSymbol?{property.GetterSymbol, property.SetterSymbol}
+                            (property PropertySymbol) -> []FunctionSymbol? {
+                                property.GetterSymbol,
+                                property.SetterSymbol
+                            }
                         )
                         .OfType[FunctionSymbol]()
                 )
                 .Concat(
                     events
                         .SelectMany(
-                            (eventSymbol EventSymbol) -> []FunctionSymbol?{
+                            (eventSymbol EventSymbol) -> []FunctionSymbol? {
                                 eventSymbol.AddMethodSymbol,
                                 eventSymbol.RemoveMethodSymbol,
                                 eventSymbol.RaiseMethodSymbol

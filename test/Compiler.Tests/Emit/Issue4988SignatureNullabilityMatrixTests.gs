@@ -890,11 +890,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
     }
 
     shared {
-        private let AllMembers BindingFlags = BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance |
-            BindingFlags.Static |
-            BindingFlags.DeclaredOnly
+        private let AllMembers BindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly
 
         private let Shapes []Issue4988Shape = []Issue4988Shape{
             Issue4988Shape("Token?", "Token?"),

@@ -122,11 +122,11 @@ class Boxer2390 {
             let boxer = Activator.CreateInstance(boxerType) ??
                 throw InvalidOperationException("Could not create Boxer2390.")
             let green = Enum.ToObject(colorType, 1)
-            let boxed object? = box.Invoke(boxer, []object?{green})
+            let boxed object? = box.Invoke(boxer, []object? {green})
             Assert.NotNull(boxed)
             Assert.Equal(colorType, boxed!!.GetType())
             Assert.Equal("Green", boxed!!.ToString())
-            Assert.Null(box.Invoke(boxer, []object?{nil}))
+            Assert.Null(box.Invoke(boxer, []object? {nil}))
         } finally {
             loadContext.Unload()
             TryDeleteDirectory(Path.GetDirectoryName(dllPath))
@@ -221,15 +221,12 @@ stderr:
         private func CompileCsReference(source string, assemblyName string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_2390_ref_").FullName
             File.WriteAllText(Path.Combine(tempDir, "Lib.cs"), source)
-            DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(
-                Path.Combine(tempDir, "Lib.csproj"),
-                (`<Project Sdk="Microsoft.NET.Sdk">
+            DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(tempDir, "Lib.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>` + "$assemblyName" + `</AssemblyName>
   </PropertyGroup>
-</Project>`)
-            )
+</Project>`))
             RunDotnet(tempDir, "restore")
             RunDotnet(tempDir, "build", "-c", "Release", "--nologo", "--no-restore")
             let dllPath = Path.Combine(tempDir, "bin", "Release", "net10.0", assemblyName + ".dll")

@@ -339,8 +339,12 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             Assert.Equal(
                 2,
                 replay!!.Files.Count(
-                    (file EmittedGsFile) -> file.CsFilePath ==
-                        Path.Combine(fixture.Source, "test", "Shared", "Linked.cs")
+                    (file EmittedGsFile) -> file.CsFilePath == Path.Combine(
+                        fixture.Source,
+                        "test",
+                        "Shared",
+                        "Linked.cs"
+                    )
                 )
             )
         }
@@ -738,10 +742,8 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         }
 
         private func Facts(count int32) string -> "public class Tests {\n" +
-            string.Concat(
-                Enumerable.Range(0, count).Select((index int32) -> (`[Fact] public void Case` + "$index" + `() {}
-`))
-            ) +
+            string.Concat(Enumerable.Range(0, count).Select((index int32) -> (`[Fact] public void Case` + "$index" + `() {}
+`))) +
             "}\n"
 
         private func Write(path string, text string) {

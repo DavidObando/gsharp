@@ -143,7 +143,10 @@ let area = switch shape {
             []string{"c", "sq", "d"},
             patterns.Select((pattern TypePatternSyntax) -> pattern.BindingIdentifier?.Text)
         )
-        Assert.Equal([]string?{nil, nil, "d"}, patterns.Select((pattern TypePatternSyntax) -> pattern.Identifier?.Text))
+        Assert.Equal(
+            []string? {nil, nil, "d"},
+            patterns.Select((pattern TypePatternSyntax) -> pattern.Identifier?.Text)
+        )
         Assert.NotNull(patterns[1].PropertyPattern)
         Assert.NotNull(switchStatement.Cases[1].Guard)
     }

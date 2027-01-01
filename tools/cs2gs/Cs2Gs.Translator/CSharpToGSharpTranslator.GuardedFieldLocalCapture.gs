@@ -332,8 +332,9 @@ partial class CSharpToGSharpTranslator {
             var condition = condition
             condition = StripParentheses(condition)
             switch condition {
-                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax
-                    when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression) {
+                case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression
+                ) {
                     return (IsNullLiteral(binary.Right) && this.IsSafeGuardOperand(binary.Left, symbol)) ||
                         (IsNullLiteral(binary.Left) && this.IsSafeGuardOperand(binary.Right, symbol))
                 }
@@ -378,15 +379,13 @@ partial class CSharpToGSharpTranslator {
                 )
             ) {
                 let candidate Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = switch node {
-                    case memberAccess is MemberAccessExpressionSyntax
-                        when memberAccess.Expression is ThisExpressionSyntax: cast[
-                            Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
-                        ](memberAccess)
-                    case identifier is IdentifierNameSyntax
-                        when identifier.Parent is not MemberAccessExpressionSyntax parentAccess ||
-                            parentAccess.Name != identifier: cast[
-                                Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
-                            ](identifier)
+                    case memberAccess is MemberAccessExpressionSyntax when memberAccess.Expression is ThisExpressionSyntax: cast[
+                        Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+                    ](memberAccess)
+                    case identifier is IdentifierNameSyntax when identifier.Parent is not MemberAccessExpressionSyntax parentAccess ||
+                        parentAccess.Name != identifier: cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](
+                            identifier
+                        )
                     default: nil
                 }
                 if candidate == nil ||
@@ -461,26 +460,26 @@ partial class CSharpToGSharpTranslator {
                 candidate Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
             ) bool -> switch candidate!!
                 .Parent {
-                case assignment is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax
-                    when assignment.Left == candidate: true
-                case prefix is PrefixUnaryExpressionSyntax
-                    when prefix.Operand == candidate &&
-                        (
-                            prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
-                                prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression)
-                        ): true
-                case postfix is PostfixUnaryExpressionSyntax
-                    when postfix.Operand == candidate &&
-                        (
-                            postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) ||
-                                postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression)
-                        ): true
-                case argument is ArgumentSyntax
-                    when argument.Expression == candidate &&
-                        (
-                            argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword) ||
-                                argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword)
-                        ): true
+                case assignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when assignment.Left == candidate: true
+                case prefix is PrefixUnaryExpressionSyntax when prefix.Operand == candidate &&
+                    (
+                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
+                            prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression)
+                    ): true
+                case postfix is PostfixUnaryExpressionSyntax when postfix.Operand == candidate &&
+                    (
+                        postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) ||
+                            postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression)
+                    ): true
+                case argument is ArgumentSyntax when argument.Expression == candidate &&
+                    (
+                        argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword) ||
+                            argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword)
+                    ): true
                 default: false
             }
 

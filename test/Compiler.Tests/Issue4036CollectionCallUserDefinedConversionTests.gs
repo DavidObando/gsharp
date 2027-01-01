@@ -262,13 +262,9 @@ Console.WriteLine(list[0])`, []string{"2.5"}}
             }
             // NOT IN THE ISSUE: a two-argument widening member, where only the
             // SECOND position needs repairing.
-            yield []object{
-                "a-two-argument-add-where-only-the-value-converts",
-                `let lookup = Dictionary[string, float64]()
+            yield []object{"a-two-argument-add-where-only-the-value-converts", `let lookup = Dictionary[string, float64]()
 lookup.Add("a", Celsius{ Degrees: 2.5 })
-Console.WriteLine(lookup["a"])`,
-                []string{"2.5"}
-            }
+Console.WriteLine(lookup["a"])`, []string{"2.5"}}
             // NOT IN THE ISSUE, and worse than a throw: `IList.Contains(object)`
             // answered False and `IList.IndexOf(object)` answered -1, silently.
             yield []object{"contains-answered-false-in-silence", `let list = List[float64]()
@@ -288,20 +284,12 @@ Console.WriteLine(list.Count)`, []string{"2.5", "True", "0"}}
             // luck — with one argument any mapping is the identity — but the two
             // multi-argument forms were not, and `Dictionary.Add` reordered was the
             // reviewer's repro.
-            yield []object{
-                "named-arguments-reordered-on-a-two-argument-add",
-                `let lookup = Dictionary[string, float64]()
+            yield []object{"named-arguments-reordered-on-a-two-argument-add", `let lookup = Dictionary[string, float64]()
 lookup.Add(value: Celsius{ Degrees: 2.5 }, key: "a")
-Console.WriteLine(lookup["a"])`,
-                []string{"2.5"}
-            }
-            yield []object{
-                "named-arguments-in-source-order-on-a-two-argument-add",
-                `let lookup = Dictionary[string, float64]()
+Console.WriteLine(lookup["a"])`, []string{"2.5"}}
+            yield []object{"named-arguments-in-source-order-on-a-two-argument-add", `let lookup = Dictionary[string, float64]()
 lookup.Add(key: "a", value: Celsius{ Degrees: 2.5 })
-Console.WriteLine(lookup["a"])`,
-                []string{"2.5"}
-            }
+Console.WriteLine(lookup["a"])`, []string{"2.5"}}
             yield []object{"named-arguments-reordered-on-insert", `let list = List[float64]()
 list.Insert(item: Celsius{ Degrees: 2.5 }, index: 0)
 Console.WriteLine(list[0])`, []string{"2.5"}}
@@ -359,13 +347,9 @@ Console.WriteLine(list.Count)`, "GS0154"}
             // not become a way to smuggle a conversion that does not exist: the
             // repair reorders in order to ask the RIGHT question, not to stop
             // asking it.
-            yield []object{
-                "named-arguments-reordered-with-no-conversion-to-the-value-type",
-                `let lookup = Dictionary[string, int32]()
+            yield []object{"named-arguments-reordered-with-no-conversion-to-the-value-type", `let lookup = Dictionary[string, int32]()
 lookup.Add(value: Celsius{ Degrees: 2.5 }, key: "a")
-Console.WriteLine(lookup.Count)`,
-                "GS0154"
-            }
+Console.WriteLine(lookup.Count)`, "GS0154"}
         }
 
         private func RunAndExpect(name string, body string, expectedLines []string) {

@@ -2621,8 +2621,10 @@ internal partial class DeclarationBinder {
                 }
                 let (candRawReturn, candParams) = MetadataNullability.ApplyMethodSignature(candidate, walkArgs, baseCtx)
                 if candParams.Length != slotParams.Length ||
-                    DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(candidate, candRawReturn) !=
-                        slotReturnRef {
+                    DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(
+                        candidate,
+                        candRawReturn
+                    ) != slotReturnRef {
                     continue
                 }
                 var typeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
@@ -2813,11 +2815,10 @@ internal partial class DeclarationBinder {
             }
             if candTp.HasDefaultConstructorConstraint &&
                 (
-                    slotAttrs &
-                        (
-                            GenericParameterAttributes.DefaultConstructorConstraint |
-                                GenericParameterAttributes.NotNullableValueTypeConstraint
-                        )
+                    slotAttrs & (
+                        GenericParameterAttributes.DefaultConstructorConstraint |
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                    )
                 ) == 0 {
                 slotParamName = slotTp.Name
                 candidateParamName = candTp.Name
@@ -2952,11 +2953,10 @@ internal partial class DeclarationBinder {
             }
             if (candAttrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
                 (
-                    slotAttrs &
-                        (
-                            GenericParameterAttributes.DefaultConstructorConstraint |
-                                GenericParameterAttributes.NotNullableValueTypeConstraint
-                        )
+                    slotAttrs & (
+                        GenericParameterAttributes.DefaultConstructorConstraint |
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                    )
                 ) == 0 {
                 slotParamName = slotTp.Name
                 candidateParamName = candTp.Name
@@ -4309,8 +4309,10 @@ internal partial class DeclarationBinder {
             return false
         }
         let rawPropType = MetadataNullability.ApplyPropertyType(slot, declaringTypeArguments, context)
-        if property.ReturnRefKind !=
-            DeclarationBinderHandleQueries.GetMetadataPropertyReturnRefKind(slot, rawPropType) {
+        if property.ReturnRefKind != DeclarationBinderHandleQueries.GetMetadataPropertyReturnRefKind(
+            slot,
+            rawPropType
+        ) {
             return false
         }
         let slotPropType = DeclarationBinderHandleQueries.PeelMetadataByRef(rawPropType)
@@ -4800,8 +4802,10 @@ internal partial class DeclarationBinder {
                     baseContext
                 )
                 if candParams.Length != slotParams.Length ||
-                    DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(candidate, candRawReturn) !=
-                        slotReturnRef {
+                    DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(
+                        candidate,
+                        candRawReturn
+                    ) != slotReturnRef {
                     continue
                 }
                 var typeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
@@ -4906,13 +4910,16 @@ internal partial class DeclarationBinder {
                     continue
                 }
                 if slotSetter != nil &&
-                    DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(candSetter) !=
-                        DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(slotSetter) {
+                    DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(
+                        candSetter
+                    ) != DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(slotSetter) {
                     continue
                 }
                 let candRawPropType = MetadataNullability.ApplyPropertyType(candidate, curArgs, baseContext)
-                if DeclarationBinderHandleQueries.GetMetadataPropertyReturnRefKind(candidate, candRawPropType) !=
-                    slotReturnRef ||
+                if DeclarationBinderHandleQueries.GetMetadataPropertyReturnRefKind(
+                    candidate,
+                    candRawPropType
+                ) != slotReturnRef ||
                     !ConformanceSignaturesEquivalent(
                         DeclarationBinderHandleQueries.PeelMetadataByRef(candRawPropType),
                         slotPropType
@@ -5323,14 +5330,13 @@ internal partial class DeclarationBinder {
                     (interfaceProperty.HasSetter && candidate.GetSetMethod(nonPublic: false) == nil) ||
                     (
                         interfaceProperty.HasSetter &&
-                            interfaceProperty.IsInitOnly !=
-                                ImportedTypeSymbol.IsInitOnlySetter(
-                                    Invariant.Required(
-                                        candidate.GetSetMethod(nonPublic: false),
-                                        "a property reported as having a setter exposes its setter",
-                                        expression: "candidate.GetSetMethod(nonPublic: false)"
-                                    )
+                            interfaceProperty.IsInitOnly != ImportedTypeSymbol.IsInitOnlySetter(
+                                Invariant.Required(
+                                    candidate.GetSetMethod(nonPublic: false),
+                                    "a property reported as having a setter exposes its setter",
+                                    expression: "candidate.GetSetMethod(nonPublic: false)"
                                 )
+                            )
                     ) {
                     continue
                 }
@@ -6874,8 +6880,9 @@ internal partial class DeclarationBinder {
                 return true
             }
             if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                ClrNullability.GetGenericParameterTypeSymbol(param).ReferenceNullability ==
-                    ReferenceNullabilityKind.NotNull {
+                ClrNullability
+                    .GetGenericParameterTypeSymbol(param)
+                    .ReferenceNullability == ReferenceNullabilityKind.NotNull {
                 return true
             }
             return SlotBoundsProveNotNull(bounds)
@@ -6887,8 +6894,9 @@ internal partial class DeclarationBinder {
             bounds ImmutableArray[TypeSymbol]
         ) bool {
             if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                ClrNullability.GetGenericParameterTypeSymbol(param).ReferenceNullability ==
-                    ReferenceNullabilityKind.Platform {
+                ClrNullability
+                    .GetGenericParameterTypeSymbol(param)
+                    .ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return true
             }
             for bound in bounds {
@@ -7298,7 +7306,8 @@ internal partial class DeclarationBinder {
             if TryGetClrGenericConstraintShape(required, out var reqOpenDef, out var reqArgs) &&
                 (
                     reqOpenDef.IsInterface ||
-                        reqOpenDef.BaseType?.FullName is "System.MulticastDelegate" or "System.Delegate"
+                        reqOpenDef.BaseType?.FullName is "System.MulticastDelegate" or
+                        "System.Delegate"
                 ) {
                 if TryGetClrGenericConstraintShape(candidate, out var candOpenDef, out var candArgs) &&
                     ClrTypeUtilities.AreSame(candOpenDef, reqOpenDef) &&
@@ -7390,7 +7399,7 @@ internal partial class DeclarationBinder {
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(candidate, out var candClr) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(required, out var reqClr) &&
-                reqClr.IsClass {
+                ClrTypeUtilities.SafeIsClass(reqClr) {
                 var walk = candClr.BaseType
                 while walk != nil {
                     if ConstraintTypesEquivalent(
@@ -7536,11 +7545,10 @@ internal partial class DeclarationBinder {
                 }
                 if (candAttrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
                     (
-                        slotAttrs &
-                            (
-                                GenericParameterAttributes.DefaultConstructorConstraint |
-                                    GenericParameterAttributes.NotNullableValueTypeConstraint
-                            )
+                        slotAttrs & (
+                            GenericParameterAttributes.DefaultConstructorConstraint |
+                            GenericParameterAttributes.NotNullableValueTypeConstraint
+                        )
                     ) == 0 {
                     slotParamName = slotParam.Name
                     candidateParamName = candParam.Name
@@ -7628,11 +7636,10 @@ internal partial class DeclarationBinder {
                 }
                 if candTp.HasDefaultConstructorConstraint &&
                     (
-                        slotAttrs &
-                            (
-                                GenericParameterAttributes.DefaultConstructorConstraint |
-                                    GenericParameterAttributes.NotNullableValueTypeConstraint
-                            )
+                        slotAttrs & (
+                            GenericParameterAttributes.DefaultConstructorConstraint |
+                            GenericParameterAttributes.NotNullableValueTypeConstraint
+                        )
                     ) == 0 {
                     slotParamName = slotParam.Name
                     candidateParamName = candTp.Name
@@ -7960,8 +7967,9 @@ internal partial class DeclarationBinder {
                     let setterMatches = slotSetter == nil ||
                         (
                             IsImportedMethodIntroducedBelowOrigin(candSetter!!, walk, importedOrigin) &&
-                                ImportedTypeSymbol.IsInitOnlySetter(candSetter!!) ==
-                                    ImportedTypeSymbol.IsInitOnlySetter(slotSetter) &&
+                                ImportedTypeSymbol.IsInitOnlySetter(
+                                    candSetter!!
+                                ) == ImportedTypeSymbol.IsInitOnlySetter(slotSetter) &&
                                 ImportedMethodsMatchInterfaceSlot(candSetter!!, walkSymbol, slotSetter, slotOwnerSymbol)
                         )
                     if getterMatches && setterMatches {
@@ -8766,7 +8774,7 @@ internal partial class DeclarationBinder {
                         return true
                     }
                     let forRangeNames = BindingNames(
-                        []SyntaxToken?{forRange.FirstIdentifier, forRange.SecondIdentifier}
+                        []SyntaxToken? {forRange.FirstIdentifier, forRange.SecondIdentifier}
                     )
                     return TryFindInstanceMemberReference(
                         forRange.Body,
@@ -8818,7 +8826,7 @@ internal partial class DeclarationBinder {
                     return TryFindInstanceMemberReference(
                         forEllipsis.Body,
                         forbiddenNames,
-                        WithShadowed(shadowedNames, BindingNames([]SyntaxToken?{forEllipsis.Identifier})),
+                        WithShadowed(shadowedNames, BindingNames([]SyntaxToken? {forEllipsis.Identifier})),
                         out offendingName,
                         out offendingLocation
                     )
@@ -8836,7 +8844,7 @@ internal partial class DeclarationBinder {
                     return TryFindInstanceMemberReference(
                         awaitForRange.Body,
                         forbiddenNames,
-                        WithShadowed(shadowedNames, BindingNames([]SyntaxToken?{awaitForRange.Identifier})),
+                        WithShadowed(shadowedNames, BindingNames([]SyntaxToken? {awaitForRange.Identifier})),
                         out offendingName,
                         out offendingLocation
                     )
@@ -8958,7 +8966,7 @@ internal partial class DeclarationBinder {
         private func GetSequentiallyDeclaredNames(node SyntaxNode) IEnumerable[string]? {
             switch node {
                 case variableDeclaration is VariableDeclarationSyntax {
-                    return BindingNames([]SyntaxToken?{variableDeclaration.Identifier})
+                    return BindingNames([]SyntaxToken? {variableDeclaration.Identifier})
                 }
                 case tupleDeconstruction is TupleDeconstructionStatementSyntax {
                     return tupleDeconstruction
@@ -8995,19 +9003,22 @@ internal partial class DeclarationBinder {
         /// pattern) from a pattern subtree.
         private func CollectPatternCaptureNames(node SyntaxNode, captures List[string]) {
             switch node {
-                case typePattern is TypePatternSyntax
-                    when SyntaxFacts.BindingName(typePattern.BindingIdentifier) is {} typeName {
+                case typePattern is TypePatternSyntax when SyntaxFacts.BindingName(
+                    typePattern.BindingIdentifier
+                ) is {} typeName {
                     captures.Add(typeName)
                 }
-                case propertyPattern is PropertyPatternSyntax
-                    when SyntaxFacts.BindingName(propertyPattern.Designation) is {} propertyName {
+                case propertyPattern is PropertyPatternSyntax when SyntaxFacts.BindingName(
+                    propertyPattern.Designation
+                ) is {} propertyName {
                     captures.Add(propertyName)
                 }
                 case varPattern is VarPatternSyntax when SyntaxFacts.BindingName(varPattern.Designation) is {} varName {
                     captures.Add(varName)
                 }
-                case slicePattern is SlicePatternSyntax
-                    when SyntaxFacts.BindingName(slicePattern.CaptureIdentifier) is {} sliceName {
+                case slicePattern is SlicePatternSyntax when SyntaxFacts.BindingName(
+                    slicePattern.CaptureIdentifier
+                ) is {} sliceName {
                     captures.Add(sliceName)
                 }
             }
