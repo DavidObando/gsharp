@@ -337,7 +337,7 @@ An initializer-less `var` binds the named type's **zero value**: `0`/`false` for
 
 `let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`. Multi-target assignment is statement syntax over existing writable storage and inline `let` or `var` targets, which declare variables (`existing, let fresh = Pair()`), and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
 
-A property or indexer setter cannot write through a temporary known to be a struct (`GS0499`). This applies to simple and compound assignment. A constructor result of a CLR readonly struct is allowed. A store through a writable `ref` result is a write to the referenced storage, not a setter call.
+A compound indexed write through a by-value parameter changes the parameter's own value, as a simple indexed write does. The caller's argument does not change. A property or indexer setter cannot write through a temporary known to be a struct (`GS0499`). This applies to simple and compound assignment. A constructor result of a CLR readonly struct is allowed. A store through a writable `ref` result is a write to the referenced storage, not a setter call.
 
 A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. An indexed write through a `let` field, and a compound indexed write through a `let` local or pattern variable, already work on a copy. A change to the struct itself is lost there; a change through a reference that the struct holds remains. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, members of the built-in `slice` and readonly slice types, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
 
@@ -1174,7 +1174,7 @@ Argument conversions use the parameter type after substituting the receiver and 
 
 For overloads declared in G#, the compiler keeps the selection made by the 0.6.174 rules when they select one function and its arguments satisfy the current conversion rules. This check includes lambda result conversions and expression-tree targets. An inapplicable expression-tree overload does not prevent the released selection, and a quoted return conversion added after 0.6.174 does not make a historical choice valid. Otherwise the compiler uses the current applicability and ranking rules. This does not change how imported overloads are ranked.
 
-For two ordinary imported one-parameter overloads on the same type, an `(IEnumerable[T]) -> void` variable selects `Action[List[T]]` over `object` when the reference conversion keeps the existing delegate and `T` is a type parameter or a class or struct declared in G#. For `string`, `int32`, or `object` in place of `T`, G# still selects `object`; C# selects the delegate overload (see [#7183](https://github.com/DavidObando/gsharp/issues/7183)). This does not prefer a different named delegate, change extension-method selection, or settle a tie between delegate targets.
+For two ordinary imported one-parameter overloads on the same type, an `(IEnumerable[T]) -> void` variable selects `Action[List[T]]` over `object` when the conversion can reuse the existing delegate. This includes `string`, `int32`, `object`, in-scope type parameters, and classes or structs declared in G#. The selected overload can change the type of the call expression. This rule does not prefer a different named delegate, change extension-method selection, or settle a tie between delegate targets.
 
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
 
@@ -1646,6 +1646,8 @@ the selected conversion operator as its `Method`. An ordinary method call
 continues to bind a `Call` node.
 
 When overloads differ in their expression-tree targets, overload resolution compares the delegate signatures inside the targets.
+
+When two applicable imported overloads on the same declaring type differ only in a delegate returning `Task[R]` or `ValueTask`, an async lambda whose expression body or trailing block value is a bare `nil` prefers `Task[R]` if `R` accepts `nil`. This does not change conversions of stored delegate values.
 An explicitly typed lambda parameter must match the corresponding expression-tree delegate parameter type.
 A lambda with a value-returning body prefers an applicable value-returning delegate over a `void` delegate with the same inputs.
 The lambda's return can also infer a type argument when the expression-tree target belongs to a single generic method.
@@ -2763,6 +2765,14 @@ do the same for a single expression. Both `checked` and `unchecked` are
 **contextual** identifiers — they are only recognized as the block/expression
 forms when immediately followed by `{` or `(` respectively; a bare identifier
 named `checked` used as an ordinary value is unaffected.
+
+Checked arithmetic keeps the operator's usual result type. For example, adding
+two `uint8` operands produces a `uint8` and throws `OverflowException` if the
+result cannot fit. This also applies when a lifted operator has non-nil operands
+or a compound arithmetic assignment writes back to its target. Shift operators,
+and shift assignments to `int8`, `uint8`, `int16`, and `uint16` targets, still
+truncate. A checked `char <<= n` throws if the result does not fit in `char`. An inner `unchecked` context restores
+unchecked arithmetic within an enclosing `checked` context.
 
 ```ebnf
 CheckedStmt       ::= ('checked' | 'unchecked') Block

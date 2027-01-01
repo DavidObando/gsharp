@@ -576,6 +576,17 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         if unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion {
             return operand
         }
+        if unary.IsChecked &&
+            unary.Op.Kind == BoundUnaryOperatorKind.Negation &&
+            TryGetSubI4TreePromotion(unary.Type, out var promotedType) {
+            let negation = BoundClrStaticCallExpression(
+                unary.Syntax,
+                GetRequiredMethod(typeof(Expression), "NegateChecked", typeof(Expression)),
+                TypeSymbol.FromClrTypeWithoutNullability(typeof(UnaryExpression), NullabilityFreeReason.TypeLiteral),
+                ImmutableArray.Create[BoundExpression](BuildTreeNumericConversion(unary.Syntax, operand, promotedType))
+            )
+            return BuildTreeNumericConversion(unary.Syntax, negation, unary.Type, isChecked: true)
+        }
         let method = switch unary.Op.Kind {
             case BoundUnaryOperatorKind.Identity: GetRequiredMethod(typeof(Expression), "UnaryPlus", typeof(Expression))
             case BoundUnaryOperatorKind.Negation: GetRequiredMethod(typeof(Expression), "Negate", typeof(Expression))
@@ -601,6 +612,38 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         binary BoundBinaryExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
+        if binary.IsChecked && TryGetSubI4TreePromotion(binary.Type, out var promotedType) {
+            let operationName string? = switch binary.Op.Kind {
+                case BoundBinaryOperatorKind.Sum: "AddChecked"
+                case BoundBinaryOperatorKind.Difference: "SubtractChecked"
+                case BoundBinaryOperatorKind.Product: "MultiplyChecked"
+                case BoundBinaryOperatorKind.Quotient: "Divide"
+                default: nil
+            }
+            if operationName != nil {
+                let operation = BoundClrStaticCallExpression(
+                    binary.Syntax,
+                    GetRequiredMethod(typeof(Expression), operationName, typeof(Expression), typeof(Expression)),
+                    TypeSymbol.FromClrTypeWithoutNullability(
+                        typeof(BinaryExpression),
+                        NullabilityFreeReason.TypeLiteral
+                    ),
+                    ImmutableArray.Create[BoundExpression](
+                        BuildTreeNumericConversion(
+                            binary.Syntax,
+                            this.TranslateExpression(binary.Left, parameterMap),
+                            promotedType
+                        ),
+                        BuildTreeNumericConversion(
+                            binary.Syntax,
+                            this.TranslateExpression(binary.Right, parameterMap),
+                            promotedType
+                        )
+                    )
+                )
+                return BuildTreeNumericConversion(binary.Syntax, operation, binary.Type, isChecked: true)
+            }
+        }
         if binary.Op.Kind == BoundBinaryOperatorKind.BitClear {
             let left = UpcastToExpression(this.TranslateExpression(binary.Left, parameterMap))
             let rightNot = BoundClrStaticCallExpression(
@@ -616,6 +659,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 ImmutableArray.Create(left, UpcastToExpression(rightNot))
             )
         }
+
         // Box a type parameter that is not known to be a reference type.
         // A closed value type cannot compare directly with an object-typed null constant.
         let left = if (
@@ -765,6 +809,37 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             method,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(BinaryExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create(leftExpr, rightExpr)
+        )
+    }
+
+    // Expression factories do not implement G# arithmetic at every sub-int32 width.
+    private func TryGetSubI4TreePromotion(type TypeSymbol, out promoted TypeSymbol) bool {
+        let isLifted = type.TryGetStatedNullableUnderlying(out var underlying)
+        let valueType = underlying ?? type
+        promoted = if isLifted { NullableLifting.WrapValueTypeNullable(TypeSymbol.Int32) } else { TypeSymbol.Int32 }
+        return valueType == TypeSymbol.Int8 ||
+            valueType == TypeSymbol.UInt8 ||
+            valueType == TypeSymbol.Int16 ||
+            valueType == TypeSymbol.UInt16 ||
+            valueType == TypeSymbol.Char
+    }
+
+    private func BuildTreeNumericConversion(
+        syntax SyntaxNode?,
+        operand BoundExpression,
+        target TypeSymbol,
+        isChecked bool = false
+    ) BoundExpression {
+        let method = if isChecked {
+            GetRequiredMethod(typeof(Expression), "ConvertChecked", typeof(Expression), typeof(Type))
+        } else {
+            ExpressionConvertMethod
+        }
+        return BoundClrStaticCallExpression(
+            syntax,
+            method,
+            TypeSymbol.FromClrTypeWithoutNullability(typeof(UnaryExpression), NullabilityFreeReason.TypeLiteral),
+            ImmutableArray.Create[BoundExpression](UpcastToExpression(operand), CreateTypeOf(target))
         )
     }
 

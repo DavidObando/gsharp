@@ -641,6 +641,9 @@ partial class CSharpToGSharpTranslator {
                 case suppressNullable is PostfixUnaryExpressionSyntax when suppressNullable.IsKind(
                     SyntaxKind.SuppressNullableWarningExpression
                 ) {
+                    if this.IsErasedSuppression(suppressNullable) {
+                        return this.TranslateExpression(suppressNullable.Operand)
+                    }
                     // C# erases `expr!`; G# checks `expr!!` at run time. Preserve
                     // the operand when its actual sink accepts nil, and use the
                     // checked G# spelling only where the sink still requires a

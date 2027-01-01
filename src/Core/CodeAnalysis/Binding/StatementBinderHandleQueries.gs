@@ -670,7 +670,8 @@ internal shared class StatementBinderHandleQueries {
     /// Tells whether `throw` accepts a value of [`type`](paramref), or a `catch` clause can name it (C# CS0155):
     /// an exception type, by (cref:IsAssignableToExceptionType), or a type parameter whose chain of bounds leads to
     /// one. A constraint on the chain that has an error (cref:TypeParameterSymbol.HasInvalidConstraint) leaves the
-    /// bound unknown, so the type is accepted. So is an imported type with a base class in an assembly that was not
+    /// bound unknown, so the type is accepted. So is a source class with an unknown base
+    /// (cref:StructSymbol.HasUnknownBase), and an imported type with a base class in an assembly that was not
     /// supplied, which is only a warning (GS9100).
     /// O(d) for a chain of d bounds, plus the base walk of the final type.
     /// @param inheritedBounds Whether the bound that an override inherits counts. Calls of an override do not enforce
@@ -691,6 +692,7 @@ internal shared class StatementBinderHandleQueries {
             current = if inheritedBounds { parameter.Bound } else { parameter.DeclaredBound }
         }
         return IsAssignableToExceptionType(current, exceptionType, references) ||
+            (MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current) as StructSymbol)?.HasUnknownBase == true ||
             DeclarationBinderHandleQueries.MayDeriveFrom(current, typeof(Exception), references)
     }
 
