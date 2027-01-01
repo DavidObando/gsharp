@@ -9553,11 +9553,9 @@ internal class MemberLookup {
                     if concrete == nil {
                         return contextObject
                     }
-                    return if concrete.Assembly == typeof(object).Assembly && concrete.FullName is {} fullName {
-                        contextObject.Assembly.GetType(fullName, throwOnError: false) ?? concrete
-                    } else {
-                        concrete
-                    }
+                    // Issue #7265: a constructed host type (the backing of
+                    // `map[string, []int32]`) must move part by part.
+                    return ClrTypeUtilities.RemapHostCoreTypeToContext(concrete, contextObject) ?? concrete
                 }
             }
         }
