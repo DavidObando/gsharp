@@ -1493,6 +1493,41 @@ internal shared class ClrOverloadResolution {
                     }
                     return true
                 }
+                let HasCompetingLambdaInputs = (
+                    candidates List[
+                        (
+                            Method T,
+                            Conversions[]ImplicitConversionKind,
+                            ParamTypes[]Type,
+                            Mapping[]?int32,
+                            IsExpanded bool
+                        )
+                    ]
+                ) -> {
+                    for var i = 0; i < argTypes.Count; i++ {
+                        if !(
+                            GetCallLambda(contextualCall, boundArguments, i - boundArgumentOffset) is {} lambda &&
+                                lambda.Parameters.Any(parameter -> parameter.Type == nil)
+                        ) {
+                            continue
+                        }
+                        var first []?Type = nil
+                        for form in candidates {
+                            if !ClrLoadContext.TryGetDelegateSignature(form.ParamTypes[i], out var inputs, out _) {
+                                continue
+                            }
+                            if !(first is {} prior) {
+                                first = inputs
+                            } else if prior.Length != inputs.Length ||
+                                Enumerable
+                                    .Range(0, inputs.Length)
+                                    .Any((index int32) -> !ClrTypeUtilities.AreSame(prior[index], inputs[index])) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
                 let forms = applicable.ToList()
                 for candidate in expandedCandidates {
                     forms.AddRange(Expand(candidate).Forms)
@@ -1517,8 +1552,10 @@ internal shared class ClrOverloadResolution {
                     )
                 ) -> !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded)
                 // A lambda shape only ranks tiers. With no other viable form, removing it would
-                // reject the call, so leave every candidate for ordinary overload resolution.
-                if forms.Count > 0 {
+                // reject a call that ordinary overload resolution accepts. Keep that removal when
+                // the candidates disagree about an untyped parameter: only the tier filter could
+                // have typed the lambda, and keeping the form would newly discard its value.
+                if forms.Count > 0 || HasCompetingLambdaInputs(beforeApplicability) {
                     legacy.RemoveAll(RejectLambdaForm)
                     unmaterializedSpans?.RemoveAll(RejectLambdaForm)
                     applicable.RemoveAll(RejectLambdaForm)
