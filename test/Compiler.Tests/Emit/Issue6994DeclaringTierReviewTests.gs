@@ -139,7 +139,10 @@ Console.WriteLine(Derived().Branch(() -> { if flag { Console.Write("") } else { 
 Console.WriteLine(Derived().Typed(x -> x + 1))
 `, "TierOnlyViableLambda", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + producer).ToArray())
         IlVerifier.Verify(program, []string{producer})
-        Assert.Equal("action\nparams action\nindex action\naction\naction\naction\ntyped action\n", fixture.Run(program))
+        Assert.Equal(
+            "action\nparams action\nindex action\naction\naction\naction\ntyped action\n",
+            fixture.Run(program)
+        )
     }
 
     @Fact
@@ -270,7 +273,7 @@ import System.Threading
 import System.Threading.Tasks
 `
         let refs = fixture.ReferencePackArguments(explicitReferences)
-        for call in []string{"t -> t.Result", "t -> t.Result, CancellationToken.None"} {
+        for call in[]string{"t -> t.Result", "t -> t.Result, CancellationToken.None"} {
             let (code, diagnostics) = fixture.TryCompile(
                 imports + "let next = Task.FromResult(1).ContinueWith(${call})\n",
                 "TierRejectedValueContinuation",
