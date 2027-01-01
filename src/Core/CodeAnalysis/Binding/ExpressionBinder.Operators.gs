@@ -2573,10 +2573,15 @@ internal partial class ExpressionBinder {
                 leftUtf8.Slice
             )
         }
+        // Issue #6934: a bare `default` on the left of `??` takes the nullable form of the
+        // expression's target, as in `let r int32 = (c ? default : 2) ?? 9`. An argument has no
+        // target yet, so `?:` typed it from its sibling. When that leaves a value type that
+        // cannot be nil, the whole `??` waits for the parameter instead of being rejected.
         if deferTargetlessCoalesce &&
             (
                 IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
+                    IsDeferredBranchyArgumentPlaceholder(boundRight, out _) ||
+                    (IsTargetDependentExpressionSyntax(syntax.Left) && CannotBeNilCoalesceLeft(boundLeft.Type))
             ) &&
             (boundLeft is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundLeft, out _)) &&
             (boundRight is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundRight, out _)) {
@@ -2841,8 +2846,7 @@ internal partial class ExpressionBinder {
             if boundLeft is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowedLeft {
                 boundLeft = narrowedLeft.Operand
             }
-            if boundLeft.Type is TupleTypeSymbol ||
-                Binder.IsNonNullableValueTypeForConstraint(boundLeft.Type) ||
+            if CannotBeNilCoalesceLeft(boundLeft.Type) ||
                 (boundLeft.Type == TypeSymbol.Null && Binder.IsNonNullableValueTypeForConstraint(boundRight.Type)) {
                 Diagnostics.ReportUndefinedBinaryOperator(
                     operatorLocation,
@@ -3171,6 +3175,9 @@ internal partial class ExpressionBinder {
         // flag (comparisons, bitwise ops, etc. never overflow-check).
         return BoundBinaryExpression(nil, boundLeft, boundOperator, boundRight, binderCtx.IsCheckedContext)
     }
+
+    private func CannotBeNilCoalesceLeft(type TypeSymbol) bool -> type is TupleTypeSymbol ||
+        Binder.IsNonNullableValueTypeForConstraint(type)
 
     private func NeedsBoundCoalesceLeftConversion(left TypeSymbol, result TypeSymbol) bool {
         if left == TypeSymbol.Null ||
