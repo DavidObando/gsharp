@@ -163,12 +163,12 @@ internal shared class ClrOverloadResolution {
     /// `List<Leaf>` is complete without the base of `Leaf` and never converts to `IDisposable`; `IEnumerable<Leaf>`
     /// converts to `IEnumerable<IDisposable>` when `Leaf` converts to `IDisposable`, and `Action<IDisposable>` to
     /// `Action<Leaf>` likewise.
-    /// `NamesParameter` says that the source names a type parameter, which the CLR type shows as `object` and whose bound
-    /// may be incomplete. Any other `object` counts as converting to no other type: it is itself, or a type of this
+    /// A type parameter shows as `object`. It can fit the target only when its own bounds have a missing base. A `class`
+    /// bound alone gives no base. `NamesBoundedParameter` says that the source names such a parameter. Any other `object` counts as converting to no other type: it is itself, or a type of this
     /// compilation, whose conversions the symbols decide. Inside a sequence, an array, an interface of the source or a
     /// contravariant type argument, the two are not told apart, and each `object` counts as the parameter. One that misses
     /// a base only through a type argument, such as `Seq[Leaf]` for `interface Seq[X] : IEnumerable[X]`, is not reported.
-    private class VarianceWithMissingBase(WhenBaseIsMissing bool, NamesParameter bool) {
+    private class VarianceWithMissingBase(WhenBaseIsMissing bool, NamesBoundedParameter bool) {
         /// A type can name an ever larger construction of itself in a variant slot. Such a conversion is not decided here.
         private const DepthLimit int32 = 32
 
@@ -206,9 +206,10 @@ internal shared class ClrOverloadResolution {
             if ClrTypeUtilities.AreSame(source, typeof(object)) {
                 let isParameter = if symbol != nil {
                     symbol.StripToBareShape() is TypeParameterSymbol &&
-                        ConversionMetadataHelpers.IsReferenceTypeForVariance(symbol)
+                        ConversionMetadataHelpers.IsReferenceTypeForVariance(symbol) &&
+                        MissingHierarchySearch(true).Find(nil, symbol.StripToBareShape()) != nil
                 } else {
-                    NamesParameter
+                    NamesBoundedParameter
                 }
                 return isParameter && fromSource && WhenBaseIsMissing
             }
@@ -12732,15 +12733,17 @@ internal shared class ClrOverloadResolution {
         if (if readOnly { target.GetElementType() } else { target }) is {} bare && !bare.IsByRef {
             let symbol = box.SourceArgumentType?(slot)
             if (FindInArgument(type, symbol) ?? MissingHierarchySearch(true).Find(bare, nil)) is {} unloadable {
-                let namesParameter = symbol != nil && TypeSymbol.ContainsTypeParameter(symbol)
-                if VarianceWithMissingBase(false, namesParameter).Converts(type, bare, symbol: symbol) {
+                let namesBoundedParameter = symbol != nil &&
+                    TypeSymbol.ContainsTypeParameter(symbol) &&
+                    FindInArgument(nil, symbol) != nil
+                if VarianceWithMissingBase(false, namesBoundedParameter).Converts(type, bare, symbol: symbol) {
                     return if symbol?.StripToBareShape() is FunctionTypeSymbol && SameOpenDefinitionName(bare, type) {
                         ImplicitConversionKind.DelegateReturnCovariance
                     } else {
                         ImplicitConversionKind.None
                     }
                 }
-                if VarianceWithMissingBase(true, namesParameter).Converts(type, bare, symbol: symbol) {
+                if VarianceWithMissingBase(true, namesBoundedParameter).Converts(type, bare, symbol: symbol) {
                     box.NoteUndecided(unloadable)
                 }
             }

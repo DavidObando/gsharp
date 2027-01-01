@@ -516,6 +516,21 @@ public shared class P {
         AssertCompiles(declaration)
     }
 
+    /// A type parameter with only a `class` bound never converts to a class or to its sequence, whatever the base of
+    /// that class is. The overload for `object` is the only one, as in C#.
+    @Theory
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeaf(value)")
+    @InlineData("public func Use[T class](value T?) int32 -> ShapeHost.PickLeaf(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafFunc(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafConsumer(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafItems(value)")
+    @InlineData("public func Use[T class](value () -> T) int32 -> ShapeHost.PickLeafFunc(value)")
+    @InlineData("public func Use[T class](value []T) int32 -> ShapeHost.PickLeafItems(value)")
+    @InlineData("public func Use[T class](value IEnumerable[T]) int32 -> ShapeHost.PickLeafItems(value)")
+    func ClassBoundTypeParameter_Compiles(declaration string) {
+        AssertCompiles(declaration)
+    }
+
     private func AssertCompiles(declaration string) {
         let (exitCode, output) = CompileLibraryWithMissingDependency(declaration)
         Assert.True(exitCode == 0, output)
@@ -1831,6 +1846,12 @@ namespace DirectRef {
         public static int PickLeafInput(object o) => 2;
         public static int PickByIn(in System.Func<System.IDisposable> f) => 1;
         public static int PickByIn(object o) => 2;
+        public static int PickLeaf(LeafDerivedOptions value) => 1;
+        public static int PickLeaf(object o) => 2;
+        public static int PickLeafFunc(System.Func<LeafDerivedOptions> f) => 1;
+        public static int PickLeafFunc(object o) => 2;
+        public static int PickLeafItems(System.Collections.Generic.IEnumerable<LeafDerivedOptions> items) => 1;
+        public static int PickLeafItems(object o) => 2;
     }
     public sealed class IndexHost {
         public int this[System.Func<System.IDisposable> f] => 1;
