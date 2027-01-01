@@ -6635,6 +6635,14 @@ internal class MemberLookup {
         /// @returns Field type with receiver generic-argument nullability.
         @NullabilityFunnel
         internal func GetClrFieldTypeSymbol(targetType TypeSymbol, closedField FieldInfo) TypeSymbol {
+            // The tuple symbol holds the element types. The closed `ValueTuple` field does not hold their nullability.
+            if targetType.UnwrapAnyNullability() is TupleTypeSymbol tuple {
+                for var i = 0; i < Math.Min(tuple.Arity, 7); i++ {
+                    if string.Equals(closedField.Name, "Item${i + 1}", StringComparison.Ordinal) {
+                        return tuple.ElementTypes[i]
+                    }
+                }
+            }
             if MemberLookupHandleQueries.TryGetMetadataFieldTypeSymbol(
                 targetType,
                 closedField,

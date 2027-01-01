@@ -91,6 +91,36 @@ func H(h Strict, x string?) int32 -> h.Invoke(x)`, resolver)
         Assert.Equal([]int32{7, 8, 9}, diagnostics.Select((d Diagnostic) -> d.Location.StartLine + 1).Order())
     }
 
+    @Fact
+    func TupleElementDelegatesKeepTheirElementNullability() {
+        const librarySource = `#nullable enable
+using System;
+namespace Issue7354.Tuples;
+
+public static class Source
+{
+    public static ValueTuple<Func<string?, int>, int> Nilable => (value => 0, 1);
+    public static (Func<string?, int> First, int Count) Named => (value => 0, 1);
+    public static (int Count, (Func<string?, int>, int) Inner) Nested => (1, (value => 0, 1));
+    public static ValueTuple<Func<string, int>, int> Strict => (value => 0, 1);
+}`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        let diagnostics = Errors(`import Issue7354.Tuples
+func A(x string?) int32 -> Source.Nilable.Item1(x)
+func B(x string?) int32 -> Source.Named.Item1(x)
+func C(x string?) int32 -> Source.Nested.Item2.Item1(x)
+func D(x string?) int32? -> Source.Nilable.Item1?(x)
+func E(x string?) int32 {
+    let pair = (Source.Nilable.Item1, 1)
+    return pair.Item1(x)
+}
+func F(x string?) int32 -> Source.Strict.Item1(x)`, resolver)
+        let diagnostic = Assert.Single(diagnostics)
+        Assert.Equal("GS0155", diagnostic.Id)
+        Assert.Equal(10, diagnostic.Location.StartLine + 1)
+    }
+
     shared {
         private func Errors(source string) ImmutableArray[Diagnostic] {
             using let resolver = ReferenceResolver.Default()

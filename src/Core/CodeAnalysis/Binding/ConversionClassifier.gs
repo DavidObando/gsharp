@@ -5082,8 +5082,9 @@ internal class ConversionClassifier {
         Diagnostics.ReportWrongArgumentType(location, parameterName, parameterType, storageType)
     }
 
-    // A delegate parameter states its nullability through the delegate's type arguments.
-    // Thus a call through a delegate value rejects a nilable argument, as a direct call does (#7354).
+    // A delegate parameter states its nullability through the delegate type.
+    // Thus a delegate value rejects a nilable argument, as a G# function does (#7354).
+    // Direct calls to imported methods do not yet reject it (#7377).
     private func IsDelegateInvoke(method MethodInfo?) bool -> method != nil &&
         method.Name == "Invoke" &&
         ClrTypeUtilities.IsDelegateType(method.DeclaringType)
