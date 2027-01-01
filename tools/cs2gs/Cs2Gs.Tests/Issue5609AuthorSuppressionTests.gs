@@ -250,6 +250,11 @@ namespace Microsoft.AspNetCore.Http.Generated {
             var local = temp!;
             return Pass(local);
         }
+        public static string? Filtered(System.Func<string?, string?> handler, Context context) =>
+            handler(context.GetArgument<string?>(0)!);
+        public class Context {
+            public T GetArgument<T>(int index) => default!;
+        }
         private static string? Pass(string? value) => value;
         private static int? Pass(int? value) => value;
     }
@@ -265,19 +270,25 @@ public static class Host {
     }
     public static void Main() {
         System.Console.Write(
+            ReadString(() => Microsoft.AspNetCore.Http.Generated.GeneratedRouteBuilderExtensionsCore.Filtered(
+                value => value, new Microsoft.AspNetCore.Http.Generated.GeneratedRouteBuilderExtensionsCore.Context())) + "|" +
             ReadString(() => Microsoft.AspNetCore.Http.Generated.GeneratedRouteBuilderExtensionsCore.OptionalString(null)) + "|" +
             ReadInt(() => Microsoft.AspNetCore.Http.Generated.GeneratedRouteBuilderExtensionsCore.OptionalInt(null)) + "|" +
             ReadString(() => Microsoft.AspNetCore.Http.Generated.GeneratedRouteBuilderExtensionsCore.OptionalString("present")) + "|" +
             ReadInt(() => Microsoft.AspNetCore.Http.Generated.GeneratedRouteBuilderExtensionsCore.OptionalInt("3")));
     }
-}`, "<none>|<none>|present|3", (
+}`, "<none>|<none>|<none>|present|3", (
             printed string
         ) -> {
             Assert.DoesNotContain(
                 "temp!!",
                 printed
             )
-        }, nativeExpected: "<none>|<none>|present|3", generatedSource: true)
+            Assert.DoesNotContain(
+                "(0)!!",
+                printed
+            )
+        }, nativeExpected: "<none>|<none>|<none>|present|3", generatedSource: true)
     }
 
     /// RDG asserts a required reference local before its own null check, and passes it to a non-null slot.

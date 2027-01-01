@@ -45,9 +45,15 @@ import Microsoft.AspNetCore.Http
 import Microsoft.AspNetCore.Http.Json
 import Microsoft.Extensions.DependencyInjection
 import System.Text.Json.Serialization
+import System.Threading.Tasks
 
 class Todo {
     prop Title string? { get; set; }
+}
+
+class PassFilter : IEndpointFilter {
+    func InvokeAsync(context EndpointFilterInvocationContext, next EndpointFilterDelegate) ValueTask[object?] ->
+    next(context)
 }
 
 @JsonSerializable(typeof(Todo))
@@ -67,6 +73,9 @@ func Main(args []string) {
     let optionalInt Func[int32?, string] = (limit int32?) ->
         "limit=" + (limit?.ToString() ?? "<none>")
     let _ = app.MapGet("/optional/int", optionalInt)
+    // An endpoint filter selects the other generated request path.
+    let filtered = app.MapGet("/filtered/string", optionalString)
+    let _ = filtered.AddEndpointFilter(PassFilter())
     let requiredString Func[string, string] = (name string) -> "name=" + name
     let _ = app.MapGet("/required/string", requiredString)
     let requiredBody Func[Todo, string] = (todo Todo) -> "title=" + (todo.Title ?? "<none>")
@@ -106,7 +115,8 @@ check_server() {
     present_string=$(curl -fsS "http://127.0.0.1:$port/optional/string?filter=x" 2>/dev/null || true)
     missing_int=$(curl -fsS "http://127.0.0.1:$port/optional/int" 2>/dev/null || true)
     present_int=$(curl -fsS "http://127.0.0.1:$port/optional/int?limit=3" 2>/dev/null || true)
-    local missing_required present_required body empty_body
+    local missing_required present_required body empty_body missing_filtered
+    missing_filtered=$(curl -fsS "http://127.0.0.1:$port/filtered/string" 2>/dev/null || true)
     missing_required=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/required/string" || true)
     present_required=$(curl -fsS "http://127.0.0.1:$port/required/string?name=x" 2>/dev/null || true)
     body=$(curl -fsS -H 'Content-Type: application/json' -d '{"title":"t"}' "http://127.0.0.1:$port/required/body" 2>/dev/null || true)
@@ -124,6 +134,8 @@ check_server() {
         fail "Expected omitted integer query to return limit=<none>, got: $missing_int" "$(cat "$log")"
     [[ "$present_int" == "limit=3" ]] ||
         fail "Expected integer query to return limit=3, got: $present_int" "$(cat "$log")"
+    [[ "$missing_filtered" == "filter=<none>" ]] ||
+        fail "Expected filtered omitted query to return filter=<none>, got: $missing_filtered" "$(cat "$log")"
     [[ "$missing_required" == 400 ]] ||
         fail "Expected omitted required query to return 400, got: $missing_required" "$(cat "$log")"
     [[ "$present_required" == "name=x" ]] ||

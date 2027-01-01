@@ -15087,8 +15087,8 @@ partial class CSharpToGSharpTranslator {
             return symbol != nil && this.state.NullableForEachBindings.Contains(symbol)
         }
 
-        /// RequestDelegateGenerator writes `!` for C# flow analysis only. In two places nil is valid at run time:
-        /// `var x = e!` runs before the check for `e`, and the generator's own helpers receive nil.
+        /// RequestDelegateGenerator writes `!` for C# flow analysis only. In three places nil is valid at run time.
+        /// `var x = e!` runs before the check for `e`. The generator's own helpers and nilable handlers get nil.
         /// G# gets no check there. Other positions keep the sink rules (#7306).
         private func IsErasedSuppression(suppression PostfixUnaryExpressionSyntax) bool {
             if !GeneratedSourceDetection.IsGeneratedSource(suppression.SyntaxTree, this.projectDirectory) ||
@@ -15105,11 +15105,22 @@ partial class CSharpToGSharpTranslator {
             if suppression.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax} {
                 return true
             }
-            return suppression.Parent is ArgumentSyntax{
-                Parent: ArgumentListSyntax{Parent: InvocationExpressionSyntax invocation}
-            } &&
-                this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol{ContainingType: {} owner} &&
-                IsRequestDelegateGeneratorClass(owner.Name)
+            if suppression.Parent is ArgumentSyntax argument &&
+                argument.Parent is ArgumentListSyntax list &&
+                list.Parent is InvocationExpressionSyntax invocation &&
+                this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol method {
+                // `handler(ic.GetArgument<T?>(0)!)`: the filter path passes nil to a nilable handler parameter.
+                if method.MethodKind == MethodKind.DelegateInvoke {
+                    return IsAnnotatedNullableReference(
+                        TranslationContext.GetRawCSharpParameterType(
+                            method.Parameters[list.Arguments.IndexOf(argument)],
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
+                    )
+                }
+                return method.ContainingType != nil && IsRequestDelegateGeneratorClass(method.ContainingType.Name)
+            }
+            return false
         }
 
         // An erased `!` can put nil in a local that C# types non-null.
