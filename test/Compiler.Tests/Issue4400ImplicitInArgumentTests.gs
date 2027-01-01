@@ -93,6 +93,89 @@ func Run() {
 Run()`, []string{"new", "5"}, []string{"ReturnPtrToStack"})
     }
 
+    /// Issue #6930: the address of an imported static initonly field is not
+    /// verifiable, so a branch of a conditional `in` argument that reads one, or
+    /// a part of its value, passes a copy, as the plain `in` form does.
+    @Fact
+    func ConditionalInArgument_ImportedReadOnlyStaticBranch_VerifiesAndRuns() {
+        const librarySource = `namespace Fixed
+{
+    public struct Box { public int Value; }
+
+    public static class Limits
+    {
+        public static readonly int Number = 6;
+        public static readonly Box Boxed = new Box { Value = 7 };
+        public static readonly (int, int) Pair = (8, 9);
+    }
+}`
+        const source = `package ReadOnlyBranches
+import System
+import Fixed
+
+func Length(in text string) int32 -> text.Length
+func Show(in x int32) {
+    Console.WriteLine(x)
+}
+func Same(in x Guid) bool -> x == Guid.Empty
+func Run(c bool, d bool, text string, value Guid, a int32) {
+    Console.WriteLine(Length(in c ? text : String.Empty))
+    Console.WriteLine(Length(in c ? String.Empty : text))
+    Console.WriteLine(Same(in c ? value : Guid.Empty))
+    Show(in c ? a : Limits.Number)
+    Show(in c ? a : Limits.Boxed.Value)
+    Show(in c ? a : Limits.Pair.Item2)
+    Show(in c ? a : (d ? Limits.Number : a))
+    Show(in c ? a : (if d {
+        Console.WriteLine("block")
+        Limits.Number
+    } else {
+        a
+    }))
+    Show(in Limits.Boxed.Value)
+}
+Run(true, true, "abc", Guid.NewGuid(), 1)
+Run(false, true, "abc", Guid.NewGuid(), 1)`
+        let tempDir = Directory.CreateTempSubdirectory("gs_6930_").FullName
+        try {
+            let libPath = CompileCSharp(tempDir, "Fixed", librarySource)
+            let appPath = Path.Combine(tempDir, "App.dll")
+            let log = Compile(tempDir, source, appPath, "/reference:" + libPath)
+            Assert.True(File.Exists(appPath), (`the app must compile. Log:
+` + "$log"))
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.True(exit == 0, (`the app must run. Exit ` + "$exit" + `:
+` + "$output"))
+            Assert.Equal(
+                []string{
+                    "3",
+                    "0",
+                    "False",
+                    "1",
+                    "1",
+                    "1",
+                    "1",
+                    "1",
+                    "7",
+                    "0",
+                    "3",
+                    "True",
+                    "6",
+                    "7",
+                    "9",
+                    "6",
+                    "block",
+                    "6",
+                    "7"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     /// Each G#-declared call form binds an omitted-`in` argument, IL-verifies
     /// and prints the C#-equivalent result.
     /// @param name The case name.
@@ -2257,6 +2340,15 @@ func Run(c bool, in a int32) ref readonly int32 {
     const Top = 1
     return ref Same(in c ? a : Top)
 }`, "(7,16,7,36): error GS0254"}
+            // Nor does the copy of an imported static initonly branch.
+            yield []object{"conditional-readonly-static-escapes", `import System
+
+func Same(in x string) ref readonly string {
+    return ref x
+}
+func Run(c bool, in a string) ref readonly string {
+    return ref Same(in c ? a : String.Empty)
+}`, "error GS0254"}
             yield []object{
                 "function-no-conversion",
                 "func Top(in x int32) int32 -> x\nfunc Use() { let r = Top(\"s\") }",

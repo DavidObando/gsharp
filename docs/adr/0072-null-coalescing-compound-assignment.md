@@ -260,7 +260,8 @@ spilling a property assignment's right side, probe reconstructed field storage
 so null-owner checks and static initialization still occur first.
 The shared direct-address capability excludes imported static initonly fields:
 receiver reads, readonly getters and implicit `in` arguments use a copy instead
-of emitting unverifiable `ldsflda`.
+of emitting unverifiable `ldsflda`. A branch of a conditional `in` argument uses
+the same copy (issue #6930), so a reference to that argument cannot be returned.
 Constrained member emission takes an addressable receiver's original address,
 including array elements with an explicit `struct` constraint.
 In value position a reference-type variable is snapshotted too. Statement

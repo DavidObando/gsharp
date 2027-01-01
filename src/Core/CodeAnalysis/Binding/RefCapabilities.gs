@@ -1987,6 +1987,26 @@ internal shared class RefCapabilities {
         default: false
     }
 
+    /// Returns whether the expression reads an imported constant or static
+    /// initonly field, or a part of the value that such a field holds.
+    /// The address of that storage is not verifiable outside the declaring
+    /// type's static constructor, so an `in` argument passes a copy.
+    /// O(n) time in the length of the member chain.
+    /// @param expression The bound expression.
+    /// @returns `true` when an `in` argument must copy the value.
+    internal func IsImportedReadOnlyStaticRead(expression BoundExpression) bool -> switch expression {
+        case BoundClrPropertyAccessExpression{Member: FieldInfo field} when field.IsLiteral ||
+            (field.IsStatic && field.IsInitOnly): true
+        case BoundClrPropertyAccessExpression{
+            Member: FieldInfo,
+            Receiver: {} receiver
+        }: !Binder.IsReferenceTypeForConstraint(receiver.Type) && IsImportedReadOnlyStaticRead(receiver)
+        case BoundFieldAccessExpression{Receiver: {} receiver}: !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
+            IsImportedReadOnlyStaticRead(receiver)
+        case tuple is BoundTupleElementAccessExpression: IsImportedReadOnlyStaticRead(tuple.Receiver)
+        default: false
+    }
+
     /// Issue #4400: whether an argument written without a modifier at an
     /// `in` parameter passes its own storage's address (as C# does) —
     /// a variable (not a smart-cast narrowed read, whose storage has another
@@ -2007,8 +2027,7 @@ internal shared class RefCapabilities {
             variable.Variable.Type,
             variable.NarrowedType
         )
-        case BoundClrPropertyAccessExpression{Member: FieldInfo field} when field.IsLiteral ||
-            (field.IsStatic && field.IsInitOnly): false
+        case _ when IsImportedReadOnlyStaticRead(value): false
         case BoundFieldAccessExpression{Receiver: {} receiver} access: !BinderContext.NarrowedReadChangesRuntimeType(
             access.SubstitutedType ?? access.Field.Type,
             access.NarrowedType
