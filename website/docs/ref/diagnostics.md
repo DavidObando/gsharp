@@ -510,7 +510,7 @@ Using unavailable types or members still produces ordinary binding errors.
 
 The GS9300–GS9319 block is reserved for the G# analyzer framework host:
 `gsc` loading and running `GSharpDiagnosticAnalyzer` assemblies
-passed via `/gsanalyzer:`. Compiler-intrinsic validation also uses GS9309–GS9312
+passed via `/gsanalyzer:`. Compiler-intrinsic validation also uses GS9309–GS9313
 in this block.
 
 | ID | Severity | Description |
@@ -528,6 +528,7 @@ in this block.
 | GS9310 | Error | An `@If` annotation has an invalid target or predicate, or more than one `@If` applies to the same owner. Predicates accept only `@defined("NAME")`, Boolean literals, `!`, `&&`, `\|\|`, and parentheses. |
 | GS9311 | Error | An `@defined` expression does not have exactly one literal string containing a valid conditional symbol name. |
 | GS9312 | Error | An invalid conditional symbol name was supplied. The compiler descriptor defaults to Error; command-line `/define:` validation reports it as Warning and ignores that entry. A missing overall `/define:` value remains an error. |
+| GS9313 | Error | Invalid `@ObliviousMetadata` annotation. Use it once, without arguments or a target specifier, on a by-value, statically non-null reference property or indexer. Do not combine it with `@Oblivious` on the same declaration. |
 
 ### Source-generator host diagnostics (GS9200–GS9219)
 
@@ -1468,7 +1469,7 @@ blanket-rejection at GS0211 has been retired.
 | ID | Severity | Description | Example trigger |
 |----|----------|------------------------------|-----------------|
 | GS0322 | Error | `@DllImport` requires a non-empty library name as its first positional argument. | `@DllImport func F() int32;` — missing the library name. |
-| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` is not marshallable in v1. |
+| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` needs an explicit supported runtime-marshalling descriptor. |
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
 | GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
 | GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
@@ -1940,6 +1941,14 @@ Cause/fix:
   managed side.
 
 ## P/Invoke `ref` / `out` / `in` parameter diagnostic (GS0352)
+
+With assembly-level `@assembly: DisableRuntimeMarshalling`, P/Invoke cannot
+use any `ref`, `out`, or `in` parameter (GS0352), even with a blittable
+pointee. The compiler also rejects signatures that require managed
+marshalling (GS0323), options such as `SetLastError: true` (GS0326), and
+parameter or return `@MarshalAs` conversions (GS0360). For `@LibraryImport`,
+the existing UTF-8 and UTF-16 wrappers pass native pointers, so their
+string parameters and returns do not require CLR runtime marshalling.
 
 G# now accepts `ref T`, `out T`, and `in T`
 parameters on a `@DllImport` or `@LibraryImport` declaration, provided
@@ -2469,7 +2478,8 @@ above retain their longer explanations and examples.
 | GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |
-| GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage.  | |
+| GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage. This includes a setter on an unwrapped nullable struct. | Copy the value to a `var`, change it, and assign it back. |
+| GS0707 | Warning | A member may change a struct stored in a `let` receiver. The change is lost in a copy today, or a later version will run the member on a copy. | Use `var` to keep changes. |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |
 | GS0505 | Error | Historical nullable-iterator specialization diagnostic. Unsupported source annotations now report GS0641. | |

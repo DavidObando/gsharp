@@ -296,7 +296,6 @@ internal class InvocationProjection : BoundTreeWalker {
             let walker = Walk(compilation)
             let builder = StringBuilder(stub)
             let seen = HashSet[string](StringComparer.Ordinal)
-            var index = 0
             let unit = CSharpSyntaxTree.ParseText(stub).GetCompilationUnitRoot()
             let names = HashSet[string](StringComparer.Ordinal)
             for member in unit.Members {
@@ -314,7 +313,8 @@ internal class InvocationProjection : BoundTreeWalker {
                 suffix++
                 helper = "__GsgenInvocations" + suffix.ToString(CultureInfo.InvariantCulture)
             }
-            let sites = List[(Call BoundImportedCallExpression, Forms List[string])]()
+            let options = CSharpParseOptions(LanguageVersion.Latest)
+            let sites = List[(Call BoundImportedCallExpression, Key string, First RoslynSyntaxTree, FirstForm int32)]()
             for call in walker.calls.OrderBy(
                 (call BoundImportedCallExpression) -> InvocationInterception.Key(call.Syntax)!!,
                 StringComparer.Ordinal
@@ -323,19 +323,23 @@ internal class InvocationProjection : BoundTreeWalker {
                 if !seen.Add(key) {
                     continue
                 }
-                let forms = List[string]()
                 for var form = 0; form < 4; form++ {
-                    if Witness(walker, call, key, helper, index, (form & 1) != 0, (form & 2) != 0) is {} witness &&
-                        !forms.Contains(witness) {
-                        forms.Add(witness)
+                    if Witness(
+                        walker,
+                        call,
+                        key,
+                        helper,
+                        sites.Count,
+                        options,
+                        (form & 1) != 0,
+                        (form & 2) != 0
+                    ) is {} witness {
+                        sites.Add((call, key, witness, form))
+                        break
                     }
                 }
-                if forms.Count != 0 {
-                    sites.Add((call, forms))
-                    index++
-                }
             }
-            for witness in ResolveForms(stub, references, sites, diagnostics) {
+            for witness in ResolveForms(stub, references, walker, helper, options, sites, diagnostics) {
                 builder.Append(witness)
             }
             return builder.ToString()
@@ -348,17 +352,19 @@ internal class InvocationProjection : BoundTreeWalker {
         private func ResolveForms(
             stub string,
             references IReadOnlyList[MetadataReference],
-            sites List[(Call BoundImportedCallExpression, Forms List[string])],
+            walker InvocationProjection,
+            helper string,
+            options CSharpParseOptions,
+            sites List[(Call BoundImportedCallExpression, Key string, First RoslynSyntaxTree, FirstForm int32)],
             diagnostics List[GeneratorHostDiagnostic]
         ) IReadOnlyList[string] {
             let chosen = List[string]()
             if sites.Count == 0 {
                 return chosen
             }
-            let options = CSharpParseOptions(LanguageVersion.Latest)
             let trees = [sites.Count]RoslynSyntaxTree
             for var i = 0; i < sites.Count; i++ {
-                trees[i] = CSharpSyntaxTree.ParseText(sites[i].Forms[0], options)
+                trees[i] = sites[i].First
             }
             var roslyn = CSharpCompilation.Create(
                 GeneratorRunner.StubAssemblyName,
@@ -370,17 +376,38 @@ internal class InvocationProjection : BoundTreeWalker {
             )
             var fallbacks = 0
             for var i = 0; i < sites.Count; i++ {
-                let expected = DocumentationIdProvider.GetDocumentationId(sites[i].Call.Function.Method)
+                let site = sites[i]
+                let expected = DocumentationIdProvider.GetDocumentationId(site.Call.Function.Method)
+                var witness = site.First.GetText().ToString()
                 var resolved = false
-                for var form = 0; form < sites[i].Forms.Count; form++ {
-                    if form > 0 {
-                        let next = CSharpSyntaxTree.ParseText(sites[i].Forms[form], options)
+                var tried HashSet[string]? = nil
+                for var form = site.FirstForm; form < 4; form++ {
+                    if form > site.FirstForm {
+                        // Render alternatives only when Roslyn rejected the previous form.
+                        tried ??= HashSet[string](StringComparer.Ordinal){witness}
+                        if Witness(
+                            walker,
+                            site.Call,
+                            site.Key,
+                            helper,
+                            i,
+                            options,
+                            (form & 1) != 0,
+                            (form & 2) != 0
+                        ) is not{} next {
+                            continue
+                        }
+                        let text = next.GetText().ToString()
+                        if !tried.Add(text) {
+                            continue
+                        }
+                        witness = text
                         roslyn = roslyn.ReplaceSyntaxTree(trees[i], next)
                         trees[i] = next
                         fallbacks++
                     }
                     if ResolvedId(roslyn, trees[i]) == expected {
-                        chosen.Add(sites[i].Forms[form])
+                        chosen.Add(witness)
                         resolved = true
                         break
                     }
@@ -434,9 +461,10 @@ internal class InvocationProjection : BoundTreeWalker {
             key string,
             helper string,
             index int32,
+            options CSharpParseOptions,
             castLambdas bool,
             convertReceiver bool
-        ) string? {
+        ) RoslynSyntaxTree? {
             let method = call.Function.Method
             if call.Arguments.Any((argument BoundExpression) -> TypeSymbol.ContainsTypeParameter(argument.Type)) {
                 return nil
@@ -632,7 +660,7 @@ internal class InvocationProjection : BoundTreeWalker {
                     .Append(string.Join(", ", arguments))
                     .AppendLine("); } } }")
             }
-            let witnessTree = CSharpSyntaxTree.ParseText(witness.ToString())
+            let witnessTree = CSharpSyntaxTree.ParseText(witness.ToString(), options)
             if witnessTree.GetRoot().DescendantNodes().OfType[PointerTypeSyntax]().Any() ||
                 witnessTree.GetRoot().DescendantNodes().OfType[FunctionPointerTypeSyntax]().Any() ||
                 witnessTree
@@ -643,7 +671,7 @@ internal class InvocationProjection : BoundTreeWalker {
                     ) {
                 return nil
             }
-            return witness.ToString()
+            return witnessTree
         }
     }
 }
