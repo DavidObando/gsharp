@@ -4684,17 +4684,29 @@ internal partial class ExpressionBinder {
                                 elemPlatformUnderlying is TupleTypeSymbol
                         )
                 )
+            let targetElementDefault = elementTargetType != nil &&
+                (
+                    unwrappedElementSyntax is DefaultExpressionSyntax{TypeClause: nil} ||
+                        IsTargetTypedBranchyArgumentSyntax(unwrappedElementSyntax) &&
+                        unwrappedElementSyntax
+                            .DescendantNodes()
+                            .Any((node SyntaxNode) -> node is DefaultExpressionSyntax{TypeClause: nil})
+                )
             var be = if elementTargetType != nil &&
                 (
                     unwrappedElementSyntax is TupleLiteralExpressionSyntax ||
                         (unwrappedElementSyntax is BlockExpressionSyntax && elementTargetIsTuple) ||
-                        targetElementLambda
+                        targetElementLambda ||
+                        targetElementDefault
                 ) {
                 BindExpression(e, elementTargetType)
             } else {
                 BindExpression(e)
             }
             if be.Type == TypeSymbol.Error {
+                if GetUntypedDefaultSyntax(be) is {} bareDefault {
+                    Diagnostics.ReportBareDefaultNoTargetType(bareDefault.Location)
+                }
                 return BoundErrorExpression(nil)
             }
             if !targetElementLambda &&

@@ -2134,7 +2134,7 @@ internal partial class StatementBinder {
                 let deferredReturns = function!!.DeferredReturns
                 expression = if deferredReturns?.InNaturalPass == true {
                     // Issue #5569: a return nested in a value that binds with its natural type does the same.
-                    bindExpression(value, false)
+                    BindNaturalReturnExpression(value)
                 } else if deferredReturns != nil && !deferredReturns.InTargetPass && !targetTypesLambdaReturn {
                     BindDeferredTargetTypedReturn(syntax, value, function!!.Type, deferredReturns)
                 } else {
@@ -2144,7 +2144,7 @@ internal partial class StatementBinder {
                 expression = if syntax.Expression == nil {
                     default(BoundExpression?)
                 } else {
-                    bindExpression(syntax.Expression, false)
+                    BindNaturalReturnExpression(syntax.Expression)
                 }
             }
         }
@@ -2340,6 +2340,19 @@ internal partial class StatementBinder {
             }
         }
         return BoundReturnStatement(syntax, expression, isRefReturn)
+    }
+
+    private func BindNaturalReturnExpression(value ExpressionSyntax) BoundExpression {
+        let awaitsOverloadTarget = function?.DeferredReturns?.InNaturalPass == true ||
+            function?.IsReturnTypeInferred == true &&
+            value.FirstAncestorOrSelf[LambdaExpressionSyntax]() is {} lambda &&
+            LambdaBinder.GetOwningCallLocation(lambda) != nil
+        return ExpressionBinder.BindPotentiallyPendingResult(
+            binderCtx,
+            value,
+            awaitsOverloadTarget,
+            () -> bindExpression(value, false)
+        )
     }
 
     private func HasFunctionLocalRefScope(expr BoundExpression) bool -> HasFunctionLocalRefScope(

@@ -373,11 +373,24 @@ internal partial class ExpressionBinder {
             return BoundSwitchExpression(nil, discriminant, voidArms.MoveToImmutable(), TypeSymbol.Void)
         }
         if deferOnFailure &&
-            armResults.Any((arm BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(arm, out _)) &&
+            armResults.Any(IsPendingResultArm) &&
             armResults.All(
                 (arm BoundExpression) -> arm is not BoundErrorExpression ||
                     IsDeferredBranchyArgumentPlaceholder(arm, out _)
             ) {
+            let pendingArms = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](boundArmBuilders.Count)
+            for arm in boundArmBuilders {
+                pendingArms.Add(BoundSwitchExpressionArm(arm.Syntax, arm.Pattern, arm.Guard, arm.Result))
+            }
+            if hasCatchAll || !includeUnmatched {
+                return DeferPendingResult(
+                    syntax,
+                    BoundSwitchExpression(syntax, discriminant, pendingArms.MoveToImmutable(), TypeSymbol.Error),
+                    armResults,
+                    sourceNullableDiagnosticMark,
+                    suppressionMark
+                )
+            }
             Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
             Diagnostics.RestoreSuppressionsTo(suppressionMark)
             return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
@@ -392,6 +405,15 @@ internal partial class ExpressionBinder {
         Diagnostics.PopPremiseIf(missingPushed)
         let resultTypePushed = Diagnostics.PushPremiseIf(isOpen && targetType == nil, PrefixPremise.RestOfStatement)
         var resultType = ComputeSwitchExpressionResultType(boundArmBuilders, targetType, out var unresolvedCommonType)
+        if !CanSupplyBareDefaultEqualityType(resultType) {
+            for arm in armResults {
+                if GetUntypedDefaultSyntax(arm) is {} bareDefault {
+                    Diagnostics.ReportBareDefaultNoTargetType(bareDefault.Location)
+                    Diagnostics.PopPremiseIf(resultTypePushed)
+                    return FailedSwitch(discriminant, boundArmBuilders)
+                }
+            }
+        }
 
         if !binderCtx.ValidateSourceNullableResult(
             resultType,
@@ -424,18 +446,13 @@ internal partial class ExpressionBinder {
             // an untyped placeholder `BoundDefaultExpression(Error)` until a
             // target type is known — its concrete type is supplied by the
             // switch's result type, exactly like `default` in a return/arrow
-            // body. Re-bind it against `resultType` (which already honors any
+            // body. Materialize it as `resultType` (which already honors any
             // outer target type and the other arms) so it materialises as
             // `default(resultType)`. Without this it would fall into the
             // conversion-failure branch below and be silently replaced by a
             // BoundErrorExpression that crashes emission (GS9998).
-            if result is BoundDefaultExpression bareDefault &&
-                bareDefault.Type == TypeSymbol.Error &&
-                resultType != TypeSymbol.Error &&
-                resultType != TypeSymbol.Void {
-                RestoreExpressionNarrowingFrames(armExits[armIndex], truncateSiblings: false)
-                result = BindExpression(arm.Syntax.Result, resultType)
-                armExits[armIndex] = CaptureExpressionNarrowingFrames(recordSiblingCount: false)
+            if GetUntypedDefaultSyntax(result) != nil {
+                result = MaterializeBareDefault(result, resultType)
                 arms.Add(BoundSwitchExpressionArm(nil, arm.Pattern, arm.Guard, result))
                 continue
             }
@@ -594,6 +611,9 @@ internal partial class ExpressionBinder {
             var anyNonNever = false
             var firstSignificant TypeSymbol? = nil
             for arm in arms {
+                if GetUntypedDefaultSyntax(arm.Result) != nil {
+                    continue
+                }
                 armTypes.Add(arm.Result.Type)
                 if arm.Result.Type != TypeSymbol.Never {
                     anyNonNever = true
@@ -601,6 +621,9 @@ internal partial class ExpressionBinder {
                         firstSignificant = arm.Result.Type
                     }
                 }
+            }
+            if armTypes.Count == 0 && arms.Count > 0 {
+                return targetType ?? TypeSymbol.Error
             }
             if !anyNonNever {
                 return TypeSymbol.Never

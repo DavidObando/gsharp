@@ -517,29 +517,12 @@ internal partial class OverloadResolver {
             expectedType != TypeSymbol.Error &&
             expectedType != TypeSymbol.Void &&
             !TypeSymbol.ContainsTypeParameter(expectedType)
-        if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument!!, out var branchySyntax) {
-            let resolvedBranchySyntax = Invariant.Required(
+        if argument != nil && ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var branchySyntax) {
+            return conversions.RebindDeferredBranchyArgument(
+                argument,
                 branchySyntax,
-                "a deferred branchy argument has source syntax",
-                expression: "branchySyntax"
+                if targetUsable { expectedType } else { nil }
             )
-            let rebind() -> BoundExpression = () -> if targetUsable {
-                bindExpressionWithTargetType(
-                    resolvedBranchySyntax,
-                    Invariant.Required(
-                        expectedType,
-                        "a usable branchy argument target type is non-null",
-                        expression: "expectedType"
-                    )
-                )
-            } else {
-                bindExpression(resolvedBranchySyntax)
-            }
-            return if rebindDeferredArgumentWithSnapshot != nil {
-                rebindDeferredArgumentWithSnapshot(resolvedBranchySyntax, rebind)
-            } else {
-                rebind()
-            }
         }
         // Issue #1480: a branchy argument that unified to its natural common type
         // (e.g. the arms' shared base class) but does not implicitly convert to

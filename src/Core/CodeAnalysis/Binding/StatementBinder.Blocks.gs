@@ -3193,7 +3193,12 @@ internal partial class StatementBinder {
             "a yield statement without a break keyword carries an expression",
             expression: "syntax.Expression"
         )
-        var expression = bindExpression(expressionSyntax, false)
+        var expression = if elementType != nil &&
+            ExpressionBinder.IsTargetDependentExpressionSyntax(expressionSyntax, onlyDefault: true) {
+            bindExpressionWithTargetType(expressionSyntax, elementType)
+        } else {
+            bindExpression(expressionSyntax, false)
+        }
         if expression.Type != nil && elementType != nil && expression.Type != elementType {
             expression = conversions.BindConversion(expressionSyntax.Location, expression, elementType)
         }

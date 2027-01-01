@@ -1182,19 +1182,7 @@ internal class ConversionClassifier {
         // covers every call/constructor argument site routed through
         // BindConversion.
         if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(expression, out var branchySyntax) {
-            let syntaxToBind ExpressionSyntax = branchySyntax
-            let rebind() -> BoundExpression = () -> if type == nil ||
-                type == TypeSymbol.Error ||
-                type == TypeSymbol.Void {
-                bindExpression(syntaxToBind)
-            } else {
-                bindExpressionWithTargetType(syntaxToBind, type)
-            }
-            return if rebindDeferredArgumentWithSnapshot != nil {
-                rebindDeferredArgumentWithSnapshot(syntaxToBind, rebind)
-            } else {
-                rebind()
-            }
+            return RebindDeferredBranchyArgument(expression, branchySyntax, type)
         }
         // Issue #1018: a throw-expression has the bottom (`never`) type and is
         // implicitly convertible to any target. Return it unwrapped — there is
@@ -5109,13 +5097,7 @@ internal class ConversionClassifier {
             return false
         }
         if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
-            let syntaxToRebind = deferredSyntax
-            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, targetType)
-            rebound = if rebindDeferredArgumentWithSnapshot != nil {
-                rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
-            } else {
-                rebind()
-            }
+            rebound = RebindDeferredBranchyArgument(argument, deferredSyntax, targetType)
             return true
         }
         if !ClassifyArgumentConversion(argument, targetType).IsImplicit &&
@@ -5132,6 +5114,74 @@ internal class ConversionClassifier {
             return true
         }
         return false
+    }
+
+    internal func RebindDeferredBranchyArgument(
+        argument BoundExpression,
+        syntax ExpressionSyntax,
+        targetType TypeSymbol?
+    ) BoundExpression {
+        let hasTarget = targetType != nil && targetType != TypeSymbol.Error && targetType != TypeSymbol.Void
+        if hasTarget && targetType != nil && argument is BoundErrorExpression{PendingBranchResult: {} pending} {
+            return MaterializePendingBranch(pending, targetType, syntax.Location)
+        }
+        let rebind() -> BoundExpression = () -> if hasTarget && targetType != nil {
+            bindExpressionWithTargetType(syntax, targetType)
+        } else {
+            bindExpression(syntax)
+        }
+        return if rebindDeferredArgumentWithSnapshot != nil {
+            rebindDeferredArgumentWithSnapshot(syntax, rebind)
+        } else {
+            rebind()
+        }
+    }
+
+    private func MaterializePendingBranch(
+        branch BoundExpression,
+        target TypeSymbol,
+        location TextLocation
+    ) BoundExpression {
+        if branch is BoundErrorExpression{PendingBranchResult: {} pending} {
+            return MaterializePendingBranch(pending, target, branch.Syntax?.Location ?? location)
+        }
+        if branch.Type == TypeSymbol.Error && branch is BoundBlockExpression block {
+            return BoundBlockExpression(
+                block.Syntax,
+                block.Statements,
+                MaterializePendingBranch(block.Expression, target, location)
+            )
+        }
+        if branch.Type == TypeSymbol.Error && branch is BoundConditionalExpression conditional {
+            return BoundConditionalExpression(
+                conditional.Syntax,
+                conditional.Condition,
+                MaterializePendingBranch(conditional.WhenTrue, target, location),
+                MaterializePendingBranch(conditional.WhenFalse, target, location),
+                target
+            )
+        }
+        if branch.Type == TypeSymbol.Error && branch is BoundSwitchExpression switchExpression {
+            let arms = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](switchExpression.Arms.Length)
+            for arm in switchExpression.Arms {
+                arms.Add(
+                    BoundSwitchExpressionArm(
+                        arm.Syntax,
+                        arm.Pattern,
+                        arm.Guard,
+                        MaterializePendingBranch(arm.Result, target, arm.Syntax?.Location ?? location)
+                    )
+                )
+            }
+            return BoundSwitchExpression(
+                switchExpression.Syntax,
+                switchExpression.Discriminant,
+                arms.MoveToImmutable(),
+                target
+            )
+        }
+        let value = ExpressionBinder.MaterializeBareDefault(branch, target)
+        return BindConversion(value.Syntax?.Location ?? location, value, target, trackNarrowing: false)
     }
 
     /// Issue #4400 (ADR-0060 amendment): binds an argument written WITHOUT a

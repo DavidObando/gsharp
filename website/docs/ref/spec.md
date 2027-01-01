@@ -312,7 +312,7 @@ or per-scalar allocation. Eager decoding uses the same decoding decision.
 
 `default(T)` evaluates to the zero-initialised value of any type `T`: `0`/`false`/`0.0` for built-in value types, `nil` for reference types and `T?`, field-wise zero for user structs, and the runtime substitution of `T` for an unconstrained type parameter (so `default(T)` in a generic function emits `initobj T` and Just Works for both reference- and value-type substitutions).
 
-The bare `default` literal is valid in *target-typed* positions and takes its type from the surrounding context: the initializer of a `let`/`var` with an explicit type clause, the value of a `return` when the enclosing function has a known declared return type, an argument bound against a parameter of known type, and a branch of a conditional expression typed by its sibling. A bare `default` used where no target type is available is reported as `GS0362`.
+The bare `default` literal takes its type from the surrounding context. This includes an initializer with an explicit type, a return value with a known return type, a yielded value with a known iterator element type, an argument with a known parameter type, and an element with a known tuple element type. Parentheses and `checked` do not remove the target type. A bare `default` in a conditional or switch arm takes the target type when available; otherwise the other arms supply the type. When no type is available, the compiler reports `GS0362`.
 
 The arm-leader use of `default` inside `switch`/`select` is unchanged — the parser recognises the arm leader before attempting expression parsing.
 

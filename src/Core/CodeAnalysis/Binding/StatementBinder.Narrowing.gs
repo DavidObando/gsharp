@@ -10400,6 +10400,7 @@ internal partial class StatementBinder {
                         syntax.Initializer is SwitchExpressionSyntax ||
                         syntax.Initializer is BlockExpressionSyntax ||
                         IsNullCoalescingExpression(syntax.Initializer) ||
+                        ExpressionBinder.IsTargetDependentExpressionSyntax(syntax.Initializer!!, onlyDefault: true) ||
                         conversions.ContainsNestedLambdaSyntax(syntax.Initializer!!)
                 ) {
                 // Issue #1158: when a typed local is initialised with an
