@@ -60,4 +60,52 @@ box.Run(box)
         IlVerifier.Verify(dll)
         Assert.Equal("1 1\n1 2\n1 3\n1 4\n1 5\n1 6\n6\n1 7\n", fixture.Run(dll))
     }
+
+    @Fact
+    func IncrementThroughInterfaceConstraintReadsTheReceiverOnce() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System
+interface IN {
+    prop N int32 { get; set; }
+}
+class C : IN {
+    prop N int32 {
+        get;
+        set;
+    }
+}
+struct S : IN {
+    prop N int32 {
+        get;
+        set;
+    }
+}
+class Box[T IN] {
+    var stored T
+    var reads int32
+    prop Value T {
+        get {
+            reads = reads + 1
+            return stored
+        }
+    }
+    func Report() {
+        Console.WriteLine("${reads} ${stored.N}")
+        reads = 0
+    }
+    func Run() {
+        Value.N++
+        Report()
+        let old = Value.N++
+        Report()
+        Value.N += 1
+        Report()
+    }
+}
+Box[C]{stored: C{}}.Run()
+Box[S]{stored: S{}}.Run()
+`, "type-parameter-compound-interface", true)
+        IlVerifier.Verify(dll)
+        Assert.Equal("1 1\n1 2\n1 3\n1 0\n1 0\n1 0\n", fixture.Run(dll))
+    }
 }

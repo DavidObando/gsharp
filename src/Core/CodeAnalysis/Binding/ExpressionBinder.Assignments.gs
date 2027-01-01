@@ -6892,7 +6892,12 @@ internal partial class ExpressionBinder {
             return false
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        if Binder.IsReferenceTypeForConstraint(receiver.Type) {
+        // Issue #7379: a type-parameter value that is not in storage is also saved, so `++` reads it once.
+        if Binder.IsReferenceTypeForConstraint(receiver.Type) ||
+            (
+                receiver.Type is TypeParameterSymbol{HasValueTypeConstraint: false} &&
+                    !GSharp.Core.CodeAnalysis.Lowering.SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver)
+            ) {
             let saved = DeclareRangeTemp("receiver", receiver.Type, receiver, statements)
             savedReceiver = BoundVariableExpression(receiver.Syntax, saved)
         } else {
