@@ -1165,6 +1165,7 @@ internal partial class DeclarationBinder {
                 symbol.HasDefaultConstructorConstraint = false
                 symbol.HasUnmanagedConstraint = false
                 symbol.HasInvalidConstraint = false
+                symbol.HasUnknownInheritedBound = false
                 symbol.InheritedBound = nil
             }
             return existingSymbols
@@ -2386,8 +2387,9 @@ internal partial class DeclarationBinder {
             for var i = 0; i < overridden.Length; i++ {
                 var bound TypeSymbol? = overridden[i]
                 while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(bound) is TypeParameterSymbol parameter &&
-                    overridden.Contains(parameter) {
-                    overriding[i].HasInvalidConstraint |= parameter.HasInvalidConstraint
+                    substitution.ContainsKey(parameter) {
+                    overriding[i].HasUnknownInheritedBound |= parameter.HasInvalidConstraint ||
+                        parameter.HasUnknownInheritedBound
                     bound = parameter.Bound
                 }
                 overriding[i].InheritedBound = if bound is {} end {
@@ -2428,7 +2430,7 @@ internal partial class DeclarationBinder {
 
         private func MarkBoundsUnknown(typeParameters ImmutableArray[TypeParameterSymbol]) {
             for parameter in typeParameters {
-                parameter.HasInvalidConstraint = true
+                parameter.HasUnknownInheritedBound = true
             }
         }
 

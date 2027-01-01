@@ -493,6 +493,34 @@ open class Issue5144StatementBinderHandleBackedTests {
         Assert.False(StatementBinderHandleQueries.AreSameImportedRuntimeType(customExA, customExB))
     }
 
+    /// A base class in an assembly that was not supplied may derive from `System.Exception`, so `throw` accepts the type.
+    /// A chain that is known to its end without an exception type is refused, also when an interface of the type or a
+    /// type argument of a base class is missing.
+    @Fact
+    func IsExceptionType_HandleBacked_AcceptsOnlyAnExceptionOrAnUnknownBase() {
+        using let resolver = HandleResolver()
+        let set = BuildImageSetWithCustomImages(
+            BuildMissingReferencesImage("Missing5144User"),
+            BuildSimpleClassImage("KnownBase5144", "N5144", "Plain")
+        )
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let coreException = RequireType(coreLib, "System.Exception")
+        let user = set.FindModule("Missing5144User")!!
+        let orphan = RequireType(user, "N5144.Orphan")
+        let plain = RequireType(set.FindModule("KnownBase5144")!!, "N5144.Plain")
+        Assert.Null(orphan.ClrType)
+        Assert.Null(plain.ClrType)
+        Assert.False(StatementBinderHandleQueries.IsAssignableToExceptionType(orphan, coreException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsExceptionType(orphan, coreException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsExceptionType(coreException, coreException, resolver))
+        Assert.False(StatementBinderHandleQueries.IsExceptionType(plain, coreException, resolver))
+        for name in[]string{"N5144.WithMissingInterface", "N5144.WithMissingArgument"} {
+            let known = RequireType(user, name)
+            Assert.Null(known.ClrType)
+            Assert.False(StatementBinderHandleQueries.IsExceptionType(known, coreException, resolver), name)
+        }
+    }
+
     // -------------------------------------------------------------------------
     // 6. lock, fixed, select await, yield iterator element, delegate, IsNullOrEmpty
     // -------------------------------------------------------------------------
@@ -10046,6 +10074,45 @@ func Probe(
                 MetadataTokens.FieldDefinitionHandle(1),
                 mIntRet
             )
+            return SerializePe(mb)
+        }
+
+        /// Builds an assembly that needs the types `Absent.Base` and `Absent.IFace` of an assembly that no test supplies:
+        /// `Orphan` derives from the class, `WithMissingInterface` implements the interface, and `WithMissingArgument`
+        /// derives from `Box[Absent.Base]`.
+        private func BuildMissingReferencesImage(assemblyName string) []uint8 {
+            let (mb, _, objRef) = InitBuilder(assemblyName)
+            let missingRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("Missing5144"),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let absent = mb.GetOrAddString("Absent")
+            let baseRef = mb.AddTypeReference(missingRef, absent, mb.GetOrAddString("Base"))
+            let AddClass = (name string, parent EntityHandle) -> mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString(name),
+                parent,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = AddClass("Orphan", baseRef)
+            let _ = mb.AddInterfaceImplementation(
+                AddClass("WithMissingInterface", objRef),
+                mb.AddTypeReference(missingRef, absent, mb.GetOrAddString("IFace"))
+            )
+            let box = AddClass("Box`1", objRef)
+            let _ = mb.AddGenericParameter(box, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            let boxOfMissing = BlobBuilder()
+            let arguments = BlobEncoder(boxOfMissing)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(box, 1, isValueType: false)
+            arguments.AddArgument().Type(baseRef, isValueType: false)
+            let _ = AddClass("WithMissingArgument", mb.AddTypeSpecification(mb.GetOrAddBlob(boxOfMissing)))
             return SerializePe(mb)
         }
 

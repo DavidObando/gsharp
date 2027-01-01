@@ -924,17 +924,15 @@ internal partial class ExpressionBinder {
     /// be a `System.Exception` (or derived), mirroring the throw-statement's
     /// existing rule ((cref:StatementBinder)).
     private func BindThrowExpression(syntax ThrowExpressionSyntax) BoundExpression {
-        let expression = BindExpression(syntax.Expression)
+        var expression = BindExpression(syntax.Expression)
         if expression is BoundErrorExpression || ReportUnresolvedTargetlessValues(expression) {
             return BoundErrorExpression(nil)
         }
+        // ADR-0186 §4 names the operand of `throw`, so it is checked here as in the statement.
+        expression = binderCtx.InsertPlatformCheck(expression, syntax.Expression.Location, "a 'throw' operand")
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            if !CallBindingHandleQueries.IsAssignableToExceptionType(
-                expression.Type,
-                exceptionType,
-                $scope.References
-            ) {
+            if !StatementBinderHandleQueries.IsExceptionType(expression.Type, exceptionType, $scope.References) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,
