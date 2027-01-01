@@ -325,20 +325,20 @@ internal shared class CaptureBoxingRewriter {
 
         protected override func RewriteIsExpression(node BoundIsExpression) BoundExpression {
             let condition = cast[BoundIsExpression](base.RewriteIsExpression(node))
-            let seeds = this.BuildPatternBoxSeedStatements(condition.Pattern)
-            return if seeds.IsEmpty {
-                cast[BoundExpression](condition)
-            } else {
-                cast[BoundExpression](
-                    BoundConditionalExpression(
-                        node.Syntax,
-                        condition,
-                        BoundBlockExpression(node.Syntax, seeds, BoundLiteralExpression(node.Syntax, true)),
-                        BoundLiteralExpression(node.Syntax, false),
-                        TypeSymbol.Bool
-                    )
-                )
+            // Seed each box only on the edge that assigns its binding (ADR-0166).
+            let (whenTrue, whenFalse) = PatternVariables.Classify(node)
+            let trueSeeds = this.BuildBoxSeedStatements(whenTrue)
+            let falseSeeds = this.BuildBoxSeedStatements(whenFalse)
+            if trueSeeds.IsEmpty && falseSeeds.IsEmpty {
+                return condition
             }
+            return BoundConditionalExpression(
+                node.Syntax,
+                condition,
+                SeededLiteral(node.Syntax, trueSeeds, true),
+                SeededLiteral(node.Syntax, falseSeeds, false),
+                TypeSymbol.Bool
+            )
         }
 
         /// ```xmldoc
@@ -897,9 +897,14 @@ internal shared class CaptureBoxingRewriter {
             return CaptureBoxingRewriter.BuildBoxStatements(bi, BoundVariableExpression(nil, bi.Original))
         }
 
-        private func BuildPatternBoxSeedStatements(pattern BoundPattern) ImmutableArray[BoundStatement] {
+        private func BuildPatternBoxSeedStatements(pattern BoundPattern) ImmutableArray[BoundStatement] ->
+        this.BuildBoxSeedStatements(PatternVariables.CollectBindings(pattern))
+
+        private func BuildBoxSeedStatements(variables ImmutableArray[LocalVariableSymbol]) ImmutableArray[
+            BoundStatement
+        ] {
             let seed = ImmutableArray.CreateBuilder[BoundStatement]()
-            for variable in PatternVariables.CollectBindings(pattern) {
+            for variable in variables {
                 if this.boxInfo.TryGetValue(variable, out var bi) {
                     seed.AddRange(this.BuildBoxSeedStatements(bi))
                 }
@@ -908,6 +913,19 @@ internal shared class CaptureBoxingRewriter {
         }
 
         shared {
+            private func SeededLiteral(
+                syntax SyntaxNode?,
+                seed ImmutableArray[BoundStatement],
+                value bool
+            ) BoundExpression {
+                let literal = BoundLiteralExpression(syntax, value)
+                return if seed.IsEmpty {
+                    cast[BoundExpression](literal)
+                } else {
+                    cast[BoundExpression](BoundBlockExpression(syntax, seed, literal))
+                }
+            }
+
             private func PrependSeedStatements(
                 expression BoundExpression,
                 seed ImmutableArray[BoundStatement]
@@ -1377,13 +1395,11 @@ internal shared class CaptureBoxingRewriter {
         if TypeSymbol.IsByRefLike(local.Type) {
             return false
         }
-        // ADR-0166: a boolean `is` pattern variable is assigned exactly once by
-        // its match and is visible only in regions that match dominates, so
-        // every closure that captures it is created after the assignment and
-        // no later write can exist. Snapshotting it into the closure field is
-        // therefore already correct — and unlike switch-arm bindings there is
-        // no single statement body in which a box seed could be planted.
-        if local is PatternVariableSymbol && !persistentRoots.Contains(local) {
+        // ADR-0166: an `is` binding is assigned once, so a reference-type snapshot stays current.
+        // A value can change in place, so it needs a shared cell (issue #7342).
+        if local is PatternVariableSymbol &&
+            !persistentRoots.Contains(local) &&
+            Binder.IsReferenceTypeForConstraint(local.Type) {
             return false
         }
         // Parameters are boxable only when they belong to *this* function:
