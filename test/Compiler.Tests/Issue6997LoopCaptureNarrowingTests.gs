@@ -70,7 +70,7 @@ public class Box {
     public static Action? Callback;
     public int P { get { Callback?.Invoke(); return 1; } }
 }
-`, "LoopImportedAccessor")
+`, "LoopImportedAccessor", explicitReferences: true)
         let (code, log) = fixture.TryCompile(`import System
 import Imported
 func Null() int32? -> nil

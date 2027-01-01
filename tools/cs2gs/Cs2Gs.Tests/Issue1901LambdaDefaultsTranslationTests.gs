@@ -116,7 +116,8 @@ namespace Corpus.Issue1901
     }
 }
 `)
-        Assert.Contains("Console.WriteLine(f(Color.Blue, nil))", rendered, StringComparison.Ordinal)
+        // C# selects the boxing overload. The conversion keeps that overload (#7223, #7353).
+        Assert.Contains("Console.WriteLine(object(f(Color.Blue, nil)))", rendered, StringComparison.Ordinal)
         AssertRoundTripParses(rendered)
     }
 

@@ -3855,14 +3855,16 @@ partial class CSharpToGSharpTranslator {
                 expression,
                 RawRoslynTypeReason.OverloadResolution
             )
-            if NarrowEnumUnderlying(sourceType) != nil &&
-                convertedType?.SpecialType == SpecialType.System_Object &&
-                argument.Parent?.Parent is InvocationExpressionSyntax call &&
-                this.context.SemanticModel.GetMemberGroup(call.Expression).Length > 1 {
-                // G# may prefer a numeric overload of a narrow C# enum argument.
+            if sourceType != nil &&
+                convertedType != nil &&
+                EnumUnderlying(sourceType) != nil &&
+                this.context.Compilation.ClassifyConversion(sourceType, convertedType).IsBoxing &&
+                this.HasNumericEnumOverload(argument) {
+                // G# can rank a numeric overload ahead of the boxing conversion that C# selected.
                 return ConversionExpression(
                     this.typeMapper.Map(convertedType, this.context, expression.GetLocation()),
-                    translated
+                    translated,
+                    isCheckedReferenceCast: convertedType.SpecialType != SpecialType.System_Object
                 )
             }
             return this.CoerceNumericArgumentToConverted(
@@ -3871,6 +3873,62 @@ partial class CSharpToGSharpTranslator {
                 convertedType,
                 this.TargetsConcreteNumericParameter(argument)
             )
+        }
+
+        private func HasNumericEnumOverload(argument ArgumentSyntax) bool {
+            if argument.Parent is not BaseArgumentListSyntax list {
+                return false
+            }
+            let call = list.Parent
+            let selected = this.context.GetSymbolInfo(call).Symbol
+            if selected == nil {
+                return false
+            }
+            let candidates IEnumerable[ISymbol] = switch call {
+                case invocation is InvocationExpressionSyntax:
+                this.context.SemanticModel.GetMemberGroup(invocation.Expression)
+                case BaseObjectCreationExpressionSyntax when selected is IMethodSymbol ctor:
+                ctor.ContainingType.InstanceConstructors
+                case ConstructorInitializerSyntax or
+                    PrimaryConstructorBaseTypeSyntax when selected is IMethodSymbol ctor:
+                ctor.ContainingType.InstanceConstructors
+                case ElementAccessExpressionSyntax or ElementBindingExpressionSyntax when selected is
+                IPropertySymbol{IsIndexer: true} indexer:
+                indexer.ContainingType.GetMembers(indexer.Name).OfType[IPropertySymbol]()
+                default: Enumerable.Empty[ISymbol]()
+            }
+            for candidate in candidates {
+                if candidate.IsStatic != selected.IsStatic ||
+                    !this.context.SemanticModel.IsAccessible(argument.SpanStart, candidate) {
+                    continue
+                }
+                let parameters = switch candidate {
+                    case method is IMethodSymbol: method.Parameters
+                    case item is IPropertySymbol: item.Parameters
+                    default: ImmutableArray[IParameterSymbol].Empty
+                }
+                let count = list.Arguments.Count
+                if count < parameters.Count(
+                    (parameter IParameterSymbol) -> !parameter.IsOptional && !parameter.IsParams
+                ) ||
+                    (count > parameters.Length && parameters.LastOrDefault()?.IsParams != true) {
+                    continue
+                }
+                let slot = GetArgumentParameter(argument, parameters, false, nil)
+                if slot == nil || slot.RefKind != RefKind.None {
+                    continue
+                }
+                let type = TranslationContext.GetRawCSharpParameterType(slot, RawRoslynTypeReason.OverloadResolution)
+                let argumentType = if slot.IsParams && type is IArrayTypeSymbol array {
+                    array.ElementType
+                } else {
+                    type
+                }
+                if TryGetNumericKind(argumentType, out _) {
+                    return true
+                }
+            }
+            return false
         }
 
         private func CoerceNumericArgumentToConverted(
@@ -5817,6 +5875,10 @@ partial class CSharpToGSharpTranslator {
                 SymbolEqualityComparer.Default.Equals(nullable.TypeArguments[0], targetSymbol)
             let unambiguous = !conversion.Exists ||
                 this.CastUsesCheckedReferenceConversion(cast) ||
+                (
+                    conversion.IsUserDefined &&
+                        (this.IsWithinExpressionTreeLambda(cast) || this.IsWithinQuotedQueryClause(cast))
+                ) ||
                 (
                     (conversion.IsUserDefined || conversion.IsUnboxing || conversion.IsIdentity || unwrapsTarget) &&
                         targetSymbol is INamedTypeSymbol named &&

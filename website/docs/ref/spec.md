@@ -1102,7 +1102,11 @@ Functions use `func`. Receiver clauses always declare extension functions — fo
 instance member, takes exactly one by-value operand, returns no value, and
 mutates its receiver in place. It may be written inside the type or with a
 receiver clause. At a compound-assignment expression it takes precedence over
-falling back to the related binary operator. The emitted CLR member is the
+falling back to the related binary operator. A by-value property of a struct
+type is not a target for the instance operator, because the operator would change
+a copy. Then `P += x` uses the binary operator and the setter, as in C#, and is
+an error (`GS0129`) if no binary operator applies. An indexer element and a `base.P` target are different:
+the operator runs on a copy, which is then written back through the setter. The emitted CLR member is the
 matching public instance `op_*Assignment` special-name method.
 
 **User-defined conversion operators.** A package may declare implicit and explicit conversions on its own struct types using the spelling `func operator implicit (x T) U { … }` and `func operator explicit (x T) U { … }`. The contextual keywords `implicit` and `explicit` are recognized **only** immediately after `operator` (neither is a reserved keyword elsewhere). A conversion operator is implicitly **static**, takes **exactly one** by-value parameter (the source operand type `T`) and declares the target type `U` as its return type; it uses no receiver clause. At least one of `T` or `U` must be a struct owned by the current package, and `T` and `U` must differ. The declaration is emitted as a CLR `public static hidebysig specialname` method named `op_Implicit` or `op_Explicit` with signature `U (T)`, matching C#. Implicit conversions are applied automatically at assignment, at argument passing, and wherever a target type is expected; explicit conversions are applied at the type-call cast form `U(x)`. When a user conversion is applied the compiler emits a `call` to the operator. Conversions defined on imported/referenced CLR types (BCL `op_Implicit`/`op_Explicit`) are likewise recognized and applied. Malformed declarations are diagnosed: more or fewer than one parameter is `GS0393`; neither the source nor the target being an owned struct (or `T` equal to `U`) is `GS0394`; declaring two conversions with the same source/target pair (whether implicit or explicit) is `GS0395`.
@@ -1413,6 +1417,11 @@ a generic field: reading or writing `box.Value` where `box : Box[int32]` binds
 as `int32`. The accessor call on a constructed receiver is emitted
 against the constructed type so the substitution holds at run time.
 
+A read of a by-value property whose type is a struct gives a copy of the value,
+inside the declaring type as outside it. A `ref` property gives its storage. A method call such as `Position.Move()` changes that
+copy, not the property. To keep the change, copy the value to a `var`, call the
+method, and assign the property.
+
 #### Get-only auto-properties
 
 A get-only auto-property (`prop Length int32 { get; }`) exposes only a getter,
@@ -1601,7 +1610,7 @@ The conditional expression `cond ? whenTrue : whenFalse` requires `cond` to be `
 
 The binary null-coalescing operator `a ?? b` evaluates `a`; if it is non-nil the result is `a`, otherwise `b` is evaluated and yields the result. The right operand `b` is evaluated **lazily** — only when `a` reads as nil. The left operand can be a reference, a nullable value type, a type parameter that can represent nil, or `nil`. For a nullable value type `T?`, "is nil" is `HasValue == false`. When both sides share an underlying type `T`, the result is `T` when `b` is non-nullable, `T?` when `b` is nullable, or `T!` when `b` is a platform reference.
 
-The selected operand is implicitly converted to the result type after the nil test. A non-nullable value type on the left reports `GS0129`. A bare `nil` on the left can coalesce with a nullable value type. It reports `GS0129` with a non-nullable, non-tuple value type on the right. Structural projection between unrelated imported collections does not supply a common type for `??`: for example, `HashSet[int32]? ?? List[int32]` is not valid unless both operands can convert to an applicable contextual target without that projection. A natural common type takes precedence over a contextual target such as `object`. When choosing a natural type, `??` can reuse the left delegate but does not construct a new delegate from its value. The fallback can convert to the left delegate type, and a function literal can bind to its target callable type.
+The selected operand is implicitly converted to the result type after the nil test. A non-nullable value type on the left reports `GS0129`. A bare [`default`](#default-expressions) in the left operand takes the nullable form of the target type of the `??` expression, so `(c ? default : 2) ?? 9` selects `9` when `c` is true. This applies to an initializer and to an argument whose parameter type is known without this argument. A bare `nil` on the left can coalesce with a nullable value type. It reports `GS0129` with a non-nullable, non-tuple value type on the right. Structural projection between unrelated imported collections does not supply a common type for `??`: for example, `HashSet[int32]? ?? List[int32]` is not valid unless both operands can convert to an applicable contextual target without that projection. A natural common type takes precedence over a contextual target such as `object`. When choosing a natural type, `??` can reuse the left delegate but does not construct a new delegate from its value. The fallback can convert to the left delegate type, and a function literal can bind to its target callable type.
 
 `??` is **right-associative** and sits at a precedence below `||` (logical or) and above the ternary conditional, so `a ?? b ?? c` parses as `a ?? (b ?? c)` and `a ?? b ? c : d` parses as `(a ?? b) ? c : d`. The compound form `a ??= b` is the assignment analogue. (G# previously spelled this operator `?:`; that spelling was removed in favor of `??`.)
 
@@ -1640,6 +1649,10 @@ Primary expressions include literals, identifiers, calls, generic calls, struct 
 Generic instantiation uses brackets and bounded lookahead to distinguish type arguments from indexing. Examples include `Id[int32](1)` and `Box[string]{Value: "x"}`.
 
 Function literals use `func` or `async func`. A trailing lambda can appear after an explicit call close-paren and is desugared into the final argument. G# also supports a dedicated arrow-lambda expression form: `(p1, p2) -> body`. Parameter types and the return type are **inferred** from the target delegate type; they may also be spelled explicitly (`(p1 T1, p2 T2) -> body`). A single-parameter lambda may drop the parentheses (`x -> body`). The body is either a single expression or a brace-delimited block. A block body is a statement block with an optional trailing value expression: an `if`-without-`else` and other void control-flow run as statements, `return` works anywhere, and the trailing expression (or `return`) supplies the lambda value (void when neither yields a value) — full parity with `func` literals. Arrow lambdas share the function-literal capture, lowering, and emit pipeline (closures, `ldftn`/`newobj`, delegate construction). A lambda can also convert to `System.Linq.Expressions.Expression[TDelegate]` when `TDelegate` is a delegate type (G# function type, named delegate, or imported CLR delegate). The conversion works in assignments, returns, and call arguments and emits a runtime expression tree. As in C#, when the lambda's return value needs a conversion that changes its representation to reach the delegate's return type (numeric, nullable, boxing or user-defined), the tree body contains that conversion: `(x uint32) -> x` against `Expression[Func[uint32, int64]]` has the body `Convert(x, Int64)`. A reference conversion (for example `string` to `object`) keeps the lambda's own body. Unsupported expression-tree constructs — statement-bodied lambdas, async/await, assignments, switch/pattern-heavy forms, throw expressions, null propagation, tuples, unsafe/byref/pointer shapes, collection initializers, map literals, and other constructs without a stable `System.Linq.Expressions` representation — report `GS0473`; an `Expression[T]` whose `T` is not delegate-like reports `GS0474`.
+
+In an expression tree, a user-defined conversion binds a `Convert` node with
+the selected conversion operator as its `Method`. An ordinary method call
+continues to bind a `Call` node.
 
 When overloads differ in their expression-tree targets, overload resolution compares the delegate signatures inside the targets.
 

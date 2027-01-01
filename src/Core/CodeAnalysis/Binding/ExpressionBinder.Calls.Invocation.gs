@@ -4741,6 +4741,10 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(ce)
         }
         if classSymbol != nil {
+            if binderCtx.ReportIncompatibleCoreUse?(receiverSyntax?.Location ?? ce.Identifier.Location, classSymbol) ==
+            true {
+                return BoundErrorExpression(ce)
+            }
             var staticMissingAssemblyRef MissingAssemblyReferenceInfo? = nil
             var staticMissingArgHierarchyType Type? = nil
             var staticMissingConstraintMethod MethodInfo? = nil
@@ -4808,6 +4812,9 @@ internal partial class ExpressionBinder {
                     },
                     nativeConversions: conversions
                 ) {
+                if binderCtx.ReportIncompatibleCoreUse?(ce.Identifier.Location, staticFn.Method) == true {
+                    return BoundErrorExpression(ce)
+                }
                 if TryReportMissingAssemblyReferenceForMember(
                     ce.Location,
                     classSymbol.ClassType,
@@ -6813,6 +6820,9 @@ internal partial class ExpressionBinder {
                             ) ??
                             MemberLookup.GetClrReceiverProjectedReturnTypeSymbol(effectiveReceiverType, method) ??
                             MapClrMethodReturnType(method)
+                        if binderCtx.ReportIncompatibleCoreUse?(ce.Identifier.Location, method) == true {
+                            return BoundErrorExpression(ce)
+                        }
                         let instParameters = method.GetParameters()
                         let instMapping = resolution.ParameterMapping
                         let instDownstreamMapping = if resolution.IsExpanded {

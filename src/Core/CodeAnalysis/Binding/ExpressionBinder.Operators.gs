@@ -2571,10 +2571,15 @@ internal partial class ExpressionBinder {
                 leftUtf8.Slice
             )
         }
+        // Issue #6934: a bare `default` on the left of `??` takes the nullable form of the
+        // expression's target, as in `let r int32 = (c ? default : 2) ?? 9`. An argument has no
+        // target yet, so `?:` typed it from its sibling. When that leaves a value type that
+        // cannot be nil, the whole `??` waits for the parameter instead of being rejected.
         if deferTargetlessCoalesce &&
             (
                 IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
+                    IsDeferredBranchyArgumentPlaceholder(boundRight, out _) ||
+                    (IsTargetDependentExpressionSyntax(syntax.Left) && CannotBeNilCoalesceLeft(boundLeft.Type))
             ) &&
             (boundLeft is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundLeft, out _)) &&
             (boundRight is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundRight, out _)) {
@@ -2839,8 +2844,7 @@ internal partial class ExpressionBinder {
             if boundLeft is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowedLeft {
                 boundLeft = narrowedLeft.Operand
             }
-            if boundLeft.Type is TupleTypeSymbol ||
-                Binder.IsNonNullableValueTypeForConstraint(boundLeft.Type) ||
+            if CannotBeNilCoalesceLeft(boundLeft.Type) ||
                 (boundLeft.Type == TypeSymbol.Null && Binder.IsNonNullableValueTypeForConstraint(boundRight.Type)) {
                 Diagnostics.ReportUndefinedBinaryOperator(
                     operatorLocation,
@@ -3170,6 +3174,9 @@ internal partial class ExpressionBinder {
         return BoundBinaryExpression(nil, boundLeft, boundOperator, boundRight, binderCtx.IsCheckedContext)
     }
 
+    private func CannotBeNilCoalesceLeft(type TypeSymbol) bool -> type is TupleTypeSymbol ||
+        Binder.IsNonNullableValueTypeForConstraint(type)
+
     private func NeedsBoundCoalesceLeftConversion(left TypeSymbol, result TypeSymbol) bool {
         if left == TypeSymbol.Null ||
             left == TypeSymbol.Error ||
@@ -3317,12 +3324,14 @@ internal partial class ExpressionBinder {
     /// @param target The bound left-hand operand (the mutated receiver).
     /// @param value The bound right-hand operand.
     /// @param valueLocation The source location of the right-hand operand.
+    /// @param isIncrementDecrement `true` for `++`/`--`, which a property target writes back through its setter.
     /// @returns The bound in-place operator call, or `null` when none applies.
     private func TryBindUserCompoundAssignmentOperator(
         compoundOperatorKind SyntaxKind,
         target BoundExpression,
         value BoundExpression?,
-        valueLocation TextLocation
+        valueLocation TextLocation,
+        isIncrementDecrement bool = false
     ) BoundExpression? {
         let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(compoundOperatorKind)
         if operatorName == nil || target?.Type == nil || value == nil {
@@ -3338,6 +3347,12 @@ internal partial class ExpressionBinder {
             op.IsStatic {
             return nil
         }
+        // Issue #7364: a by-value property of a struct type is not storage. Without
+        // this, the operator changes a copy and the assignment is lost. As in C#,
+        // the caller then uses the binary operator and the setter, or reports.
+        if !targetStruct.IsClass && !isIncrementDecrement && IsByValuePropertyValue(target) {
+            return nil
+        }
         // A receiver-clause declaration (`func (b Bag) operator +=(n int32)`)
         // carries its receiver in Parameters[0]; the in-body form does not.
         let parameterOffset = if op.ExplicitReceiverParameter == nil { 0 } else { 1 }
@@ -3351,6 +3366,18 @@ internal partial class ExpressionBinder {
         }
         let convertedValue = conversions.BindConversion(valueLocation, value, parameterType)
         return BoundUserInstanceCallExpression(nil, target, op, ImmutableArray.Create(convertedValue), TypeSymbol.Void)
+    }
+
+    /// Tells whether [`target`](paramref) is the value that a property getter returns, and not storage.
+    private func IsByValuePropertyValue(target BoundExpression) bool -> switch target {
+        case narrowed is BoundUnaryExpression{IsNarrowingUnwrap: true}: IsByValuePropertyValue(narrowed.Operand)
+        case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind == RefKind.None
+        case BoundClrPropertyAccessExpression{Member: PropertyInfo member}: !member.PropertyType.IsByRef
+        case BoundVariableExpression{Variable: ImplicitPropertyVariableSymbol implicit}:
+        implicit.Property.ReturnRefKind == RefKind.None
+        case BoundVariableExpression{Variable: ImplicitStaticPropertyVariableSymbol shared}:
+        shared.Property.ReturnRefKind == RefKind.None
+        default: false
     }
 
     /// Issue #1554: shared fallback that resolves a binary operator via the
