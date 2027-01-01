@@ -115,6 +115,10 @@ internal shared class ClrOverloadResolution {
         internal var DefaultConstructorConstraintFailed bool = false
         internal var DefaultConstructorFailure DefaultConstructorConstraintFailure? = nil
 
+        /// The source type of the argument in a slot, or `nil` when the caller passed none. The CLR type of an
+        /// argument that is a type parameter is only an `object` placeholder, so its bounds are found here.
+        internal var SourceArgumentType((int32) -> TypeSymbol?)? = nil
+
         internal func Record(argType Type) {
             First ??= argType
         }
@@ -895,6 +899,18 @@ internal shared class ClrOverloadResolution {
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
         let missingArgHierarchy = MissingArgHierarchyBox()
         missingArgHierarchy.RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+        let sourceArgumentType((int32) -> TypeSymbol?)? = (slot int32) -> {
+            if symbolicArgTypes != nil && slot < symbolicArgTypes.Count {
+                return symbolicArgTypes[slot]
+            }
+            let source = slot - boundArgumentOffset
+            return if boundArguments != nil && source >= 0 && source < boundArguments.Count {
+                boundArguments[source].Type
+            } else {
+                nil
+            }
+        }
+        missingArgHierarchy.SourceArgumentType = sourceArgumentType
         var currentHierarchy = missingArgHierarchy
         // #6797: a receiver-aware callback defers a `new()`-only failure with a marker. The strict pass rejects the
         // candidate and asks for the relaxed pass; the relaxed pass accepts it, so GS0152 is reported only when the
@@ -1156,7 +1172,8 @@ internal shared class ClrOverloadResolution {
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
             ]()
             let hierarchy = MissingArgHierarchyBox(){
-                RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
+                RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint,
+                SourceArgumentType = sourceArgumentType
             }
             var missing MissingAssemblyReferenceInfo? = nil
             var carrier Type? = nil
@@ -7708,30 +7725,16 @@ internal shared class ClrOverloadResolution {
                         inferenceMethodGroup,
                         ignoredTrailingParameters
                     ) &&
-                    !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) {
-                    if SelectMissingConstraintBox(
+                    !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) ||
+                    typeArgs == nil {
+                    RecordFailedInference(
                         mi,
-                        rawParameters,
                         ignoredTrailingParameters,
                         argTypes,
+                        argumentNames,
                         expanded: false,
                         missingArgHierarchy
-                    ) is {} failedNormalInferBox {
-                        RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, failedNormalInferBox)
-                    }
-                    return
-                }
-                if typeArgs == nil {
-                    if SelectMissingConstraintBox(
-                        mi,
-                        rawParameters,
-                        ignoredTrailingParameters,
-                        argTypes,
-                        expanded: false,
-                        missingArgHierarchy
-                    ) is {} nullNormalInferBox {
-                        RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, nullNormalInferBox)
-                    }
+                    )
                     return
                 }
                 // Issue #321: inferred type arguments are live host-runtime types
@@ -8063,11 +8066,12 @@ internal shared class ClrOverloadResolution {
                     } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                         conv = ImplicitConversionKind.MixedNilLambdaApplicability
                     } else {
-                        if missingArgHierarchy != nil &&
-                            argTypes[i] is {} failedArgType &&
-                            HasHierarchyLoadFailure(failedArgType) {
-                            missingArgHierarchy.Record(failedArgType)
-                        }
+                        RecordMissingHierarchy(
+                            missingArgHierarchy,
+                            argTypes[i],
+                            missingArgHierarchy?.SourceArgumentType?(i),
+                            paramTypes[i]
+                        )
                         ok = false
                         break
                     }
@@ -8351,42 +8355,9 @@ internal shared class ClrOverloadResolution {
                     out typeArgs,
                     trailingParameterCountToIgnore: trailingParameterCountToIgnore?(mi) ?? 0
                 ) &&
-                !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) {
-                let rawFailedExpandedParams = rawCandidate.GetParameters()
-                let rawFailedExpandedIgnored = Math.Clamp(
-                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
-                    0,
-                    rawFailedExpandedParams.Length
-                )
-                if SelectMissingConstraintBox(
-                    mi,
-                    rawFailedExpandedParams,
-                    rawFailedExpandedIgnored,
-                    argTypes,
-                    expanded: true,
-                    missingArgHierarchy
-                ) is {} failedExpandedInferBox {
-                    RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, failedExpandedInferBox)
-                }
-                return
-            }
-            if typeArgs == nil {
-                let rawNullExpandedParams = rawCandidate.GetParameters()
-                let rawNullExpandedIgnored = Math.Clamp(
-                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
-                    0,
-                    rawNullExpandedParams.Length
-                )
-                if SelectMissingConstraintBox(
-                    mi,
-                    rawNullExpandedParams,
-                    rawNullExpandedIgnored,
-                    argTypes,
-                    expanded: true,
-                    missingArgHierarchy
-                ) is {} nullExpandedInferBox {
-                    RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, nullExpandedInferBox)
-                }
+                !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) ||
+                typeArgs == nil {
+                RecordFailedInference(mi, rawIgnored, argTypes, argumentNames, expanded: true, missingArgHierarchy)
                 return
             }
             if projectTypeArgument != nil {
@@ -8635,11 +8606,12 @@ internal shared class ClrOverloadResolution {
                 } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                     conv = ImplicitConversionKind.MixedNilLambdaApplicability
                 } else {
-                    if missingArgHierarchy != nil &&
-                        argTypes[i] is {} failedExpandedArgType &&
-                        HasHierarchyLoadFailure(failedExpandedArgType) {
-                        missingArgHierarchy.Record(failedExpandedArgType)
-                    }
+                    RecordMissingHierarchy(
+                        missingArgHierarchy,
+                        argTypes[i],
+                        missingArgHierarchy?.SourceArgumentType?(i),
+                        target
+                    )
                     return
                 }
             }
@@ -12106,6 +12078,7 @@ internal shared class ClrOverloadResolution {
                         return false
                     }
                     if ClrNullability.MetadataReadFailedSince(metadataFailureMark) {
+                        RecordMissingHierarchy(missingArgHierarchy, arg, argSymbol, constraint)
                         failedConstraint = constraint
                         return false
                     }
@@ -12185,6 +12158,7 @@ internal shared class ClrOverloadResolution {
                         TypeParameterSatisfiesClrInterfaceBound(erasedTypeParameter, constraint!!) {
                         continue
                     }
+                    RecordMissingHierarchy(missingArgHierarchy, arg, argSymbol, constraint)
                     return false
                 }
                 // Issue #1325: a `where T : struct` parameter carries an implicit
@@ -12268,9 +12242,7 @@ internal shared class ClrOverloadResolution {
                 }
                 try {
                     if !ClrTypeUtilities.IsAssignableByName(constraint, arg) {
-                        if HasHierarchyLoadFailure(arg) {
-                            missingArgHierarchy?.Record(arg)
-                        }
+                        RecordMissingHierarchy(missingArgHierarchy, arg, argSymbol, constraint)
                         return false
                     }
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -12353,22 +12325,203 @@ internal shared class ClrOverloadResolution {
         explicitTypeArgs IReadOnlyList[Type]?,
         missingArgHierarchy MissingArgHierarchyBox
     ) {
-        if missingArgHierarchy.First != nil {
-            return
-        }
-        for argType in argTypes {
-            if argType != nil && HasHierarchyLoadFailure(argType) {
-                missingArgHierarchy.Record(argType)
-                return
-            }
+        for var i = 0; i < argTypes.Count; i++ {
+            RecordMissingHierarchy(missingArgHierarchy, argTypes[i], missingArgHierarchy.SourceArgumentType?(i))
         }
         if explicitTypeArgs != nil {
             for typeArg in explicitTypeArgs {
-                if HasHierarchyLoadFailure(typeArg) {
-                    missingArgHierarchy.Record(typeArg)
-                    return
+                RecordMissingHierarchy(missingArgHierarchy, typeArg, nil)
+            }
+        }
+    }
+
+    /// Records why the type arguments of [`method`](paramref) could not be inferred. A missing base is no reason when the
+    /// inference fails with every assembly: a type parameter that no parameter names, an argument whose parameter names
+    /// none, and an argument that is no array for a parameter `T[]`.
+    /// O(n * m) time for n parameters and m type parameters.
+    private func RecordFailedInference(
+        method MethodInfo,
+        ignoredTrailing int32,
+        argTypes IReadOnlyList[Type?],
+        argumentNames IReadOnlyList[string?]?,
+        expanded bool,
+        missingArgHierarchy MissingArgHierarchyBox?
+    ) {
+        let parameters = method.GetParameters()[.. ^ignoredTrailing]
+        var mapping []?int32 = nil
+        if SelectMissingConstraintBox(method, parameters, 0, argTypes, expanded, missingArgHierarchy) == nil ||
+            HasAnyNamedArgument(argumentNames) &&
+            !TryBuildNamedArgumentMapping(parameters, argTypes.Count, argumentNames!!, expanded, out mapping) {
+            return
+        }
+        for typeParameter in method.GetGenericArguments() {
+            if !parameters.Any(parameter -> MentionsGenericParameter(parameter.ParameterType, typeParameter)) {
+                return
+            }
+        }
+        for var i = 0; i < argTypes.Count; i++ {
+            let target = parameters[MapArgumentToParameter(mapping, i, parameters.Length - 1, expanded)].ParameterType
+            if target.ContainsGenericParameters && !(target.IsArray && argTypes[i]?.IsArray == false) {
+                RecordMissingHierarchy(
+                    missingArgHierarchy,
+                    argTypes[i],
+                    missingArgHierarchy?.SourceArgumentType?(i),
+                    target
+                )
+            }
+        }
+    }
+
+    /// Records why a rejected argument may still convert to [`target`](paramref): a part of its hierarchy is in a missing
+    /// assembly. Without a target, every part counts. The first record stays.
+    private func RecordMissingHierarchy(
+        box MissingArgHierarchyBox?,
+        type Type?,
+        symbol TypeSymbol?,
+        target Type? = nil
+    ) {
+        // The search through all parts goes first: it is cached for CLR types, and finds nothing in most programs.
+        if box != nil &&
+            box.First == nil &&
+            MissingHierarchySearch(true).Find(type, symbol) is {} part &&
+            (
+                if target == nil || TypeArgumentsCanDecide(type, target) {
+                    part
+                } else {
+                    MissingHierarchySearch(false).Find(type, symbol)
+                }
+            ) is {} unloadable {
+            box.Record(unloadable)
+        }
+    }
+
+    /// Whether the type arguments or the element of [`source`](paramref) can decide a conversion to
+    /// [`target`](paramref), or the inference from it. They count only where the source reaches the definition of the
+    /// target: `List<Leaf>` never becomes an `IDisposable` or a `Queue<T>`, but `IEnumerable<Leaf>` converts to
+    /// `IEnumerable<IDisposable>` when `Leaf` converts to `IDisposable`. An inference takes any type argument, so there
+    /// only one that has to match a construction counts: `IEnumerable<IEnumerable<T>>`. A target can also declare a
+    /// conversion from an array or a generic type, as `ReadOnlySpan<T>` does.
+    private func TypeArgumentsCanDecide(source Type?, target Type) bool {
+        let bare = PeelByRef(target) ?? target
+        if bare.ContainsGenericParameters {
+            let parts = if bare.IsArray { []Type{bare.GetElementType()!!} } else { bare.GetGenericArguments() }
+            return parts.Any(part -> !part.IsGenericParameter && part.ContainsGenericParameters)
+        }
+        try {
+            return ReachesDefinition(source, bare) ||
+                bare
+                    .GetMember("op_Implicit", MemberTypes.Method, BindingFlags.Public | BindingFlags.Static)
+                    .OfType[MethodInfo]()
+                    .Any(
+                        conversion -> conversion
+                            .GetParameters()
+                            .Any(from -> ReachesDefinition(source, from.ParameterType))
+                    )
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+    }
+
+    /// Whether [`source`](paramref) can be an array for an array type, or a construction of the definition of a generic
+    /// type. The CLR type `object` stands for a type parameter or a type of this compilation: neither is an array, and its
+    /// bases are not visible here.
+    private func ReachesDefinition(source Type?, target Type) bool -> if target.IsArray {
+        source == nil || source.IsArray
+    } else {
+        target.IsGenericType &&
+            (
+                source == nil ||
+                    ClrTypeUtilities.AreSame(source, typeof(object)) ||
+                    ClrTypeUtilities
+                        .EnumerateSelfAndInterfaces(source, includeSelfWhenClass: true)
+                        .Any(type -> SameOpenDefinitionName(type, target))
+            )
+    }
+
+    /// Whether a base class or an interface of [`type`](paramref) itself cannot be loaded. Unlike
+    /// `HasHierarchyLoadFailure`, it does not look at type arguments and elements.
+    private func HasMissingBase(type Type) bool {
+        if type.IsGenericParameter ||
+            ClrTypeUtilities.IsUnfinishedEmitType(type) ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(type) {
+            return false
+        }
+        try {
+            for var ancestor = type.BaseType; ancestor != nil; ancestor = ancestor!!.BaseType {
+                // Reading `BaseType` is the check: it throws when the assembly of a base class is missing.
+            }
+            type.GetInterfaces()
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        } catch (NotSupportedException) {
+            return false
+        }
+    }
+
+    /// Finds the CLR type whose hierarchy cannot be loaded, by a depth-first search through the types that an argument can
+    /// convert to: the bounds of a type parameter, and the imported bases and interfaces of a type of this compilation.
+    /// With `FollowsTypeArguments`, the type arguments and elements of these types count too. A type argument of a type of
+    /// this compilation counts only where a base names it: `Bag[T] : List[T]` depends on `T`, and `Box[T]` without a base
+    /// does not.
+    private class MissingHierarchySearch(FollowsTypeArguments bool) {
+        /// The definitions on the current path. A generic type can name an ever larger construction of itself
+        /// (`interface Node[X] : IEnumerable[Node[(X, X)]]`), so a definition is not entered again inside itself.
+        /// `Bag[Bag[T]]` is therefore not followed to `T`.
+        private let active HashSet[TypeSymbol] = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+
+        /// The constructions without a result. Each one is searched once, and `Bag[int32]` does not hide `Bag[T]`. One
+        /// that was cut short by an active definition counts too: without that, interfaces that name each other in every
+        /// base would take a number of steps that grows with the factorial of their number.
+        private let finished HashSet[TypeSymbol] = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+
+        /// Searches [`type`](paramref), and [`symbol`](paramref) for what that type only shows as `object`.
+        /// O(n) time in the reached constructions.
+        internal func Find(type Type?, symbol TypeSymbol?) Type? {
+            if type != nil &&
+                (if FollowsTypeArguments { HasHierarchyLoadFailure(type) } else { HasMissingBase(type) }) {
+                return type
+            }
+            var unloadable Type? = nil
+            if symbol != nil {
+                TypeSymbol.AnyTypeParameter(
+                    symbol,
+                    (_ TypeParameterSymbol) -> false,
+                    (part TypeSymbol) -> {
+                        // Whether a function converts to a type other than a delegate does not depend on the types it names.
+                        if part is FunctionTypeSymbol or DelegateTypeSymbol or EnumSymbol {
+                            return false
+                        }
+                        if part is TypeParameterSymbol or StructSymbol or InterfaceSymbol {
+                            unloadable = FindInRoots(part)
+                            return unloadable != nil
+                        }
+                        return if FollowsTypeArguments || part is ByRefTypeSymbol { nil } else { false }
+                    }
+                )
+            }
+            return unloadable
+        }
+
+        private func FindInRoots(part TypeSymbol) Type? {
+            let definition TypeSymbol = if part is StructSymbol aggregate {
+                aggregate.Definition ?? aggregate
+            } else if part is InterfaceSymbol contract {
+                contract.Definition ?? contract
+            } else {
+                part
+            }
+            if finished.Contains(part) || !active.Add(definition) {
+                return nil
+            }
+            for root in EnumerateProjectedRoots(part) {
+                if Find(MemberLookupHandleQueries.GetReflectionTypeOrNull(root), root) is {} unloadable {
+                    return unloadable
                 }
             }
+            active.Remove(definition)
+            finished.Add(part)
+            return nil
         }
     }
 
