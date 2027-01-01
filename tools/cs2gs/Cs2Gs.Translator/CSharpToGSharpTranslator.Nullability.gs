@@ -2721,6 +2721,9 @@ partial class CSharpToGSharpTranslator {
             if this.DeclaringRepositoryMemberPromotes(symbol) {
                 return true
             }
+            if symbol is ILocalSymbol erasedLocal && this.IsInitializedByNilableErasedSuppression(erasedLocal) {
+                return true
+            }
             if symbol is ILocalSymbol local &&
                 ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, local) {
                 return true
