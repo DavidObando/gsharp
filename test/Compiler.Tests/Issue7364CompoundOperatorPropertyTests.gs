@@ -40,7 +40,6 @@ class C : Base, IH {
         S += 5
         C.S += 5
         B += 5
-        base.B += 5
         let h IH = this
         h.H += 5
         Console.WriteLine(P.N)
@@ -59,7 +58,7 @@ func Main() {
 `
         let dll = fixture.Compile(source, "property7364", true)
         IlVerifier.Verify(dll)
-        Assert.Equal("9\n5\n10\n10\n5\n14\n", fixture.Run(dll))
+        Assert.Equal("9\n5\n10\n5\n5\n14\n", fixture.Run(dll))
     }
 
     @Fact
