@@ -2391,7 +2391,10 @@ internal partial class ExpressionBinder {
         // through `D : GB[string]`) takes an `EventHandler[string]` handler
         // (issue #4391) and a private base event is reported rather than
         // subscribed to (issue #4394).
+        // Issue #7345: a local or a parameter shadows an event of the same name.
+        let shadowsEvent = $scope.TryLookupSymbol(name) is LocalVariableSymbol
         if isEventOperator &&
+            !shadowsEvent &&
             function?.ThisParameter != nil &&
             function!!.ReceiverType is StructSymbol receiverStruct &&
             !SourceValueMemberPrecedesInheritedEvent(receiverStruct, name) &&
@@ -2420,7 +2423,7 @@ internal partial class ExpressionBinder {
         // instance and `Type.Event += handler` paths use, which is what keeps
         // issue #3775's nil-tolerance (`e += nil` is a silent no-op in C#, not
         // a conversion error) identical on the static path.
-        if isEventOperator {
+        if isEventOperator && !shadowsEvent {
             let staticOwner StructSymbol? = switch $scope.TryLookupSymbol(name) {
                 case eventField is ImplicitStaticFieldVariableSymbol when eventField.Field.IsEventBackingField:
                 eventField.StructType
