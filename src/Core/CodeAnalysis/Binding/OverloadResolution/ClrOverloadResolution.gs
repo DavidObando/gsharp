@@ -11,6 +11,7 @@ import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
 import System.Runtime.CompilerServices
+import System.Threading.Tasks
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis
@@ -1028,6 +1029,26 @@ internal shared class ClrOverloadResolution {
                 expandedCandidates.Add(rawCandidate)
             }
         }
+        if !contextualProbe &&
+            !releasedOnly &&
+            !requireUniqueApplicable &&
+            !staticRecoveryContext &&
+            expandedCandidates.Count == 0 &&
+            !hasParamsCandidate &&
+            firstMissingRef == nil &&
+            missingArgHierarchy.First == nil &&
+            missingArgHierarchy.MissingConstraintMethod == nil {
+            let preferred = TryPreferTaskForImportedAsyncNil(
+                applicable,
+                contextualCall,
+                boundArguments,
+                boundArgumentOffset,
+                argumentNames
+            )
+            if preferred is {} nilResult {
+                return nilResult
+            }
+        }
         var symbolicSpanArguments []?bool = nil
         if symbolicArgTypes != nil {
             for var i = 0; i < symbolicArgTypes.Count; i++ {
@@ -1639,6 +1660,124 @@ internal shared class ClrOverloadResolution {
         }
         return nil
     }
+
+    private func TryPreferTaskForImportedAsyncNil[T MethodBase](
+        applicable List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ],
+        call CallExpressionSyntax?,
+        arguments IReadOnlyList[BoundExpression]?,
+        offset int32,
+        argumentNames IReadOnlyList[string?]?
+    ) Result[T]? {
+        if applicable.Count != 2 {
+            return nil
+        }
+        let a = applicable[0]
+        let b = applicable[1]
+        if a.Method is not MethodInfo methodA ||
+            b.Method is not MethodInfo methodB ||
+            a.ParamTypes.Length != b.ParamTypes.Length {
+            return nil
+        }
+        // Only the two spelling forms of an async nil value participate.
+        var slot = -1
+        for var i = offset; i < a.ParamTypes.Length; i++ {
+            if GetCallLambda(call, arguments, i - offset) is {IsAsync: true} lambda {
+                let tail = if lambda.Body is BlockExpressionSyntax block { block.Expression } else { lambda.Body }
+                if tail is not LiteralExpressionSyntax{LiteralToken: {Kind: SyntaxKind.NilKeyword}} {
+                    continue
+                }
+                if slot >= 0 {
+                    return nil
+                }
+                slot = i
+            }
+        }
+        if slot < 0 ||
+            !ClrTypeUtilities.AreSame(methodA.DeclaringType, methodB.DeclaringType) ||
+            methodA.IsStatic != methodB.IsStatic ||
+            GetGenericArity(methodA) != GetGenericArity(methodB) ||
+            methodA.GetParameters().Length != a.ParamTypes.Length ||
+            methodB.GetParameters().Length != b.ParamTypes.Length ||
+            a.ParamTypes[slot].IsByRef ||
+            b.ParamTypes[slot].IsByRef ||
+            HasDelegateRefKindMismatch(a.Conversions) ||
+            HasDelegateRefKindMismatch(b.Conversions) ||
+            HasContainerNullabilityMismatch(a.Conversions) ||
+            HasContainerNullabilityMismatch(b.Conversions) ||
+            HasSymbolicConversionMismatch(a.Conversions) ||
+            HasSymbolicConversionMismatch(b.Conversions) ||
+            HasUserDefinedConversionNullabilityMismatch(a.Conversions) ||
+            HasUserDefinedConversionNullabilityMismatch(b.Conversions) {
+            return nil
+        }
+        for var i = 0; i < a.ParamTypes.Length; i++ {
+            if (a.Mapping?[i] ?? i) != (b.Mapping?[i] ?? i) ||
+                i != slot &&
+                (
+                    a.Conversions[i] != b.Conversions[i] ||
+                        a.Conversions[i] is not(
+                            ImplicitConversionKind.Identity or
+                                ImplicitConversionKind.Reference or
+                                ImplicitConversionKind.Boxing
+                        ) ||
+                        !ClrTypeUtilities.AreSame(a.ParamTypes[i], b.ParamTypes[i])
+                ) {
+                return nil
+            }
+        }
+        if !ClrLoadContext.TryGetDelegateSignature(a.ParamTypes[slot], out var inputsA, out var outputA) ||
+            !ClrLoadContext.TryGetDelegateSignature(b.ParamTypes[slot], out var inputsB, out var outputB) ||
+            inputsA.Length != inputsB.Length ||
+            outputA == nil ||
+            outputB == nil {
+            return nil
+        }
+        for var i = 0; i < inputsA.Length; i++ {
+            if !ClrTypeUtilities.AreSame(inputsA[i], inputsB[i]) {
+                return nil
+            }
+        }
+        let pa = methodA.GetParameters()[a.Mapping?[slot] ?? slot]
+        let pb = methodB.GetParameters()[b.Mapping?[slot] ?? slot]
+        if !ClrLoadContext.TryGetDelegateSignature(
+            ClrNullability.GetOpenParameterDefinition(pa).ParameterType,
+            out _,
+            out var openA
+        ) ||
+            !ClrLoadContext.TryGetDelegateSignature(
+                ClrNullability.GetOpenParameterDefinition(pb).ParameterType,
+                out _,
+                out var openB
+            ) {
+            return nil
+        }
+        let winner = if IsGenericTaskResult(openA) &&
+            IsGenericTaskResult(outputA) &&
+            ClrTypeUtilities.AreSame(openB, typeof(ValueTask)) &&
+            ClrTypeUtilities.AreSame(outputB, typeof(ValueTask)) {
+            a
+        } else if IsGenericTaskResult(openB) &&
+            IsGenericTaskResult(outputB) &&
+            ClrTypeUtilities.AreSame(openA, typeof(ValueTask)) &&
+            ClrTypeUtilities.AreSame(outputA, typeof(ValueTask)) {
+            b
+        } else {
+            return nil
+        }
+        let parameterIndex = winner.Mapping?[slot] ?? slot
+        let target = ClrNullability.GetParameterTypeSymbol(winner.Method.GetParameters()[parameterIndex])
+        if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target.StripTopLevelReferenceNullability(), out var fn) ||
+            !AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(fn.ReturnType, out var resultType) ||
+            !Conversion.Classify(TypeSymbol.Null, resultType).IsImplicit {
+            return nil
+        }
+        return Result[T].Single(winner.Method, BuildMappingArray(winner.Mapping, argumentNames), false)
+    }
+
+    private func IsGenericTaskResult(type Type?) bool ->
+    type != nil && type.IsGenericType && ClrTypeUtilities.AreSame(type.GetGenericTypeDefinition(), typeof(Task[_]))
 
     private func ContainsCallSuspensionSyntax(argument SyntaxNode?) bool {
         if argument == nil {
