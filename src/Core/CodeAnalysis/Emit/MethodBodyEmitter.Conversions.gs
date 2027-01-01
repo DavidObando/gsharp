@@ -145,6 +145,14 @@ internal partial class MethodBodyEmitter {
         // null source, so a possibly-null function value stays correct.
         let delegateSourceType = UnwrapReferenceNullable(conv.Expression.Type)
         let delegateTargetType = UnwrapReferenceNullable(conv.Type)
+        // The abstract delegate bases have no Invoke signature to adapt.
+        if delegateTargetType is FunctionTypeSymbol &&
+            ConversionMetadataHelpers.IsSystemDelegateBaseType(delegateSourceType) {
+            this.EmitExpression(conv.Expression)
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.ResolveElementTypeToken(delegateTargetType))
+            return
+        }
         // Issue #5536: a function value or method group keeps its delegate. The binder admits it only when
         // `Conversion.KeepsFunctionValueDelegate` holds, or for an explicit checked cast. A checked cast is
         // `castclass`, which keeps the reference or throws. A value that is already a valid target reference needs

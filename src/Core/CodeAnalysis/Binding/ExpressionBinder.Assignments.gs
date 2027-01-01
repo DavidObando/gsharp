@@ -2399,15 +2399,23 @@ internal partial class ExpressionBinder {
         // through `D : GB[string]`) takes an `EventHandler[string]` handler
         // (issue #4391) and a private base event is reported rather than
         // subscribed to (issue #4394).
-        if isEventOperator &&
-            function?.ThisParameter != nil &&
-            function!!.ReceiverType is StructSymbol receiverStruct &&
+        let ownThis = function?.ThisParameter
+        let eventReceiver = if !isEventOperator {
+            default(ParameterSymbol?)
+        } else if ownThis != nil {
+            ownThis
+        } else if $scope.TryLookupSymbol(name) is LocalVariableSymbol or ParameterSymbol {
+            nil
+        } else {
+            GetEffectiveThisParameter()
+        }
+        if eventReceiver?.Type is StructSymbol receiverStruct &&
             !SourceValueMemberPrecedesInheritedEvent(receiverStruct, name) &&
             TypeMemberModel.TryGetEvent(receiverStruct, name, out var ev, out var eventOwner) {
             if ReportInaccessibleSourceEvent(ev, eventOwner, bareName, syntax.Value) {
                 return BoundErrorExpression(nil)
             }
-            let receiver = BoundVariableExpression(nil, function!!.ThisParameter!!)
+            let receiver = BoundVariableExpression(nil, eventReceiver)
             let eventType = eventOwner.SubstituteMemberType(ev.Type) ?? ev.Type
             let handler = BindEventSubscriptionHandler(syntax.Value, eventType)
             return BoundEventSubscriptionExpression(nil, receiver, eventOwner, ev, handler, isAdd, eventType)
