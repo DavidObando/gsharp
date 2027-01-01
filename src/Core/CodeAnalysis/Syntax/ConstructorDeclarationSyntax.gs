@@ -127,7 +127,8 @@ partial class ConstructorDeclarationSyntax : MemberSyntax {
     /// Gets a value indicating whether this constructor declares an explicit `: base(args)` initializer.
     prop HasBaseInitializer bool -> BaseKeyword?.Text == "base"
 
-    /// @remarks The span starts at the ACCESSIBILITY MODIFIER when there is one. It used to
+    /// @remarks The span starts at the first ANNOTATION when there is one, as for other
+    /// members (issue #7299). Without one, it starts at the ACCESSIBILITY MODIFIER. It used to
     /// start at `convenience`/`init`, which left `private` outside the
     /// declaration it introduces -- and a declaration whose span excludes its own
     /// modifiers is not merely imprecise, it is wrong in two places that both read
@@ -141,7 +142,11 @@ partial class ConstructorDeclarationSyntax : MemberSyntax {
     /// <inheritdoc />
     /// ```
     override prop Span TextSpan -> TextSpan.FromBounds(
-        (AccessibilityModifier ?? ConvenienceModifier ?? InitKeyword).Span.Start,
+        if Annotations.IsEmpty {
+            (AccessibilityModifier ?? ConvenienceModifier ?? InitKeyword).Span.Start
+        } else {
+            Annotations[0].Span.Start
+        },
         Body.Span.End
     )
 }

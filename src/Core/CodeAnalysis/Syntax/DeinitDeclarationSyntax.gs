@@ -40,5 +40,8 @@ partial class DeinitDeclarationSyntax : MemberSyntax {
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
-    override prop Span TextSpan -> TextSpan.FromBounds(DeinitKeyword.Span.Start, Body.Span.End)
+    override prop Span TextSpan -> TextSpan.FromBounds(
+        if Annotations.IsEmpty { DeinitKeyword.Span.Start } else { Annotations[0].Span.Start },
+        Body.Span.End
+    )
 }
