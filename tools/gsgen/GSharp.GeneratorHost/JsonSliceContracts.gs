@@ -175,8 +175,7 @@ internal class JsonSliceContracts {
         if type == nil ||
             !(IsDeclaredIn(symbol, stub) || IsDeclaredIn(targetSymbol, stub)) ||
             !SymbolEqualityComparer.Default.Equals(type, target) ||
-            IsSlicePair(type, target) ||
-            !HasNestedNullabilityDifference(type, target) {
+            !NeedsCast(value, type, target) {
             return
         }
         var typeName = target.ToDisplayString(typeFormat)
@@ -190,7 +189,15 @@ internal class JsonSliceContracts {
         private func IsDeclaredIn(symbol ISymbol?, stub SyntaxTree) bool ->
         symbol != nil && symbol.Locations.Any((location Location) -> location.SourceTree == stub)
 
-        // NullableElementSlice adapts these array pairs.
+        // NullableElementSlice adapts these array pairs where a stub member is read. A cast is not such a read.
+        // The parameterized object creator casts `args[i]` to the contract type (#7360).
+        private func NeedsCast(value ExpressionSyntax, type ITypeSymbol, target ITypeSymbol) bool ->
+        if IsSlicePair(type, target) {
+            value is CastExpressionSyntax
+        } else {
+            HasNestedNullabilityDifference(type, target)
+        }
+
         private func IsSlicePair(left ITypeSymbol, right ITypeSymbol) bool ->
         left is IArrayTypeSymbol{IsSZArray: true, ElementType: {IsReferenceType: true} element} &&
             right is IArrayTypeSymbol rightArray &&
