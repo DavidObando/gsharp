@@ -25,6 +25,53 @@ import Xunit.Sdk
 /// Real-driver, verifier and runtime witnesses for native buffer semantics.
 class NativeSliceLanguageTests {
     @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func NativeMapWithNestedSourceTypesUsesTheDictionaryShape(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let contract = fixture.CompileCSharp(`
+using System.Collections.Generic;
+namespace NestedMaps;
+public static class Api {
+    public static int Count<T>(IDictionary<int, List<T>> values) => values.Count;
+}
+`, "Contract")
+            let dll = fixture.Compile(`
+package P
+import System
+import System.Collections.Generic
+import System.Linq
+import System.Linq.Expressions
+import NestedMaps
+
+class Entry {
+    public var Number int32
+}
+
+let m = map[string, List[Entry]]{"key": List[Entry]{Entry{Number: 7}}}
+Console.WriteLine(m.Where((kv) -> kv.Key == "key" && kv.Value[0].Number == 7).Count())
+let read Expression[Func[map[string, List[Entry]], List[Entry]]] = (x map[string, List[Entry]]) -> x["key"]
+let lookup = read.Compile()
+Console.WriteLine(lookup(m)[0].Number)
+m["key"] = List[Entry]{Entry{Number: 9}}
+Console.WriteLine(lookup(m)[0].Number)
+Console.WriteLine(Api.Count(map[int32, List[Entry]]{42: List[Entry]{Entry()}}))
+let readInt Expression[Func[map[string, int32], int32]] = (x map[string, int32]) -> x["missing"]
+Console.WriteLine(readInt.Compile()(map[string, int32]{}))
+let readString Expression[Func[map[string, string], string]] = (x map[string, string]) -> x["missing"]
+Console.WriteLine(readString.Compile()(map[string, string]{}) == "")
+`, "NativeMapInterop", true, "/r:" + contract)
+            IlVerifier.Verify(dll, additionalReferences: []string{contract})
+            Assert.Equal("1\n7\n9\n1\n0\nTrue\n", fixture.Run(dll))
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
+    @Theory
     @MemberData("Programs")
     func NativeProgramsVerifyAndExecute(source string, expected string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
