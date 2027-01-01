@@ -145,6 +145,14 @@ internal partial class MethodBodyEmitter {
         // null source, so a possibly-null function value stays correct.
         let delegateSourceType = UnwrapReferenceNullable(conv.Expression.Type)
         let delegateTargetType = UnwrapReferenceNullable(conv.Type)
+        // The abstract delegate bases have no Invoke signature to adapt.
+        if delegateTargetType is FunctionTypeSymbol &&
+            ConversionMetadataHelpers.IsSystemDelegateBaseType(delegateSourceType) {
+            this.EmitExpression(conv.Expression)
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.ResolveElementTypeToken(delegateTargetType))
+            return
+        }
         // Issue #5536: a function value or method group keeps its delegate. The binder admits it only when
         // `Conversion.KeepsFunctionValueDelegate` holds, or for an explicit checked cast. A checked cast is
         // `castclass`, which keeps the reference or throws. A value that is already a valid target reference needs
@@ -992,10 +1000,22 @@ internal partial class MethodBodyEmitter {
         // To decimal: every numeric source has either an `op_Implicit`
         // (integrals, char) or an `op_Explicit` (float, double).
         if to.IsSameAs(typeof(decimal)) {
-            let op MethodInfo? = typeof(decimal).GetMethod("op_Implicit", []Type{from}) ??
-                typeof(decimal).GetMethod("op_Explicit", []Type{from})
+            let carrier = if from.IsSameAs(typeof(nint)) {
+                typeof(int64)
+            } else if from.IsSameAs(typeof(nuint)) {
+                typeof(uint64)
+            } else {
+                from
+            }
+            let op MethodInfo? = typeof(decimal).GetMethod("op_Implicit", []Type{carrier}) ??
+                typeof(decimal).GetMethod("op_Explicit", []Type{carrier})
             if op == nil {
                 return false
+            }
+            if from.IsSameAs(typeof(nint)) {
+                this.il.OpCode(ILOpCode.Conv_i8)
+            } else if from.IsSameAs(typeof(nuint)) {
+                this.il.OpCode(ILOpCode.Conv_u8)
             }
             this.il.Call(this.outer.memberRefs.GetMethodEntityHandle(op))
             return true

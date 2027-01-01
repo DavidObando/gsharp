@@ -152,6 +152,8 @@ open class DifferentialReferenceClosureTests {
             "MapForIn.gs",
             "ScopeAll.gs",
             "Select.gs",
+            // #7311: overload probes over slice receivers must not depend on candidate order.
+            "SliceLinqUntypedLambda.gs",
             "Timeout.gs",
             "TupleSequenceIterators.gs"
         }

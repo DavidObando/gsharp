@@ -221,6 +221,13 @@ import System.Runtime.InteropServices
 `, fixture.AssemblyPath)
             Assert.NotEqual(0, excluded.ExitCode)
             Assert.Equal(4, Regex.Matches(excluded.Diagnostics, "error GS0349:").Count)
+            let inline_ = Compile(fixture.DirectoryPath, "InlineAggregate", `import Contracts
+import System.Runtime.InteropServices
+@DllImport("unused") func Direct(ref value Flags);
+@DllImport("unused") func Nested(ref value FlagsHolder);
+`, fixture.AssemblyPath)
+            Assert.NotEqual(0, inline_.ExitCode)
+            Assert.Equal(2, Regex.Matches(inline_.Diagnostics, "inline arrays are not supported").Count)
             let nestedExcluded = Compile(fixture.DirectoryPath, "NestedExcluded", `import Contracts
 import System
 import System.Runtime.CompilerServices
@@ -452,6 +459,8 @@ namespace Contracts {
     public struct Char { public char Value; }
     public struct Annotated { [MarshalAs(UnmanagedType.U1)] public bool Value; }
     public struct NestedDate { public System.DateTime Value; }
+    [System.Runtime.CompilerServices.InlineArray(4)] public struct Flags { public bool Value; }
+    public struct FlagsHolder { public Flags Items; }
     public struct NestedWide { public Generic<System.Int128> Value; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct InlineText { [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 5)] public string Value; }

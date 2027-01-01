@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Diagnostics
 import System.IO
+import System.Linq
 import Xunit
 
 /// Issues #6764 and #6788: lambda arguments to source-declared parameters.
@@ -20,6 +21,52 @@ import Xunit
 /// return is inferred from an untyped lambda's body, so `Add[T](x T)` is not applicable to a
 /// lambda and `Add[T](f Func[IServiceProvider, T])` is selected.
 open class Issue6764LambdaTargetConversionTests {
+    @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func ImportedAsyncNilBodiesPreferTaskWithResult(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let library = fixture.CompileCSharp(`
+using System;
+using System.Threading.Tasks;
+namespace ImportedAsyncNil;
+public class Api {
+    public static string Pick(Func<Task<object?>> _) => "Task";
+    public static string Pick(Func<ValueTask> _) => "ValueTask";
+    public static string Other(Func<Task<object?>> _, object value) => "Task";
+    public static string Other(Func<ValueTask> _, string value) => "ValueTask";
+}
+`, "ImportedAsyncNil")
+            let args = fixture.ReferencePackArguments(true).Append("/r:" + library).ToArray()
+            let app = fixture.Compile(`
+import ImportedAsyncNil
+import System
+import System.Threading.Tasks
+
+Console.WriteLine(Api.Pick(async () -> nil))
+Console.WriteLine(Api.Pick(async () -> {
+    await Task.Yield()
+    nil
+}))
+Console.WriteLine(Api.Pick(async () -> {
+    await Task.Yield()
+    return nil
+}))
+Console.WriteLine(Api.Pick(async () -> { await Task.Yield() }))
+let stored Func[ValueTask] = async () -> { await Task.Yield() }
+Console.WriteLine(Api.Pick(stored))
+Console.WriteLine(Api.Other(async () -> nil, "s"))
+`, "ImportedAsyncNilApp", true, args)
+            IlVerifier.Verify(app, additionalReferences: []string{library})
+            Assert.Equal("Task\nTask\nTask\nValueTask\nValueTask\nValueTask\n", fixture.Run(app))
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
     @Fact
     func ExpressionTreeArgument_ContainsReturnConversion() {
         AssertRuntime(`import System

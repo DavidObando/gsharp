@@ -1383,7 +1383,7 @@ internal shared class UnionTypeMetadata {
         } else {
             return false
         }
-        let sigReader = reader.GetBlobReader(sigHandle)
+        var sigReader = reader.GetBlobReader(sigHandle)
         if sigReader.RemainingBytes < 2 {
             return false
         }

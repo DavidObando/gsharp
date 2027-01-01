@@ -11,6 +11,7 @@ import System.IO
 import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
+import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
 
 internal class FormattedPInvokeAggregate {
@@ -50,6 +51,10 @@ internal class FormattedPInvokeAggregate {
             !PInvokeBinder.IsStructMarshallingType(type) ||
             IsExcludedFrameworkStruct(type, this.disabled) {
             return "the field type does not have a supported formatted value layout"
+        }
+        // ADR-0243 does not accept inline arrays. With disabled marshalling the managed layout is the native layout.
+        if !this.disabled && IsInlineArray(type) {
+            return "inline arrays are not supported in a formatted value layout"
         }
         if this.visiting.Count >= 64 || !this.visiting.Add(type) {
             return "the aggregate layout is recursive or too deeply nested"
@@ -305,6 +310,37 @@ internal class FormattedPInvokeAggregate {
             }
             return expected != nil &&
                 DeclarationBinderHandleQueries.MatchesKnownAttributeType(type, expected, requireRuntimeIdentity: true)
+        }
+
+        private func IsInlineArray(type TypeSymbol) bool {
+            if type is MetadataTypeSymbol metadata {
+                return MetadataAttributes.HasAttribute(
+                    metadata.Module.Reader,
+                    metadata.Handle,
+                    MetadataAttributes.CompilerServicesNamespace,
+                    MetadataAttributes.InlineArrayName
+                )
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
+                for attribute in clr.GetCustomAttributesData() {
+                    if attribute.AttributeType.FullName == "System.Runtime.CompilerServices.InlineArrayAttribute" {
+                        return true
+                    }
+                }
+                return false
+            }
+            if type is StructSymbol source && !source.Attributes.IsDefaultOrEmpty {
+                for attribute in source.Attributes {
+                    if DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+                        attribute.AttributeType,
+                        typeof(InlineArrayAttribute),
+                        requireRuntimeIdentity: true
+                    ) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         private func IsFormatted(layout LayoutKind, charSet CharSet) bool ->

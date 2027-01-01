@@ -267,6 +267,34 @@ func Override(@MarshalAs(UnmanagedType.Struct) arg Bad);
     }
 
     @Fact
+    func InlineArrayInFormattedAggregateReportsGS0349() {
+        let source = `
+package P
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+
+@InlineArray(4)
+struct Flags {
+    var Value bool
+}
+
+struct Holder {
+    var Items Flags
+}
+
+@DllImport("libc")
+func Direct(ref arg Flags);
+@DllImport("libc")
+func Nested(ref arg Holder);
+`
+        let scope_ = BindSource(source)
+        let errors = scope_.Diagnostics.Where((d Diagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.All(errors, (d Diagnostic) -> Assert.Equal("GS0349", d.Id))
+        Assert.All(errors, (d Diagnostic) -> Assert.Contains("inline arrays", d.Message))
+    }
+
+    @Fact
     func Class_Without_StructLayout_In_PInvoke_Parameter_Reports_GS0349() {
         const source = `
 package P
