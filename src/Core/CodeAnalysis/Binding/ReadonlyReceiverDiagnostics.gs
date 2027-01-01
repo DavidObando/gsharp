@@ -23,6 +23,11 @@ internal shared class ReadonlyReceiverDiagnostics {
         let locations = HashSet[(TextLocation, string)]()
         for (fn, body) in bodies {
             CallWalker(effects, bag, locations, fn).VisitStatement(body.PreEmitAnalysisBody ?? body)
+            if fn.ThisParameter is {} receiver &&
+                RefCapabilities.IsImplicitThisParameter(receiver) &&
+                receiver.Type is StructSymbol{IsClass: false} {
+                ClosureFinder(receiver, effects, bag, locations).VisitStatement(body.PreEmitAnalysisBody ?? body)
+            }
         }
         CallWalker(effects, bag, locations, nil).VisitStatement(entry.PreEmitAnalysisBody ?? entry)
         diagnostics.AddRange(
@@ -208,7 +213,7 @@ internal shared class ReadonlyReceiverDiagnostics {
         }
     }
 
-    private class EffectWalker(receiver ParameterSymbol) : ReceiverWalker {
+    private open class EffectWalker(receiver ParameterSymbol) : ReceiverWalker {
         internal var Writes bool
         internal var Unknown bool
         internal let Callees List[FunctionSymbol] = List[FunctionSymbol]()
@@ -235,7 +240,7 @@ internal shared class ReadonlyReceiverDiagnostics {
             }
         }
 
-        override func VisitExpression(node BoundExpression?) {
+        open override func VisitExpression(node BoundExpression?) {
             switch node {
                 case write is BoundAssignmentExpression: Writes |= write.Variable == receiver
                 case write is BoundFieldAssignmentExpression: Writes |=
@@ -296,7 +301,70 @@ internal shared class ReadonlyReceiverDiagnostics {
                 Unknown |= IsOwnStorage(reference.Location)
                 default: { }
             }
+            Classified(node)
             base.VisitExpression(node)
+        }
+
+        /// Runs after one node's own receiver effect is recorded, before its children.
+        protected open func Classified(node BoundExpression?) { }
+    }
+
+    // Issue #7344: a closure over a struct method's `this` holds a copy, so its writes are lost.
+    private class ClosureFinder(
+        receiver ParameterSymbol,
+        effects ReceiverEffects,
+        diagnostics DiagnosticBag,
+        locations HashSet[(TextLocation, string)]
+    ) : BoundTreeWalker {
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                CopyWriteWalker(receiver, effects, diagnostics, locations).VisitStatement(literal.Body)
+                return
+            }
+            base.VisitExpression(node)
+        }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
+            CopyWriteWalker(receiver, effects, diagnostics, locations).VisitStatement(node.Literal.Body)
+        }
+
+        protected override func VisitGoStatement(node BoundGoStatement) {
+            CopyWriteWalker(receiver, effects, diagnostics, locations).VisitExpression(node.Expression)
+        }
+    }
+
+    // Walks code that runs on a copy of the receiver and reports each certain write.
+    private class CopyWriteWalker(
+        receiver ParameterSymbol,
+        effects ReceiverEffects,
+        diagnostics DiagnosticBag,
+        locations HashSet[(TextLocation, string)]
+    ) : EffectWalker(receiver) {
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                VisitStatement(literal.Body)
+                return
+            }
+            base.VisitExpression(node)
+        }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
+            VisitStatement(node.Literal.Body)
+        }
+
+        protected override func Classified(node BoundExpression?) {
+            var writes = Writes
+            for callee in Callees {
+                writes = writes || effects.Get(callee) == ReceiverEffect.Writes
+            }
+            Writes = false
+            Callees.Clear()
+            if writes &&
+                node?.Syntax is {} syntax &&
+                syntax.Location.Text != nil &&
+                locations.Add((syntax.Location, "GS9012")) {
+                diagnostics.ReportStructReceiverCopyWrite(syntax.Location)
+            }
         }
     }
 

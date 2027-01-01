@@ -2553,6 +2553,13 @@ internal shared class DiagnosticDescriptors {
         "Ref-aliasing local '{0}' cannot be captured by a closure; the closure may outlive the storage it aliases."
     )
 
+    // Issue #7344: a closure copies a struct receiver, so a write through it is lost.
+    internal let StructReceiverCopyWrite DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9012",
+        DiagnosticSeverity.Error,
+        "This closure works on a copy of the struct receiver, so the change is lost. Write outside the closure, or change a local copy."
+    )
+
     internal let AnalyzerThrewException DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9300",
         DiagnosticSeverity.Warning,

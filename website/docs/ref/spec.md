@@ -341,6 +341,8 @@ A property or indexer setter cannot write through a temporary known to be a stru
 
 A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
 
+A closure in a struct method holds a copy of `this`. A field or property write, an event subscription, or a call to a source method that writes its receiver reports `GS9012` inside the closure. Reads are allowed; they see the value at the time the closure was made.
+
 ### Discard
 
 Bare `_` is reserved and does not name a symbol. To spell an identifier whose
