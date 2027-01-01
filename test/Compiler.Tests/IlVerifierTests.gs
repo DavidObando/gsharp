@@ -1052,10 +1052,10 @@ public static class Holder
     }
 
     @Fact
-    func TryProbe_LargeStdoutAndStderr_DrainsBothPipes() {
+    func ProbeFailure_LargeStdoutAndStderr_DrainsBothPipes() {
         const OutputLength = 128 * 1024
-        Assert.True(
-            IlVerifier.TryProbe(
+        Assert.Null(
+            IlVerifier.ProbeFailure(
                 CreateChildProcess(
                     "[Console]::Out.Write('o' * $OutputLength); [Console]::Error.Write('e' * $OutputLength)",
                     "awk 'BEGIN { for (i = 0; i < $OutputLength; i++) printf \"o\" }'; " +
@@ -1064,6 +1064,24 @@ public static class Holder
                 timeoutMilliseconds: 10_000
             )
         )
+    }
+
+    @Fact
+    func ProbeFailure_GivesTheExitCodeAndTheOutput() {
+        let failure = IlVerifier.ProbeFailure(
+            CreateChildProcess(
+                "[Console]::Out.WriteLine('Install the SDK.'); [Console]::Error.WriteLine('No compatible SDK.'); exit 155",
+                "echo 'Install the SDK.'; echo 'No compatible SDK.' >&2; exit 155"
+            )
+        )
+        Assert.EndsWith(" ended with exit code 155:\nNo compatible SDK.\nInstall the SDK.", failure)
+    }
+
+    @Fact
+    func ProbeFailure_GivesTheReasonWhyAProgramDoesNotStart() {
+        let failure = IlVerifier.ProbeFailure(ProcessStartInfo("gsharp-missing-program", []string{"--version"}))
+        Assert.StartsWith("`gsharp-missing-program --version` in '' failed: ", failure)
+        Assert.Contains("process 'gsharp-missing-program'", failure)
     }
 
     @Fact
