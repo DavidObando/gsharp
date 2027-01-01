@@ -1864,7 +1864,8 @@ open class WaikikiHoverAuditTests {
             uri DocumentUri,
             targetFilePath string
         ) string {
-            let changed = after.SyntaxTrees
+            let changed = after
+                .SyntaxTrees
                 .Where((tree SyntaxTree) -> !before.SyntaxTrees.Contains(tree))
                 .Select((tree SyntaxTree) -> tree.Text.FileName)
             let reason = if after.IncrementalReuse is {} report {
@@ -1872,11 +1873,21 @@ open class WaikikiHoverAuditTests {
             } else {
                 "the compilation is not a successor"
             }
-            return "GlobalScope was not reused after edit " + version.ToString() + " of " + uri.ToString() +
-                " (file " + targetFilePath + "): " + reason +
-                "; same compilation: " + object.ReferenceEquals(before, after).ToString() +
-                "; same references: " + object.ReferenceEquals(before.References, after.References).ToString() +
-                "; changed trees: [" + string.Join(", ", changed) + "]"
+            return "GlobalScope was not reused after edit " +
+                version.ToString() +
+                " of " +
+                uri.ToString() +
+                " (file " +
+                targetFilePath +
+                "): " +
+                reason +
+                "; same compilation: " +
+                object.ReferenceEquals(before, after).ToString() +
+                "; same references: " +
+                object.ReferenceEquals(before.References, after.References).ToString() +
+                "; changed trees: [" +
+                string.Join(", ", changed) +
+                "]"
         }
 
         private async func AssertLifecycleTargetsOverRpcAsync(
