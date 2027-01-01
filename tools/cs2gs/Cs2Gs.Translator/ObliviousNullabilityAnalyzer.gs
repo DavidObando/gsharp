@@ -9104,6 +9104,53 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
+    // An identity or widening reference conversion cannot make a non-null value nil.
+    // Quoted code is excluded: a cast would replace the TypeAs node of the tree.
+    internal func IsNonNullReferenceAsConversion(expression BinaryExpressionSyntax, model SemanticModel) bool {
+        let operand = Unwrap(expression.Left, unwrapSuppressions: true)
+        let source = TranslationContext.GetRawCSharpExpressionType(model, operand, RawRoslynTypeReason.PrePassAnalysis)
+        let target = TranslationContext.GetRawCSharpExpressionType(
+            model,
+            expression.Right,
+            RawRoslynTypeReason.PrePassAnalysis
+        )
+        if source is not{IsReferenceType: true} || target is not{IsReferenceType: true} {
+            return false
+        }
+        let conversion = model.Compilation.ClassifyConversion(source, target)
+        return conversion.IsImplicit &&
+            (conversion.IsReference || conversion.IsIdentity) &&
+            (operand is BaseObjectCreationExpressionSyntax || TranslationContext.IsFlowNonNull(model, operand)) &&
+            !IsQuotedCode(expression, model)
+    }
+
+    private func IsQuotedCode(node SyntaxNode, model SemanticModel) bool {
+        var inQuery = false
+        for ancestor in node.Ancestors() {
+            if ancestor is AnonymousFunctionExpressionSyntax lambda &&
+                CSharpTypeMapper.IsExpressionTreeType(
+                    TranslationContext.GetRawCSharpConvertedType(model, lambda, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
+                return true
+            }
+            inQuery = inQuery || ancestor is QueryExpressionSyntax
+        }
+        if !inQuery {
+            return false
+        }
+        // Roslyn represents quoted query selectors as implicit anonymous functions.
+        for var operation = model.GetOperation(node); operation != nil; operation = operation?.Parent {
+            if operation is IAnonymousFunctionOperation &&
+                operation.Parent is IConversionOperation conversion &&
+                CSharpTypeMapper.IsExpressionTreeType(
+                    TranslationContext.GetRawCSharpOpType(conversion, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
+                return true
+            }
+        }
+        return false
+    }
+
     // Syntactic prefilter for a forwarding edge: a bare identifier that names a
     // parameter of the enclosing method or constructor. The semantic check that
     // follows decides; this only keeps the semantic model off other nodes.
@@ -9589,6 +9636,18 @@ internal shared class ObliviousNullabilityAnalyzer {
                 yield field
             }
         }
+    }
+
+    internal func HasFixedImportedGetterContract(compilation CSharpCompilation, property IPropertySymbol) bool {
+        for inherited in InheritedDeclarations(property) {
+            if inherited is IPropertySymbol contract &&
+                !SymbolEqualityComparer.Default.Equals(compilation.Assembly, contract.ContainingAssembly) &&
+                !TryGetSourceMember(compilation, contract, out _, out _) &&
+                !IsImportedStatedNullablePosition(contract, compilation) {
+                return true
+            }
+        }
+        return false
     }
 
     // The base-class overrides and interface members `member` inherits its
@@ -17167,7 +17226,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return true
             }
             case asExpression is BinaryExpressionSyntax when asExpression.IsKind(SyntaxKind.AsExpression) {
-                return true
+                return !IsNonNullReferenceAsConversion(asExpression, model)
             }
             case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
                 return IsDirectlyNullable(coalesce.Right, model, respectNullGuards)

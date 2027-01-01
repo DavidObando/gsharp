@@ -312,6 +312,159 @@ run()
         Assert.Contains("True", output)
     }
 
+    @Fact
+    func CheckedSmallArithmetic_NarrowsAtTheResultWidth() {
+        const Source = `package CheckedSmall
+import System
+
+func traps(f Action) bool {
+    try { f() } catch (e OverflowException) { return true }
+    return false
+}
+
+func run() {
+    var u = uint8(255)
+    var s = int8(-128)
+    var v = uint16(65535)
+    var w = int16(-32768)
+    var q uint8? = u
+    var n uint8? = nil
+    Console.WriteLine(traps(() -> { let _ = checked(u + uint8(1)) }))
+    Console.WriteLine(traps(() -> { let _ = checked(s - int8(1)) }))
+    Console.WriteLine(traps(() -> { let _ = checked(v * v) }))
+    Console.WriteLine(traps(() -> { let _ = checked(w / int16(-1)) }))
+    Console.WriteLine(traps(() -> { let _ = checked(-s) }))
+    Console.WriteLine(traps(() -> { let _ = checked(int8(-128) / int8(-1)) }))
+    Console.WriteLine(traps(() -> { let _ = checked(uint8(255) + uint8(1)) }))
+    Console.WriteLine(traps(() -> { let _ = checked(q + uint8?(1)) }))
+    Console.WriteLine(checked(q + n) == nil)
+    checked {
+        Console.WriteLine(unchecked(u + uint8(1)))
+        Console.WriteLine(int32(char(65535) + char(1)))
+    }
+}
+
+run()
+`
+        let output = CompileAndRun(Source, "CheckedSmall").Replace("\r\n", "\n")
+        Assert.Equal("True\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n0\n65536\n", output)
+    }
+
+    @Fact
+    func CheckedSmallStores_TrapBeforeWriting() {
+        const Source = `package CheckedSmallStores
+import System
+
+class Box {
+    var Field uint8 = 255
+    prop Value uint8 {
+        get { return this.Field }
+        set(v) { this.Field = v }
+    }
+    prop this[i int32] uint8 {
+        get { return this.Field }
+        set(v) { this.Field = v }
+    }
+}
+
+func traps(f Action) bool {
+    try { f() } catch (e OverflowException) { return true }
+    return false
+}
+
+func run() {
+    var local = int8(-128)
+    let b = Box()
+    let a = []uint8{255}
+    Console.WriteLine(traps(() -> { checked { local-- } }))
+    Console.WriteLine(traps(() -> { checked { b.Field++ } }))
+    Console.WriteLine(traps(() -> { checked { b.Value += uint8(1) } }))
+    Console.WriteLine(traps(() -> { checked { a[0] += uint8(1) } }))
+    Console.WriteLine(traps(() -> { checked { b[0] += uint8(1) } }))
+    Console.WriteLine(local)
+    Console.WriteLine(b.Field)
+    Console.WriteLine(a[0])
+    var c = char(65535)
+    Console.WriteLine(traps(() -> { checked { c++ } }))
+    Console.WriteLine(traps(() -> { checked { c <<= 1 } }))
+    checked {
+        a[0] <<= 1
+    }
+    Console.WriteLine(int32(c))
+    Console.WriteLine(a[0])
+}
+
+run()
+`
+        let output = CompileAndRun(Source, "CheckedSmallStores").Replace("\r\n", "\n")
+        Assert.Equal("True\nTrue\nTrue\nTrue\nTrue\n-128\n255\n255\nTrue\nTrue\n65535\n254\n", output)
+    }
+
+    @Fact
+    func CheckedSmallExpressionTree_PromotesAndNarrowsWithOverflowChecks() {
+        const Source = `package CheckedSmallTree
+import System
+import System.Linq.Expressions
+
+let t Expression[Func[uint8, uint8, uint8]] = (a, b) -> checked(a + b)
+let n Expression[Func[int16?, int16?]] = a -> checked(-a)
+Console.WriteLine(t.Body.NodeType)
+Console.WriteLine(cast[UnaryExpression](t.Body).Operand.NodeType)
+Console.WriteLine(t.Compile()(uint8(7), uint8(9)))
+Console.WriteLine(n.Compile()(nil) == nil)
+try {
+    Console.WriteLine(t.Compile()(uint8(255), uint8(1)))
+} catch (e OverflowException) {
+    Console.WriteLine("trapped")
+}
+try {
+    Console.WriteLine(n.Compile()(int16?(-32768)))
+} catch (e OverflowException) {
+    Console.WriteLine("trapped")
+}
+`
+        let output = CompileAndRun(Source, "CheckedSmallTree").Replace("\r\n", "\n")
+        Assert.Equal("ConvertChecked\nAddChecked\n16\nTrue\ntrapped\ntrapped\n", output)
+    }
+
+    @Fact
+    func CheckedSmallStateMachines_TrapAfterSuspension() {
+        const Source = `package CheckedSmallStateMachines
+import System
+import System.Threading.Tasks
+
+async func produce() uint8 {
+    await Task.Yield()
+    return 255
+}
+
+async func trapAsync() bool {
+    try {
+        let _ = checked(await produce() + uint8(1))
+    } catch (e OverflowException) {
+        return true
+    }
+    return false
+}
+
+func items(a int16) sequence[int16] {
+    yield a
+    yield checked(a + int16(1))
+}
+
+Console.WriteLine(trapAsync().Result)
+try {
+    for item in items(32767) {
+        Console.WriteLine(item)
+    }
+} catch (e OverflowException) {
+    Console.WriteLine("trapped")
+}
+`
+        let output = CompileAndRun(Source, "CheckedSmallStateMachines").Replace("\r\n", "\n")
+        Assert.Equal("True\n32767\ntrapped\n", output)
+    }
+
     shared {
         private func CompileAndRun(source string, contextName string) string {
             using let peStream = MemoryStream()

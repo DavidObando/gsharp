@@ -174,6 +174,22 @@ partial class CSharpToGSharpTranslator {
                     if binary.IsKind(SyntaxKind.IsExpression) && this.InAnalyzerApiMode {
                         return this.BuildTypeTestExpression(this.TranslateExpression(binary.Left), binary.Right, binary)
                     }
+                    if binary.IsKind(SyntaxKind.AsExpression) &&
+                        binary.Right is TypeSyntax asTarget &&
+                        ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(
+                            binary,
+                            this.context.SemanticModel
+                        ) {
+                        let target = this.MapTypeSyntax(asTarget)
+                        let operand = this.TranslateExpression(binary.Left)
+                        // A platform-to-non-null conversion would add a check that C# `as` lacks.
+                        let nullableOperand = if this.ReadsPlatformTypedImportTopLevel(binary.Left) {
+                            cast[GExpression](ConversionExpression(MakeNullable(target), operand))
+                        } else {
+                            operand
+                        }
+                        return ConversionExpression(target, nullableOperand, isCheckedReferenceCast: true)
+                    }
                     // `e as T` / `e is T`: the right operand is a type. Render it as
                     // a type expression so array/qualified types map to canonical G#
                     // (e.g. `o as []object`, `o is []object`).
@@ -372,6 +388,9 @@ partial class CSharpToGSharpTranslator {
                     return this.TranslatePredefinedTypeExpression(predefinedType)
                 }
                 case conditionalAccess is ConditionalAccessExpressionSyntax {
+                    if this.ReportUnsupportedConditionalDelegateUpdate(conditionalAccess) {
+                        return LiteralExpression.Null()
+                    }
                     // ADR-0169 analyzer mode: `namespaceSymbol?.ToDisplayString()`
                     // collapses to the receiver — G#'s ContainingNamespace is
                     // already the (nullable) display string.
@@ -489,11 +508,20 @@ partial class CSharpToGSharpTranslator {
                     // print emits a bare property-style access on a func member
                     // — a silent-wrong `?.` read.
                     let bindingMemberName = this.GetPatternMemberName(memberBinding.Name)
-                    let emittedBindingMemberName string? = this.EmittedName(
-                        this.GetPatternMemberSymbol(memberBinding),
-                        bindingMemberName
-                    )
-                    if this.GetPatternMemberSymbol(memberBinding) is IPropertySymbol extBindingProperty &&
+                    let bindingSymbol = this.GetPatternMemberSymbol(memberBinding)
+                    if bindingSymbol is IEventSymbol event_ &&
+                        this.EventValueBackingName(memberBinding, event_) is {} backing {
+                        return this.TranslateInitializedEventRead(
+                            memberBinding,
+                            event_,
+                            MemberAccessExpression(
+                                this.state.ConditionalReceiverReplacement ?? ConditionalReceiverExpression(),
+                                backing
+                            )
+                        )
+                    }
+                    let emittedBindingMemberName = this.EmittedName(bindingSymbol, bindingMemberName)
+                    if bindingSymbol is IPropertySymbol extBindingProperty &&
                         !extBindingProperty.IsStatic &&
                         TryGetExtensionBlockOwner(extBindingProperty, out _) {
                         return InvocationExpression(
@@ -632,6 +660,9 @@ partial class CSharpToGSharpTranslator {
                 case suppressNullable is PostfixUnaryExpressionSyntax when suppressNullable.IsKind(
                     SyntaxKind.SuppressNullableWarningExpression
                 ) {
+                    if this.IsErasedSuppression(suppressNullable) {
+                        return this.TranslateExpression(suppressNullable.Operand)
+                    }
                     // C# erases `expr!`; G# checks `expr!!` at run time. Preserve
                     // the operand when its actual sink accepts nil, and use the
                     // checked G# spelling only where the sink still requires a
@@ -5340,7 +5371,18 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             let literalElementType GTypeReference? = this.PromoteElementTypeForNullElements(
-                elementType,
+                if creation.Initializer.Expressions.Count == 1 &&
+                    Unparenthesize(creation.Initializer.Expressions[0]) is InvocationExpressionSyntax materializer &&
+                    this.IsWidenedLocalListMaterialization(materializer, arraySink: true) {
+                    PromoteNestedPositions(
+                        elementType,
+                        elementTypeSymbol,
+                        HashSet[string](StringComparer.Ordinal){"0"},
+                        ""
+                    )
+                } else {
+                    elementType
+                },
                 elementTypeSymbol,
                 creation.Initializer.Expressions,
                 creation

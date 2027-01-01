@@ -361,8 +361,7 @@ internal partial class MethodBodyEmitter {
                 // left on the evaluation stack and the code after is
                 // unreachable. The surrounding `??` / conditional merge point is
                 // verifiable because this branch never reaches it.
-                this.EmitExpression(throwExpr.Expression)
-                this.il.OpCode(ILOpCode.Throw)
+                this.EmitThrow(throwExpr.Expression)
             }
             case deref is BoundDereferenceExpression {
                 this.EmitDereference(deref)

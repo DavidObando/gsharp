@@ -1972,7 +1972,7 @@ public static class Usage {
         let imported = GSharpPrinter.Print(
             CSharpToGSharpTranslator().TranslateDocument(LoadedDocument(tree.FilePath, tree, model), importedContext)
         )
-        Assert.Contains("prop Author string -> Meta?.Author", imported)
+        Assert.Contains("prop Author string -> cast[string](Meta?.Author)", imported)
     }
 
     /// Oahu `BookLibrary.cs:631`: null written from a sibling project into an

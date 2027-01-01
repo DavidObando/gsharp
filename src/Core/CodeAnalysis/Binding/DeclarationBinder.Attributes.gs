@@ -2218,12 +2218,8 @@ internal partial class DeclarationBinder {
         /// CLR (cref:Type) is the type-ERASED surrogate rather than the type
         /// the author named, so the custom-attribute blob must be written from the
         /// SYMBOL instead.
-        /// @remarks The condition is exactly "a same-compilation type appears
-        /// somewhere in this type" — at the top level (where `ClrType` is
-        /// already `null` and the symbolic path was always taken) or
-        /// at any structural position inside a constructed generic, a slice, an
-        /// array or a nilable, where the surrogate hides behind a perfectly real
-        /// closed `ClrType`.
+        /// @remarks Nullable value types and same-compilation types can be
+        /// missing from the CLR backing, including inside arrays and generics.
         ///
         /// Deliberately NOT `RequiresSymbolicProjection`, which also
         /// answers `true` for a reference-nullable annotation
@@ -2233,10 +2229,22 @@ internal partial class DeclarationBinder {
         /// correct blob for no gain.
         /// @param type The bound `typeof` operand.
         /// @returns `true` when the CLR projection is a surrogate.
-        private func AttributeTypeArgumentIsErased(type TypeSymbol) bool -> !MetadataTypeSymbolQueries.HasLegacyClrType(
-            type
-        ) ||
-            TypeSymbol.ContainsSameCompilationUserType(type)
+        private func AttributeTypeArgumentIsErased(type TypeSymbol) bool ->
+        !MetadataTypeSymbolQueries.HasLegacyClrType(type) ||
+            TypeSymbol.ContainsSameCompilationUserType(type) ||
+            ContainsAttributeNullableValueType(type)
+
+        private func ContainsAttributeNullableValueType(type TypeSymbol) bool {
+            if type.TryGetValueNullableUnderlying(out _) {
+                return true
+            }
+            for inner in TypeSymbol.GetWrappedTypes(type) {
+                if ContainsAttributeNullableValueType(inner) {
+                    return true
+                }
+            }
+            return false
+        }
 
         /// Issue #4095: returns `true` when a `typeof` operand
         /// names a type the custom-attribute blob can describe, so an operand whose

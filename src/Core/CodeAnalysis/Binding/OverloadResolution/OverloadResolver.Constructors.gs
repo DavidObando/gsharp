@@ -31,7 +31,8 @@ internal partial class OverloadResolver {
     func SelectBestConstructor(
         constructors ImmutableArray[ConstructorSymbol],
         constructedType StructSymbol,
-        arguments ImmutableArray[BoundExpression]
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string] = default(ImmutableArray[string])
     ) ConstructorSymbol? {
         let functions = ImmutableArray.CreateBuilder[FunctionSymbol](constructors.Length)
         let constructorByFunction = Dictionary[FunctionSymbol, ConstructorSymbol]()
@@ -43,7 +44,7 @@ internal partial class OverloadResolver {
         let selected = SelectBestInstanceOverload(
             functions.MoveToImmutable(),
             arguments.Length,
-            default(ImmutableArray[string]),
+            argumentNames,
             arguments,
             out _,
             out _

@@ -4310,7 +4310,8 @@ partial class CSharpToGSharpTranslator {
                 return allowAmbientNullability || annotationsEnabled
             }
             if unwrapped is BinaryExpressionSyntax asExpr && asExpr.IsKind(SyntaxKind.AsExpression) {
-                return allowAmbientNullability || annotationsEnabled
+                return (allowAmbientNullability || annotationsEnabled) &&
+                    !ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(asExpr, model)
             }
             if unwrapped is IdentifierNameSyntax && this.IsNarrowedLocalRead(unwrapped) {
                 return false
@@ -5876,6 +5877,11 @@ partial class CSharpToGSharpTranslator {
                 }
                 if sink == nil || sinkType == nil {
                     if requireInferredReadProof {
+                        if model == this.context.SemanticModel &&
+                            whole is InvocationExpressionSyntax materialization &&
+                            this.TryGetWidenedLocalListMaterialization(materialization, out _) {
+                            return false
+                        }
                         if parent is MemberAccessExpressionSyntax member && member.Expression == whole {
                             return model.GetSymbolInfo(member).Symbol is not IPropertySymbol property ||
                                 MentionsTypeParameter(
