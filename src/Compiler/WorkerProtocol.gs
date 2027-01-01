@@ -230,8 +230,8 @@ internal shared class WorkerProtocol {
         let pathBytes = EncodeNullTerminatedUtf8(path)
         let buf = [144]uint8
         var rc = -1
-        let pinnedPath = GCHandle.Alloc(pathBytes, GCHandleType.Pinned)
-        let pinnedBuf = GCHandle.Alloc(buf, GCHandleType.Pinned)
+        var pinnedPath = GCHandle.Alloc(pathBytes, GCHandleType.Pinned)
+        var pinnedBuf = GCHandle.Alloc(buf, GCHandleType.Pinned)
         try {
             rc = if arch == Architecture.Arm64 {
                 LstatMacArm64(pinnedPath.AddrOfPinnedObject(), pinnedBuf.AddrOfPinnedObject())
@@ -276,8 +276,8 @@ internal shared class WorkerProtocol {
         let pathBytes = EncodeNullTerminatedUtf8(path)
         let buf = [256]uint8
         var rc = -1
-        let pinnedPath = GCHandle.Alloc(pathBytes, GCHandleType.Pinned)
-        let pinnedBuf = GCHandle.Alloc(buf, GCHandleType.Pinned)
+        var pinnedPath = GCHandle.Alloc(pathBytes, GCHandleType.Pinned)
+        var pinnedBuf = GCHandle.Alloc(buf, GCHandleType.Pinned)
         try {
             // AT_FDCWD = -100, AT_SYMLINK_NOFOLLOW = 0x100, STATX_BASIC_STATS = 0x07FF.
             rc = StatxLinux(
@@ -349,8 +349,8 @@ internal shared class WorkerProtocol {
             let byHandleBuf = [52]uint8
             var okBasic = 0
             var okByHandle = 0
-            let pinnedBasic = GCHandle.Alloc(basicBuf, GCHandleType.Pinned)
-            let pinnedByHandle = GCHandle.Alloc(byHandleBuf, GCHandleType.Pinned)
+            var pinnedBasic = GCHandle.Alloc(basicBuf, GCHandleType.Pinned)
+            var pinnedByHandle = GCHandle.Alloc(byHandleBuf, GCHandleType.Pinned)
             try {
                 okBasic = GetFileInformationByHandleEx(handle, 0, pinnedBasic.AddrOfPinnedObject(), uint32(40))
                 if okBasic != 0 {

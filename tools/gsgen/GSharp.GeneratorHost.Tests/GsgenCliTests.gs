@@ -898,7 +898,7 @@ namespace GsgenTestGenerators
         /// from the shared runtime). Returns an empty list if the pack cannot be
         /// found so callers can skip defensively rather than fail on unusual
         /// installs.
-        private func RefPackReferencePaths() IReadOnlyList[string] {
+        internal func RefPackReferencePaths() IReadOnlyList[string] {
             let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
             let dotnetRoot = Path.GetFullPath(Path.Combine(runtimeDir, "..", "..", ".."))
             let packsDir = Path.Combine(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref")

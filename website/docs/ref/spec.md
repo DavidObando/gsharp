@@ -337,6 +337,10 @@ An initializer-less `var` binds the named type's **zero value**: `0`/`false` for
 
 `let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`. Multi-target assignment is statement syntax over existing writable storage and inline `let` or `var` targets, which declare variables (`existing, let fresh = Pair()`), and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
 
+A property or indexer setter cannot write through a temporary known to be a struct (`GS0499`). This applies to simple and compound assignment. A constructor result of a CLR readonly struct is allowed. A store through a writable `ref` result is a write to the referenced storage, not a setter call.
+
+A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. An indexed write through a `let` field, and a compound indexed write through a `let` local or pattern variable, already work on a copy. A change to the struct itself is lost there; a change through a reference that the struct holds remains. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, members of the built-in `slice` and readonly slice types, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
+
 ### Discard
 
 Bare `_` is reserved and does not name a symbol. To spell an identifier whose
@@ -822,6 +826,10 @@ Structs use primary constructors and struct literals.
 Plain structs and data structs also support explicit `init(...)` constructors.
 Data structs also accept the existing `func init(...)` spelling and convenience constructors.
 Inline structs retain their primary-constructor-only form.
+Narrowing a nullable struct with a nil check gives a value, not writable storage
+inside the nullable slot. Assigning to a field, property, or indexer through that
+value reports `GS0499` rather than modifying a copy. To update the slot, copy its
+value into a `var`, modify that variable, and assign it back.
 An explicit constructor cannot duplicate its primary constructor's parameter signature (`GS0284`), including an empty data-struct primary list.
 
 Malformed base clauses, such as `class C : Base, (`, report syntax errors at the missing or unexpected tokens.
@@ -1166,6 +1174,8 @@ Argument conversions use the parameter type after substituting the receiver and 
 
 For overloads declared in G#, the compiler keeps the selection made by the 0.6.174 rules when they select one function and its arguments satisfy the current conversion rules. This check includes lambda result conversions and expression-tree targets. An inapplicable expression-tree overload does not prevent the released selection, and a quoted return conversion added after 0.6.174 does not make a historical choice valid. Otherwise the compiler uses the current applicability and ranking rules. This does not change how imported overloads are ranked.
 
+For two ordinary imported one-parameter overloads on the same type, an `(IEnumerable[T]) -> void` variable selects `Action[List[T]]` over `object` when the conversion can reuse the existing delegate. This includes `string`, `int32`, `object`, in-scope type parameters, and classes or structs declared in G#. The selected overload can change the type of the call expression. This rule does not prefer a different named delegate, change extension-method selection, or settle a tie between delegate targets.
+
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
 
 A G# type parameter can satisfy an imported non-generic base-class or interface constraint through its declared bounds, including bounds inherited through other type parameters. A top-level platform annotation on the argument does not prevent this check. For a constructed generic bound, nested reference annotations still participate in constraint comparison. An oblivious declaration does not relax the CLR's `class`, `struct`, or `new()` requirements.
@@ -1223,7 +1233,9 @@ InterfaceMethodDecl = "func" identifier "(" Parameters? ")" TypeClause? Function
 ```
 
 A field initializer or a base-constructor argument can be a block expression.
-Base-constructor arguments are evaluated in order before the call.
+Base-constructor arguments may name the selected constructor's parameters.
+Arguments are evaluated in source order before the call, even when named
+arguments appear in a different order from their parameters.
 
 An explicit interface implementation places its interface type immediately
 after the member keyword:
@@ -1630,6 +1642,8 @@ Generic instantiation uses brackets and bounded lookahead to distinguish type ar
 Function literals use `func` or `async func`. A trailing lambda can appear after an explicit call close-paren and is desugared into the final argument. G# also supports a dedicated arrow-lambda expression form: `(p1, p2) -> body`. Parameter types and the return type are **inferred** from the target delegate type; they may also be spelled explicitly (`(p1 T1, p2 T2) -> body`). A single-parameter lambda may drop the parentheses (`x -> body`). The body is either a single expression or a brace-delimited block. A block body is a statement block with an optional trailing value expression: an `if`-without-`else` and other void control-flow run as statements, `return` works anywhere, and the trailing expression (or `return`) supplies the lambda value (void when neither yields a value) — full parity with `func` literals. Arrow lambdas share the function-literal capture, lowering, and emit pipeline (closures, `ldftn`/`newobj`, delegate construction). A lambda can also convert to `System.Linq.Expressions.Expression[TDelegate]` when `TDelegate` is a delegate type (G# function type, named delegate, or imported CLR delegate). The conversion works in assignments, returns, and call arguments and emits a runtime expression tree. As in C#, when the lambda's return value needs a conversion that changes its representation to reach the delegate's return type (numeric, nullable, boxing or user-defined), the tree body contains that conversion: `(x uint32) -> x` against `Expression[Func[uint32, int64]]` has the body `Convert(x, Int64)`. A reference conversion (for example `string` to `object`) keeps the lambda's own body. Unsupported expression-tree constructs — statement-bodied lambdas, async/await, assignments, switch/pattern-heavy forms, throw expressions, null propagation, tuples, unsafe/byref/pointer shapes, collection initializers, map literals, and other constructs without a stable `System.Linq.Expressions` representation — report `GS0473`; an `Expression[T]` whose `T` is not delegate-like reports `GS0474`.
 
 When overloads differ in their expression-tree targets, overload resolution compares the delegate signatures inside the targets.
+
+When two applicable imported overloads on the same declaring type differ only in a delegate returning `Task[R]` or `ValueTask`, an async lambda whose expression body or trailing block value is a bare `nil` prefers `Task[R]` if `R` accepts `nil`. This does not change conversions of stored delegate values.
 An explicitly typed lambda parameter must match the corresponding expression-tree delegate parameter type.
 A lambda with a value-returning body prefers an applicable value-returning delegate over a `void` delegate with the same inputs.
 The lambda's return can also infer a type argument when the expression-tree target belongs to a single generic method.
@@ -2860,6 +2874,8 @@ positions:
 The surrounding `??` / conditional takes the **sibling** operand's type
 (`s ?? throw e` has the type of `s`'s underlying type; `cond ? a : throw e` has
 the type of `a`). The thrown operand must be a `System.Exception` (or derived),
+or a value of a type parameter that declares such a type as its class constraint or
+bound (an override has to state it again, because an inherited one does not count),
 exactly as for the throw statement; otherwise `GS0155` ("cannot convert … to
 System.Exception") is reported. The emitter lowers a throw-expression to the
 operand followed by CIL `throw`; because that never returns, the code after it
