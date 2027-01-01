@@ -1516,11 +1516,15 @@ internal shared class ClrOverloadResolution {
                         IsExpanded bool
                     )
                 ) -> !HasTierLambdaShape(form.Method, form.ParamTypes, form.Mapping, form.IsExpanded)
-                legacy.RemoveAll(RejectLambdaForm)
-                unmaterializedSpans?.RemoveAll(RejectLambdaForm)
-                applicable.RemoveAll(RejectLambdaForm)
-                for candidate in expandedCandidates {
-                    Expand(candidate).Forms.RemoveAll(RejectLambdaForm)
+                // A lambda shape only ranks tiers. With no other viable form, removing it would
+                // reject the call, so leave every candidate for ordinary overload resolution.
+                if forms.Count > 0 {
+                    legacy.RemoveAll(RejectLambdaForm)
+                    unmaterializedSpans?.RemoveAll(RejectLambdaForm)
+                    applicable.RemoveAll(RejectLambdaForm)
+                    for candidate in expandedCandidates {
+                        Expand(candidate).Forms.RemoveAll(RejectLambdaForm)
+                    }
                 }
                 let hasSpanAlternative = forms.Any(
                     form -> IsMaterializableSpanAlternative(form.Method, form.Conversions, staticRecoveryContext)

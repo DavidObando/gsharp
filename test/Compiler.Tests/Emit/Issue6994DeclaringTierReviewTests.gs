@@ -1,6 +1,7 @@
 package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Linq
 import Xunit
@@ -98,6 +99,44 @@ Console.WriteLine(SourceDerived().Sync(() -> (Math.Abs(number))))
                 "imported int\nsource int\n",
             fixture.Run(program)
         )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc, false)
+    @InlineData(MetadataModelMode.Mlc, true)
+    @InlineData(MetadataModelMode.Handles, false)
+    @InlineData(MetadataModelMode.Handles, true)
+    func AValueLambdaKeepsItsOnlyViableImportedTarget(mode MetadataModelMode, explicitReferences bool) {
+        using let metadata = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`using System;
+namespace TierReview {
+    public class Base {
+        public string Sync(int x) => "int";
+        public string Pack(int x) => "int";
+        public string Branch(Func<int> f) => "func";
+        public string this[int x] => "int";
+    }
+    public class Derived : Base {
+        public string Sync(Action f) => "action";
+        public string Pack(params Action[] f) => "params action";
+        public string Branch(Action f) => "action";
+        public string this[Action f] => "index action";
+    }
+}`, "TierReview")
+        let program = fixture.Compile(`import System
+import TierReview
+func Count() int32 -> 1
+var flag = true
+Console.WriteLine(Derived().Sync(() -> 5))
+Console.WriteLine(Derived().Pack(() -> 5))
+Console.WriteLine(Derived()[() -> 5])
+Console.WriteLine(Derived().Sync(() -> { if flag { Count() } else { Count() } }))
+Console.WriteLine(Derived().Sync(() -> { switch 1 { case 1 { Count() } default { Count() } } }))
+Console.WriteLine(Derived().Branch(() -> { if flag { Console.Write("") } else { Console.Write("") } }))
+`, "TierOnlyViableLambda", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + producer).ToArray())
+        IlVerifier.Verify(program, []string{producer})
+        Assert.Equal("action\nparams action\nindex action\naction\naction\naction\n", fixture.Run(program))
     }
 
     @Fact
