@@ -742,7 +742,8 @@ internal partial class DeclarationBinder {
     internal func ValidateInteropDeclarations(
         functions ImmutableArray[FunctionSymbol],
         structs ImmutableArray[StructSymbol],
-        interfaces ImmutableArray[InterfaceSymbol]
+        interfaces ImmutableArray[InterfaceSymbol],
+        runtimeMarshallingDisabled bool
     ) {
         let checkedFields = HashSet[FieldSymbol](ReferenceEqualityComparer.Instance)
         let bindField = (field FieldSymbol?) -> {
@@ -771,7 +772,7 @@ internal partial class DeclarationBinder {
         let checkedFunctions = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
         let validateFunction = (function FunctionSymbol) -> {
             if checkedFunctions.Add(function) {
-                ValidateInteropFunction(function, detector)
+                ValidateInteropFunction(function, detector, runtimeMarshallingDisabled)
             }
         }
         for function in functions {
@@ -793,8 +794,12 @@ internal partial class DeclarationBinder {
         }
     }
 
-    internal func ValidateInteropFunction(function FunctionSymbol, detector BlittableDetector) {
-        PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics)
+    internal func ValidateInteropFunction(
+        function FunctionSymbol,
+        detector BlittableDetector,
+        runtimeMarshallingDisabled bool
+    ) {
+        PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics, runtimeMarshallingDisabled)
         ValidateUnmanagedCallersOnly(function, detector)
     }
 
@@ -1160,6 +1165,7 @@ internal partial class DeclarationBinder {
                 symbol.HasDefaultConstructorConstraint = false
                 symbol.HasUnmanagedConstraint = false
                 symbol.HasInvalidConstraint = false
+                symbol.HasUnknownInheritedBound = false
                 symbol.InheritedBound = nil
             }
             return existingSymbols
@@ -2381,8 +2387,9 @@ internal partial class DeclarationBinder {
             for var i = 0; i < overridden.Length; i++ {
                 var bound TypeSymbol? = overridden[i]
                 while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(bound) is TypeParameterSymbol parameter &&
-                    overridden.Contains(parameter) {
-                    overriding[i].HasInvalidConstraint |= parameter.HasInvalidConstraint
+                    substitution.ContainsKey(parameter) {
+                    overriding[i].HasUnknownInheritedBound |= parameter.HasInvalidConstraint ||
+                        parameter.HasUnknownInheritedBound
                     bound = parameter.Bound
                 }
                 overriding[i].InheritedBound = if bound is {} end {
@@ -2423,7 +2430,7 @@ internal partial class DeclarationBinder {
 
         private func MarkBoundsUnknown(typeParameters ImmutableArray[TypeParameterSymbol]) {
             for parameter in typeParameters {
-                parameter.HasInvalidConstraint = true
+                parameter.HasUnknownInheritedBound = true
             }
         }
 
