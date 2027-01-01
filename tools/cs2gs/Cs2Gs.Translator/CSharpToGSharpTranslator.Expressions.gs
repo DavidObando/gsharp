@@ -3625,7 +3625,7 @@ partial class CSharpToGSharpTranslator {
                     if !this.TryDeriveReceiverSnapshotName(storage, out temp) {
                         this.context.ReportUnsupported(
                             storage,
-                            "this struct property receiver needs a copy, but its camel-case local name is not usable here."
+                            "this struct property receiver needs a copy, but its source-derived local names are not usable here."
                         )
                         result = value
                         return true
@@ -3837,7 +3837,7 @@ partial class CSharpToGSharpTranslator {
         )
 
         // The snapshot local takes the camel-case form of the member that it copies.
-        // Only its initializer shares the local's block. Thus only a use there can collide.
+        // The second form adds "Value". Only the initializer shares the local's block.
         private func TryDeriveReceiverSnapshotName(
             storage Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             out name string
@@ -3847,25 +3847,31 @@ partial class CSharpToGSharpTranslator {
             if symbol == nil {
                 return false
             }
-            let candidate = LowercaseFirstLetter(symbol.Name)
-            if GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxFacts
-                .IsReservedIdentifier(candidate, IdentifierNameContext.Local) ||
+            let used = HashSet[string](
                 storage
                     .DescendantTokens()
-                    .Any(
+                    .Where(
                         (token Microsoft.CodeAnalysis.SyntaxToken) -> token.IsKind(
                             Microsoft.CodeAnalysis.CSharp.SyntaxKind.IdentifierToken
-                        ) &&
-                            this.nameAllocator.GetName(token.ValueText) == candidate
-                    ) {
-                return false
+                        )
+                    )
+                    .Select((token Microsoft.CodeAnalysis.SyntaxToken) -> this.nameAllocator.GetName(token.ValueText)),
+                StringComparer.Ordinal
+            )
+            let stem = LowercaseFirstLetter(symbol.Name)
+            for candidate in[]string{stem, stem + "Value"} {
+                if !used.Contains(candidate) &&
+                    !GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SyntaxFacts
+                        .IsReservedIdentifier(candidate, IdentifierNameContext.Local) {
+                    name = candidate
+                    return true
+                }
             }
-            name = candidate
-            return true
+            return false
         }
 
         private func ReceiverReadsOwnAutoPropertyValue(operation IOperation?, position int32) bool {

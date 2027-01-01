@@ -96,15 +96,50 @@ public static class Demo {
     }
 
     @Fact
+    func CollidingSnapshotNamesUseTheValueForm() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public struct Meter {
+    public int Value;
+    public readonly int Read(int argument) => Value * 10 + argument;
+}
+public class Owner {
+    public Meter current { get; set; }
+    public Meter Default { get; set; }
+    public Meter Color { get; set; }
+    static Meter Make(int v) => new Meter { Value = v };
+    int ReplaceLower() { current = Make(7); return 7; }
+    int ReplaceKeyword() { Default = Make(7); return 7; }
+    static int ReplaceColor(Owner owner) { owner.Color = Make(7); return 7; }
+    public string Run() {
+        current = Make(1);
+        Default = Make(1);
+        var color = new Owner { Color = Make(1) };
+        var lower = current.Read(ReplaceLower());
+        var keyword = Default.Read(ReplaceKeyword());
+        var receiver = color.Color.Read(ReplaceColor(color));
+        return $"{lower}:{keyword}:{receiver}";
+    }
+}
+public static class Demo {
+    public static string Run() => new Owner().Run();
+}
+`, expectedOutput: "17:17:17", strictIl: true)
+        Assert.Contains("let currentValue = ", translated)
+        Assert.Contains("let defaultValue = ", translated)
+        Assert.Contains("let colorValue = ", translated)
+        Assert.DoesNotContain("__", translated)
+    }
+
+    @Fact
     func SnapshotNameInUseIsUnsupportedInsteadOfSynthesized() {
         let tree = CSharpSyntaxTree.ParseText(`
 public struct Meter {
     public readonly int Read(int argument) => argument;
 }
 public class Owner {
-    public Meter Current { get; set; }
+    public Meter current { get; set; }
     static int Next() => 7;
-    public int Run(Owner current) => current.Current.Read(Next());
+    public int Run(Owner currentValue) => currentValue.current.Read(Next());
 }
 `, path: "Snippet.cs")
         let compilation = CSharpCompilation.Create(
@@ -124,7 +159,7 @@ public class Owner {
             context.Diagnostics,
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
-        Assert.Contains("camel-case local name is not usable here", diagnostic.Message)
+        Assert.Contains("source-derived local names are not usable here", diagnostic.Message)
         Assert.DoesNotContain("__", printed)
     }
 }
