@@ -3127,6 +3127,13 @@ internal class ConversionClassifier {
                         HasIncompatibleStoredDelegateSlots(argument, rejectionTargetType) {
                         Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
                         rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        !argument.Type.IsValueTypeNullable &&
+                        rejectionTargetType.TryGetValueNullableUnderlying(out var liftUnderlying) &&
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, liftUnderlying) {
+                        // The selected slot requires a different value representation.
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, rejectionTargetType) != nil &&
                         TryApplyUserDefinedImplicitArgumentConversion(
                             argument,
