@@ -60,6 +60,64 @@ struct S {
     }
 
     @Fact
+    func ArrayElementWritesThroughTheCopy_StayAllowed() {
+        Check(`import System
+struct P {
+    var x int32
+    func Set() { x += 1 }
+}
+struct S {
+    var a [2]P
+    var b [2]int32
+    func Poke() { a[0].x += 100 }
+    func Run() {
+        let f = () -> {
+            a[0].x = 5
+            a[1].Set()
+            b[0] = 7
+            b[1] += 4
+            Poke()
+        }
+        f()
+        Console.Write("${a[0].x},${a[1].x},${b[0]},${b[1]}")
+    }
+}
+var s = S{a: [2]P{P{}, P{}}, b: [2]int32{0, 0}}
+s.Run()
+`, "105,1,7,4")
+    }
+
+    @Fact
+    func ReadsThroughAGetterThatWrites_StayAllowed() {
+        Check(`import System
+struct S {
+    var c int32
+    prop V int32 {
+        get {
+            if c == 0 { c = 42 }
+            return c
+        }
+    }
+    prop this[i int32] int32 {
+        get {
+            if c == 0 { c = 7 }
+            return c + i
+        }
+    }
+    func Cached() int32 -> V
+    func Run() {
+        let direct = () -> V
+        let indexed = () -> this[1]
+        let nested = () -> Cached()
+        Console.Write("${direct()},${indexed()},${nested()},${c}")
+    }
+}
+var s = S{}
+s.Run()
+`, "42,8,42,0")
+    }
+
+    @Fact
     func ReadsLocalCopiesAndClassReceivers_StayAllowed() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, diagnostics) = fixture.TryCompile(`import System
@@ -96,5 +154,16 @@ C().Run()
         let path = Path.Combine(fixture.Directory, "receiver.dll")
         IlVerifier.Verify(path)
         Assert.Equal("1211", fixture.Run(path))
+    }
+
+    shared {
+        private func Check(source string, expected string) {
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let (code, diagnostics) = fixture.TryCompile(source, "receiver", true)
+            Assert.True(code == 0, diagnostics)
+            let path = Path.Combine(fixture.Directory, "receiver.dll")
+            IlVerifier.Verify(path)
+            Assert.Equal(expected, fixture.Run(path))
+        }
     }
 }

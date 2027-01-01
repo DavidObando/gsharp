@@ -19,14 +19,15 @@ internal shared class ReadonlyReceiverDiagnostics {
         diagnostics ImmutableArray[Diagnostic].Builder
     ) {
         let bag = DiagnosticBag()
-        let effects = ReceiverEffects(bodies)
+        let effects = ReceiverEffects(bodies, false)
+        let copyEffects = ReceiverEffects(bodies, true)
         let locations = HashSet[(TextLocation, string)]()
         for (fn, body) in bodies {
             CallWalker(effects, bag, locations, fn).VisitStatement(body.PreEmitAnalysisBody ?? body)
             if fn.ThisParameter is {} receiver &&
                 RefCapabilities.IsImplicitThisParameter(receiver) &&
                 receiver.Type is StructSymbol{IsClass: false} {
-                ClosureFinder(receiver, effects, bag, locations).VisitStatement(body.PreEmitAnalysisBody ?? body)
+                ClosureFinder(receiver, copyEffects, bag, locations).VisitStatement(body.PreEmitAnalysisBody ?? body)
             }
         }
         CallWalker(effects, bag, locations, nil).VisitStatement(entry.PreEmitAnalysisBody ?? entry)
@@ -137,7 +138,8 @@ internal shared class ReadonlyReceiverDiagnostics {
         return false
     }
 
-    private class ReceiverEffects(bodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement]) {
+    // `onCopy` summarizes writes that a shallow copy of the receiver loses (issue #7344).
+    private class ReceiverEffects(bodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement], onCopy bool) {
         private let summaries Dictionary[FunctionSymbol, EffectWalker] = Dictionary[FunctionSymbol, EffectWalker]()
 
         internal func Get(method FunctionSymbol) ReceiverEffect {
@@ -167,7 +169,7 @@ internal shared class ReadonlyReceiverDiagnostics {
                     continue
                 }
                 if !summaries.TryGetValue(definition, out var summary) {
-                    summary = EffectWalker(receiver)
+                    summary = EffectWalker(receiver, onCopy)
                     summary.VisitStatement(body.PreEmitAnalysisBody ?? body)
                     summaries.Add(definition, summary)
                 }
@@ -213,7 +215,7 @@ internal shared class ReadonlyReceiverDiagnostics {
         }
     }
 
-    private open class EffectWalker(receiver ParameterSymbol) : ReceiverWalker {
+    private open class EffectWalker(receiver ParameterSymbol, onCopy bool) : ReceiverWalker {
         internal var Writes bool
         internal var Unknown bool
         internal let Callees List[FunctionSymbol] = List[FunctionSymbol]()
@@ -232,7 +234,9 @@ internal shared class ReadonlyReceiverDiagnostics {
                 case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: var owner}:
                 IsOwnStorage(owner)
                 case tuple is BoundTupleElementAccessExpression: IsOwnStorage(tuple.Receiver)
-                case index is BoundIndexExpression when index.Target.Type is ArrayTypeSymbol: IsOwnStorage(index.Target)
+                // A copy of the receiver shares each array with the original.
+                case index is BoundIndexExpression when !onCopy && index.Target.Type is ArrayTypeSymbol:
+                IsOwnStorage(index.Target)
                 case address is BoundAddressOfExpression: IsOwnStorage(address.Operand)
                 case reference is BoundManagedReferenceExpression: IsOwnStorage(reference.Location)
                 case dereference is BoundDereferenceExpression: IsOwnStorage(dereference.Operand)
@@ -252,7 +256,7 @@ internal shared class ReadonlyReceiverDiagnostics {
                         (if write.Target != nil { BoundVariableExpression(nil, write.Target) } else { nil })
                     if target != nil {
                         let original = OriginalReceiver(target)
-                        Writes |= (original.Type is ArrayTypeSymbol && IsOwnStorage(original)) ||
+                        Writes |= (!onCopy && original.Type is ArrayTypeSymbol && IsOwnStorage(original)) ||
                             (
                                 ExpressionBinder.TryGetFixedBufferFieldAccess(original, out var buffer) &&
                                     IsOwnStorage(buffer)
@@ -282,10 +286,14 @@ internal shared class ReadonlyReceiverDiagnostics {
                     Unknown = true
                 }
                 case change is BoundClrEventSubscriptionExpression when IsOwnStorage(change.Receiver): Unknown = true
-                case call is BoundUserInstanceCallExpression when IsOwnStorage(call.Receiver): Callees.Add(call.Method)
+                // A read stays legal in a closure, even if its getter writes.
+                case call is BoundUserInstanceCallExpression when IsOwnStorage(call.Receiver) &&
+                    !(onCopy && call.Syntax is IndexExpressionSyntax):
+                Callees.Add(call.Method)
                 case call is BoundImportedInstanceCallExpression when IsOwnStorage(call.Receiver):
                 Unknown |= !RefCapabilities.IsReadOnlyMethod(call.Method)
-                case property is BoundPropertyAccessExpression when !property.Property.IsAutoProperty &&
+                case property is BoundPropertyAccessExpression when !onCopy &&
+                    !property.Property.IsAutoProperty &&
                     property.Property.GetterSymbol is {} getter &&
                     IsOwnStorage(property.Receiver):
                 Callees.Add(getter)
@@ -339,7 +347,7 @@ internal shared class ReadonlyReceiverDiagnostics {
         effects ReceiverEffects,
         diagnostics DiagnosticBag,
         locations HashSet[(TextLocation, string)]
-    ) : EffectWalker(receiver) {
+    ) : EffectWalker(receiver, true) {
         override func VisitExpression(node BoundExpression?) {
             if node is BoundFunctionLiteralExpression literal {
                 VisitStatement(literal.Body)
