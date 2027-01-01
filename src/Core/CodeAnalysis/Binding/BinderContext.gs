@@ -61,6 +61,12 @@ internal class BinderContext {
     /// semantics.
     var DeferTargetlessConditional bool
 
+    /// Issue #7336: the `??` expressions bound without a target whose left operand typed a bare
+    /// `default` from a type-parameter sibling. That `default` is a zero for a value type argument,
+    /// but nil when the expression has a target such as `object`, so a conversion to such a
+    /// target binds the expression again.
+    let SiblingTypedDefaultCoalesces HashSet[SyntaxNode] = HashSet[SyntaxNode]()
+
     /// Counter used to allocate unique synthetic-local names for general
     /// binder-introduced temporaries. Mutated in place by callers via
     /// (cref:System.Threading.Interlocked.Increment(ref int)).

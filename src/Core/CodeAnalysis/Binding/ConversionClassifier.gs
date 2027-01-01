@@ -1171,6 +1171,9 @@ internal class ConversionClassifier {
                 rebind()
             }
         }
+        if TryRebindSiblingTypedDefaultCoalesce(expression, type, out var retargeted) {
+            return retargeted
+        }
         // Issue #1018: a throw-expression has the bottom (`never`) type and is
         // implicitly convertible to any target. Return it unwrapped — there is
         // no value to convert, and wrapping it in a BoundConversionExpression
@@ -5103,6 +5106,87 @@ internal class ConversionClassifier {
             return true
         }
         return false
+    }
+
+    /// Issue #7336: binds a `??` argument again when its target gives the bare `default` in its
+    /// left operand another value than the sibling type did (see
+    /// (cref:BinderContext.SiblingTypedDefaultCoalesces)). Overload resolution and inference
+    /// have already used the natural type. A target with a type parameter keeps it.
+    private func TryRebindSiblingTypedDefaultCoalesce(
+        value BoundExpression,
+        targetType TypeSymbol?,
+        @NotNullWhen(true) out rebound BoundExpression?
+    ) bool {
+        rebound = nil
+        if binderCtx.SiblingTypedDefaultCoalesces.Count == 0 ||
+            targetType == nil ||
+            targetType == TypeSymbol.Error ||
+            targetType == TypeSymbol.Void ||
+            TypeSymbol.ContainsTypeParameter(targetType) ||
+            value is BoundErrorExpression ||
+            !(value.Syntax is ExpressionSyntax syntax) ||
+            !(FindSiblingTypedDefaultCoalesce(syntax) is {} coalesce) ||
+            !Conversion.Classify(value.Type, targetType).IsImplicit {
+            return false
+        }
+        // The new binding must not come back here for the same expression.
+        binderCtx.SiblingTypedDefaultCoalesces.Remove(coalesce)
+        try {
+            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntax, targetType)
+            rebound = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntax, rebind)
+            } else {
+                rebind()
+            }
+        } finally {
+            binderCtx.SiblingTypedDefaultCoalesces.Add(coalesce)
+        }
+        return true
+    }
+
+    /// Finds a recorded `??` among the expressions that can supply the value of [`syntax`](paramref).
+    private func FindSiblingTypedDefaultCoalesce(syntax ExpressionSyntax?) ExpressionSyntax? {
+        switch syntax {
+            case parenthesized is ParenthesizedExpressionSyntax {
+                return FindSiblingTypedDefaultCoalesce(parenthesized.Expression)
+            }
+            case checkedExpression is CheckedExpressionSyntax {
+                return FindSiblingTypedDefaultCoalesce(checkedExpression.Expression)
+            }
+            case block is BlockExpressionSyntax {
+                return FindSiblingTypedDefaultCoalesce(block.Expression)
+            }
+            case conditional is ConditionalExpressionSyntax {
+                return FindSiblingTypedDefaultCoalesce(conditional.WhenTrue) ??
+                    FindSiblingTypedDefaultCoalesce(conditional.WhenFalse)
+            }
+            case ifExpression is IfExpressionSyntax {
+                return FindSiblingTypedDefaultCoalesce(ifExpression.ThenBlock) ??
+                    FindSiblingTypedDefaultCoalesce(ifExpression.ElseExpression)
+            }
+            case ifLetExpression is IfLetExpressionSyntax {
+                return FindSiblingTypedDefaultCoalesce(ifLetExpression.ThenBlock) ??
+                    FindSiblingTypedDefaultCoalesce(ifLetExpression.ElseExpression)
+            }
+            case switchExpression is SwitchExpressionSyntax {
+                for arm in switchExpression.Arms {
+                    if FindSiblingTypedDefaultCoalesce(arm.Result) is {} found {
+                        return found
+                    }
+                }
+                return nil
+            }
+            case binary is BinaryExpressionSyntax when binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken {
+                return if binderCtx.SiblingTypedDefaultCoalesces.Contains(binary) {
+                    binary
+                } else {
+                    FindSiblingTypedDefaultCoalesce(binary.Left) ?? FindSiblingTypedDefaultCoalesce(binary.Right)
+                }
+            }
+            default {
+                return nil
+            }
+        }
     }
 
     /// Issue #4400 (ADR-0060 amendment): binds an argument written WITHOUT a
