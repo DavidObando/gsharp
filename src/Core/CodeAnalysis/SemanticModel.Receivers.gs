@@ -957,7 +957,8 @@ partial class SemanticModel {
             } else if current is BoundConversionExpression conversion &&
                 IsSynthesizedWrapper(conversion, conversion.Expression) {
                 current = conversion.Expression
-            } else if current is BoundClrConversionCallExpression operatorCall && IsUnwrittenOperatorCall(operatorCall) {
+            } else if current is BoundClrConversionCallExpression operatorCall &&
+                IsUnwrittenOperatorCall(operatorCall) {
                 current = operatorCall.Source
             } else if current is BoundNullConditionalAccessExpression hop {
                 // The member a `?.` hop reads is its non-nil access.
