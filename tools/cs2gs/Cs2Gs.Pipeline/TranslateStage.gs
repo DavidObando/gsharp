@@ -1247,7 +1247,8 @@ class TranslateStage : IMigrationStage {
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId ||
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId ||
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.PragmaSuppressionDroppedDiagnosticId ||
-            diagnostic.DiagnosticId == CSharpToGSharpTranslator.FixedSelectorNullDiagnosticId
+            diagnostic.DiagnosticId == CSharpToGSharpTranslator.FixedSelectorNullDiagnosticId ||
+            diagnostic.DiagnosticId == CSharpToGSharpTranslator.QuotedDelegateDiagnosticId
 
         /// True for an ordinary C# compiler error (`CS####`). cs2gs's own
         /// loader diagnostics share the `CS` prefix (`CS2GS0001`

@@ -9335,19 +9335,62 @@ partial class CSharpToGSharpTranslator {
                 if !this.IsEmittedScopeCandidate(read, scope_, excludeNested: true) {
                     return false
                 }
+                let gotoIndex = this.GetScopeGotoIndex(scope_)
+                if argument.Parent?.Parent is not InvocationExpressionSyntax invocation ||
+                    gotoIndex.HasLabels ||
+                    gotoIndex.Jumps.Count > 0 {
+                    return true
+                }
+                if this.InferredOutJoinProvesNonNull(invocation, !maybeNullWhen, local, read, scope_) {
+                    return false
+                }
                 // A fixed declared type does not establish the postcondition of the call.
                 // Reuse the same guard regions and invalidation as ordinary smart casts.
-                return argument.Parent?.Parent is not InvocationExpressionSyntax invocation ||
-                    !this
-                        .ComputeBooleanFlowRegions(invocation, !maybeNullWhen)
-                        .Any((region SyntaxNode) -> region.Span.Contains(read.Span)) ||
-                    this.GetScopeGotoIndex(scope_).HasLabels ||
-                    this.GetScopeGotoIndex(scope_).Jumps.Count > 0 ||
+                return !this
+                    .ComputeBooleanFlowRegions(invocation, !maybeNullWhen)
+                    .Any((region SyntaxNode) -> region.Span.Contains(read.Span)) ||
                     this.ClosureAssignedLocalLosesNarrowing(local, invocation, read, scope_) ||
                     this.SymbolIsWrittenBetween(local, invocation, read, scope_) ||
                     this.HasLoopCarriedWrite(read, local, scope_, invocation)
             }
             return false
+        }
+
+        private func InferredOutJoinProvesNonNull(
+            invocation InvocationExpressionSyntax,
+            nonNullWhen bool,
+            local ILocalSymbol,
+            read IdentifierNameSyntax,
+            $scope SyntaxNode
+        ) bool {
+            var condition = WalkUpParentheses(invocation)
+            var nonNullOnTrue = nonNullWhen
+            while condition.Parent is PrefixUnaryExpressionSyntax negation &&
+                negation.IsKind(SyntaxKind.LogicalNotExpression) {
+                condition = WalkUpParentheses(negation)
+                nonNullOnTrue = !nonNullOnTrue
+            }
+            if condition.Parent is not IfStatementSyntax conditional ||
+                conditional.Condition != condition ||
+                conditional.Span.End > read.SpanStart {
+                return false
+            }
+            let following = List[SyntaxNode]()
+            AddFollowingStatements(conditional, following)
+            if !following.Any((region SyntaxNode) -> region.Span.Contains(read.Span)) {
+                return false
+            }
+            // Seed only the arm where the out call guarantees a non-null result.
+            let proof = this.GetGSharpAssignmentNarrowingProof(
+                conditional,
+                local,
+                read,
+                $scope,
+                nil,
+                requireRuntimeNonNullProof: false,
+                outConditionNonNullOnTrue: nonNullOnTrue
+            )
+            return proof != nil && this.AssignmentNarrowingSurvivesToRead(local, proof, read, read, $scope)
         }
 
         private func ExplicitOutParameter(argument ArgumentSyntax) IParameterSymbol? ->

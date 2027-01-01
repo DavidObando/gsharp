@@ -549,7 +549,8 @@ partial class CSharpToGSharpTranslator {
             use ExpressionSyntax,
             $scope SyntaxNode,
             inherited SyntaxNode?,
-            requireRuntimeNonNullProof bool
+            requireRuntimeNonNullProof bool,
+            outConditionNonNullOnTrue bool? = nil
         ) SyntaxNode? {
             CompilationMeasurements.Count("translation.assignment_narrowing_statement_visits")
             if statement is LocalFunctionStatementSyntax || this.IsDroppedStatementOrLoopClause(statement) {
@@ -656,10 +657,15 @@ partial class CSharpToGSharpTranslator {
                     symbol,
                     use,
                     $scope,
-                    if this.IsNonNullCheckOf(conditional.Condition, symbol) { conditional.Condition } else { entry },
+                    if outConditionNonNullOnTrue == true || this.IsNonNullCheckOf(conditional.Condition, symbol) {
+                        conditional.Condition
+                    } else {
+                        entry
+                    },
                     requireRuntimeNonNullProof
                 )
-                let elseEntry = if this.IsNullCheckOf(conditional.Condition, symbol) {
+                let elseEntry = if outConditionNonNullOnTrue == false ||
+                    this.IsNullCheckOf(conditional.Condition, symbol) {
                     cast[SyntaxNode](conditional.Condition)
                 } else {
                     entry
