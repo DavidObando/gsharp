@@ -353,11 +353,13 @@ internal shared class ReadonlyReceiverDiagnostics {
         }
 
         protected override func Classified(node BoundExpression?) {
-            var writes = Writes
+            // A field of an imported struct is a certain write, unlike its other members.
+            var writes = Writes || (Unknown && node is BoundClrPropertyAssignmentExpression{Member: FieldInfo})
             for callee in Callees {
                 writes = writes || effects.Get(callee) == ReceiverEffect.Writes
             }
             Writes = false
+            Unknown = false
             Callees.Clear()
             if writes &&
                 node?.Syntax is {} syntax &&

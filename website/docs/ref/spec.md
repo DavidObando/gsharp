@@ -341,8 +341,6 @@ A property or indexer setter cannot write through a temporary known to be a stru
 
 A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
 
-A closure in a struct method holds a copy of `this`. A field or property write, an event subscription, or a call to a source method that writes its receiver reports `GS9012` inside the closure. Reads are allowed; they see the value at the time the closure was made.
-
 ### Discard
 
 Bare `_` is reserved and does not name a symbol. To spell an identifier whose
@@ -2152,6 +2150,8 @@ default: "nonpositive"
 ### Lambda expressions
 
 `->` introduces a lambda expression. The **canonical** form omits parameter and return types and lets them be **inferred** from the expected delegate type at the use site: `(x) -> x + 1`, `(a, b) -> a + b`. A single-parameter lambda may drop the parentheses entirely: `x -> x + 1`. Parameter types may also be spelled explicitly when desired (`(x int32) -> x + 1`). The body is either a single expression or a brace-delimited block. A block body is a **statement block with an optional trailing value expression**: control-flow statements — including an `if` *without* a matching `else` — run as void statements, explicit `return` statements work anywhere, and a trailing expression (or `return`) supplies the lambda value. The last item is read by the same rule as in every [block expression](#general-block-expressions): a final `if … else …`, `if let … else …`, nested `{ … }` or colon-arm `switch` is the trailing value. A block with no value-producing trailing expression and no value `return` is a **void** (`Action`-like) lambda; so is one whose trailing value is void. An expression body whose value may be void follows the [discarded-position rule](#if-expressions): `(c) -> if c { Log() }` is a void lambda. This brings block-bodied arrow lambdas to full parity with `func` literals while keeping the concise trailing-value form. Lambdas may capture outer locals; the closure machinery is shared with `func` literals.
+
+A closure in a struct method holds a copy of `this`. A field or property write, an event subscription, or a call to a source method that writes its receiver reports `GS9012` inside the closure. Reads are allowed; they see the value at the time the closure was made.
 
 ```gsharp
 // hide-start

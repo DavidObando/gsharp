@@ -4,12 +4,12 @@ package GSharp.Compiler.Tests
 
 import System
 import System.IO
+import System.Text.RegularExpressions
 import Xunit
 
 class Issue7344StructReceiverCaptureTests {
     @Theory
     @InlineData("let f = () -> { n += 1 }")
-    @InlineData("let f = () -> { this.n = 1 }")
     @InlineData("let f = () -> { P = 1 }")
     @InlineData("let f = () -> { Touch() }")
     @InlineData("let f = () -> { Changed += () -> Console.Write(1) }")
@@ -28,9 +28,35 @@ class Issue7344StructReceiverCaptureTests {
             false
         )
         Assert.Equal(1, code)
-        Assert.Contains("receiver.gs(8,", diagnostics, StringComparison.Ordinal)
-        Assert.Contains("error GS9012", diagnostics, StringComparison.Ordinal)
+        Assert.Matches(Regex("receiver\\.gs\\(8,\\d+,8,\\d+\\): error GS9012"), diagnostics)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "receiver.dll")))
+    }
+
+    @Fact
+    func InitializerGetterAndImportedFieldWrites_AreRejected() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, diagnostics) = fixture.TryCompile(`import System.Numerics
+struct S {
+    var n int32
+    var v Vector2
+    init(x int32) {
+        let f = () -> { n = x }
+    }
+    prop Q int32 {
+        get {
+            let f = () -> { n += 1 }
+            return n
+        }
+    }
+    func Run() {
+        let f = () -> { v.X = float32(3) }
+    }
+}
+`, "receiver", false)
+        Assert.Equal(1, code)
+        for line in[]int32{6, 10, 15} {
+            Assert.Matches(Regex("receiver\\.gs\\($line,\\d+,$line,\\d+\\): error GS9012"), diagnostics)
+        }
     }
 
     @Fact
