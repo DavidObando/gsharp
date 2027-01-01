@@ -796,14 +796,23 @@ partial class CSharpToGSharpTranslator {
                     constantValue <= uint32(int32.MaxValue) {
                     return nil
                 }
-                let width = if SymbolEqualityComparer.Default.Equals(from, UnwrapNullable(from)) {
+                var storage = value
+                var storageType = from
+                // A non-nullable destination reads the value first. The lifted form is a block,
+                // which an expression tree cannot contain.
+                if SymbolEqualityComparer.Default.Equals(to, UnwrapNullable(to)) &&
+                    !SymbolEqualityComparer.Default.Equals(from, UnwrapNullable(from)) {
+                    storage = MemberAccessExpression(value, "Value")
+                    storageType = UnwrapNullable(from)
+                }
+                let width = if SymbolEqualityComparer.Default.Equals(storageType, UnwrapNullable(storageType)) {
                     unsignedWidth
                 } else {
                     this.NullableOperatorType(unsignedWidth)
                 }
                 // Reinterpret storage as uint32 before the C# numeric conversion, even in a checked context.
                 let unsigned = CheckedExpression(
-                    this.ConvertNumericWidth(value, from, width, location),
+                    this.ConvertNumericWidth(storage, storageType, width, location),
                     isChecked: false
                 )
                 return if SymbolEqualityComparer.Default.Equals(width, to) {

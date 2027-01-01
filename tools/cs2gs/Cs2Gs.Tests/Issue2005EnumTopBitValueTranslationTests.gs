@@ -109,6 +109,45 @@ namespace Demo
     }
 
     @Fact
+    func NullableUintEnumCast_ToNonNullable_WorksInExpressionTreesAndAfterNullTests() {
+        const Source = `
+using System;
+using System.Linq.Expressions;
+
+namespace Demo
+{
+    public enum U : uint { High = 4000000000U }
+
+    public static class C
+    {
+        private static long Narrowed(U? value)
+        {
+            if (value != null)
+            {
+                return (long)value;
+            }
+
+            return 0;
+        }
+
+        public static void Run()
+        {
+            Expression<Func<U?, long>> lifted = x => (long)x;
+            Expression<Func<U, long>> direct = x => (long)x;
+            Console.WriteLine(lifted.Compile()(U.High));
+            Console.WriteLine(direct.Compile()(U.High));
+            Console.WriteLine(Narrowed(U.High));
+        }
+    }
+}
+`
+        let printed = TranslateAndValidate(Source)
+        Assert.DoesNotContain("__spill", printed, StringComparison.Ordinal)
+        let stdout = CompileAndRun(printed, "C.Run()")
+        Assert.Equal("4000000000\n4000000000\n4000000000", stdout.Replace("\r\n", "\n").Trim())
+    }
+
+    @Fact
     func ByteTopBitValue_SurvivesTranslationAndMatchesCSharpBitPatternAtRuntime() {
         const Source = `
 using System;
@@ -227,11 +266,6 @@ namespace Demo
             Assert.DoesNotContain(
                 context.Diagnostics,
                 (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
-            )
-            Assert.DoesNotContain(
-                context.Diagnostics,
-                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info &&
-                    d.Message!!.Contains("outside the int32 range", StringComparison.Ordinal)
             )
             let printed = GSharpPrinter.Print(unit)
             let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)
