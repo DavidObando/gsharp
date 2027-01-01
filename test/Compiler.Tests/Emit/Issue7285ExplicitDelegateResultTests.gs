@@ -22,6 +22,8 @@ public static class G {
     public static R Z<R>(Func<R> f) => f();
     public static R X<T, R>(T x, Expression<Func<T, R>> f) => f.Compile()(x);
     public static R A<T, R>(T x, Func<T, R> f) => f(x);
+    public static string P<T, R>(T x, Func<T, R> f) => "R";
+    public static string P<T, R>(T x, Func<T, long> f) => "long";
 }
 `
 
@@ -33,6 +35,12 @@ public static class G {
     @InlineData("G.A[int32, uint8](3, (x int32) -> (switch x { case 3: 7 default: 8 }))")
     func ExplicitImportedDelegate_ConvertsTheLiteralResult(call string) {
         AssertPrints("Console.WriteLine($call)", "7\n")
+    }
+
+    /// The generic result is now applicable, and it is the better one, as in C#.
+    @Fact
+    func BranchyBody_PrefersTheExplicitResultToAWiderOne() {
+        AssertPrints("Console.WriteLine(G.P[int32, uint8](3, (x int32) -> switch x { case 3: 7 default: 8 }))", "R\n")
     }
 
     /// A constant in an expression tree has the result type, as in C#. No `Convert` node surrounds it.

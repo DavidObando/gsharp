@@ -2096,6 +2096,9 @@ internal partial class ExpressionBinder {
         }
     }
 
+    /// The lambda body that takes the result type of its target. See (cref:BindLambdaWithTargetTypedBody).
+    private var targetTypedLambdaBody ExpressionSyntax? = nil
+
     /// ADR-0074 / issue #714: binds the body of an arrow lambda
     /// `(p T) -> body`. The body is either a single expression
     /// (returned as the lambda's value) or a brace-delimited block
@@ -2110,8 +2113,6 @@ internal partial class ExpressionBinder {
     /// (cref:BoundBlockExpression) whose trailing expression is a
     /// synthesized (cref:BoundLiteralExpression) placeholder of type
     /// (cref:TypeSymbol.Void).
-    private var targetTypedLambdaBody ExpressionSyntax? = nil
-
     internal func BindLambdaBodyExpression(bodySyntax ExpressionSyntax, targetType TypeSymbol? = nil) BoundExpression {
         if bodySyntax is BlockExpressionSyntax block {
             let trailingTarget = if block.Expression != nil && IsNestedLambdaExpression(block.Expression) {
