@@ -2002,10 +2002,21 @@ partial class CSharpToGSharpTranslator {
             emittedReceiverType GTypeReference? = nil,
             actualReceiverType ITypeSymbol? = nil
         ) GExpression? {
+            var value = value
             let receiverType = actualReceiverType ?? if receiverSyntax != nil {
                 this.context.GetRawCSharpExpressionType(receiverSyntax, RawRoslynTypeReason.SyntaxDispatch)
             } else {
                 nil
+            }
+            // C# deconstructs the RHS value, not its storage. G# can use its address.
+            if value != nil &&
+                receiverSyntax != nil &&
+                receiverType?.IsReferenceType == false &&
+                method is {IsReadOnly: false, IsStatic: false, IsExtensionMethod: false} &&
+                MayTranslateAsConstrainedStorage(
+                    this.context.SemanticModel.GetOperation(Unparenthesize(receiverSyntax) ?? receiverSyntax)
+                ) {
+                value = this.CopyConstrainedReceiver(value)
             }
             if method != nil &&
                 this.UsesRecordDeconstructionAdapter(method, receiverType) &&

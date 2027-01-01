@@ -1016,11 +1016,7 @@ public static class RemovedDelegate
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.Single(
-            context.Diagnostics,
-            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
-                diagnostic.Message!!.Contains("delegate multicast", StringComparison.Ordinal)
-        )
+        Assert.Contains("callback -= first", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("removedCaptureLeft T? =", printed, StringComparison.Ordinal)
     }
 
@@ -1055,12 +1051,8 @@ public sealed class DuplicateFieldDelegate<T> where T : class
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.True(
-            context.Diagnostics.Count(
-                (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
-                    diagnostic.Message!!.Contains("delegate multicast", StringComparison.Ordinal)
-            ) >= 3
-        )
+        Assert.Contains("this.callback += first", printed, StringComparison.Ordinal)
+        Assert.Contains("this.callback -= first + first", printed, StringComparison.Ordinal)
         Assert.Matches("\\b(let|var) duplicateFieldLeft T\\? =", printed)
     }
 
