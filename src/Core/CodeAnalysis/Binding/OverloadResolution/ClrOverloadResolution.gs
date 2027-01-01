@@ -123,25 +123,25 @@ internal shared class ClrOverloadResolution {
         /// Whether the argument in a slot is a function literal, or `nil` when the caller cannot tell.
         internal var IsFunctionLiteral((int32) -> bool)? = nil
 
-        /// The result of a function value that may still fit the candidate under evaluation. It becomes the reason of the
-        /// rejection unless the argument is accepted.
-        internal var UndecidedResult Type? = nil
+        /// A type with a missing base that alone decides whether the current argument fits the candidate. It becomes the
+        /// reason of the rejection unless the argument is accepted.
+        internal var Undecided Type? = nil
 
         internal func Record(argType Type) {
             First ??= argType
         }
 
-        internal func NoteResult(result Type) {
-            UndecidedResult = result
+        internal func NoteUndecided(type Type) {
+            Undecided = type
         }
 
         internal func AcceptArgument() {
-            UndecidedResult = nil
+            Undecided = nil
         }
 
-        internal func RecordUndecidedResult() {
-            First ??= UndecidedResult
-            UndecidedResult = nil
+        internal func RecordUndecided() {
+            First ??= Undecided
+            Undecided = nil
         }
 
         internal func RecordMissingConstraint(method MethodInfo?) {
@@ -158,20 +158,21 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    /// Answers whether the result of a function value converts to another type by a reference conversion, also through
-    /// variant type arguments. `WhenBaseIsMissing` is the answer for a type whose own bases cannot be loaded.
+    /// Answers whether a type converts to another type by a reference conversion, also through variant type arguments.
+    /// `WhenBaseIsMissing` is the answer for a type whose own bases cannot be loaded, on either side of the conversion.
     /// `List<Leaf>` is complete without the base of `Leaf` and never converts to `IDisposable`; `IEnumerable<Leaf>`
-    /// converts to `IEnumerable<IDisposable>` when `Leaf` converts to `IDisposable`.
-    /// `NamesParameter` says that the result names a type parameter, which the CLR type shows as `object` and whose bound
+    /// converts to `IEnumerable<IDisposable>` when `Leaf` converts to `IDisposable`, and `Action<IDisposable>` to
+    /// `Action<Leaf>` likewise.
+    /// `NamesParameter` says that the source names a type parameter, which the CLR type shows as `object` and whose bound
     /// may be incomplete. Any other `object` counts as converting to no other type: it is itself, or a type of this
-    /// compilation, whose conversions the symbols decide. Inside a sequence, an array, an interface of the result or a
+    /// compilation, whose conversions the symbols decide. Inside a sequence, an array, an interface of the source or a
     /// contravariant type argument, the two are not told apart, and each `object` counts as the parameter. One that misses
     /// a base only through a type argument, such as `Seq[Leaf]` for `interface Seq[X] : IEnumerable[X]`, is not reported.
-    private class ResultVariance(WhenBaseIsMissing bool, NamesParameter bool) {
+    private class VarianceWithMissingBase(WhenBaseIsMissing bool, NamesParameter bool) {
         /// A type can name an ever larger construction of itself in a variant slot. Such a conversion is not decided here.
         private const DepthLimit int32 = 32
 
-        /// [`fromResult`](paramref) says that [`source`](paramref) belongs to the function value. A contravariant slot
+        /// [`fromSource`](paramref) says that [`source`](paramref) belongs to the argument. A contravariant slot
         /// swaps the sides. O(n) time in the types that the source and the target name; a type that names itself in several
         /// interfaces of one definition can take up to b^`DepthLimit` steps for b such interfaces.
         /// [`symbol`](paramref) is the symbol of the source where it is known. It tells the parameter `T` from `object`:
@@ -179,7 +180,7 @@ internal shared class ClrOverloadResolution {
         internal func Converts(
             source Type,
             target Type,
-            fromResult bool = true,
+            fromSource bool = true,
             depth int32 = 0,
             symbol TypeSymbol? = nil
         ) bool {
@@ -200,15 +201,16 @@ internal shared class ClrOverloadResolution {
                     source.GetArrayRank() == target.GetArrayRank() &&
                     source.GetElementType() is {} sourceElement &&
                     target.GetElementType() is {} targetElement &&
-                    Converts(sourceElement, targetElement, fromResult, depth + 1)
+                    Converts(sourceElement, targetElement, fromSource, depth + 1)
             }
             if ClrTypeUtilities.AreSame(source, typeof(object)) {
                 let isParameter = if symbol != nil {
-                    symbol.StripToBareShape() is TypeParameterSymbol
+                    symbol.StripToBareShape() is TypeParameterSymbol &&
+                        ConversionMetadataHelpers.IsReferenceTypeForVariance(symbol)
                 } else {
                     NamesParameter
                 }
-                return isParameter && fromResult && WhenBaseIsMissing
+                return isParameter && fromSource && WhenBaseIsMissing
             }
             // The bases that can be loaded may decide alone: `Leaf` derives from `Open`, whatever `Open` derives from.
             if HasMissingBase(source) {
@@ -218,16 +220,42 @@ internal shared class ClrOverloadResolution {
                 // The arguments of the symbol belong to the source itself, not to its interfaces. A nullable type shows
                 // only the erased arguments of the type that it wraps.
                 let symbols = if symbol != nil && object.ReferenceEquals(type, source) {
-                    symbol.StripToBareShape().ConstructedTypeArguments
+                    TypeArgumentSymbols(symbol.StripToBareShape())
                 } else {
                     ImmutableArray[TypeSymbol].Empty
                 }
                 if SameOpenDefinitionName(type, target) &&
-                    ArgumentsConvert(type, target, source.IsArray, fromResult, depth + 1, symbols) {
+                    ArgumentsConvert(type, target, source.IsArray, fromSource, depth + 1, symbols) {
                     return true
                 }
             }
-            return false
+            // An array of a function type does not list its generic interfaces.
+            return source.IsArray &&
+                source.GetArrayRank() == 1 &&
+                IsArrayInterface(target) &&
+                source.GetElementType() is {} element &&
+                Converts(element, target.GetGenericArguments()[0], fromSource, depth + 1)
+        }
+
+        private func IsArrayInterface(target Type) bool {
+            if !target.IsGenericType {
+                return false
+            }
+            let name = target.GetGenericTypeDefinition().FullName
+            return name == typeof(IEnumerable[_]).FullName ||
+                name == typeof(ICollection[_]).FullName ||
+                name == typeof(IList[_]).FullName ||
+                name == typeof(IReadOnlyCollection[_]).FullName ||
+                name == typeof(IReadOnlyList[_]).FullName
+        }
+
+        /// The symbols of the type arguments of a construction. Those of a function type are its parameters, then its
+        /// result: the order of `Func<>`.
+        private func TypeArgumentSymbols(symbol TypeSymbol) ImmutableArray[TypeSymbol] {
+            if symbol is FunctionTypeSymbol function {
+                return function.ParameterTypes.Add(function.ReturnType)
+            }
+            return symbol.ConstructedTypeArguments
         }
 
         /// Whether the arguments of two constructions of one definition are the same or convert in a variant slot. The
@@ -236,7 +264,7 @@ internal shared class ClrOverloadResolution {
             source Type,
             target Type,
             everySlotVaries bool,
-            fromResult bool,
+            fromSource bool,
             depth int32,
             symbols ImmutableArray[TypeSymbol]
         ) bool {
@@ -249,11 +277,11 @@ internal shared class ClrOverloadResolution {
             for var i = 0; i < slots.Length; i++ {
                 let variance = slots[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
                 let converts = if variance == GenericParameterAttributes.Contravariant {
-                    Converts(targets[i], sources[i], !fromResult, depth)
+                    Converts(targets[i], sources[i], !fromSource, depth)
                 } else if everySlotVaries || variance == GenericParameterAttributes.Covariant {
                     // The symbol of `sequence[T]` has no type arguments.
                     let argument = if i < symbols.Length { symbols[i] } else { default(TypeSymbol?) }
-                    Converts(sources[i], targets[i], fromResult, depth, argument)
+                    Converts(sources[i], targets[i], fromSource, depth, argument)
                 } else {
                     ClrTypeUtilities.AreSame(sources[i], targets[i])
                 }
@@ -1027,7 +1055,12 @@ internal shared class ClrOverloadResolution {
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
         let missingArgHierarchy = MissingArgHierarchyBox()
         missingArgHierarchy.RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint
-        missingArgHierarchy.IsFunctionLiteral = anonymousFunctionArgumentCheck
+        // An indexer names no literals for ranking. Its bound arguments still tell which ones are literals.
+        let isFunctionLiteral = anonymousFunctionArgumentCheck ??
+            ExpressionBinder.MakeAnonymousFunctionArgumentCheck(
+                if boundArgumentOffset == 0 { boundArguments } else { nil }
+            )
+        missingArgHierarchy.IsFunctionLiteral = isFunctionLiteral
         let sourceArgumentType((int32) -> TypeSymbol?)? = (slot int32) -> {
             if symbolicArgTypes != nil && slot < symbolicArgTypes.Count {
                 return symbolicArgTypes[slot]
@@ -1138,7 +1171,7 @@ internal shared class ClrOverloadResolution {
                 expandedCandidates.Add(rawCandidate)
                 continue
             } finally {
-                missingArgHierarchy.RecordUndecidedResult()
+                missingArgHierarchy.RecordUndecided()
             }
             // An incompatible operator or delegate is not an implicit conversion;
             // unlike a container-nullability diagnostic it may permit expansion.
@@ -1325,7 +1358,7 @@ internal shared class ClrOverloadResolution {
             let hierarchy = MissingArgHierarchyBox(){
                 RelaxDefaultConstructorConstraint = relaxDefaultConstructorConstraint,
                 SourceArgumentType = sourceArgumentType,
-                IsFunctionLiteral = anonymousFunctionArgumentCheck
+                IsFunctionLiteral = isFunctionLiteral
             }
             var missing MissingAssemblyReferenceInfo? = nil
             var carrier Type? = nil
@@ -1369,7 +1402,7 @@ internal shared class ClrOverloadResolution {
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, hierarchy)
             } finally {
-                hierarchy.RecordUndecidedResult()
+                hierarchy.RecordUndecided()
                 currentHierarchy = missingArgHierarchy
             }
             let result = (Forms: forms, Missing: missing, Hierarchy: hierarchy, Carrier: carrier)
@@ -8168,7 +8201,13 @@ internal shared class ClrOverloadResolution {
                     resolvedTypeArgSymbols: resolvedTypeArgSymbols
                 )
                 if conv == ImplicitConversionKind.None {
-                    conv = ClassifyMissingResult(missingArgHierarchy, i, argTypes[i], paramTypes[i])
+                    conv = ClassifyMissingBase(
+                        missingArgHierarchy,
+                        i,
+                        argTypes[i],
+                        parameters[paramIndex],
+                        paramTypes[i]
+                    )
                 }
                 let symbolicOpinion = symbolicArgumentConversionClassifier?(
                     i,
@@ -8817,7 +8856,7 @@ internal shared class ClrOverloadResolution {
                 resolvedTypeArgSymbols: resolvedTypeArgSymbols
             )
             if conv == ImplicitConversionKind.None {
-                conv = ClassifyMissingResult(missingArgHierarchy, i, argTypes[i], target)
+                conv = ClassifyMissingBase(missingArgHierarchy, i, argTypes[i], parameters[slot], target)
             }
             let symbolicOpinion = symbolicArgumentConversionClassifier?(
                 i,
@@ -12673,52 +12712,67 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    /// Classifies the conversion of a function value to [`target`](paramref) when a base of its result is missing. The value
-    /// converts when its result does so with every base. When only the missing base decides, the result is noted: the
-    /// conversions of the symbols may still accept the argument, because they know the bound of a type parameter. A literal
-    /// is not asked, because it binds its body to the target.
-    private func ClassifyMissingResult(
+    /// Looks again at an argument without a conversion to [`target`](paramref) when a base is missing in the argument or
+    /// in the parameter. When only that base decides, the argument is noted: the conversions of the symbols may still
+    /// accept it, because they know the bound of a type parameter. A function value converts when the bases that can be
+    /// loaded decide. A literal is not asked, because it binds its body to the target.
+    private func ClassifyMissingBase(
         box MissingArgHierarchyBox?,
         slot int32,
         type Type?,
+        parameter ParameterInfo,
         target Type
     ) ImplicitConversionKind {
-        if box?.IsFunctionLiteral?(slot) == false &&
-            box?.SourceArgumentType?(slot)?.StripToBareShape() is FunctionTypeSymbol function &&
-            ConversionMetadataHelpers.IsReferenceTypeForVariance(function.ReturnType) &&
-            MissingHierarchySearch(true).Find(
-                MemberLookupHandleQueries.GetReflectionTypeOrNull(function.ReturnType),
-                function.ReturnType
-            ) is {} unloadable {
-            if ResultConverts(function.ReturnType, target, type, whenBaseIsMissing: false) {
-                return ImplicitConversionKind.DelegateReturnCovariance
-            }
-            if ResultConverts(function.ReturnType, target, type, whenBaseIsMissing: true) {
-                box?.NoteResult(unloadable)
+        if !(box?.IsFunctionLiteral?(slot) == false) || type == nil {
+            return ImplicitConversionKind.None
+        }
+        // A value goes to an `in` parameter by the same conversions as to a parameter by value.
+        let readOnly = target.IsByRef &&
+            RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameter))
+        if (if readOnly { target.GetElementType() } else { target }) is {} bare && !bare.IsByRef {
+            let symbol = box.SourceArgumentType?(slot)
+            if (FindInArgument(type, symbol) ?? MissingHierarchySearch(true).Find(bare, nil)) is {} unloadable {
+                let namesParameter = symbol != nil && TypeSymbol.ContainsTypeParameter(symbol)
+                if VarianceWithMissingBase(false, namesParameter).Converts(type, bare, symbol: symbol) {
+                    return if symbol?.StripToBareShape() is FunctionTypeSymbol && SameOpenDefinitionName(bare, type) {
+                        ImplicitConversionKind.DelegateReturnCovariance
+                    } else {
+                        ImplicitConversionKind.None
+                    }
+                }
+                if VarianceWithMissingBase(true, namesParameter).Converts(type, bare, symbol: symbol) {
+                    box.NoteUndecided(unloadable)
+                }
             }
         }
         return ImplicitConversionKind.None
     }
 
-    /// Whether [`source`](paramref) and [`target`](paramref) are constructions of one delegate type, and
-    /// [`result`](paramref), the result of the first, converts to the result of the second under the assumption
-    /// [`whenBaseIsMissing`](paramref) about a type whose bases cannot be loaded.
-    private func ResultConverts(result TypeSymbol, target Type, source Type?, whenBaseIsMissing bool) bool {
-        if !SameOpenDefinitionName(target, source) ||
-            !ClrLoadContext.TryGetDelegateSignature(target, out var targetParams, out var targetReturn) ||
-            !ClrLoadContext.TryGetDelegateSignature(source, out var sourceParams, out var sourceReturn) {
-            return false
+    /// Finds the type with a missing base in an argument. The search also follows the signatures of function types, also
+    /// inside an array or a type argument: their CLR types do not show a base that is missing.
+    private func FindInArgument(type Type?, symbol TypeSymbol?) Type? {
+        if MissingHierarchySearch(true).Find(type, symbol) is {} found {
+            return found
         }
-        for var i = 0; i < targetParams.Length; i++ {
-            if !IsVariantAssignable(target: sourceParams[i], source: targetParams[i]) {
-                return false
+        if symbol == nil {
+            return nil
+        }
+        let bare = symbol.StripToBareShape()
+        let parts = if bare is FunctionTypeSymbol function {
+            function.ParameterTypes.Add(function.ReturnType)
+        } else if Conversion.OneDimensionalArrayElement(bare) is {} element {
+            ImmutableArray.Create[TypeSymbol](element)
+        } else {
+            bare.ConstructedTypeArguments
+        }
+        if !parts.IsDefaultOrEmpty {
+            for part in parts {
+                if FindInArgument(MemberLookupHandleQueries.GetReflectionTypeOrNull(part), part) is {} unloadable {
+                    return unloadable
+                }
             }
         }
-        return ResultVariance(whenBaseIsMissing, TypeSymbol.ContainsTypeParameter(result)).Converts(
-            sourceReturn,
-            targetReturn,
-            symbol: result
-        )
+        return nil
     }
 
     /// Records why a rejected argument may still convert to [`target`](paramref): a part of its hierarchy is in a missing
@@ -12838,7 +12892,7 @@ internal shared class ClrOverloadResolution {
                     (_ TypeParameterSymbol) -> false,
                     (part TypeSymbol) -> {
                         // Whether a function converts to a type other than a delegate does not depend on the types it names.
-                        // `ClassifyMissingResult` looks at its result when the target is a delegate.
+                        // `ClassifyMissingBase` looks at its signature when the target is a delegate.
                         if part is FunctionTypeSymbol or DelegateTypeSymbol or EnumSymbol {
                             return false
                         }
