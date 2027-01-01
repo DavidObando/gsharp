@@ -1711,6 +1711,19 @@ open class WaikikiHoverAuditTests {
                         expectedIndexedArrayPropHover
                     )
 
+                    // Issue #7333: leave an edited buffer behind, so that didClose reloads the file from disk and drops
+                    // the compilation on every platform. A VS Code drive URI does that without an edit (Windows).
+                    await NotifyRpcWithDeadlineAsync(
+                        clientRpc,
+                        "textDocument/didChange",
+                        DidChangeTextDocumentParams{
+                            TextDocument: VersionedTextDocumentIdentifier{Uri: activeUri, Version: 2},
+                            ContentChanges: List[TextDocumentContentChangeEvent]{
+                                TextDocumentContentChangeEvent{Text: originalSource + "\n"}
+                            }
+                        }
+                    )
+
                     // Reopen document and apply repeated body-only edits (#5025).
                     await NotifyRpcWithDeadlineAsync(
                         clientRpc,
@@ -1724,10 +1737,28 @@ open class WaikikiHoverAuditTests {
                             TextDocument: TextDocumentItem{
                                 Uri: activeUri,
                                 LanguageId: "gsharp",
-                                Version: 2,
+                                Version: 3,
                                 Text: originalSource
                             }
                         }
+                    )
+
+                    // Notifications have no reply. Wait for requests, which the server answers after them, before
+                    // reading the scope: otherwise it can be the scope of the compilation that didClose drops.
+                    await AssertLifecycleTargetsOverRpcAsync(
+                        clientRpc,
+                        activeUri,
+                        expectedIndexedPropDeclLoc,
+                        originalSource,
+                        localSymbolName,
+                        expectedLocalHover,
+                        guardSymbolName,
+                        expectedGuardHover,
+                        expectedGuardCallHover,
+                        indexedPropName,
+                        expectedIndexedPropHover,
+                        indexedArrayPropName,
+                        expectedIndexedArrayPropHover
                     )
 
                     let project = Assert.IsType[ProjectState](workspace.GetProjectForFile(targetFilePath))
@@ -1737,7 +1768,7 @@ open class WaikikiHoverAuditTests {
                         originalSource.Replace("let call = runner.Calls[0]", "let call = runner.Calls[0]\n        "),
                         originalSource
                     }
-                    var version = 3
+                    var version = 4
                     for edited in bodyEdits {
                         let before = project.GetCompilation()
                         await NotifyRpcWithDeadlineAsync(
