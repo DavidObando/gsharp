@@ -1443,7 +1443,9 @@ internal partial class ExpressionBinder {
                 ) is {} lambda &&
                     lambda.Parameters.Any(parameter -> parameter.Type == nil)
             )
-            let releasedProbe = if !hasUntypedInput ||
+            let releasedProbe = if methods.Count == 1 &&
+                HasNestedUntypedCallLambda(ce) ||
+                !hasUntypedInput ||
                 receiverType != nil &&
                 Conversion.NeedsSymbolicNominalProof(receiverType) ||
                 ce.Arguments.Count == deferredIndices.Count &&
@@ -3335,6 +3337,10 @@ internal partial class ExpressionBinder {
         receiverStart int32? = nil
     ) BoundExpression {
         let frame = CallCandidateRecorder.Begin(ce, receiver?.Type ?? classSymbol?.SymbolicReceiver)
+        // Only nested untyped arguments can multiply released-stage probe work.
+        let startedLiteralCache = binderCtx.RetriedFunctionLiterals == nil &&
+            HasNestedUntypedCallLambda(ce) &&
+            binderCtx.BeginRetriedBindingCaches()
         binderCtx.ExpectCallArguments(ce.Arguments)
         // ADR-0225 D6.5: the overload and argument reports of this call depend on its candidate set.
         let callDiagnostics = Diagnostics
@@ -3356,9 +3362,35 @@ internal partial class ExpressionBinder {
             PrefixRetarget.NoteCall(ce, PrefixCallKind.Member, bound, receiver?.Type ?? classSymbol?.SymbolicReceiver)
             return bound
         } finally {
+            binderCtx.EndRetriedBindingCaches(startedLiteralCache)
             CallCandidateRecorder.End(frame)
             callDiagnostics.PopCallFrame(callFramePushed)
         }
+    }
+
+    private func HasNestedUntypedCallLambda(call CallExpressionSyntax) bool {
+        for argument in call.Arguments {
+            if OverloadResolver.GetLambdaArgumentSyntax(
+                OverloadResolver.UnwrapNamedArgumentValue(argument)
+            ) is {} lambda &&
+                lambda.Parameters.Any(parameter -> parameter.Type == nil) &&
+                lambda
+                    .Body
+                    .DescendantNodesAndSelf()
+                    .Any(
+                        node -> node is CallExpressionSyntax nested &&
+                            nested.Arguments.Any(
+                                arg ->
+                                OverloadResolver.GetLambdaArgumentSyntax(
+                                    OverloadResolver.UnwrapNamedArgumentValue(arg)
+                                ) is {} inner &&
+                                    inner.Parameters.Any(parameter -> parameter.Type == nil)
+                            )
+                    ) {
+                return true
+            }
+        }
+        return false
     }
 
     private func BindAccessorCallWithReceiver(
