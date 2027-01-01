@@ -2556,12 +2556,6 @@ internal partial class ExpressionBinder {
             rightEntryAliases = getCallableAliases()
             boundRight = BindExpression(syntax.Right)
         }
-        if isCoalesce &&
-            coalesceTargetType == nil &&
-            IsTargetDependentExpressionSyntax(syntax.Left) &&
-            boundLeft.Type.UnwrapAnyNullability() is TypeParameterSymbol {
-            binderCtx.SiblingTypedDefaultCoalesces.Add(syntax)
-        }
         if syntax.OperatorToken.Kind == SyntaxKind.PlusToken &&
             boundLeft is BoundUtf8StringExpression leftUtf8 &&
             boundRight is BoundUtf8StringExpression rightUtf8 &&

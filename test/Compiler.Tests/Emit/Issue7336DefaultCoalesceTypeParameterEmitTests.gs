@@ -84,10 +84,9 @@ func Main() {
         Assert.Equal("0;0;0;", CompileAndRun(source))
     }
 
-    /// The second binding must not report the warnings of the first again, at a site that has no
-    /// argument snapshot either.
+    /// The value is converted, not bound again, so a warning inside the `??` is reported once.
     @Fact
-    func SecondBinding_ReportsAWarningOnce() {
+    func WarningInsideTheCoalesce_IsReportedOnce() {
         let source = `package P7336Warning
 class H[T] {
     func Run(v T, w T) {
@@ -99,6 +98,103 @@ class H[T] {
         let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source)))
         let diagnostics = compilation.GlobalScope.Diagnostics.Concat(compilation.BoundProgram.Diagnostics)
         Assert.Equal(1, diagnostics.Count((d) -> d.Id == "GS0536"))
+    }
+
+    /// The value is converted where it is bound. These shapes convert it after the scope of a name
+    /// that the `??` uses has ended.
+    @Fact
+    func ConversionAfterTheScopeEnds_SeesTheSameNames() {
+        let source = `package P7336Scopes
+import System
+func Show(x object) { Console.Write("${x};") }
+func Call[U](f () -> U) object -> f()
+class H[T] {
+    func Run(c bool, maybe int32?, w T, o object) {
+        Show(if let n = maybe { (n > 100 ? default : w) ?? w } else { o })
+        Show(if let n = maybe { (n > 0 ? default : w) ?? w } else { o })
+        Show(switch o { case k is int32: (k > 0 ? default : w) ?? w default: o })
+        Show(switch w { case t is T: (c ? default : t) ?? w default: o })
+        let f = () -> {
+            if c {
+                let deeper = w
+                return (c ? default : deeper) ?? deeper
+            }
+            return o
+        }
+        Show(f())
+        Show(Call(() -> (c ? default : w) ?? w))
+        Console.WriteLine()
+    }
+}
+func Main() {
+    H[int32]().Run(true, 1, 9, 7)
+    H[string]().Run(true, 1, "s", 7)
+}`
+        // `Call` infers `U` from the lambda, so the lambda returns `T` and its `default` is a zero.
+        let expected = "9;9;9;9;9;0;\n" + "s;s;s;s;s;s;\n"
+        Assert.Equal(expected.ReplaceLineEndings(Environment.NewLine), CompileAndRun(source))
+    }
+
+    /// Names that the `??` declares are declared once, and its operands are evaluated once.
+    @Fact
+    func Operands_AreDeclaredAndEvaluatedOnce() {
+        let source = `package P7336Once
+import System
+import System.Threading.Tasks
+data struct Point(X int32)
+func Show(x object) { Console.Write("${x};") }
+func Cnt() bool {
+    Console.Write("cond;")
+    return true
+}
+class H[T] {
+    func Run(c bool, w T) {
+        Show((Int32.TryParse("2", out var n) && !c ? default : w) ?? w)
+        let t (object, int32) = ((Int32.TryParse("3", out var m) && !c ? default : w) ?? w, 1)
+        Show("${n}${m}")
+        Show(t.Item1)
+        Show((Cnt() ? default : w) ?? w)
+        let l = []object{(Cnt() ? default : w) ?? w}
+        Show(l[0])
+        var a object = "z"
+        a = (c ? default : w) ?? w
+        Show(a)
+        Show(c ? (c ? default : w) ?? w : w)
+        Show(if c { (c ? default : w) ?? w } else { w })
+        Show(switch c { case true: (c ? default : w) ?? w default: w })
+        Show((c ? default : w) ?? (c ? default : w) ?? w)
+        Show(w ?? ((c ? default : w) ?? w))
+        Show(((c ? default : w) ?? (c ? default : w)) ?? w)
+        Show((c ? (c ? default : w) : w) ?? w)
+        Show(w ?? (c ? default : w))
+        try {
+            Show((c ? default : w) ?? throw Exception("x"))
+        } catch (e Exception) {
+            Show(e.Message)
+        }
+    }
+    async func Go(c bool, w T) {
+        Show((c ? default : w) ?? await Later(w))
+        Show((await Later(c) ? default : w) ?? w)
+    }
+    async func Later[X](w X) X {
+        await Task.Yield()
+        return w
+    }
+}
+func Both[T](w T) {
+    H[T]().Run(true, w)
+    H[T]().Go(true, w).Wait()
+    Console.WriteLine()
+}
+func Main() {
+    Both[int32](9)
+    Both[Point](Point(9))
+    Both[int32?](9)
+}`
+        let line = "9;23;9;cond;9;cond;9;9;9;9;9;9;9;9;9;9;x;9;9;\n"
+        let output = CompileAndRun(source).Replace("Point(X=9)", "9").Replace("Point { X = 9 }", "9")
+        Assert.Equal((line + line + line).ReplaceLineEndings(Environment.NewLine), output)
     }
 
     shared {
