@@ -399,12 +399,19 @@ internal shared class ReadonlyReceiverDiagnostics {
             }
             let location = syntax.Location
             if effect != ReceiverEffect.None && location.Text != nil && locations.Add((location, member)) {
-                diagnostics.ReportMutationOfLetReceiver(location, member, effect == ReceiverEffect.Writes)
+                // An indexed write through a temporary value cannot reach the 'let' storage.
+                let writesCopy = !object.ReferenceEquals(original, receiver) &&
+                    syntax is IndexAssignmentExpressionSyntax or
+                    MemberIndexAssignmentExpressionSyntax or
+                    CompoundIndexAssignmentExpressionSyntax
+                diagnostics.ReportMutationOfLetReceiver(location, member, effect == ReceiverEffect.Writes, writesCopy)
             }
         }
 
         private func ImportedEffect(method MethodInfo) ReceiverEffect {
+            // No member of a native slice assigns its own descriptor.
             if RefCapabilities.IsReadOnlyMethod(method) ||
+                NativeSliceTypes.IsDefinition(method.DeclaringType, out _) ||
                 (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) ||
                 (
                     method.Name == "GetType" &&

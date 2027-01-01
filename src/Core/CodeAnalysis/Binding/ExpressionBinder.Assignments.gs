@@ -660,7 +660,6 @@ internal partial class ExpressionBinder {
                     BoundConstructorCallExpression &&
                     RefCapabilities.IsReadOnlyType(receiver.Type)
             ) ||
-            (receiver is BoundUnaryExpression{IsNarrowingUnwrap: true, Operand: var operand} && IsLvalue(operand)) ||
             RefCapabilities.ClassifyMemberReceiver(receiver) != MemberReceiverStorage.Temporary {
             return false
         }
@@ -1611,6 +1610,9 @@ internal partial class ExpressionBinder {
                 syntax.FieldIdentifier.Location,
                 instanceMember
             )
+            if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, fieldName) {
+                return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(instTargetSymbol))
+            }
             let instConverted = conversions.BindConversion(
                 syntax.Value.Location,
                 BindValue(instTargetSymbol),
@@ -1890,6 +1892,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let tpIfacePropType = effectiveInterface.SubstituteMemberType(tpIfaceProp.Type)
+                if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, tpIfaceProp.Name) {
+                    return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(tpIfacePropType))
+                }
                 let tpIfaceConverted = conversions.BindConversion(
                     syntax.Value.Location,
                     BindValue(tpIfacePropType),
@@ -1929,6 +1934,9 @@ internal partial class ExpressionBinder {
                         return BoundErrorExpression(nil)
                     }
                     let propertyType = MemberLookup.GetClrPropertyTypeSymbol(tpImportedConstraint, clrProperty)
+                    if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, clrProperty.Name) {
+                        return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(propertyType))
+                    }
                     let declaringConstraint = MemberLookup.GetClrMemberDeclaringTypeSymbol(
                         tpImportedConstraint,
                         clrProperty
@@ -3202,6 +3210,9 @@ internal partial class ExpressionBinder {
                 out var importedReceiverType
             )
             if importedProperty != nil {
+                if ReportTemporaryStructSetter(receiver, syntax.OperatorToken.Location, memberName) {
+                    return BoundErrorExpression.WithFailedOperands(receiver, BindExpression(syntax.Value))
+                }
                 EnforceImportedInitOnlyAssignment(importedProperty, receiver, syntax.OperatorToken.Location)
                 let importedReceiver = conversions.BindConversion(
                     memberNameSyntax.Location,
@@ -3234,6 +3245,9 @@ internal partial class ExpressionBinder {
                 )
             }
             return BindRefGetterCompoundAssignment(syntax)
+        }
+        if property.HasSetter && ReportTemporaryStructSetter(receiver, syntax.OperatorToken.Location, memberName) {
+            return BoundErrorExpression.WithFailedOperands(receiver, BindExpression(syntax.Value))
         }
         if TrySaveNativeElementReceiver(receiver, out var savedReceiver, out var prefix) {
             let assignment BoundExpression? = TryBindInterfaceCompoundAssignment(
@@ -4069,8 +4083,7 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(syntax)
         }
-        if instanceMember is PropertyInfo &&
-            ReportTemporaryStructSetter(boundReceiver, syntax.OperatorToken.Location, memberName) {
+        if ReportTemporaryStructSetter(boundReceiver, syntax.OperatorToken.Location, memberName) {
             return BoundErrorExpression.WithFailedOperands(boundReceiver, BindExpression(syntax.Value))
         }
         var leftRead BoundExpression = BoundClrPropertyAccessExpression(
@@ -5878,6 +5891,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let propertyType = effectiveInterface.SubstituteMemberType(tpIfaceProp.Type)
+                if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, tpIfaceProp.Name) {
+                    return BoundErrorExpression.WithFailedOperands(receiver, BindValue(propertyType))
+                }
                 let tpIfaceConverted = conversions.BindConversion(
                     syntax.Value.Location,
                     BindValue(propertyType),
@@ -5917,6 +5933,9 @@ internal partial class ExpressionBinder {
                         return BoundErrorExpression(nil)
                     }
                     let propertyType = MemberLookup.GetClrPropertyTypeSymbol(tpImportedConstraint, clrProperty)
+                    if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, clrProperty.Name) {
+                        return BoundErrorExpression.WithFailedOperands(receiver, BindValue(propertyType))
+                    }
                     let declaringConstraint = MemberLookup.GetClrMemberDeclaringTypeSymbol(
                         tpImportedConstraint,
                         clrProperty
@@ -6036,8 +6055,7 @@ internal partial class ExpressionBinder {
                 instanceMember,
                 syntax.Receiver.Location
             )
-            if instanceMember is PropertyInfo &&
-                ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, fieldName) {
+            if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, fieldName) {
                 return BoundErrorExpression.WithFailedOperands(receiver, BindValue(instTargetSymbol))
             }
             // ADR-0156 Phase 2 (issue #3185): a chained write through a
