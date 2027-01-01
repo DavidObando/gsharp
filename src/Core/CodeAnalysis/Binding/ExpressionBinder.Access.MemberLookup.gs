@@ -7709,19 +7709,16 @@ internal partial class ExpressionBinder {
         return if forReceiverCall {
             RefCapabilities.IsReadOnlyCallReceiverStorage(receiver)
         } else {
-            !IsInPlaceWritableBinding(receiver) && RefCapabilities.IsReadOnlyStorage(receiver)
+            !IsByValueParameter(receiver) && RefCapabilities.IsReadOnlyStorage(receiver)
         }
     }
 
-    // A by-value parameter or a pattern variable has a readonly name, but its own storage.
+    // A by-value parameter has a readonly name, but its own storage.
     // A simple indexed write changes that storage, so a compound write must change it too.
-    private func IsInPlaceWritableBinding(receiver BoundExpression) bool ->
+    private func IsByValueParameter(receiver BoundExpression) bool ->
     receiver is BoundVariableExpression variable &&
         variable.NarrowedType == nil &&
-        (
-            variable.Variable is LocalVariableSymbol{IsPatternBinding: true} ||
-                variable.Variable is ParameterSymbol{RefKind: RefKind.None}
-        )
+        variable.Variable is ParameterSymbol{RefKind: RefKind.None}
 
     /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
     /// snapshots reference receivers, uses runtime reference/value capture for unconstrained/interface

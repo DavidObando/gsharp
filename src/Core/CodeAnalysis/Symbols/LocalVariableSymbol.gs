@@ -62,7 +62,4 @@ open class LocalVariableSymbol : VariableSymbol {
     internal prop IsManagedPointerSlot bool
     internal prop IsReadOnlyManagedPointer bool
     internal prop IsSpilledBorrowedReceiver bool
-
-    /// Gets or sets a value indicating whether a pattern designation declares this local.
-    internal prop IsPatternBinding bool
 }

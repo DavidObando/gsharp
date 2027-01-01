@@ -304,19 +304,17 @@ func Main() {
         Assert.True(code == 0, log)
         let dll = Path.Combine(fixture.Directory, "let-compound-indexer.dll")
         IlVerifier.Verify(dll)
-        Assert.Equal("6\n8\n0\n3\n1\n1\n0\n3\n", fixture.Run(dll))
+        Assert.Equal("6\n8\n0\n3\n0\n1\n0\n3\n", fixture.Run(dll))
         // Issue #7003: these writes reach a copy of the 'let' storage.
-        for line in[]int32{14, 15, 43, 44} {
+        for line in[]int32{14, 15, 43, 44, 50} {
             Assert.Matches("let-compound-indexer.gs\\($line,\\d+,$line,\\d+\\): warning GS0707: .*works on a copy", log)
         }
-        for line in[]int32{46, 50} {
-            Assert.Matches("let-compound-indexer.gs\\($line,\\d+,$line,\\d+\\): warning GS0707: .*may update", log)
-        }
+        Assert.Matches("let-compound-indexer.gs\\(46,\\d+,46,\\d+\\): warning GS0707: .*may update", log)
         Assert.Equal(6, Regex.Matches(log, "warning GS0707:").Count)
     }
 
     @Fact
-    func CompoundIndexerWritesThroughParametersAndPatternVariablesPersist() {
+    func CompoundIndexerWritesThroughByValueParametersPersist() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, log) = fixture.TryCompile(`import System
 import System.Collections.Generic
@@ -371,19 +369,23 @@ func (s St) Extension() {
     s[0] += 7
     Console.WriteLine(s.b)
 }
-func Patterns(value object) {
-    if value is St m {
-        m[0] += 1
-        m[0]++
-        Console.WriteLine(m.b)
+class Counter {
+    var Calls int32
+    func Next() int32 {
+        Calls++
+        return 0
     }
-    switch value {
-        case s is St {
-            s[0] += 1
-            Console.WriteLine(s.b)
-        }
-        default { }
+}
+func Effects(s St) {
+    let counter = Counter()
+    s[counter.Next()] += 1
+    s[counter.Next()]++
+    let outer = () -> {
+        let inner = () -> { s[0] += 10 }
+        inner()
     }
+    outer()
+    Console.WriteLine("${s.b} ${counter.Calls}")
 }
 func Main() {
     var caller = St{}
@@ -395,16 +397,21 @@ func Main() {
     Async(caller).Wait()
     caller.Extension()
     Console.WriteLine(caller.b)
-    let boxed object = St{}
-    Patterns(boxed)
-    if boxed is St unchanged { Console.WriteLine(unchanged.b) }
+    Effects(caller)
+    let boxed object = Outer{}
+    if boxed is Outer matched {
+        matched.Inner[0] += 1
+        Console.WriteLine(matched.Inner.b)
+    }
 }
 `, "compound-indexer-variables", true, fixture.ReferencePackArguments(true))
         Assert.True(code == 0, log)
         let dll = Path.Combine(fixture.Directory, "compound-indexer-variables.dll")
         IlVerifier.Verify(dll)
-        Assert.Equal("8\n6\n3\n8\n2\n4\n2\n7\n0\n2\n1\n0\n", fixture.Run(dll))
-        Assert.DoesNotContain("works on a copy", log)
+        Assert.Equal("8\n6\n3\n8\n2\n4\n2\n7\n0\n12 2\n0\n", fixture.Run(dll))
+        // A pattern variable is 'let' storage, so a nested write keeps its warning (#7003).
+        Assert.Contains("Member 'set_Item' changes its receiver. This write works on a copy", log)
+        Assert.Equal(1, Regex.Matches(log, "warning GS0707:").Count)
     }
 
     @Fact

@@ -1464,7 +1464,6 @@ internal class PatternBinder {
         } else {
             LocalVariableSymbol(name, isReadOnly: true, type, declaringSyntax)
         }
-        created.IsPatternBinding = true
         if declaringSyntax != nil && retriedVariables != nil {
             binderCtx.SetRetriedBinding(
                 retriedVariables,
