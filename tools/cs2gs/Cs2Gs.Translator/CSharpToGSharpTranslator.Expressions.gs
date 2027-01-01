@@ -15087,6 +15087,43 @@ partial class CSharpToGSharpTranslator {
             return symbol != nil && this.state.NullableForEachBindings.Contains(symbol)
         }
 
+        /// RequestDelegateGenerator writes `!` for C# flow analysis only. In two places nil is valid at run time:
+        /// `var x = e!` runs before the check for `e`, and the generator's own helpers receive nil.
+        /// G# gets no check there. Other positions keep the sink rules (#7306).
+        private func IsErasedSuppression(suppression PostfixUnaryExpressionSyntax) bool {
+            if !GeneratedSourceDetection.IsGeneratedSource(suppression.SyntaxTree, this.projectDirectory) ||
+                !suppression
+                    .Ancestors()
+                    .OfType[ClassDeclarationSyntax]()
+                    .Any(
+                        (generatedType ClassDeclarationSyntax) -> IsRequestDelegateGeneratorClass(
+                            generatedType.Identifier.ValueText
+                        )
+                    ) {
+                return false
+            }
+            if suppression.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax} {
+                return true
+            }
+            return suppression.Parent is ArgumentSyntax{
+                Parent: ArgumentListSyntax{Parent: InvocationExpressionSyntax invocation}
+            } &&
+                this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol{ContainingType: {} owner} &&
+                IsRequestDelegateGeneratorClass(owner.Name)
+        }
+
+        // An erased `!` can put nil in a local that C# types non-null.
+        private func IsInitializedByNilableErasedSuppression(local ILocalSymbol) bool ->
+        local
+            .DeclaringSyntaxReferences
+            .FirstOrDefault()
+            ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: PostfixUnaryExpressionSyntax suppression}} &&
+            suppression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) &&
+            this.IsErasedSuppression(suppression) &&
+            !this.GSharpExpressionIsStaticallyNonNull(suppression.Operand)
+
+        private func IsRequestDelegateGeneratorClass(name string) bool -> name == "GeneratedRouteBuilderExtensionsCore"
+
         private func GSharpExpressionIsStaticallyNonNull(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
             translated GExpression? = nil,
@@ -15209,7 +15246,11 @@ partial class CSharpToGSharpTranslator {
                 case suppression is PostfixUnaryExpressionSyntax when suppression.IsKind(
                     Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
                 ) {
-                    return !IsNullOrSuppressedNull(suppression.Operand)
+                    return if this.IsErasedSuppression(suppression) {
+                        this.GSharpExpressionIsStaticallyNonNull(suppression.Operand, translated)
+                    } else {
+                        !IsNullOrSuppressedNull(suppression.Operand)
+                    }
                 }
                 case concatenation is Microsoft
                     .CodeAnalysis

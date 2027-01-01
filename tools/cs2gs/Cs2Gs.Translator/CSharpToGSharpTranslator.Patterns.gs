@@ -632,15 +632,7 @@ partial class CSharpToGSharpTranslator {
                 case suppressNullable is PostfixUnaryExpressionSyntax when suppressNullable.IsKind(
                     SyntaxKind.SuppressNullableWarningExpression
                 ) {
-                    if GeneratedSourceDetection.IsGeneratedSource(suppressNullable.SyntaxTree, this.projectDirectory) &&
-                        suppressNullable
-                            .Ancestors()
-                            .OfType[ClassDeclarationSyntax]()
-                            .Any(
-                                (generatedType ClassDeclarationSyntax) ->
-                                generatedType.Identifier.ValueText == "GeneratedRouteBuilderExtensionsCore"
-                            ) {
-                        // RequestDelegateGenerator uses `!` for flow analysis; C# erases it.
+                    if this.IsErasedSuppression(suppressNullable) {
                         return this.TranslateExpression(suppressNullable.Operand)
                     }
                     // C# erases `expr!`; G# checks `expr!!` at run time. Preserve
