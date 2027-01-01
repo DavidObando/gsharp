@@ -4382,14 +4382,6 @@ internal partial class ExpressionBinder {
         if read.Type is not StructSymbol memberType {
             return false
         }
-        // Issue #7364: a base property of a struct type gives a copy, as any
-        // by-value property does. The binary operator and the setter apply.
-        if !memberType.IsClass && !syntax.IsIncrementDecrement &&
-            read is not BoundFieldAccessExpression &&
-            read is not BoundClrPropertyAccessExpression &&
-            read is not BoundDereferenceExpression {
-            return false
-        }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         let name = "<compound${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
         let target = LocalVariableSymbol(name, isReadOnly: false, read.Type)
