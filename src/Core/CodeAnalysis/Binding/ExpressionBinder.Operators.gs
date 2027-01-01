@@ -2110,6 +2110,8 @@ internal partial class ExpressionBinder {
     /// (cref:BoundBlockExpression) whose trailing expression is a
     /// synthesized (cref:BoundLiteralExpression) placeholder of type
     /// (cref:TypeSymbol.Void).
+    private var targetTypedLambdaBody ExpressionSyntax? = nil
+
     internal func BindLambdaBodyExpression(bodySyntax ExpressionSyntax, targetType TypeSymbol? = nil) BoundExpression {
         if bodySyntax is BlockExpressionSyntax block {
             let trailingTarget = if block.Expression != nil && IsNestedLambdaExpression(block.Expression) {
@@ -2123,10 +2125,27 @@ internal partial class ExpressionBinder {
                 }
             )
         }
-        return if targetType == nil || !IsNestedLambdaExpression(bodySyntax) {
-            BindExpression(bodySyntax, canBeVoid: true)
-        } else {
+        return if targetType != nil &&
+            (IsNestedLambdaExpression(bodySyntax) || object.ReferenceEquals(bodySyntax, targetTypedLambdaBody)) {
             BindExpression(bodySyntax, targetType)
+        } else {
+            BindExpression(bodySyntax, canBeVoid: true)
+        }
+    }
+
+    /// Binds a lambda with a branchy body, such as a `switch`, so that each branch takes the result of the target.
+    /// A `return` value does this already. Only the call that has chosen its target asks for it: an overload must not
+    /// become applicable by it.
+    private func BindLambdaWithTargetTypedBody(
+        lambda LambdaExpressionSyntax,
+        target FunctionTypeSymbol?
+    ) BoundExpression {
+        let previous = targetTypedLambdaBody
+        targetTypedLambdaBody = lambda.Body
+        try {
+            return lambdas.BindLambdaExpression(lambda, target)
+        } finally {
+            targetTypedLambdaBody = previous
         }
     }
 
@@ -4151,6 +4170,15 @@ internal partial class ExpressionBinder {
     )
 
     shared {
+        /// Whether the body of a lambda is a single branchy expression, such as a `switch`.
+        internal func HasBranchyBody(body ExpressionSyntax) bool {
+            var branch = body
+            while branch is ParenthesizedExpressionSyntax parenthesized {
+                branch = parenthesized.Expression
+            }
+            return IsTargetTypedBranchyArgumentSyntax(branch)
+        }
+
         /// Issue #5635: gets a value indicating whether [`syntax`](paramref) is a block value, also in parentheses or
         /// `checked`/`unchecked`. These wrappers bind their operand as the value.
         /// @param syntax The value syntax.
@@ -5581,7 +5609,7 @@ internal partial class ExpressionBinder {
                     sourceType is FunctionTypeSymbol naturalSignature &&
                     !FunctionTypeSymbol.IsVoidReturn(naturalSignature.ReturnType) &&
                     naturalSignature.ReturnType != TypeSymbol.Never &&
-                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
                     !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                         naturalSignature.ReturnType,
                         fixedSignature.ReturnType

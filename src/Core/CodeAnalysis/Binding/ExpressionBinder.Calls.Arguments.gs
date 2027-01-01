@@ -4034,7 +4034,25 @@ internal partial class ExpressionBinder {
                 // Issue #6747: the target's builder supplies an async literal's task, so an adapter over
                 // the natural `Task[T]` cannot produce another task type or awaited type. Bind the body
                 // against the target whenever the full task return types differ.
-                if literal.Function.IsAsync &&
+                // An adapter converts the value of a `return` as a whole. A branch that fits the result only by its
+                // constants needs the body bound against the target.
+                if call?.TypeArgumentList != nil &&
+                    !literal.Function.IsAsync &&
+                    literal.Syntax is LambdaExpressionSyntax branchyLambda &&
+                    ExpressionBinder.HasBranchyBody(branchyLambda.Body) &&
+                    literal.FunctionType is FunctionTypeSymbol branchySource &&
+                    !TypeSymbol.ContainsTypeParameter(targetFunctionType) &&
+                    conversions.HasNarrowedLambdaReturns(
+                        literal,
+                        branchySource,
+                        targetFunctionType,
+                        parameterTargetSymbol ?? targetFunctionType
+                    ) {
+                    rebound = Diagnostics.SuppressDuplicateDiagnosticsIn(
+                        branchyLambda.Location,
+                        () -> BindLambdaWithTargetTypedBody(branchyLambda, targetFunctionType)
+                    )
+                } else if literal.Function.IsAsync &&
                     literal.Syntax is LambdaExpressionSyntax asyncLambda &&
                     literal.FunctionType is FunctionTypeSymbol asyncSource &&
                     !TypeSymbol.ContainsTypeParameter(targetFunctionType) &&

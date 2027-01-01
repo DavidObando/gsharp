@@ -207,9 +207,23 @@ internal class ConversionClassifier {
             returns.ReturnTypes.Count == returns.ReturnExpressions.Count &&
             returns.ReturnExpressions.All(
                 (value BoundExpression) -> this.ClassifyArgumentConversion(value, target.ReturnType).IsImplicit ||
-                    ExpressionBinder.IsImplicitConstantNarrowingArgument(value, target.ReturnType)
+                    ExpressionBinder.IsImplicitConstantNarrowingArgument(value, target.ReturnType) ||
+                    ExpressionBinder.ClassifyUnifiedBranchyArgumentForClr(value, target.ReturnType, this) !=
+                ClrOverloadResolution.ImplicitConversionKind.None
             )
     }
+
+    /// Whether the returns of a literal convert to the result of the target only by value: a constant that fits a
+    /// narrower integer type, also as a branch of `switch` or `if`. The natural result type has no such conversion.
+    internal func HasNarrowedLambdaReturns(
+        literal BoundFunctionLiteralExpression,
+        natural FunctionTypeSymbol,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool -> !Conversion
+        .ClassifyNonStructural(natural.ReturnType, target.ReturnType)
+        .IsImplicit &&
+        HasConvertibleBoundLambdaReturns(literal, natural, target, parameterType)
 
     internal func TryClassifyNilLambdaResult(
         lambda LambdaExpressionSyntax,
@@ -1606,6 +1620,12 @@ internal class ConversionClassifier {
                         sourceFunction.ReturnType,
                         expressionTreeTargetFunction.ReturnType
                     ) ||
+                        HasNarrowedLambdaReturns(
+                            expressionTreeLiteral,
+                            sourceFunction,
+                            expressionTreeTargetFunction,
+                            type!!
+                        ) ||
                         (
                             expressionTreeTargetFunction.ReturnType == TypeSymbol.Void &&
                                 sourceFunction.ReturnType != TypeSymbol.Void &&
