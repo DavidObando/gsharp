@@ -6,9 +6,13 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Diagnostics
 import System.IO
+import System.Linq
 import Xunit
 
 /// Issue #6934: a bare `default` in a `?:` branch on the left of `??` means nil
@@ -54,6 +58,8 @@ func Run(c bool) {
     Console.Write("${a[(c ? default : 2) ?? 9]};")
     let l = List[int32]()
     l.Add((c ? default : 2) ?? 9)
+    I32((if c { default } else { 2 }) ?? 9)
+    I32((switch c { case true: default default: 2 }) ?? 9)
     let act Action[int32] = (x int32) -> Console.Write("${x};")
     act((c ? default : l[0]) ?? 9)
     Console.WriteLine()
@@ -62,7 +68,7 @@ func Main() {
     Run(true)
     Run(false)
 }`
-        let expected = "9;9;2;9;9;9;9;True;9;9;9;9;9;9;90;9;\n" + "2;2;9;2;2;2;2;False;2;2;2;2;2;2;20;2;\n"
+        let expected = "9;9;2;9;9;9;9;True;9;9;9;9;9;9;90;9;9;9;\n" + "2;2;9;2;2;2;2;False;2;2;2;2;2;2;20;2;2;2;\n"
         Assert.Equal(expected.ReplaceLineEndings(Environment.NewLine), CompileAndRun(source))
     }
 
@@ -78,6 +84,9 @@ async func Five() int32 {
     return 5
 }
 async func Run(c bool) {
+    let r int32 = (c ? 0 : default) ?? await Five()
+    I32(r)
+    I32((if c { 0 } else { default }) ?? await Five())
     I32((c ? 0 : default) ?? await Five())
     I64((c ? 0 : default) ?? await Five())
 }
@@ -85,7 +94,22 @@ func Main() {
     Run(true).Wait()
     Run(false).Wait()
 }`
-        Assert.Equal("0;0;5;5;", CompileAndRun(source))
+        Assert.Equal("0;0;0;0;5;5;5;5;", CompileAndRun(source))
+    }
+
+    /// Nothing else fixes `T`, so `default` keeps the type of its sibling and the
+    /// left operand cannot be nil.
+    @Fact
+    func InferredTypeParameter_HasNoTarget_AndReportsGs0129() {
+        let source = `package P6934Inferred
+func Show[T](x T) { }
+func Run(c bool) {
+    Show((c ? default : 2) ?? 9)
+}
+`
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source)))
+        let diagnostics = compilation.GlobalScope.Diagnostics.Concat(compilation.BoundProgram.Diagnostics)
+        Assert.Equal("GS0129", Assert.Single(diagnostics).Id)
     }
 
     shared {
