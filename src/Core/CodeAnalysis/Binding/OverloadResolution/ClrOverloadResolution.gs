@@ -57,6 +57,7 @@ internal shared class ClrOverloadResolution {
         ArrayToSpan,
         ArrayToSpanBeforeSuspension,
         ExpressionTreeArrayReference,
+        ExplicitLambdaBodyApplicability,
         ContainerNullabilityConversionBase = 32
     }
 
@@ -7492,6 +7493,10 @@ internal shared class ClrOverloadResolution {
     /// body boxing into an `object?` return) still binds the expression
     /// tree. A `void` return on either side, a parameter mismatch, or a
     /// non-convertible return yields `false`.
+    internal func HasOrdinaryLambdaConversion(target Type, source Type) bool ->
+    ClassifyImplicit(target, source) != ImplicitConversionKind.None ||
+        IsLambdaBodyConvertibleToDelegate(target, source, supplementaryInterfaceCheck: nil)
+
     private func IsLambdaBodyConvertibleToDelegate(
         targetDelegate Type,
         source Type,
@@ -7991,7 +7996,9 @@ internal shared class ClrOverloadResolution {
                     parameters[paramIndex],
                     resolvedTypeArgSymbols
                 )
+                let provenLambdaBody = symbolicOpinion == ImplicitConversionKind.ExplicitLambdaBodyApplicability
                 if symbolicOpinion is {} symbolicConversion &&
+                    !provenLambdaBody &&
                     symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability &&
                     symbolicConversion != ImplicitConversionKind.MixedNilLambdaApplicability {
                     if symbolicConversion == ImplicitConversionKind.None {
@@ -8039,11 +8046,12 @@ internal shared class ClrOverloadResolution {
                 // pay that walk for every argument of every candidate on every
                 // constructed generic class — `List[T].Add`, `Dictionary[K,
                 // V].TryGetValue` — on the hot path.
-                if conv is not(
-                    ImplicitConversionKind.None or
-                        ImplicitConversionKind.ArrayToSpan or
-                        ImplicitConversionKind.ArrayToSpanBeforeSuspension
-                ) &&
+                if !provenLambdaBody &&
+                    conv is not(
+                        ImplicitConversionKind.None or
+                            ImplicitConversionKind.ArrayToSpan or
+                            ImplicitConversionKind.ArrayToSpanBeforeSuspension
+                    ) &&
                     erasedArgumentMismatchCheck != nil &&
                     erasedArgumentMismatchCheck(i, paramTypes[i]) &&
                     (
@@ -8149,6 +8157,8 @@ internal shared class ClrOverloadResolution {
                     ) &&
                         IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine) {
                         conv = ImplicitConversionKind.DelegateReturnCovariance
+                    } else if provenLambdaBody {
+                        conv = ImplicitConversionKind.DelegateReturnCovariance
                     } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                         conv = ImplicitConversionKind.MixedNilLambdaApplicability
                     } else {
@@ -8163,7 +8173,8 @@ internal shared class ClrOverloadResolution {
                 }
                 if conv != ImplicitConversionKind.None {
                     let delegateFit = delegateArgumentCheck?(i, paramTypes[i])
-                    if delegateFit == ImplicitConversionKind.None &&
+                    if !provenLambdaBody &&
+                        delegateFit == ImplicitConversionKind.None &&
                         (
                             argTypes[i] is {} sourceDelegate &&
                                 IsDelegateReturnNumericWidening(paramTypes[i], sourceDelegate) ||
@@ -8656,7 +8667,9 @@ internal shared class ClrOverloadResolution {
                 parameters[slot],
                 resolvedTypeArgSymbols
             )
+            let provenLambdaBody = symbolicOpinion == ImplicitConversionKind.ExplicitLambdaBodyApplicability
             if symbolicOpinion is {} symbolicConversion &&
+                !provenLambdaBody &&
                 symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability &&
                 symbolicConversion != ImplicitConversionKind.MixedNilLambdaApplicability {
                 if symbolicConversion == ImplicitConversionKind.None {
@@ -8682,11 +8695,12 @@ internal shared class ClrOverloadResolution {
             // A `params object[]` slot is the common shape here, and it is a
             // genuine `object` element rather than an erased one, so the top-
             // level-`object` narrowing inside the callback keeps it applicable.
-            if conv is not(
-                ImplicitConversionKind.None or
-                    ImplicitConversionKind.ArrayToSpan or
-                    ImplicitConversionKind.ArrayToSpanBeforeSuspension
-            ) &&
+            if !provenLambdaBody &&
+                conv is not(
+                    ImplicitConversionKind.None or
+                        ImplicitConversionKind.ArrayToSpan or
+                        ImplicitConversionKind.ArrayToSpanBeforeSuspension
+                ) &&
                 erasedArgumentMismatchCheck != nil &&
                 erasedArgumentMismatchCheck(i, target) &&
                 !IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
@@ -8715,6 +8729,8 @@ internal shared class ClrOverloadResolution {
                 ) &&
                     IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
                     conv = ImplicitConversionKind.DelegateReturnCovariance
+                } else if provenLambdaBody {
+                    conv = ImplicitConversionKind.DelegateReturnCovariance
                 } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                     conv = ImplicitConversionKind.MixedNilLambdaApplicability
                 } else {
@@ -8728,7 +8744,8 @@ internal shared class ClrOverloadResolution {
             }
             if conv != ImplicitConversionKind.None {
                 let delegateFit = delegateArgumentCheck?(i, target)
-                if delegateFit == ImplicitConversionKind.None &&
+                if !provenLambdaBody &&
+                    delegateFit == ImplicitConversionKind.None &&
                     (
                         argTypes[i] is {} sourceDelegate &&
                             IsDelegateReturnNumericWidening(target, sourceDelegate) ||
@@ -15097,8 +15114,19 @@ internal shared class ClrOverloadResolution {
                 TryGetChannelViewElement(openDef, argumentType, out var channelElement) {
                 return UnifyForInference(paramArgs[0], channelElement, bounds, boundKind, effectiveBounds)
             }
-            if matched != nil {
-                let matchedArgs = matched.GetGenericArguments()
+            let matchedArgs = if matched != nil {
+                matched.GetGenericArguments()
+            } else if paramArgs.Length == 1 &&
+                argumentType.IsSZArray &&
+                IsSzArrayGenericInterfaceName(openDef.FullName) &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(openDef.Assembly) &&
+                argumentType.GetElementType() is {} arrayElement {
+                // A synthetic array can expose its element but not its reflected interfaces.
+                []Type{arrayElement}
+            } else {
+                default([]?Type)
+            }
+            if matchedArgs != nil {
                 let genericParameters = openDef.GetGenericArguments()
                 let isTuple = openDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true
                 for var i = 0; i < paramArgs.Length && i < matchedArgs.Length; i++ {
