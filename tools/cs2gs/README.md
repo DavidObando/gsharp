@@ -38,6 +38,9 @@ argument reads, implicit conversions, and `ref`/`out`/`in` aliases in C# source
 order. Spills stay inside conditional calls and repeated loop conditions.
 Storage for reordered `out` declarations stays in its enclosing statement or
 function body, independently of the guarded argument evaluation.
+For a conditional `out var` call, reads after the `if` need no assertion when
+the call's success and the failure arm both prove a non-null value. The
+failure-arm analysis recognizes simple assignments and nested `if` statements.
 Top-level reference spills use an immediately invoked function so managed
 references stay on the stack rather than becoming static fields.
 Ordinary method calls retain their native G# named arguments.
@@ -56,6 +59,13 @@ from the emitted expression. In nullable-disabled code, a `Queryable.Where`
 null comparison can narrow a `let` member in later clauses of the same query
 body. Query continuations keep their existing type handling. Operators that
 take delegates keep the tuple lowering even inside an expression tree.
+A nested lambda passed to a delegate parameter inside a quoted expression
+produces a `CS2GS-QUOTED-DELEGATE` warning when G# emits a delegate constant.
+Compiled trees and in-memory queries can invoke that delegate. Providers that
+translate the tree, such as EF, can fail because the shape differs from C#.
+#6960 tracks preserving the lambda node. Capturing an enclosing tree parameter
+remains an error. A nested `Expression<TDelegate>` argument otherwise keeps
+its quote.
 
 When a call can infer a delegate from an assignment or increment/decrement
 lambda body, cs2gs uses an explicit `return` to retain the C# value-delegate
@@ -73,6 +83,10 @@ storage; a reference-type receiver keeps the object selected before the update.
 Numeric increments and decrements also capture unstable generic receivers once.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
+Lifted enum increments and decrements keep an absent value absent. Calling
+`ToString()` on an absent nullable enum produces the empty string.
+Lifted updates of `uint`, `long`, or `ulong` enums report
+`CS2GS-WIDE-ENUM-UPDATE` when the result can exceed G#'s enum storage.
 
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep
@@ -81,6 +95,10 @@ non-capturing generic declaration regions, but this milestone does not retire
 those translator fallbacks or enable ref-returning literals. See
 [`generic-local-recursion.md`](../../docs/generic-local-recursion.md) for exact
 visibility, overload rules and exclusions.
+
+Outside quoted expressions, `==` and `!=` between anonymous objects compare
+their references, while `Equals` compares members. Anonymous types emitted
+in different namespaces still use separate generated declarations.
 
 ## Null-flow widening
 
@@ -123,6 +141,10 @@ A write-only scalar field/property seeded only by its own null initializer has
 no observed nullable consumer and keeps its declared contract and existing value
 bridges. Parameter-forwarded stores, positional aliases and source hierarchies
 still join the closure.
+An oblivious getter whose external contract fixes the reference type can
+return null without asserting it. This includes computed indexers and
+nullable results from conditional access, conditional expressions, and
+switch expressions.
 Collection storage and propagation consult that same decision; local aliases and
 indexers cannot independently widen an unapproved null-flow position. Approved
 null-flow seeds and established CLR/provider/covariant projections are separate
@@ -171,7 +193,8 @@ takes the camel-case member name, such as `current` for `Current`. If that
 name is a keyword or appears in the receiver expression, the local adds
 `Value`, such as `currentValue`. If neither name is usable, cs2gs reports the
 receiver as unsupported. Field and local receivers that are C# variables
-retain storage semantics.
+retain storage semantics. The defensive copies for get-only or init-only
+properties, and for `Deconstruct` on a property value, use the same names.
 
 Calls and initializers pin an integer constant to the C# parameter type
 when a narrower G# overload could change selection, including where a different
@@ -823,6 +846,20 @@ their original form.
 Definite reference receivers keep their argument evaluation order and deferred
 null check. Property writes and promoted numeric updates use the same storage
 decision. Readonly async and iterator struct methods mutate their own copy of `this`.
+Implicit deconstruction also reads the struct value before calling a mutating
+`Deconstruct`. Calls through get-only or init-only struct auto-properties and
+fields of `foreach` or `using` bindings do not mutate the original storage.
+Calls with a source body that proves it cannot write through the receiver do
+not need a defensive copy.
+An initialized field-like event uses a backing field at its original
+initialization position. Its generated accessors use compare-exchange loops;
+raises in the declaring type read the backing field.
+Reflection does not find this generated field under the original C# event name.
+Subscriptions inside closures keep an explicit receiver. In nullable-disabled
+code, interlocked exchanges of the backing field keep the declared result type
+without rejecting a nil previous value.
+Taking a managed reference to an initialized source-delegate event requires
+`System.Runtime.CompilerServices.Unsafe` in the input reference set.
 
 Non-test `cs2gs` projects enforce StyleCop + `TreatWarningsAsErrors`
 (`AssemblyName` → `GSharp.<Project>`, `Nullable=disable`, `ImplicitUsings`):

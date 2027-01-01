@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import System.Collections.Generic
+import System.Linq
 import Xunit
 
 /// Issue #1931: an abstract (Issue #987 style no-body `open func`) GENERIC
@@ -119,6 +120,47 @@ class BrokenShower() : MaybeShower {
 `
         let result = Evaluate(source)
         Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0185")
+    }
+
+    /// A method without `override` is compared with the same constructed signature: `R(a E)` is `R(a int32)` in a
+    /// class that derives from `Outer[int32].B`, and a method with another parameter type is a new overload.
+    @Theory
+    @InlineData("int32", "GS0182")
+    @InlineData("string", nil)
+    func MethodOfABaseNestedInAGenericClass_NeedsOverrideForTheConstructedSignature(type string, id string?) {
+        let source = "open class Outer[E] { open class B { open func R(a E) { } } }\n" +
+            "class D : Outer[int32].B { func R(a ${type}) { } }\nlet d = D()"
+        let ids = Evaluate(source).Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id)
+        Assert.Equal(if id == nil { "" } else { id }, string.Join(",", ids))
+    }
+
+    /// Methods with another number of type parameters are different methods, also when their parameters are the same.
+    @Theory
+    @InlineData("B", "override func R(a int32) { }", "GS0185")
+    @InlineData("B", "func R(a int32) { }", nil)
+    @InlineData("Outer[int32].B", "override func R(a int32) { }", "GS0185")
+    @InlineData("Outer[int32].B", "func R(a int32) { }", nil)
+    @InlineData("Outer[int32].B", "override func R[T, U](a int32) { }", "GS0185")
+    @InlineData("Outer[int32].B", "override func R[T](a int32) { }", nil)
+    func MethodWithAnotherNumberOfTypeParameters_IsNoOverride(baseClass string, method string, id string?) {
+        let source = "open class B { open func R[T](a int32) { } }\n" +
+            "open class Outer[E] { open class B { open func R[T](a E) { } } }\n" +
+            "class D : ${baseClass} { ${method} }\nlet d = D()"
+        let ids = Evaluate(source).Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id)
+        Assert.Equal(if id == nil { "" } else { id }, string.Join(",", ids))
+    }
+
+    /// `E` is the parameter of `Outer[E]` around `C` in the new method, and `int32` in the method of the base class.
+    @Theory
+    @InlineData("override func R(a E) { }", "GS0185")
+    @InlineData("override func R(a int32) { }", nil)
+    @InlineData("func R(a E) { }", nil)
+    @InlineData("func R(a int32) { }", "GS0182")
+    func MethodNestedInTheClassAroundItsBase_KeepsItsOwnTypeParameter(method string, id string?) {
+        let source = "open class Outer[E] { open class A { open func R(a E) { } } " +
+            "class C : Outer[int32].A { ${method} } }\nlet c = Outer[string].C()"
+        let ids = Evaluate(source).Diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id)
+        Assert.Equal(if id == nil { "" } else { id }, string.Join(",", ids))
     }
 
     shared {

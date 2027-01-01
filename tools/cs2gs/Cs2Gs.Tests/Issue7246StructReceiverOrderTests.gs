@@ -131,6 +131,32 @@ public static class Demo {
     }
 
     @Fact
+    func DefensivePropertyCopiesAndDeconstructionDeriveNames() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public struct Meter {
+    public int Value;
+    public int Bump() => ++Value;
+    public void Deconstruct(out int a, out int b) { a = ++Value; b = 10; }
+}
+public class Owner {
+    public Meter Current { get; } = new Meter { Value = 1 };
+    public Meter Other { get; set; } = new Meter { Value = 1 };
+    public string Run() {
+        var bumped = Current.Bump();
+        var (a, b) = Other;
+        return $"{bumped}:{a}:{b}:{Current.Value}:{Other.Value}";
+    }
+}
+public static class Demo {
+    public static string Run() => new Owner().Run();
+}
+`, expectedOutput: "2:2:10:1:1", strictIl: true)
+        Assert.Contains("let current = ", translated)
+        Assert.Contains("let other = ", translated)
+        Assert.DoesNotContain("__handler", translated)
+    }
+
+    @Fact
     func SnapshotNameInUseIsUnsupportedInsteadOfSynthesized() {
         let tree = CSharpSyntaxTree.ParseText(`
 public struct Meter {
