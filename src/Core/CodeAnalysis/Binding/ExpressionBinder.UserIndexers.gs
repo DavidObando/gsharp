@@ -8,6 +8,7 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
+import System.Linq
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -195,6 +196,7 @@ internal partial class ExpressionBinder {
     /// @returns `true` when an indexer was selected.
     private func TryResolveUserIndexer(
         receiverType TypeSymbol,
+        receiver BoundExpression,
         argumentCount int32,
         bindArguments() -> ImmutableArray[BoundExpression],
         location TextLocation,
@@ -205,6 +207,7 @@ internal partial class ExpressionBinder {
         out view TypeSymbol?
     ) bool -> TryResolveUserIndexer(
         receiverType,
+        receiver,
         argumentCount,
         bindArguments,
         location,
@@ -219,6 +222,7 @@ internal partial class ExpressionBinder {
 
     private func TryResolveUserIndexer(
         receiverType TypeSymbol,
+        receiver BoundExpression,
         argumentCount int32,
         bindArguments() -> ImmutableArray[BoundExpression],
         location TextLocation,
@@ -295,6 +299,7 @@ internal partial class ExpressionBinder {
         // substituted) index parameters.
         let synthetic = ImmutableArray.CreateBuilder[FunctionSymbol](arityMatches.Count)
         let byFunction = Dictionary[FunctionSymbol, VisibleUserIndexer](arityMatches.Count)
+        var importedSlots List[MethodInfo]? = nil
         for visibleCandidate in arityMatches {
             let candidate = visibleCandidate.Indexer
             let candidateSubstitution = visibleCandidate.Substitution
@@ -314,9 +319,20 @@ internal partial class ExpressionBinder {
                 parameters.MoveToImmutable(),
                 SubstituteIndexerType(candidate.Type, candidateSubstitution)
             )
+            var slot = candidate
+            while slot.OverriddenProperty is {} parent {
+                slot = parent
+            }
+            if (slot.ExternalOverrideContainingType ?? slot.ContainingType) is {} owner {
+                function.AnchorContainingType(owner)
+            }
             if (hasInheritedClrIndexer || deferNoApplicableDiagnostic) &&
                 !overloads.IsUserCallableApplicable(function, argumentCount, boundArguments) {
                 continue
+            }
+            if (slot.ExternalOverriddenGetter ?? slot.ExternalOverriddenSetter) is {} importedSlot {
+                importedSlots ??= List[MethodInfo]()
+                importedSlots.Add(importedSlot)
             }
             synthetic.Add(function)
             byFunction[function] = visibleCandidate
@@ -327,6 +343,25 @@ internal partial class ExpressionBinder {
             }
             if deferNoApplicableDiagnostic {
                 noApplicable = true
+                return false
+            }
+        }
+        if importedSlots is {} slots &&
+            slots.Count == synthetic.Count &&
+            receiverType is StructSymbol source &&
+            GetInheritedClrBaseType(source, $scope.References) is {} importedBase {
+            let closer = memberLookup.TryResolveClrIndexer(
+                receiverType,
+                importedBase,
+                boundArguments,
+                out _,
+                out _,
+                fromDerivedType: IsFamilyAccessibleClrMember(importedBase, receiver),
+                includeCandidate: (property PropertyInfo) ->
+                MemberLookup.IndexerOverloadAccessor(property) is {} accessor &&
+                    slots.All((slot MethodInfo) -> ClrOverloadResolution.OverloadSlotHides(accessor, slot))
+            )
+            if closer == ClrIndexerResolutionOutcome.Resolved || closer == ClrIndexerResolutionOutcome.Ambiguous {
                 return false
             }
         }
@@ -779,6 +814,7 @@ internal partial class ExpressionBinder {
         }
         if !TryResolveUserIndexer(
             target.Type,
+            target,
             indexSyntaxes.Count,
             BindAll,
             location,
@@ -888,6 +924,7 @@ internal partial class ExpressionBinder {
                 () -> {
                     if TryResolveUserIndexer(
                         originalTarget.Type,
+                        originalTarget,
                         indexSyntaxes.Count,
                         BindAll,
                         location,

@@ -2153,7 +2153,8 @@ internal partial class ExpressionBinder {
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
         mapEnumArgumentsToBaseClr bool = false,
         allowProtectedInherited bool = false,
-        recoveryStatic bool? = nil
+        recoveryStatic bool? = nil,
+        includeCandidate((MethodInfo) -> bool)? = nil
     ) bool {
         result = nil
         if receiver.Type is InterfaceSymbol &&
@@ -2200,6 +2201,12 @@ internal partial class ExpressionBinder {
             )
         } else {
             CollectInheritedClrMethodCandidates(importedBaseClr, methodName)
+        }
+        if includeCandidate != nil {
+            candidates.RemoveAll(method -> !includeCandidate(method))
+            if candidates.Count == 0 {
+                return false
+            }
         }
         if candidates.Count == 0 {
             if recoveryStatic != nil {

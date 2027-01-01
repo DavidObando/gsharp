@@ -644,6 +644,97 @@ internal shared class CallBindingHandleQueries {
     // Well-known / authenticated BCL predicates
     // -------------------------------------------------------------------------
 
+    // A non-statement value body cannot make a void-returning tier applicable.
+    internal func CanLambdaEstablishDeclaringTier(
+        lambda LambdaExpressionSyntax,
+        target FunctionTypeSymbol?,
+        targetDependsOnInferredLambda bool = false
+    ) bool {
+        if target == nil || targetDependsOnInferredLambda {
+            for parameter in lambda.Parameters {
+                if parameter.Type == nil {
+                    return false
+                }
+            }
+        }
+        if target == nil {
+            return true
+        }
+        if target.ReturnType != TypeSymbol.Void && !(lambda.IsAsync && IsNonGenericTaskReturnType(target.ReturnType)) {
+            return true
+        }
+        return !GetExplicitLambdaReturnKinds(lambda.Body).HasValueReturn && IsDiscardableLambdaResult(lambda.Body)
+    }
+
+    // A trailing `if` discards nothing when every branch ends in a statement expression.
+    private func IsDiscardableLambdaResult(body ExpressionSyntax?) bool {
+        if body == nil {
+            return true
+        }
+        if body is BlockExpressionSyntax block {
+            return IsDiscardableLambdaResult(block.Expression)
+        }
+        if body is IfExpressionSyntax branch {
+            return IsDiscardableLambdaResult(branch.ThenBlock) && IsDiscardableLambdaResult(branch.ElseExpression)
+        }
+        if body is IfLetExpressionSyntax binding {
+            return IsDiscardableLambdaResult(binding.ThenBlock) && IsDiscardableLambdaResult(binding.ElseExpression)
+        }
+        return IsLambdaStatementExpression(body)
+    }
+
+    internal func GetExplicitLambdaReturnKinds(body ExpressionSyntax)(HasVoidReturn bool, HasValueReturn bool) {
+        var hasVoidReturn = false
+        var hasValueReturn = false
+        let stack = Stack[SyntaxNode]()
+        stack.Push(body)
+        while stack.Count > 0 {
+            let node = stack.Pop()
+            if node is LambdaExpressionSyntax or FunctionLiteralExpressionSyntax or FunctionDeclarationSyntax {
+                continue
+            }
+            if node is ReturnStatementSyntax result {
+                hasVoidReturn |= result.Expression == nil
+                hasValueReturn |= result.Expression != nil
+            } else {
+                for child in node.GetChildren() {
+                    stack.Push(child)
+                }
+            }
+        }
+        return (hasVoidReturn, hasValueReturn)
+    }
+
+    internal func IsVoidCompatibleLambdaBody(body ExpressionSyntax, hasValueReturn bool) bool {
+        if hasValueReturn {
+            return false
+        }
+        if body is BlockExpressionSyntax block {
+            return block.Expression == nil || IsLambdaStatementExpression(block.Expression)
+        }
+        return IsLambdaStatementExpression(body)
+    }
+
+    private func IsLambdaStatementExpression(body ExpressionSyntax) bool ->
+    body is not ParenthesizedExpressionSyntax &&
+        (
+            body is ThrowExpressionSyntax or
+                AwaitExpressionSyntax or
+                ObjectCreationExpressionSyntax or
+                AssignmentExpressionSyntax or
+                MemberFieldAssignmentExpressionSyntax or
+                FieldAssignmentExpressionSyntax or
+                IndexAssignmentExpressionSyntax or
+                MemberIndexAssignmentExpressionSyntax or
+                IndirectAssignmentExpressionSyntax or
+                NullCoalescingAssignmentExpressionSyntax or
+                CompoundIndexAssignmentExpressionSyntax or
+                IndirectCompoundAssignmentExpressionSyntax or
+                EventSubscriptionExpressionSyntax or
+                UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken}} ||
+                AssignmentTargetSyntaxFacts.IsCallResult(body)
+        )
+
     /// Tells whether [`type`](paramref) represents non-generic `System.Threading.Tasks.Task`
     /// or `System.Threading.Tasks.ValueTask` from a trusted BCL/core library module.
     internal func IsNonGenericTaskReturnType(type TypeSymbol?) bool {

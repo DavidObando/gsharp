@@ -750,9 +750,11 @@ internal class BinderContext {
         return true
     }
 
-    internal func BeginCallLiteralCache(syntax CallExpressionSyntax) bool ->
+    internal func BeginCallLiteralCache(syntax CallExpressionSyntax) bool -> BeginArgumentLiteralCache(syntax.Arguments)
+
+    internal func BeginArgumentLiteralCache(arguments SeparatedSyntaxList[ExpressionSyntax]) bool ->
     RetriedFunctionLiterals == nil &&
-        syntax.Arguments.Any(
+        arguments.Any(
             (argument ExpressionSyntax) ->
             OverloadResolver.GetLambdaArgumentSyntax(OverloadResolver.UnwrapNamedArgumentValue(argument)) != nil
         ) &&

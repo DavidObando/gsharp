@@ -2431,6 +2431,15 @@ internal partial class ExpressionBinder {
     }
 
     private func BindIndexExpression(syntax IndexExpressionSyntax) BoundExpression {
+        let startedLiteralCache = binderCtx.BeginArgumentLiteralCache(syntax.Indices)
+        try {
+            return BindIndexExpressionCore(syntax)
+        } finally {
+            binderCtx.EndRetriedBindingCaches(startedLiteralCache)
+        }
+    }
+
+    private func BindIndexExpressionCore(syntax IndexExpressionSyntax) BoundExpression {
         if syntax.IsNullConditional {
             // ADR-0073 / issue #710: `a?[i]` evaluates `a` once; if nil, the
             // whole expression is nil (without touching the indexer or the
@@ -2500,6 +2509,7 @@ internal partial class ExpressionBinder {
             }
             if TryResolveUserIndexer(
                 target.Type,
+                target,
                 indexSyntaxes.Count,
                 BindAll,
                 targetLocation,
@@ -3130,6 +3140,7 @@ internal partial class ExpressionBinder {
         if (target.Type is StructSymbol or InterfaceSymbol) {
             if TryResolveUserIndexer(
                 target.Type,
+                target,
                 argumentCount: 1,
                 () -> ImmutableArray.Create(BoundIndexArg()),
                 indexSyntax.Location,
@@ -4693,6 +4704,7 @@ internal partial class ExpressionBinder {
         if !handledIfaceClrAncestors && (targetType is StructSymbol or InterfaceSymbol) {
             if TryResolveUserIndexer(
                 targetType,
+                target,
                 argumentCount: 1,
                 () -> ImmutableArray.Create(BindIndexValue()),
                 indexSyntax.Location,
@@ -6912,6 +6924,7 @@ internal partial class ExpressionBinder {
         if !usedConcreteJointRead && (target.Type is StructSymbol or InterfaceSymbol) {
             if TryResolveUserIndexer(
                 target.Type,
+                target,
                 argumentCount: 1,
                 () -> idxArgs,
                 indexLocation,
@@ -7234,6 +7247,7 @@ internal partial class ExpressionBinder {
         if !usedConcreteJointWrite && (targetType is StructSymbol or InterfaceSymbol) {
             if TryResolveUserIndexer(
                 targetType,
+                target,
                 argumentCount: 1,
                 () -> idxArgs,
                 indexSyntax.Location,
