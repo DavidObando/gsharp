@@ -693,6 +693,7 @@ abstract class BoundTreeRewriter {
             ){
                 StaticGenericOwnerType = node.StaticGenericOwnerType,
                 StaticGenericInterfaceOwnerType = node.StaticGenericInterfaceOwnerType,
+                IsUserConversion = node.IsUserConversion,
                 MethodTypeArguments = node.MethodTypeArguments
             }
         )

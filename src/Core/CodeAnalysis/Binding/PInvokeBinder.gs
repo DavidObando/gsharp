@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Linq
 import System.Reflection
 import System.Runtime.InteropServices
 
@@ -149,7 +150,8 @@ internal shared class PInvokeBinder {
     internal func ValidatePInvokeSignature(
         function FunctionSymbol,
         blittableDetector BlittableDetector,
-        diagnostics DiagnosticBag
+        diagnostics DiagnosticBag,
+        runtimeMarshallingDisabled bool
     ) {
         let syntax = function.Declaration
         let dllImport = KnownAttributes.FindDllImport(function.Attributes)
@@ -160,6 +162,13 @@ internal shared class PInvokeBinder {
         let isLibraryImport = libraryImport != nil && dllImport == nil
         let identifierLocation = syntax.Identifier.Location
         let diagnosticCount = diagnostics.Count
+        if runtimeMarshallingDisabled {
+            ValidateDisabledRuntimeMarshalling(function, syntax, blittableDetector, diagnostics)
+            if diagnostics.HasErrorsSince(diagnosticCount) {
+                function.PInvokeMetadata = nil
+            }
+            return
+        }
         // ADR-0094 / issue #760: parameter ref-kinds (`ref`/`out`/`in`) are now
         // supported on P/Invoke declarations. The pointee type must be
         // byref-marshalling-compatible (blittable primitive or a blittable
@@ -175,6 +184,10 @@ internal shared class PInvokeBinder {
             if i < parameterSyntaxes.Count && parameterSyntaxes[i].Type is {} typeClause {
                 typeLocation = typeClause.Location
             }
+            if RejectExcludedFrameworkLayout(parameter.Type, typeLocation, diagnostics) {
+                continue
+            }
+
             // ADR-0096 / issue #762: extract and validate the optional
             // `@MarshalAs(UnmanagedType.…)` override before the per-shape
             // checks below. The marshal-as metadata never relaxes the
@@ -205,6 +218,7 @@ internal shared class PInvokeBinder {
                     ByRefTypeSymbol.Get(parameter.Type),
                     typeLocation,
                     blittableDetector,
+                    isLibraryImport,
                     diagnostics
                 )
                 continue
@@ -248,9 +262,16 @@ internal shared class PInvokeBinder {
             // generic GS0323. Pointers to structs (`*S`) likewise route
             // through the blittable check.
             if IsStructMarshallingType(parameter.Type) {
-                if !blittableDetector.IsBlittable(parameter.Type) {
-                    diagnostics.ReportPInvokeNonBlittableType(typeLocation, parameter.Type.Name)
-                }
+                ValidateAggregate(
+                    parameter.Type,
+                    isReturn: false,
+                    isLibraryImport,
+                    disabled: false,
+                    HasUnverifiedAggregateOverride(parameter),
+                    typeLocation,
+                    blittableDetector,
+                    diagnostics
+                )
                 continue
             }
             if IsSupportedMarshallingType(parameter.Type) {
@@ -266,7 +287,8 @@ internal shared class PInvokeBinder {
             // ownership / lifetime contract. The caller should declare the
             // return as `unmanaged[CC] (...) -> R` or `nint` and use
             // `Marshal.GetDelegateForFunctionPointer` manually.
-            if IsSafeHandleType(function.Type) ||
+            if RejectExcludedFrameworkLayout(function.Type, returnLocation, diagnostics) ||
+                IsSafeHandleType(function.Type) ||
                 (!isLibraryImport && IsExplicitlyMarshalledObject(function.Type, function.ReturnMarshalAsMetadata)) {
                 // ADR-0086 §2 / issue #1208: SafeHandle return — the CLR
                 // marshaller constructs the managed wrapper and assumes
@@ -283,8 +305,17 @@ internal shared class PInvokeBinder {
                     // return values; the user must declare a struct or
                     // return `nint` for opaque handles.
                     diagnostics.ReportPInvokeClassReturnNotSupported(returnLocation, function.Type.Name)
-                } else if !blittableDetector.IsBlittable(function.Type) {
-                    diagnostics.ReportPInvokeNonBlittableType(returnLocation, function.Type.Name)
+                } else {
+                    ValidateAggregate(
+                        function.Type,
+                        isReturn: true,
+                        isLibraryImport,
+                        disabled: false,
+                        function.ReturnMarshalAsMetadata != nil,
+                        returnLocation,
+                        blittableDetector,
+                        diagnostics
+                    )
                 }
             } else if !IsSupportedMarshallingType(function.Type) {
                 diagnostics.ReportPInvokeUnsupportedMarshallingType(returnLocation, function.Type?.Name ?? "?")
@@ -292,6 +323,222 @@ internal shared class PInvokeBinder {
         }
         if diagnostics.Count != diagnosticCount {
             function.PInvokeMetadata = nil
+        }
+    }
+
+    private func ValidateDisabledRuntimeMarshalling(
+        function FunctionSymbol,
+        syntax FunctionDeclarationSyntax,
+        detector BlittableDetector,
+        diagnostics DiagnosticBag
+    ) {
+        if function.PInvokeMetadata is not{} metadata {
+            return
+        }
+        let declarationLocation = syntax.Identifier.Location
+        let incompatibleOption = if metadata.SetLastError {
+            "SetLastError: true"
+        } else if !metadata.PreserveSig {
+            "PreserveSig: false"
+        } else if function.Attributes.Any(KnownAttributes.IsLcidConversion) {
+            "@LCIDConversion"
+        } else if function.Parameters.Any((parameter ParameterSymbol) -> parameter.IsVariadic) {
+            "a variadic signature"
+        } else {
+            default(string?)
+        }
+        if incompatibleOption is {} option {
+            diagnostics.ReportDllImportInvalidFunctionShape(
+                declarationLocation,
+                if metadata.IsLibraryImport { "LibraryImport" } else { "DllImport" },
+                function.Name,
+                "$option is not permitted with DisableRuntimeMarshalling"
+            )
+            return
+        }
+        // Validate the actual inner signature: the managed LibraryImport
+        // wrapper converts strings to native pointers without the CLR marshaller.
+        for var i = 0; i < function.Parameters.Length; i++ {
+            let parameter = function.Parameters[i]
+            let location = if i < syntax.Parameters.Count {
+                syntax.Parameters[i].Type?.Location ?? declarationLocation
+            } else {
+                declarationLocation
+            }
+            if parameter.RefKind != RefKind.None {
+                diagnostics.ReportPInvokeNonBlittableByRefPointee(
+                    location,
+                    parameter.Name,
+                    parameter.Type.Name,
+                    runtimeMarshallingDisabled: true
+                )
+            } else {
+                ValidateNoConversionPosition(
+                    if metadata.UsesGeneratedStringMarshalling(parameter.Type) {
+                        TypeSymbol.NInt
+                    } else {
+                        parameter.Type
+                    },
+                    parameter.MarshalAsMetadata,
+                    KnownAttributes.FindMarshalAs(parameter.Attributes),
+                    location,
+                    parameter.Name,
+                    isReturn: false,
+                    metadata.IsLibraryImport,
+                    detector,
+                    diagnostics
+                )
+            }
+        }
+        if function.Type != TypeSymbol.Void {
+            ValidateNoConversionPosition(
+                if metadata.UsesGeneratedStringMarshalling(function.Type) { TypeSymbol.NInt } else { function.Type },
+                function.ReturnMarshalAsMetadata,
+                KnownAttributes.FindMarshalAs(function.Attributes),
+                syntax.Type?.Location ?? declarationLocation,
+                "return value",
+                isReturn: true,
+                metadata.IsLibraryImport,
+                detector,
+                diagnostics
+            )
+        }
+    }
+
+    private func ValidateNoConversionPosition(
+        type TypeSymbol,
+        marshalAs MarshalAsMetadata?,
+        attribute BoundAttribute?,
+        location TextLocation,
+        name string,
+        isReturn bool,
+        isLibraryImport bool,
+        detector BlittableDetector,
+        diagnostics DiagnosticBag
+    ) {
+        if marshalAs is {} descriptor && !MatchesNoConversionScalar(type, descriptor.UnmanagedType) {
+            diagnostics.ReportMarshalAsRejected(
+                attribute?.Syntax.Location ?? location,
+                name,
+                "the descriptor requires a conversion, which is not supported with DisableRuntimeMarshalling"
+            )
+            return
+        }
+        if RejectExcludedFrameworkLayout(type, location, diagnostics) {
+            return
+        }
+        if type == TypeSymbol.Error ||
+            IsSupportedPrimitive(type) ||
+            DeclarationBinderHandleQueries.IsEnumLikeType(type) ||
+            type is FunctionPointerTypeSymbol or
+            MetadataFunctionPointerTypeSymbol ||
+            (type is PointerTypeSymbol && IsSupportedMarshallingType(type)) {
+            return
+        }
+        if IsStructMarshallingType(type) {
+            if !type.IsValueType && isReturn {
+                diagnostics.ReportPInvokeClassReturnNotSupported(location, type.Name)
+            } else {
+                ValidateAggregate(
+                    type,
+                    isReturn,
+                    isLibraryImport,
+                    disabled: true,
+                    hasOverride: false,
+                    location,
+                    detector,
+                    diagnostics
+                )
+            }
+            return
+        }
+        diagnostics.ReportPInvokeUnsupportedMarshallingType(location, type.Name, runtimeMarshallingDisabled: true)
+    }
+
+    private func RejectExcludedFrameworkLayout(type TypeSymbol, location TextLocation, diagnostics DiagnosticBag) bool {
+        if InteropLayout.FindExcludedFrameworkLayout(type) is {} excluded {
+            diagnostics.ReportPInvokeNonBlittableType(
+                location,
+                type.Name,
+                "'${excluded.Name}' does not have a supported interop layout"
+            )
+            return true
+        }
+        return false
+    }
+
+    private func ValidateAggregate(
+        type TypeSymbol,
+        isReturn bool,
+        isLibraryImport bool,
+        disabled bool,
+        hasOverride bool,
+        location TextLocation,
+        detector BlittableDetector,
+        diagnostics DiagnosticBag
+    ) {
+        if disabled && InteropLayout.FindUnsupportedNoConversionLayout(type) is {} unsupported {
+            diagnostics.ReportPInvokeNonBlittableType(
+                location,
+                type.Name,
+                "'${unsupported.Name}' has no supported layout with DisableRuntimeMarshalling"
+            )
+            return
+        }
+        if (!disabled || type.IsValueType) &&
+            !FormattedPInvokeAggregate.IsExcludedFrameworkStruct(type, disabled) &&
+            detector.IsBlittable(type) {
+            return
+        }
+        if isLibraryImport {
+            diagnostics.ReportPInvokeNonBlittableType(location, type.Name)
+            return
+        }
+        if hasOverride {
+            diagnostics.ReportPInvokeNonBlittableType(
+                location,
+                type.Name,
+                "signature-level MarshalAs and direction overrides on formatted aggregates are not supported"
+            )
+        } else if FormattedPInvokeAggregate(detector, disabled).Check(
+            type,
+            isReturn,
+            out var ignoredField
+        ) is {} error {
+            diagnostics.ReportPInvokeNonBlittableType(location, type.Name, error)
+        } else if ignoredField != nil {
+            diagnostics.ReportPInvokeIgnoredFieldMarshalAs(location, type.Name, ignoredField)
+        }
+    }
+
+    private func HasUnverifiedAggregateOverride(parameter ParameterSymbol) bool {
+        let flags = KnownAttributes.GetPseudoAttributeFlags(
+            parameter.Attributes,
+            AttributeTargetKind.Param,
+            PseudoAttributeMetadataKind.Parameter
+        )
+        return parameter.MarshalAsMetadata != nil ||
+            (flags & int32(ParameterAttributes.In | ParameterAttributes.Out)) != 0
+    }
+
+    private func MatchesNoConversionScalar(type TypeSymbol, nativeType UnmanagedType) bool {
+        let scalar = if ConversionMetadataHelpers.TryGetEnumUnderlyingType(type, out var underlying) {
+            underlying
+        } else {
+            type
+        }
+        return switch nativeType {
+            case UnmanagedType.I1 or UnmanagedType.U1:
+            scalar == TypeSymbol.Int8 || scalar == TypeSymbol.UInt8 || scalar == TypeSymbol.Bool
+            case UnmanagedType.I2 or UnmanagedType.U2:
+            scalar == TypeSymbol.Int16 || scalar == TypeSymbol.UInt16 || scalar == TypeSymbol.Char
+            case UnmanagedType.I4 or UnmanagedType.U4 or UnmanagedType.Error:
+            scalar == TypeSymbol.Int32 || scalar == TypeSymbol.UInt32
+            case UnmanagedType.I8 or UnmanagedType.U8: scalar == TypeSymbol.Int64 || scalar == TypeSymbol.UInt64
+            case UnmanagedType.SysInt or UnmanagedType.SysUInt: scalar == TypeSymbol.NInt || scalar == TypeSymbol.NUInt
+            case UnmanagedType.R4: scalar == TypeSymbol.Float32
+            case UnmanagedType.R8: scalar == TypeSymbol.Float64
+            default: false
         }
     }
 
@@ -419,6 +666,7 @@ internal shared class PInvokeBinder {
         byRef ByRefTypeSymbol,
         typeLocation TextLocation,
         blittableDetector BlittableDetector,
+        isLibraryImport bool,
         diagnostics DiagnosticBag
     ) {
         let pointee TypeSymbol? = byRef.PointeeType
@@ -437,9 +685,16 @@ internal shared class PInvokeBinder {
             return
         }
         if IsStructMarshallingType(pointee) && pointee.IsValueType {
-            if !blittableDetector.IsBlittable(pointee) {
-                diagnostics.ReportPInvokeNonBlittableType(typeLocation, pointee.Name)
-            }
+            ValidateAggregate(
+                pointee,
+                isReturn: false,
+                isLibraryImport,
+                disabled: false,
+                HasUnverifiedAggregateOverride(parameter),
+                typeLocation,
+                blittableDetector,
+                diagnostics
+            )
             return
         }
         diagnostics.ReportPInvokeNonBlittableByRefPointee(typeLocation, parameter.Name, pointee.Name)
@@ -448,7 +703,7 @@ internal shared class PInvokeBinder {
     /// Recognizes source aggregates and imported value structs before the shared blittability check.
     /// @param type The signature type.
     /// @returns Whether the type uses aggregate marshalling.
-    private func IsStructMarshallingType(type TypeSymbol) bool {
+    internal func IsStructMarshallingType(type TypeSymbol) bool {
         // CLR aggregate marshalling does not support generic types, even when their fields are blittable.
         if BindingAuxHandleQueries.IsGenericType(type) || !type.ConstructedTypeArguments.IsDefaultOrEmpty {
             return false

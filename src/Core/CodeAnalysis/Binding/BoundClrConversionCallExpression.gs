@@ -76,17 +76,22 @@ class BoundClrConversionCallExpression : BoundExpression {
         _type = resolvedType
     }
 
-    internal func WithSource(
-        source BoundExpression
-    ) BoundClrConversionCallExpression -> BoundClrConversionCallExpression(
-        Syntax,
-        source,
-        Method,
-        Function,
-        FunctionOwnerType,
-        IsLifted,
-        _type
-    )
+    internal func WithSource(source BoundExpression) BoundClrConversionCallExpression {
+        let copy = BoundClrConversionCallExpression(
+            Syntax,
+            source,
+            Method,
+            Function,
+            FunctionOwnerType,
+            IsLifted,
+            _type
+        )
+        // #7312: a rewritten operand (an auto-property read) keeps the call implicit.
+        if object.ReferenceEquals(ImplicitConversionOperand, Source) {
+            copy.ImplicitConversionOperand = source
+        }
+        return copy
+    }
 
     internal func WithMaterialized(
         source BoundExpression,

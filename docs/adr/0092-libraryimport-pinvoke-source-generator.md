@@ -6,6 +6,8 @@
 - **Supersedes (partially)**: ADR-0086 §4 (`@LibraryImport` deferred to a follow-up).
 - **Related**: ADR-0086 (`@DllImport` P/Invoke), ADR-0047 (Kotlin-style annotations), ADR-0027 (bespoke `System.Reflection.Metadata` emitter), issue #758, parent #706, sibling P/Invoke follow-ups #759 / #760 / #761 / #762.
 
+> [ADR-0243 §4](0243-runtime-marshalling-formatted-nonblittable-aggregates.md#4-disableruntimemarshalling) governs signatures and generated inner stubs when runtime marshalling is disabled.
+
 ## Context
 
 ADR-0086 (issue #727) shipped G#'s first P/Invoke surface using the legacy `@DllImport` attribute. The runtime synthesises the marshalling stub on demand from the method's reflection metadata: cheap to emit, but tied to the runtime's reflection-based marshaller. This rules out AOT-only deployments (`PublishAot=true` reports IL2050/IL3050), bakes marshalling decisions into a single global table, and gives the user no way to inspect or step into the unmanaged transition.

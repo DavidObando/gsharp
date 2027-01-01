@@ -470,10 +470,11 @@ internal partial class StatementBinder {
                 catchTypeValid = declared != nil &&
                     MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(declared) != TypeSymbol.Error
                 if catchTypeValid &&
-                    !StatementBinderHandleQueries.IsCatchableExceptionType(
+                    !StatementBinderHandleQueries.IsExceptionType(
                         catchType,
                         exceptionType,
-                        binderCtx.References
+                        binderCtx.References,
+                        inheritedBounds: true
                     ) {
                     Diagnostics.ReportCatchTypeNotException(typeClause.Location, catchType)
                     catchTypeValid = false
@@ -957,11 +958,7 @@ internal partial class StatementBinder {
         expression = binderCtx.InsertPlatformCheck(expression, syntax.Expression.Location, "a 'throw' operand")
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            if !StatementBinderHandleQueries.IsAssignableToExceptionType(
-                expression.Type,
-                exceptionType,
-                binderCtx.References
-            ) {
+            if !StatementBinderHandleQueries.IsExceptionType(expression.Type, exceptionType, binderCtx.References) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,
@@ -1377,6 +1374,7 @@ internal partial class StatementBinder {
                 ){
                     StaticGenericOwnerType = call.StaticGenericOwnerType,
                     StaticGenericInterfaceOwnerType = call.StaticGenericInterfaceOwnerType,
+                    IsUserConversion = call.IsUserConversion,
                     MethodTypeArguments = call.MethodTypeArguments
                 }
             }

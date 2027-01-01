@@ -15,6 +15,55 @@ import System.Linq
 
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor {
+        private func TryTranslateNullableEnumMethodGroup(
+            member MemberAccessExpressionSyntax,
+            out result GExpression?
+        ) bool {
+            result = nil
+            let use = WalkUpParentheses(member)
+            if member.Name.Identifier.ValueText != "ToString" ||
+                use.Parent is InvocationExpressionSyntax invocation &&
+                invocation.Expression == use ||
+                this.context.GetSymbolInfo(member).Symbol is not IMethodSymbol method ||
+                method.ContainingType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T ||
+                method.ContainingType.TypeArguments[0].TypeKind != TypeKind.Enum ||
+                method.Parameters.Length != 0 ||
+                !this.TryGetConvertedDelegateInvoke(member, out _) ||
+                this.IsWithinExpressionTreeLambda(member) ||
+                this.IsWithinQuotedQueryClause(member) {
+                return false
+            }
+            // C# boxes before binding the method group. A missing value throws on delegate creation.
+            let boxed = ConversionExpression(
+                NamedTypeReference("object"){IsNullable = true},
+                this.TranslateExpression(member.Expression)
+            )
+            let enumType = this.context.Compilation.GetSpecialType(SpecialType.System_Enum)
+            let receiver = ConversionExpression(
+                this.typeMapper.Map(enumType, this.context, member.GetLocation()),
+                EnsureNonNullAssertion(boxed),
+                isCheckedReferenceCast: true
+            )
+            let convertedType = this.context.GetRawCSharpConvertedType(member, RawRoslynTypeReason.OverloadResolution)
+            if convertedType == nil {
+                return false
+            }
+            let target = this.typeMapper.Map(
+                NullabilityImportAdapter.WithDeclaredNonNull(convertedType),
+                this.context,
+                member.GetLocation()
+            )
+            if target == nil {
+                return false
+            }
+            result = ConversionExpression(
+                target,
+                MemberAccessExpression(ParenthesizedExpression(receiver), "ToString"),
+                isCheckedReferenceCast: true
+            )
+            return true
+        }
+
         private func TranslatePromotedBinary(
             source BinaryExpressionSyntax,
             left GExpression?,
@@ -254,12 +303,18 @@ partial class CSharpToGSharpTranslator {
             }
             let target = this.context.GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
             let kind = UnwrapNullable(target)?.SpecialType ?? SpecialType.None
-            let enumType = NarrowEnumUnderlying(target)
-            if (!IsNarrowInteger(kind) && enumType == nil) ||
-                this
-                    .context
-                    .SemanticModel
-                    .GetOperation(assignment) is not ICompoundAssignmentOperation{OperatorMethod: nil} operation {
+            if this
+                .context
+                .SemanticModel
+                .GetOperation(assignment) is not ICompoundAssignmentOperation{OperatorMethod: nil} operation {
+                return nil
+            }
+            let narrowEnum = NarrowEnumUnderlying(target)
+            let liftedEnum = if operation.IsLifted { EnumUnderlying(target) } else { nil }
+            let enumType = narrowEnum ?? liftedEnum
+            if liftedEnum != nil &&
+                this.ReportWideEnumUpdate(assignment, target) ||
+                (!IsNarrowInteger(kind) && enumType == nil) {
                 return nil
             }
             let rhsMaySuspend = EagerExecutionNodes(assignment.Right).OfType[AwaitExpressionSyntax]().Any()
@@ -271,7 +326,7 @@ partial class CSharpToGSharpTranslator {
             }
             let token = assignment.OperatorToken.Text
             let op = token.Substring(0, token.Length - 1)
-            if enumType != nil && (op == "&" || op == "|" || op == "^") {
+            if enumType != nil && !operation.IsLifted && (op == "&" || op == "|" || op == "^") {
                 // Bitwise operations on enum values cannot set bits outside their width.
                 return nil
             }
@@ -303,8 +358,10 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.SyntaxDispatch
             )
             let shift = op == "<<" || op == ">>" || op == ">>>"
-            let computation = if shift || enumType != nil {
+            let computation = if shift || narrowEnum != nil {
                 this.Int32OperatorType(operation.IsLifted)
+            } else if liftedEnum != nil {
+                this.NullableOperatorType(liftedEnum)
             } else {
                 rhsConverted
             }
@@ -320,11 +377,27 @@ partial class CSharpToGSharpTranslator {
                 op,
                 () -> this.TranslateWithLocalAssignmentSeam(
                     assignment.Right,
-                    () -> this.TypeLiftedNullOperand(
-                        assignment.Right,
-                        this.TranslateExpression(assignment.Right),
-                        operation.Value
-                    )!!
+                    () -> {
+                        let rhs = this.TypeLiftedNullOperand(
+                            assignment.Right,
+                            this.TranslateExpression(assignment.Right),
+                            operation.Value
+                        )!!
+                        return if liftedEnum != nil &&
+                            !SymbolEqualityComparer.Default.Equals(
+                                UnwrapNullable(rhsOwn),
+                                UnwrapNullable(computation)
+                            ) {
+                            this.ConvertNumericWidth(
+                                rhs,
+                                rhsOwn ?? rhsConverted,
+                                computation,
+                                assignment.Right.GetLocation()
+                            )
+                        } else {
+                            rhs
+                        }
+                    }
                 ),
                 isPostfix: false,
                 rhsMaySuspend: rhsMaySuspend
@@ -345,12 +418,16 @@ partial class CSharpToGSharpTranslator {
                 .GetOperation(source) is not IIncrementOrDecrementOperation{OperatorMethod: nil} operation {
                 return nil
             }
+            if operation.IsLifted && this.ReportWideEnumUpdate(source, target) {
+                return nil
+            }
             let unstableGenericReceiver = this.UnstableMixedNumericReceiver(operation.Target) is {} instance &&
                 !IsSimpleNumericMutationReceiver(instance)
             let narrow = IsNarrowInteger(kind) || NarrowEnumUnderlying(target) != nil
             let enumWidth = EnumUnderlying(target)
             let nativeInt = kind is SpecialType.System_IntPtr or SpecialType.System_UIntPtr
             if NarrowEnumUnderlying(target) == nil &&
+                !(enumWidth != nil && operation.IsLifted) &&
                 (
                     !(narrow && operation.IsChecked) &&
                         !(
@@ -387,6 +464,20 @@ partial class CSharpToGSharpTranslator {
                 },
                 isPostfix
             )
+        }
+
+        private func ReportWideEnumUpdate(expression ExpressionSyntax, target ITypeSymbol?) bool {
+            if EnumUnderlying(target)?.SpecialType is not(
+                SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+            ) {
+                return false
+            }
+            this.context.ReportUnsupported(
+                expression,
+                "This enum update can produce a value that does not fit G#'s signed int32 enum storage.",
+                "CS2GS-WIDE-ENUM-UPDATE"
+            )
+            return true
         }
 
         private func IsSimpleNumericMutationReceiver(instance IOperation) bool -> switch instance {

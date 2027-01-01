@@ -186,6 +186,31 @@ internal class ConversionClassifier {
         }
     }
 
+    internal func HasConvertibleBoundLambdaReturns(
+        literal BoundFunctionLiteralExpression,
+        natural FunctionTypeSymbol,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool {
+        if FunctionTypeSymbol.IsVoidReturn(target.ReturnType) ||
+            target.ReturnType == TypeSymbol.Error ||
+            !natural.ParameterTypes.SequenceEqual(target.ParameterTypes) ||
+            HasDelegateParameterRefKindMismatch(parameterType, literal) ||
+            HasByRefDelegateReturn(parameterType) {
+            return false
+        }
+        // The inputs are unchanged. Test the already bound returns without
+        // rebinding the body or repeating nested overload resolution.
+        let returns = LambdaBinder.ReturnTypeCollector()
+        returns.Visit(literal.Body)
+        return returns.ReturnExpressions.Count > 0 &&
+            returns.ReturnTypes.Count == returns.ReturnExpressions.Count &&
+            returns.ReturnExpressions.All(
+                (value BoundExpression) -> this.ClassifyArgumentConversion(value, target.ReturnType).IsImplicit ||
+                    ExpressionBinder.IsImplicitConstantNarrowingArgument(value, target.ReturnType)
+            )
+    }
+
     internal func TryClassifyNilLambdaResult(
         lambda LambdaExpressionSyntax,
         literal BoundFunctionLiteralExpression,
@@ -3102,6 +3127,13 @@ internal class ConversionClassifier {
                         HasIncompatibleStoredDelegateSlots(argument, rejectionTargetType) {
                         Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
                         rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        !argument.Type.IsValueTypeNullable &&
+                        rejectionTargetType.TryGetValueNullableUnderlying(out var liftUnderlying) &&
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, liftUnderlying) {
+                        // The selected slot requires a different value representation.
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, rejectionTargetType) != nil &&
                         TryApplyUserDefinedImplicitArgumentConversion(
                             argument,
@@ -3200,7 +3232,11 @@ internal class ConversionClassifier {
                         rebound = implicitArg
                     } else if paramIndex != expandedParamsIndex &&
                         ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
-                        VariadicCarriers.CanUseClrParamsArrayView(argument.Type, rejectionTargetType) {
+                        VariadicCarriers.CanUseClrParamsArrayView(
+                            argument.Type,
+                            rejectionTargetType,
+                            if substituted == nil { parameters[paramIndex] } else { nil }
+                        ) {
                         rebound = argument
                     } else if paramIndex != expandedParamsIndex &&
                         TryRejectClrPlatformContainerArgument(
@@ -6130,6 +6166,7 @@ internal class ConversionClassifier {
             trackNarrowing: false
         )
         let call = BoundCallExpression(nil, method, ImmutableArray.Create(operand), resultType){
+            IsUserConversion = true,
             StaticGenericOwnerType = if !methodOwner.TypeArguments.IsDefaultOrEmpty ||
                 !(methodOwner.Definition ?? methodOwner).TypeParameters.IsDefaultOrEmpty {
                 methodOwner
@@ -9076,6 +9113,10 @@ internal class ConversionClassifier {
                 targetType == TypeSymbol.Error {
                 return false
             }
+            if allowExplicit &&
+                TryFindExplicitContextUserConversion(sourceType, targetType, out method, out methodOwner) {
+                return true
+            }
             let foundImplicit = TryFindUserConversion(
                 sourceType,
                 targetType,
@@ -9136,6 +9177,74 @@ internal class ConversionClassifier {
             }
             method, methodOwner = best[0]
             return true
+        }
+
+        /// Issue #7361: selects the operator for a cast, as C# does (C# specification 10.5.5).
+        /// Implicit and explicit operators compete in one candidate set. An exact source or target type
+        /// wins. Without one, the most encompassed source and the most encompassing target win.
+        /// A set without explicit operators, or without one best operator, keeps the implicit-first rules.
+        private func TryFindExplicitContextUserConversion(
+            source TypeSymbol,
+            target TypeSymbol,
+            @NotNullWhen(true) out method FunctionSymbol?,
+            @NotNullWhen(true) out methodOwner StructSymbol?
+        ) bool {
+            method = nil
+            methodOwner = nil
+            let candidates = List[(Method FunctionSymbol, Owner StructSymbol, SourceRank int32, TargetRank int32)]()
+            CollectUserConversions(GetUserConversionOwner(source), "op_Explicit", source, target, candidates)
+            CollectUserConversions(GetUserConversionOwner(target), "op_Explicit", source, target, candidates)
+            if candidates.Count == 0 {
+                return false
+            }
+            CollectUserConversions(GetUserConversionOwner(source), "op_Implicit", source, target, candidates)
+            CollectUserConversions(GetUserConversionOwner(target), "op_Implicit", source, target, candidates)
+            let exactSource = candidates.Any(
+                (c(Method FunctionSymbol, Owner StructSymbol, SourceRank int32, TargetRank int32)) -> c.SourceRank == 0
+            )
+            let exactTarget = candidates.Any(
+                (c(Method FunctionSymbol, Owner StructSymbol, SourceRank int32, TargetRank int32)) -> c.TargetRank == 0
+            )
+            var bestCount = 0
+            for candidate in candidates {
+                let isBestSource = if exactSource {
+                    candidate.SourceRank == 0
+                } else {
+                    candidates.All(
+                        (other(Method FunctionSymbol, Owner StructSymbol, SourceRank int32, TargetRank int32)) ->
+                        Conversion
+                            .ClassifyNonStructural(
+                                candidate.Owner.SubstituteMemberType(candidate.Method.Parameters[0].Type)!!,
+                                other.Owner.SubstituteMemberType(other.Method.Parameters[0].Type)!!
+                            )
+                            .IsImplicit
+                    )
+                }
+                let isBestTarget = if exactTarget {
+                    candidate.TargetRank == 0
+                } else {
+                    candidates.All(
+                        (other(Method FunctionSymbol, Owner StructSymbol, SourceRank int32, TargetRank int32)) ->
+                        Conversion
+                            .ClassifyNonStructural(
+                                other.Owner.SubstituteMemberType(other.Method.Type)!!,
+                                candidate.Owner.SubstituteMemberType(candidate.Method.Type)!!
+                            )
+                            .IsImplicit
+                    )
+                }
+                if isBestSource && isBestTarget {
+                    bestCount++
+                    method = candidate.Method
+                    methodOwner = candidate.Owner
+                }
+            }
+            if bestCount == 1 {
+                return true
+            }
+            method = nil
+            methodOwner = nil
+            return false
         }
 
         private func GetUserConversionOwner(

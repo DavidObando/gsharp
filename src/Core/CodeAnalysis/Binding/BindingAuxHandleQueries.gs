@@ -381,7 +381,7 @@ internal shared class BindingAuxHandleQueries {
         }
         return bare is ImportedTypeSymbol &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
-            clr.IsClass
+            ClrTypeUtilities.SafeIsClass(clr)
     }
 
     /// Tells whether [`type`](paramref) is an imported non-interface, non-value, non-enum reference class

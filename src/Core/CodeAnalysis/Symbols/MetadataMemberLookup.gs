@@ -264,9 +264,11 @@ internal class MetadataMemberIndex {
 /// (ADR-0209 sections 5 and 6).
 internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvider[TypeSymbol?] {
     private let module MetadataModule
+    private let observeSerializedName Action[TypeName]?
 
-    internal init(module MetadataModule) {
+    internal init(module MetadataModule, observeSerializedName Action[TypeName]? = nil) {
         this.module = module
+        this.observeSerializedName = observeSerializedName
     }
 
     func GetPrimitiveType(typeCode PrimitiveTypeCode) TypeSymbol? -> MetadataSignatureDecoder.BuiltIn(typeCode)
@@ -313,6 +315,7 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
         if !TypeName.TryParse(name.AsSpan(), out var parsed, UnlimitedTypeNameOptions) {
             throw BadImageFormatException("Custom attribute serialized type name is malformed: " + name)
         }
+        observeSerializedName?.Invoke(parsed)
         return ResolveParsedTypeName(parsed)
     }
 

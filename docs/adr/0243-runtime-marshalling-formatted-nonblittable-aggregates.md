@@ -1,12 +1,12 @@
 # ADR-0243: Runtime marshalling for formatted non-blittable aggregates
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-24
 - **Phase**: P/Invoke and callback marshalling
 - **Issue**: [#6600](https://github.com/DavidObando/gsharp/issues/6600)
 - **Related**: [ADR-0086](0086-pinvoke-native-interop.md), [ADR-0092](0092-libraryimport-pinvoke-source-generator.md), [ADR-0093](0093-pinvoke-struct-marshalling.md), [ADR-0094](0094-pinvoke-ref-out-in-parameters.md), [ADR-0095](0095-pinvoke-function-pointer-marshalling.md), [ADR-0096](0096-pinvoke-marshalas-custom-marshallers.md), [ADR-0154](0154-test-oracle-strength.md), [ADR-0209](0209-handle-backed-imported-symbols.md), [ADR-0226](0226-pinvoke-return-marshalling-overrides.md), [ADR-0242](0242-target-aware-auto-charset-callback-fields.md), #6597, #6603, [#6920](https://github.com/DavidObando/gsharp/issues/6920)
 
-> Maintainer acceptance is needed before implementation. The maintainer decided on 2026-12-24 to pursue #6600; this ADR proposes how.
+> The maintainer accepted this decision on 2026-12-30 in [#6920](https://github.com/DavidObando/gsharp/issues/6920).
 
 ## Context
 
@@ -59,8 +59,8 @@ One function classifies an aggregate as blittable, runtime-marshallable or rejec
 
 | Source | Layout | Field marshalling | CharSet |
 | --- | --- | --- | --- |
-| G# source | `StructLayoutBinder` | `KnownAttributes.FindMarshalAs` | source `@StructLayout` |
-| MetadataLoadContext imports | `StructLayoutAttribute` | `FieldAttributes.HasFieldMarshal` and the marshal blob | `StructLayoutAttribute.CharSet` |
+| G# source | `StructLayoutBinder` | bound field `MarshalAsMetadata` | source `@StructLayout` |
+| MetadataLoadContext imports | `StructLayoutAttribute` | `FieldAttributes.HasFieldMarshal` and the matching module's `FieldMarshal` row | `StructLayoutAttribute.CharSet` |
 | Handle-backed imports (ADR-0209) | `TypeAttributes.LayoutMask` and `ClassLayout` if present | `FieldMarshal` row | `TypeAttributes.StringFormatMask` |
 
 Import parity alone is not enough. For newly admitted aggregates and the new managed pointer rule in ADR-0244, an instance field named `_dummyPrimitive`, `_dummy`, or `_dummyIntPtr` in a reference assembly makes the layout unknown, including when nested. Reject the new shape rather than infer layout from the placeholder. Detect reference assemblies by `ReferenceAssemblyAttribute`, not by path.
@@ -69,18 +69,22 @@ Keep the existing blittable path unchanged except for `System.DateTime` and `Sys
 
 ### 3. By-value and by-reference
 
-This table proposes the launch scope and distinguishes ABI expectations from evidence. For admitted fields, `ref` copies both ways, `in` copies in without copy-back, and `out` copies back without requiring the previous managed value. `@In` and `@Out` keep their CLR meaning; unverified direction overrides remain rejected.
+This table defines the launch scope. For admitted fields, `ref` uses the CLR's input/output marshalling and `out` does not require the previous managed value. `in` does not guarantee a copy: the CLR may pin compatible storage, making native writes visible to managed code even without a copy-back step. G# follows the CLR and does not add a defensive copy. Unverified signature-level direction and marshalling overrides remain rejected for these layouts.
 
-| Field or shape | Proposed disposition with runtime marshalling enabled | Evidence so far |
+The C# probe in `build/native-abi/issue6600.py` compares the native argument address with the managed storage address, then checks the fields after a native write. On macOS arm64, the addresses matched and the write was visible for both Sequential and Explicit `in` parameters with Unicode `char` or `I2`/`U2` `char` fields. The addresses differed and the write was not visible for the ANSI `char` and `U1` Boolean controls.
+
+The [Linux](https://github.com/DavidObando/gsharp/actions/runs/52949078459/job/163933892892) and [Windows](https://github.com/DavidObando/gsharp/actions/runs/52949078459/job/163933892624) C# probes also observed the writes for Unicode `char` and `I2`/`U2` `char`. For `CharSet.Auto`, Windows observed the writes and Linux did not.
+
+| Field or shape | Disposition with runtime marshalling enabled | CoreCLR evidence |
 | --- | --- | --- |
-| `bool` without `MarshalAs` | Verify by value and `ref`/`in`/`out` using 4-byte native `BOOL`, not C `_Bool`. Returns stay rejected at launch. | CoreCLR's default field marshaler uses `WINBOOL` on every OS. |
-| `bool` with `I1` or `U1` | Verify by value and `ref`/`in`/`out` using a one-byte native Boolean. Verify returns with `U1` only. | macOS arm64 CoreCLR round trips verified `U1` for all positions, including no copy-back for `in`. |
-| Unannotated `char`, Sequential or Explicit | Verify by value and `ref`/`in`/`out` with `CharSet.Ansi`/unspecified, `Unicode`, and `Auto`. Match the runtime field ABI on each OS, including the per-OS choice with `Auto`, without a Windows deployment contract. Returns stay rejected at launch. | Source confirms the charset-dependent field path; require native size and field-value checks on each OS. |
-| `char` with `I2` or `U2` | Verify by value and `ref`/`in`/`out` using a two-byte native value. Returns stay rejected at launch. | CoreCLR selects a two-byte field representation. |
-| Inline `ByValTStr` with positive `SizeConst` | Verify by value, `ref`/`in`/`out`, and returns using the containing charset. | macOS arm64 CoreCLR return verified. |
+| `bool` without `MarshalAs` | Accept by value and `ref`/`in`/`out` using 4-byte native `BOOL`, not C `_Bool`. Reject returns. | Native size, offsets and field values match on Linux, Windows and macOS. |
+| `bool` with `I1` or `U1` | Accept by value and `ref`/`in`/`out` using a one-byte native Boolean. Accept returns with `U1` only. | Both one-byte encodings round-trip; the `U1` return also passes. |
+| Unannotated `char`, Sequential or Explicit | Accept by value and `ref`/`in`/`out` with `CharSet.Ansi`/unspecified, `Unicode`, and `Auto`. Match the runtime field ABI on each OS, including the per-OS choice with `Auto`, without a Windows deployment contract. Reject returns. | Native size, offsets and field values match on Linux, Windows and macOS. |
+| `char` with `I2` or `U2` | Accept by value and `ref`/`in`/`out` using a two-byte native value. Reject returns. | Both two-byte encodings round-trip. |
+| Inline `ByValTStr` with positive `SizeConst` | Accept by value, `ref`/`in`/`out`, and returns using the containing charset. | ANSI, Unicode, and Auto forms round-trip with the native width of each platform. |
 | Inline `ByValArray`, other descriptors, pointer-backed `string` (including defaults, `LPStr`, `LPWStr`, `LPUTF8Str`, or `BStr`) | Reject at launch with GS0349. Do not allocate, transfer, replace or free pointer-backed strings: allocator and ownership differ by descriptor and direction. | Not in launch scope. |
 | `int32` with `U1`, Auto layout, unknown layout | Reject with GS0349. | `int32`/`U1` rejected on macOS and in CoreCLR's field marshaler. |
-| Aggregates with nested structs or more than one field that needs runtime conversion | Verify by value and `ref`/`in`/`out` only, with no rejected fields; returns stay rejected at launch. The `bool`/`U1` and `ByValTStr` return rows describe otherwise-blittable flat structs with one field that needs conversion. | Require native offset, padding and direction tests; one verified field does not verify the containing ABI. |
+| Aggregates with nested structs or more than one field that needs runtime conversion | Accept by value and `ref`/`in`/`out` only, with no rejected fields. The `bool`/`U1` and `ByValTStr` return rows describe otherwise-blittable flat structs with one field that needs conversion. | The combined and nested Boolean/character fixtures verify native offsets, padding and field values. |
 
 ### 4. `DisableRuntimeMarshalling`
 
@@ -90,12 +94,12 @@ The compiler detects `@assembly: System.Runtime.CompilerServices.DisableRuntimeM
 | --- | --- |
 | Supported unmanaged scalar or pointer, without an interop rejection in ADR-0244 | Allow by value or return under the documented no-conversion ABI; `bool` is one byte and `char` is two bytes. |
 | A type already accepted as blittable | Keep accepting the type by value or return, subject to the existing position rules and the explicit framework `DateTime`/`DateTimeOffset` rejection in §2. Other disabled-signature restrictions below still apply. |
-| Non-generic, non-by-ref-like unmanaged struct with verified Sequential or Explicit layout, recursively including its inline fields | Allow by value or return in `@DllImport`; field `MarshalAs` and charset no longer select the field ABI. Warn at the signature use when a field descriptor is ignored (proposed GS0710), including for an imported struct; retain the metadata for consumers that use runtime marshalling. |
+| Non-generic, non-by-ref-like unmanaged struct with verified Sequential or Explicit layout, recursively including its inline fields | Allow by value or return in `@DllImport`; field `MarshalAs` and charset no longer select the field ABI. Warn at the signature use when a field descriptor is ignored (GS0710), including for an imported struct; retain the metadata for consumers that use runtime marshalling. |
 | Aggregate with a managed field, Auto/unknown layout, or otherwise ineligible under the preceding row | GS0349; keep GS0351 for class returns. |
-| `string`, arrays/slices, delegates, handle wrappers, or another managed non-aggregate parameter/return | GS0323. For `@LibraryImport`, reject at the declaration even if the generated wrapper could otherwise pass a pointer; do not add wrapper exceptions in this proposal. |
+| `string`, arrays/slices, delegates, handle wrappers, or another managed non-aggregate parameter/return | GS0323 when the inner P/Invoke still has a managed type. An existing `@LibraryImport` string parameter or return with explicit UTF-8 or UTF-16 marshalling is valid: the managed wrapper converts it to a pointer without using the CLR marshaller. |
 | Any `ref`, `out` or `in`, even for `int32` | GS0352 with a disabled-marshalling-specific message. |
-| `SetLastError: true`, `PreserveSig: false`, `BestFitMapping: true`, `ThrowOnUnmappableChar: true`, `@LCIDConversion`, or a variadic signature | GS0326 at the option or declaration, with a disabled-marshalling-specific reason. Reject `PreserveSig: false` conservatively because it requests a signature transformation. Also reject `BestFitMapping: true` and `ThrowOnUnmappableChar: true` conservatively rather than silently ignoring the user's request: both ran normally on macOS with an integer signature. |
-| Parameter or return `MarshalAs` requiring a conversion | GS0360 at the descriptor. |
+| `SetLastError: true`, `PreserveSig: false`, `@LCIDConversion`, or a variadic signature | GS0326 at the option or declaration, with a disabled-marshalling-specific reason. Reject `PreserveSig: false` conservatively because it requests a signature transformation. `BestFitMapping` and `ThrowOnUnmappableChar` do not invalidate otherwise supported signatures. |
+| Parameter or return `MarshalAs` requiring a conversion | GS0360 at the descriptor. Same-width integer descriptors, including `Error` for a 32-bit HRESULT and descriptors for the underlying type of an enum, do not require a conversion. Signedness alone does not disqualify an integer descriptor. |
 | `@LibraryImport` with an aggregate accepted only by this ADR | GS0349. Existing supported, non-converting signatures may continue, but both the declaration and the actual generated inner P/Invoke must pass the disabled-branch validation. |
 
 The attribute applies to the assembly that declares the P/Invoke, not the assembly defining the struct. An imported P/Invoke declaration is not re-emitted under the consuming assembly's marshalling policy.
@@ -111,11 +115,11 @@ The attribute applies to the assembly that declares the P/Invoke, not the assemb
 
 When accepted, this ADR amends ADR-0093 §2 and §3 (including correcting the default `bool` field representation to a four-byte `BOOL` on Unix as well as Windows), ADR-0094 (the pointee rule), ADR-0096 §5, and ADR-0092's disabled-marshalling stub validation. Those ADRs get a pointer to this one when it is accepted.
 
-### Decisions to confirm at acceptance
+### Accepted constraints
 
 - Restrict launch support to verified table rows, with no pointer-backed string fields, inline arrays, or unverified return or direction overrides.
 - Fail closed on placeholder layouts only for newly admitted shapes. Breaking change: reject the framework's `DateTime` and `DateTimeOffset` where the current reference-assembly blittable path can accept them.
-- Under disabled marshalling, validate `@LibraryImport` conservatively at both the declaration and inner stub. Do not add new generated conversions.
+- Under disabled marshalling, validate the actual `@LibraryImport` inner signature after the existing explicit string conversion. Do not add new generated conversions.
 
 ## Slice plan
 
@@ -124,7 +128,7 @@ When accepted, this ADR amends ADR-0093 §2 and §3 (including correcting the de
 | 0 | Runtime evidence | Probe CoreCLR on Linux, Windows and macOS with and without `DisableRuntimeMarshalling`. Update the §3 table in this ADR with a final accept/reject disposition per field, layout, position and platform before slice 1. Reject unverified cases; do not infer support from import parity or another platform. |
 | 1 | Shared classifier | Verify source and both import paths. Preserve existing results except for the explicit framework `DateTime`/`DateTimeOffset` rejection. Test `Guid` by value and `ref` with runtime marshalling enabled, `Guid` by value under both modes, and `CLong` parameter and return under both modes. |
 | 2 | By-value `@DllImport` | The failing example's `configure` compiles. A native round-trip test shows the native function receives `Verbose` as one byte and `Level` at the C offset. The emitted `FieldMarshal` and `ClassLayout` rows match Roslyn's. |
-| 3 | `ref`, `out`, `in` | `read_options` compiles. Native round-trip tests show copy-in and copy-out behavior for each mode. |
+| 3 | `ref`, `out`, `in` | `read_options` compiles. Native round-trip tests show which writes are visible for each mode and compare the results against C#. |
 | 4 | `char`, `string` and nested aggregates | Round-trip tests for `CharSet.Ansi` and `Unicode`, `ByValTStr` and nested structs. |
 | 5 | `DisableRuntimeMarshalling` | With the attribute, `ref` is rejected and field `@MarshalAs` produces the warning. Accepted cases agree with the CLR ABI; rejection need not use the same diagnostic as C#. |
 

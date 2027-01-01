@@ -924,17 +924,15 @@ internal partial class ExpressionBinder {
     /// be a `System.Exception` (or derived), mirroring the throw-statement's
     /// existing rule ((cref:StatementBinder)).
     private func BindThrowExpression(syntax ThrowExpressionSyntax) BoundExpression {
-        let expression = BindExpression(syntax.Expression)
+        var expression = BindExpression(syntax.Expression)
         if expression is BoundErrorExpression || ReportUnresolvedTargetlessValues(expression) {
             return BoundErrorExpression(nil)
         }
+        // ADR-0186 §4 names the operand of `throw`, so it is checked here as in the statement.
+        expression = binderCtx.InsertPlatformCheck(expression, syntax.Expression.Location, "a 'throw' operand")
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            if !CallBindingHandleQueries.IsAssignableToExceptionType(
-                expression.Type,
-                exceptionType,
-                $scope.References
-            ) {
+            if !StatementBinderHandleQueries.IsExceptionType(expression.Type, exceptionType, $scope.References) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,
@@ -3319,12 +3317,14 @@ internal partial class ExpressionBinder {
     /// @param target The bound left-hand operand (the mutated receiver).
     /// @param value The bound right-hand operand.
     /// @param valueLocation The source location of the right-hand operand.
+    /// @param isIncrementDecrement `true` for `++`/`--`, which a property target writes back through its setter.
     /// @returns The bound in-place operator call, or `null` when none applies.
     private func TryBindUserCompoundAssignmentOperator(
         compoundOperatorKind SyntaxKind,
         target BoundExpression,
         value BoundExpression?,
-        valueLocation TextLocation
+        valueLocation TextLocation,
+        isIncrementDecrement bool = false
     ) BoundExpression? {
         let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(compoundOperatorKind)
         if operatorName == nil || target?.Type == nil || value == nil {
@@ -3340,6 +3340,12 @@ internal partial class ExpressionBinder {
             op.IsStatic {
             return nil
         }
+        // Issue #7364: a by-value property of a struct type is not storage. Without
+        // this, the operator changes a copy and the assignment is lost. As in C#,
+        // the caller then uses the binary operator and the setter, or reports.
+        if !targetStruct.IsClass && !isIncrementDecrement && IsByValuePropertyValue(target) {
+            return nil
+        }
         // A receiver-clause declaration (`func (b Bag) operator +=(n int32)`)
         // carries its receiver in Parameters[0]; the in-body form does not.
         let parameterOffset = if op.ExplicitReceiverParameter == nil { 0 } else { 1 }
@@ -3353,6 +3359,18 @@ internal partial class ExpressionBinder {
         }
         let convertedValue = conversions.BindConversion(valueLocation, value, parameterType)
         return BoundUserInstanceCallExpression(nil, target, op, ImmutableArray.Create(convertedValue), TypeSymbol.Void)
+    }
+
+    /// Tells whether [`target`](paramref) is the value that a property getter returns, and not storage.
+    private func IsByValuePropertyValue(target BoundExpression) bool -> switch target {
+        case narrowed is BoundUnaryExpression{IsNarrowingUnwrap: true}: IsByValuePropertyValue(narrowed.Operand)
+        case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind == RefKind.None
+        case BoundClrPropertyAccessExpression{Member: PropertyInfo member}: !member.PropertyType.IsByRef
+        case BoundVariableExpression{Variable: ImplicitPropertyVariableSymbol implicit}:
+        implicit.Property.ReturnRefKind == RefKind.None
+        case BoundVariableExpression{Variable: ImplicitStaticPropertyVariableSymbol shared}:
+        shared.Property.ReturnRefKind == RefKind.None
+        default: false
     }
 
     /// Issue #1554: shared fallback that resolves a binary operator via the
@@ -5455,7 +5473,7 @@ internal partial class ExpressionBinder {
                 if !clrParameterType.IsByRef &&
                     !isExpandedParams &&
                     ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
-                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget) {
+                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget, parameter) {
                     return if VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) {
                         ClrOverloadResolution.ImplicitConversionKind.Identity
                     } else {
@@ -5550,6 +5568,36 @@ internal partial class ExpressionBinder {
                             nativeConversions
                         )
                     }
+                }
+                // A fixed delegate result can contextually convert the literal body, even when
+                // the natural delegate signature has no CLR conversion (e.g. int32 to uint8).
+                if !explicitMethodTypeArguments.IsDefaultOrEmpty &&
+                    !clrParameterType.IsByRef &&
+                    nativeConversions != nil &&
+                    boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        Syntax: LambdaExpressionSyntax
+                    } literal &&
+                    !literal.Function.IsAsync &&
+                    sourceType is FunctionTypeSymbol naturalSignature &&
+                    !FunctionTypeSymbol.IsVoidReturn(naturalSignature.ReturnType) &&
+                    naturalSignature.ReturnType != TypeSymbol.Never &&
+                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        naturalSignature.ReturnType,
+                        fixedSignature.ReturnType
+                    ) &&
+                    (
+                        !MemberLookupHandleQueries.TryGetLegacyClrType(naturalSignature, out var naturalClr) ||
+                            Conversion.NeedsSymbolicNominalProof(naturalSignature) ||
+                            !ClrOverloadResolution.HasOrdinaryLambdaConversion(clrParameterType, naturalClr)
+                    ) &&
+                    nativeConversions.HasConvertibleBoundLambdaReturns(
+                        literal,
+                        naturalSignature,
+                        fixedSignature,
+                        nativeTarget
+                    ) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ExplicitLambdaBodyApplicability
                 }
                 if (
                     requireSubstitutedParameter ||

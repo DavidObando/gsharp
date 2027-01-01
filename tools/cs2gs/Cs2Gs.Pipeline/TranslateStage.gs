@@ -549,6 +549,27 @@ class TranslateStage : IMigrationStage {
             for var i = 0; i < allUnits.Count; i++ {
                 allUnits[i].Unit = stableUnits[i]
             }
+            for translatedDocument in translatedDocuments {
+                let companions = List[TranslatedUnit]()
+                for unit in translatedDocument.Units {
+                    let (main, companion) = unit.Translator.SplitSharedAnonymousDeclarations(unit.Unit, unit.Context)
+                    unit.Unit = main
+                    if companion != nil {
+                        let generated = TranslatedUnit(unit.Document, unit.UnitIndex, unit.Package, unit.Translator){
+                            IsAnonymousCompanion = true,
+                            Unit = companion,
+                            Context = TranslationContext(
+                                currentProject.Compilation,
+                                unit.Document.SemanticModel,
+                                unit.Document.FilePath
+                            )
+                        }
+                        companions.Add(generated)
+                    }
+                }
+                translatedDocument.Units.AddRange(companions)
+                allUnits.AddRange(companions)
+            }
             let RenderUnit = func(unit TranslatedUnit) {
                 cancellationToken.ThrowIfCancellationRequested()
                 var printed string
@@ -609,7 +630,7 @@ class TranslateStage : IMigrationStage {
                     let printed = translatedUnit.Printed
                     let formatFailure string? = translatedUnit.FormatFailure
                     var gsRelativePath string
-                    if unitIndex == 0 {
+                    if unitIndex == 0 && !translatedUnit.IsAnonymousCompanion {
                         gsRelativePath = if context.Options.OutputLayout == MigrationOutputLayout.Repository {
                             RepositoryOutputPathForSource(document.FilePath, context, usedOutputPaths)
                         } else {
@@ -630,18 +651,25 @@ class TranslateStage : IMigrationStage {
                             }
                         }
                     } else {
-                        gsRelativePath = NamespaceSplitOutputPath(
-                            primaryGsRelativePath,
-                            package_,
-                            packages[0],
-                            usedOutputPaths
-                        )
-                        let additionalPath = RepositoryPaths.PathBelow(
-                            Path.GetFullPath(context.Options.OutputRoot!!),
-                            Path.Combine(context.ProjectOutputDir, gsRelativePath)
-                        )
-                        if !RepositoryFileInventory.HasExcludedDirectory(additionalPath.Value) {
-                            context.Options.RepositoryAdditionalFiles!!.Add(additionalPath)
+                        gsRelativePath = if translatedUnit.IsAnonymousCompanion {
+                            UniqueOutputPath(
+                                Path.Combine(
+                                    Path.GetDirectoryName(primaryGsRelativePath) ?? string.Empty,
+                                    Path.GetFileNameWithoutExtension(primaryGsRelativePath) + ".anonymous$unitIndex.gs"
+                                ),
+                                usedOutputPaths
+                            )
+                        } else {
+                            NamespaceSplitOutputPath(primaryGsRelativePath, package_, packages[0], usedOutputPaths)
+                        }
+                        if context.Options.OutputLayout == MigrationOutputLayout.Repository {
+                            let additionalPath = RepositoryPaths.PathBelow(
+                                Path.GetFullPath(context.Options.OutputRoot!!),
+                                Path.Combine(context.ProjectOutputDir, gsRelativePath)
+                            )
+                            if !RepositoryFileInventory.HasExcludedDirectory(additionalPath.Value) {
+                                context.Options.RepositoryAdditionalFiles!!.Add(additionalPath)
+                            }
                         }
                     }
                     let gsPath = Path.Combine(context.ProjectOutputDir, gsRelativePath)
@@ -994,6 +1022,8 @@ class TranslateStage : IMigrationStage {
         prop Printed string
 
         prop FormatFailure string?
+
+        prop IsAnonymousCompanion bool
     }
 
     shared {
@@ -1246,7 +1276,9 @@ class TranslateStage : IMigrationStage {
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId ||
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId ||
             diagnostic.DiagnosticId == CSharpToGSharpTranslator.InsertedNullAssertionDiagnosticId ||
-            diagnostic.DiagnosticId == CSharpToGSharpTranslator.PragmaSuppressionDroppedDiagnosticId
+            diagnostic.DiagnosticId == CSharpToGSharpTranslator.PragmaSuppressionDroppedDiagnosticId ||
+            diagnostic.DiagnosticId == CSharpToGSharpTranslator.FixedSelectorNullDiagnosticId ||
+            diagnostic.DiagnosticId == CSharpToGSharpTranslator.QuotedDelegateDiagnosticId
 
         /// True for an ordinary C# compiler error (`CS####`). cs2gs's own
         /// loader diagnostics share the `CS` prefix (`CS2GS0001`

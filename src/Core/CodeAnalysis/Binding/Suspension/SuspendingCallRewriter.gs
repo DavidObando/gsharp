@@ -437,6 +437,7 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
         let copy = BoundCallExpression(call.Syntax, call.Function, arguments, returnType, call.IsConditionalElided){
             StaticGenericOwnerType = call.StaticGenericOwnerType,
             StaticGenericInterfaceOwnerType = call.StaticGenericInterfaceOwnerType,
+            IsUserConversion = call.IsUserConversion,
             MethodTypeArguments = call.MethodTypeArguments
         }
         call.CopyStaticQualifierTo(copy)

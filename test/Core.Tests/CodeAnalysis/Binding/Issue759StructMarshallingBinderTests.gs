@@ -200,7 +200,7 @@ func Nope(arg Bad) int32;
     }
 
     @Fact
-    func NonBlittable_Struct_With_Bool_Field_Reports_GS0349() {
+    func DefaultBoolFieldAcceptsArgumentsButNotReturns() {
         const source = `
 package P
 import System.Runtime.InteropServices
@@ -212,10 +212,52 @@ struct Bad {
 }
 
 @DllImport("libc", EntryPoint: "nope")
-func Nope(arg Bad) int32;
+func Value(arg Bad) int32;
+@DllImport("libc")
+func Reference(ref arg Bad);
+@DllImport("libc")
+func Input(in arg Bad);
+@DllImport("libc")
+func Output(out arg Bad);
+@DllImport("libc")
+func Result() Bad;
+@DllImport("libc")
+func Override(@MarshalAs(UnmanagedType.Struct) arg Bad);
 `
         let scope_ = BindSource(source)
-        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0349")
+        let errors = scope_.Diagnostics.Where((d Diagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.All(errors, (d Diagnostic) -> Assert.Equal("GS0349", d.Id))
+        Assert.Contains(errors, (d Diagnostic) -> d.Message.Contains("return layout"))
+        Assert.Contains(errors, (d Diagnostic) -> d.Message.Contains("signature-level MarshalAs"))
+    }
+
+    @Fact
+    func InlineArrayInFormattedAggregateReportsGS0349() {
+        let source = `
+package P
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+
+@InlineArray(4)
+struct Flags {
+    var Value bool
+}
+
+struct Holder {
+    var Items Flags
+}
+
+@DllImport("libc")
+func Direct(ref arg Flags);
+@DllImport("libc")
+func Nested(ref arg Holder);
+`
+        let scope_ = BindSource(source)
+        let errors = scope_.Diagnostics.Where((d Diagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.All(errors, (d Diagnostic) -> Assert.Equal("GS0349", d.Id))
+        Assert.All(errors, (d Diagnostic) -> Assert.Contains("inline arrays", d.Message))
     }
 
     @Fact

@@ -1925,7 +1925,7 @@ internal partial class ExpressionBinder {
         if propertyType is not StructSymbol targetStruct {
             return false
         }
-        if compoundSyntax.IsIncrementDecrement && !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
+        if !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
             return false
         }
         let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(compoundSyntax.OperatorToken.Kind)
@@ -3829,6 +3829,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 if selectedMultiArgClrIndexRead is {} clrRead {
+                    if ReportTemporaryStructSetter(boundReceiver, diagnosticLocation, "this[]") {
+                        return BoundErrorExpression.WithFailedOperands(boundReceiver, newValue)
+                    }
                     let allowProt = IsFamilyAccessibleClrMember(clrRead.Indexer.DeclaringType, clrRead.Target)
                     if GetVisibleSetter(clrRead.Indexer, fromDerivedType: allowProt) == nil {
                         if GetVisibleSetter(clrRead.Indexer, fromDerivedType: true) != nil &&
@@ -4224,15 +4227,17 @@ internal partial class ExpressionBinder {
         receiverCapabilitySource BoundExpression? = nil,
         capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
-        return BindIndexedAssignmentToVariableCore(
+        let assignment = BindIndexedAssignmentToVariableCore(
             variable,
             indexSyntax,
             valueSyntax,
             boundValueOverride: nil,
             diagnosticLocation,
+            out var receiver,
             receiverCapabilitySource: receiverCapabilitySource,
             capturedReceiverAddress: capturedReceiverAddress
         )
+        return CheckIndexedSetterReceiver(assignment, receiver, diagnosticLocation)
     }
 
     private func BindIndexedAssignmentToVariableWithBoundValue(
@@ -4245,17 +4250,42 @@ internal partial class ExpressionBinder {
         boundCountedOffsetOverride BoundExpression? = nil,
         capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
-        return BindIndexedAssignmentToVariableCore(
+        let assignment = BindIndexedAssignmentToVariableCore(
             variable,
             indexSyntax,
             valueSyntax: nil,
             boundValueOverride: boundValue,
             diagnosticLocation,
+            out var receiver,
             boundIndexOverride,
             receiverCapabilitySource,
             boundCountedOffsetOverride,
             capturedReceiverAddress
         )
+        return CheckIndexedSetterReceiver(assignment, receiver, diagnosticLocation)
+    }
+
+    private func CheckIndexedSetterReceiver(
+        operation BoundExpression,
+        receiver BoundExpression,
+        location TextLocation
+    ) BoundExpression {
+        return if UsesIndexerSetter(operation) && ReportTemporaryStructSetter(receiver, location, "this[]") {
+            BoundErrorExpression.WithFailedOperands(receiver, operation)
+        } else {
+            operation
+        }
+    }
+
+    private func UsesIndexerSetter(operation BoundExpression) bool -> switch operation {
+        case write is BoundClrIndexAssignmentExpression: write.Indexer.SetMethod != nil
+        case call is BoundUserInstanceCallExpression: call.Method.Name.StartsWith("set_", StringComparison.Ordinal)
+        case block is BoundBlockExpression: UsesIndexerSetter(block.Expression) ||
+            (
+                block.Statements.LastOrDefault() is BoundExpressionStatement statement &&
+                    UsesIndexerSetter(statement.Expression)
+            )
+        default: false
     }
 
     private func BindIndexedAssignmentToVariableCore(
@@ -4264,6 +4294,7 @@ internal partial class ExpressionBinder {
         valueSyntax ExpressionSyntax?,
         boundValueOverride BoundExpression?,
         diagnosticLocation TextLocation,
+        out checkedReceiver BoundExpression,
         boundIndexOverride BoundExpression? = nil,
         receiverCapabilitySource BoundExpression? = nil,
         boundCountedOffsetOverride BoundExpression? = nil,
@@ -4290,8 +4321,8 @@ internal partial class ExpressionBinder {
         if PrefixBindingContext.Current != nil {
             PrefixRetarget.NoteIndexTarget(indexSyntax.Parent ?? indexSyntax, targetType)
         }
-        let permissionReceiver = receiverCapabilitySource ?? target
-        let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(permissionReceiver)
+        checkedReceiver = receiverCapabilitySource ?? target
+        let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(checkedReceiver)
         let hasNarrowedTarget = target is not BoundVariableExpression targetVariable ||
             targetVariable.NarrowedType != nil
         if GetRectangularArrayTypeForBinding(targetType) is {} rectangularTarget {
@@ -7677,9 +7708,16 @@ internal partial class ExpressionBinder {
         return if forReceiverCall {
             RefCapabilities.IsReadOnlyCallReceiverStorage(receiver)
         } else {
-            RefCapabilities.IsReadOnlyStorage(receiver)
+            !IsByValueParameter(receiver) && RefCapabilities.IsReadOnlyStorage(receiver)
         }
     }
+
+    // A by-value parameter has a readonly name, but its own storage.
+    // A simple indexed write changes that storage, so a compound write must change it too.
+    private func IsByValueParameter(receiver BoundExpression) bool ->
+    receiver is BoundVariableExpression variable &&
+        variable.NarrowedType == nil &&
+        variable.Variable is ParameterSymbol{RefKind: RefKind.None}
 
     /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
     /// snapshots reference receivers, uses runtime reference/value capture for unconstrained/interface
@@ -14235,7 +14273,7 @@ internal partial class ExpressionBinder {
             return WithCompatibleReturn(implicitMatch)
         }
 
-        private func TryFindExplicitMethodImplInterfaceTarget(
+        internal func TryFindExplicitMethodImplInterfaceTarget(
             receiverClrType Type,
             declaredInterfaceType Type,
             selected MethodInfo
@@ -14290,7 +14328,7 @@ internal partial class ExpressionBinder {
             return nil
         }
 
-        private func IsImplicitClrInterfaceImplementation(
+        internal func IsImplicitClrInterfaceImplementation(
             interfaceType Type,
             receiverClrType Type,
             selected MethodInfo,

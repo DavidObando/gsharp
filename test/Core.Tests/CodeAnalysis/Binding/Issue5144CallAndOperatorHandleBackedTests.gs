@@ -391,8 +391,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.True(MetadataTypeSymbolQueries.HasFullName(mapElem, "System.Collections.Generic.KeyValuePair`2"))
 
         // Exception assignability on handle-backed metadata types
-        Assert.True(CallBindingHandleQueries.IsAssignableToExceptionType(customEx, realException, resolver))
-        Assert.False(CallBindingHandleQueries.IsAssignableToExceptionType(widgetA, realException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsAssignableToExceptionType(customEx, realException, resolver))
+        Assert.False(StatementBinderHandleQueries.IsAssignableToExceptionType(widgetA, realException, resolver))
 
         // Lexical-owner visibility check & deterministic canonical key on handle-backed metadata types
         Assert.True(CallBindingHandleQueries.MetadataTypeRequiresLexicalOwner(innerSecret, (_ TypeSymbol?) -> false))

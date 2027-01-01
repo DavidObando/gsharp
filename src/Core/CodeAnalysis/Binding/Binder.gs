@@ -119,6 +119,54 @@ partial class Binder {
 
     private var function FunctionSymbol?
 
+    private func ProbeLoopCaptureBody(syntax StatementSyntax, facts StatementBinder.LoopNilCaptures) BoundStatement? {
+        // Reuse declarations, not the live binder's scopes, caches or diagnostic bag.
+        let parent = $scope.CreateBodyPassBoundaryScope()
+        parent.SetCurrentReferencingSyntaxTree(syntax.SyntaxTree)
+        parent.SetCurrentDeclaringPackage($scope.GetCurrentDeclaringPackageName())
+        let services = binderCtx.Services
+        let probeServices = parent.GetBindingServices()
+        probeServices.AttributeUseSiteOptions = services.AttributeUseSiteOptions
+        probeServices.AttributeUseSiteInterceptors = services.AttributeUseSiteInterceptors
+        probeServices.InterceptorIndex = services.InterceptorIndex
+        probeServices.InterceptorsInitialized = services.InterceptorsInitialized
+        probeServices.AttributeUseSiteContexts = services.AttributeUseSiteContexts
+        probeServices.AttributeUseSiteAssemblyAttributes = services.AttributeUseSiteAssemblyAttributes
+        probeServices.AttributeUseSiteModuleAttributes = services.AttributeUseSiteModuleAttributes
+        probeServices.SpeculativeBodies = services.SpeculativeBodies
+        using let recording = CallCandidateRecorder.Enter(false)
+        let probe = Binder(parent, function: nil)
+        probe.function = function
+        probe.statements.ProbeLoopCaptures = nil
+        probe.statements.SetLoopCaptureFacts(facts)
+        probe.binderCtx.CurrentTypeParameters = binderCtx.CurrentTypeParameters
+        probe.binderCtx.EnclosingMemberDeclaration = binderCtx.EnclosingMemberDeclaration
+        probe.binderCtx.EnclosingMemberInUnsafeType = binderCtx.EnclosingMemberInUnsafeType
+        probe.binderCtx.FunctionContainsUserGotoOrLabel = binderCtx.FunctionContainsUserGotoOrLabel
+        probe.binderCtx.UnsafeDepth = binderCtx.UnsafeDepth
+        using let arithmetic = probe.binderCtx.PushCheckedContextState(
+            binderCtx.IsCheckedContext,
+            binderCtx.IsUncheckedContext
+        )
+        let snapshot = statements.CaptureNarrowingBindSnapshot()
+        probe.statements.RestoreNarrowingBindSnapshot(
+            StatementBinder.NarrowingBindSnapshot(nil, snapshot.Aliases, nil, NonNullByRef: snapshot.NonNullByRef)
+        )
+        // A frame snapshot can only roll back the frame that made it.
+        if snapshot.Frames is {} frames {
+            for frame in frames {
+                probe.binderCtx.PushNarrowingFrame(
+                    if frame == nil {
+                        Dictionary[AccessPath, TypeSymbol]()
+                    } else {
+                        Dictionary[AccessPath, TypeSymbol](frame.GetMap())
+                    }
+                )
+            }
+        }
+        return probe.statements.BindStatement(syntax)
+    }
+
     /// Initializes a new instance of the (cref:Binder) class.
     /// @param parent The parent scope.
     /// @param function The function to bind.
@@ -151,6 +199,7 @@ partial class Binder {
         binderCtx = BinderContext(parent)
         binderCtx.RecordAttributeApplication = RecordAttributeApplication
         binderCtx.RecordUseSiteSelection = RecordUseSiteSelection
+        binderCtx.ReportIncompatibleCoreUse = ReportIncompatibleCoreUse
         binderCtx.CompleteUseSiteExpression = CompleteUseSiteExpression
         binderCtx.RecordImplicitUseSiteExpression = RecordResolvedExpression
         useSiteAssemblyAttributes = binderCtx.Services.AttributeUseSiteAssemblyAttributes
@@ -611,11 +660,7 @@ partial class Binder {
             setCurrentFunction: (fn FunctionSymbol?) -> {
                 this.function = fn
             },
-            selectBestConstructor: (
-                candidates ImmutableArray[ConstructorSymbol],
-                constructedType StructSymbol,
-                arguments ImmutableArray[BoundExpression]
-            ) -> overloads.SelectBestConstructor(candidates, constructedType, arguments),
+            overloads: overloads,
             bindInterpolatedStringAsFormattable: (
                 syntax InterpolatedStringExpressionSyntax,
                 targetType TypeSymbol?
@@ -773,6 +818,7 @@ partial class Binder {
         )
         statements.Overloads = overloads
         statements.Expressions = expressions
+        statements.ProbeLoopCaptures = ProbeLoopCaptureBody
         this.function = function
         if function != nil {
             // Pre-compute parameter names once so both instance-member and
@@ -5083,6 +5129,9 @@ partial class Binder {
             if bound == nil {
                 return nil
             }
+            if ReportIncompatibleCoreUse(syntax.Identifier?.Location ?? syntax.Location, bound) {
+                return TypeSymbol.Error
+            }
             if syntax.ReadOnlyManagedModifier != nil {
                 if !ManagedReferenceTypes.TryGetElement(bound, out var element, out var alreadyReadOnly) {
                     Diagnostics.ReportManagedReference(
@@ -7144,6 +7193,9 @@ partial class Binder {
     private var useSiteModuleAttributes ImmutableArray[BoundAttribute]
 
     private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, clrType Type?) {
+        if ReportIncompatibleCoreUse(location, clrType) {
+            return
+        }
         if clrType != nil &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeDefinitionFeature(clrType, out var unsupported) {
             Diagnostics.ReportUnsupportedCompilerFeatureRequired(
@@ -7155,6 +7207,9 @@ partial class Binder {
     }
 
     private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, type TypeSymbol?) {
+        if ReportIncompatibleCoreUse(location, type) {
+            return
+        }
         if type != nil &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
                 type,
@@ -7575,6 +7630,7 @@ partial class Binder {
             (pendingTarget is MemberInfo member && !HasUseSiteAttribute(member)) ||
                 (pendingTarget is TypeSymbol type && type.IsBuiltInSingleton && !HasBuiltInUseSiteAttribute(type))
         ) &&
+            IncompatibleCoreLibrary(pendingTarget) == nil &&
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
@@ -7604,6 +7660,96 @@ partial class Binder {
         }
     }
 
+    private func ReportIncompatibleCoreUse(location TextLocation, target object?) bool {
+        if IncompatibleCoreLibrary(target) is {} library {
+            Diagnostics.ReportIncompatibleCoreLibrary(location, library)
+            return true
+        }
+        return false
+    }
+
+    private func IncompatibleCoreLibrary(target object?) string? {
+        if $scope.References is not{ChecksImplementationCoreReferences: true} references {
+            return nil
+        }
+        let consumer = $scope.ConsumerAssemblyName
+        return switch target {
+            case method is MetadataMethodSymbol: references.GetIncompatibleCoreLibrary(method.Owner.Module, consumer)
+            case field is MetadataFieldSymbol: references.GetIncompatibleCoreLibrary(field.Owner.Module, consumer)
+            case property is MetadataPropertySymbol: references.GetIncompatibleCoreLibrary(
+                property.Owner.Module,
+                consumer
+            )
+            case event_ is MetadataEventSymbol: references.GetIncompatibleCoreLibrary(event_.Owner.Module, consumer)
+            case imported is ImportedClassSymbol: IncompatibleCoreClrType(imported.ClassType, references)
+            case clr is Type: IncompatibleCoreClrType(clr, references)
+            case method is MethodBase: IncompatibleCoreMethod(method, references)
+            case member is MemberInfo: references.GetIncompatibleCoreLibrary(member.Module.Assembly, consumer)
+            case type is TypeSymbol: IncompatibleCoreType(type, references)
+            default: nil
+        }
+    }
+
+    private func IncompatibleCoreMethod(method MethodBase, references ReferenceResolver) string? {
+        if references.GetIncompatibleCoreLibrary(method.Module.Assembly, $scope.ConsumerAssemblyName) is {} library {
+            return library
+        }
+        try {
+            for parameter in method.GetParameters() {
+                if IncompatibleCoreClrType(parameter.ParameterType, references) is {} parameterLibrary {
+                    return parameterLibrary
+                }
+            }
+            return if method is MethodInfo info { IncompatibleCoreClrType(info.ReturnType, references) } else { nil }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return nil
+        }
+    }
+
+    private func IncompatibleCoreClrType(type Type, references ReferenceResolver) string? {
+        if type.HasElementType && type.GetElementType() is {} element {
+            return IncompatibleCoreClrType(element, references)
+        }
+        if references.GetIncompatibleCoreLibrary(type.Assembly, $scope.ConsumerAssemblyName) is {} library {
+            return library
+        }
+        if type.IsConstructedGenericType {
+            for argument in type.GetGenericArguments() {
+                if IncompatibleCoreClrType(argument, references) is {} argumentLibrary {
+                    return argumentLibrary
+                }
+            }
+        }
+        return nil
+    }
+
+    private func IncompatibleCoreType(type TypeSymbol, references ReferenceResolver) string? {
+        if type.IsBuiltInSingleton {
+            return nil
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type) ?? type
+        if bare is MetadataTypeSymbol definition {
+            return references.GetIncompatibleCoreLibrary(definition.Module, $scope.ConsumerAssemblyName)
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed &&
+            references.GetIncompatibleCoreLibrary(
+                constructed.Definition.Module,
+                $scope.ConsumerAssemblyName
+            ) is {} library {
+            return library
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+            IncompatibleCoreClrType(clr, references) is {} clrLibrary {
+            return clrLibrary
+        }
+        for part in MetadataTypeKeys.Parts(bare) {
+            if IncompatibleCoreType(part, references) is {} partLibrary {
+                return partLibrary
+            }
+        }
+        return nil
+    }
+
     private func FlushPendingUseSites() {
         CollectAttributeUseSites()
         CollectExpressionUseSites()
@@ -7613,6 +7759,10 @@ partial class Binder {
         try {
             for pending in pendingUseSites {
                 CompilerEventSource.Log.Count("use-site.checked")
+                if IncompatibleCoreLibrary(pending.Target) is {} incompatibleLibrary {
+                    Diagnostics.ReportIncompatibleCoreLibrary(pending.Location, incompatibleLibrary)
+                    continue
+                }
                 requiresUseSiteTarget = nil
                 if binderCtx.Services.InterceptorIndex is {} index &&
                     pending.Call is {} call &&
@@ -8929,6 +9079,24 @@ partial class Binder {
             // must override every inherited abstract method.
             binder.declarations.VerifyAbstractMethodImplementations()
             binder.declarations.ReportDeferredPartialMemberDiagnostics()
+            // Interop declarations use the resolved assembly attribute, not its spelling.
+            let otherFileAnnotations = FriendAssemblyDeclarations.CollectOtherAnnotations(
+                syntaxTrees,
+                binder.$scope.ConditionalCompilation
+            )
+            let boundFileAttributes = binder.declarations.BindAttributes(
+                otherFileAnnotations,
+                AttributeTargetKind.Assembly,
+                FileDeclarationAllowedTargets,
+                "file-level declaration",
+                AttributeTargets.Assembly
+            )
+            let boundAssemblyAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
+                .ToImmutableArray()
+            let boundModuleAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
+                .ToImmutableArray()
             // Layouts, backing storage, and inferred constant types are final here.
             // Validate interop once, never against a partially populated type shell.
             binder.declarations.ValidateComImportMembers(
@@ -8938,7 +9106,8 @@ partial class Binder {
             binder.declarations.ValidateInteropDeclarations(
                 binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
                 binder.$scope.GetDeclaredStructs(),
-                binder.$scope.GetDeclaredInterfaces()
+                binder.$scope.GetDeclaredInterfaces(),
+                KnownAttributes.HasDisableRuntimeMarshalling(boundAssemblyAttributes)
             )
             // ADR-0066 §2 (deferred decision D7): sort the contributing syntax
             // trees by source path before concatenating top-level statements
@@ -9162,34 +9331,6 @@ partial class Binder {
                 )
             }
             entryPoint = FilterEntryPointForCell(binder.$scope, entryPoint, synthesizedEntryPoint)
-            // Issue #2237/#2815: bind every file-level annotation EXCEPT
-            // InternalsVisibleTo (which keeps its own early, syntactic
-            // fast path below via FriendAssemblyDeclarations.Collect) through
-            // the SAME general attribute binder used for every other
-            // declaration position, so any attribute type the compiler can
-            // resolve (AssemblyVersionAttribute, AssemblyMetadataAttribute, a
-            // same-compilation user attribute, ...) becomes a real
-            // assembly-level CustomAttribute row — full parity with C#'s
-            // `[assembly: ...]`. Must run before the diagnostics snapshot below
-            // so any reported diagnostics (e.g. "attribute type not found") are
-            // captured.
-            let otherFileAnnotations = FriendAssemblyDeclarations.CollectOtherAnnotations(
-                syntaxTrees,
-                binder.$scope.ConditionalCompilation
-            )
-            let boundFileAttributes = binder.declarations.BindAttributes(
-                otherFileAnnotations,
-                AttributeTargetKind.Assembly,
-                FileDeclarationAllowedTargets,
-                "file-level declaration",
-                AttributeTargets.Assembly
-            )
-            let boundAssemblyAttributes = boundFileAttributes
-                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
-                .ToImmutableArray()
-            let boundModuleAttributes = boundFileAttributes
-                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
-                .ToImmutableArray()
             // Issue #4065: top-level statements do not pass through
             // AnalyzeFunctionBody, so reject any unresolved method group retained
             // by inference/conditional binding before the global diagnostic
@@ -10408,6 +10549,7 @@ partial class Binder {
                 // `func Main()` keeps its own body and the (empty) statement block.
                 statement = inferredEntryBody
             }
+            ReadonlyReceiverDiagnostics.Analyze(functionBodies, statement, diagnostics)
             let refStructPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
                 ReferenceEqualityComparer.Instance
             )

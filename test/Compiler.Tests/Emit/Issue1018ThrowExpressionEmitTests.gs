@@ -6,6 +6,9 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import System
 import System.Collections.Generic
@@ -405,6 +408,48 @@ func bad(s string?) string {
         let (exitCode, _, diagnostics) = CompileExpectingFailure(source)
         Assert.NotEqual(0, exitCode)
         Assert.Contains("System.Exception", diagnostics)
+    }
+
+    /// Both forms of `throw` accept a value whose type parameter is bounded by an exception, directly, by a
+    /// source class, through another type parameter, from the enclosing class or in an override that states it, and a
+    /// nilable source class.
+    @Theory
+    @InlineData("func Fail[T Exception](error T)", "Fail[Fault]")
+    @InlineData("func Fail[T Fault](error T)", "Fail[Fault]")
+    @InlineData("func Fail[T Exception, U T](error U)", "Fail[Exception, Fault]")
+    @InlineData("func Fail[T Exception](error T?)", "Fail[Fault]")
+    @InlineData("func Fail(error Fault?)", "Fail")
+    @InlineData("class Holder[T Exception] { func Fail(error T)", "Holder[Fault]().Fail")
+    @InlineData("class Derived : Base { override func Fail[T Exception](error T)", "Derived().Fail[Fault]")
+    func Throw_OfABoundedTypeParameter_RaisesTheException(header string, target string) {
+        let end = if header.StartsWith("class") { "}" } else { "" }
+        for body in[]string{"throw error", "let text string? = nil\nConsole.WriteLine(text ?? throw error)"} {
+            let source = "package P\nimport System\nopen class Fault : Exception { init(message string) : base(message) { } }\n" +
+                "open class Base { open func Fail[T Exception](error T) { } }\n" +
+                "${header} {\n${body}\n}\n${end}\ntry { ${target}(Fault(\"raised\")) } catch (e Fault) { Console.WriteLine(e.Message) }"
+            Assert.Equal("raised\n", ProgramOutput.Text(CompileAndRun(source)))
+        }
+    }
+
+    /// A type parameter without an exception as its bound is not thrown. The bound that an override inherits does not
+    /// count, because a call such as `Derived().Fail[int32](1)` does not enforce it.
+    @Theory
+    @InlineData("func Fail[T](error T)")
+    @InlineData("func Fail[T IDisposable](error T)")
+    @InlineData("func Fail[T Plain](error T)")
+    @InlineData("func Fail[T U, U](error T)")
+    @InlineData("class Derived : Base { override func Fail[T](error T)")
+    @InlineData("class Derived : Base { override func Pair[T, U T](error U)")
+    func Throw_OfAnotherTypeParameter_ReportsOnlyGs0155(header string) {
+        let end = if header.StartsWith("class") { "}" } else { "" }
+        for body in[]string{"throw error", "let text string? = nil\nConsole.WriteLine(text ?? throw error)"} {
+            let source = "package P\nimport System\nopen class Plain { }\n" +
+                "open class Base { open func Fail[T Exception](error T) { } open func Pair[T Exception, U T](error U) { } }\n" +
+                "${header} {\n${body}\n}\n${end}"
+            let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source))){IsLibrary = true}
+            let diagnostic = Assert.Single(compilation.Emit(MemoryStream()).Diagnostics)
+            Assert.Equal("GS0155", diagnostic.Id)
+        }
     }
 
     shared {
