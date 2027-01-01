@@ -20,6 +20,8 @@ namespace StoredDelegateRanking {
             return "delegate";
         }
         public string Wide(object callback) => "object";
+        public string RT(Action<List<T>> callback) => "string";
+        public int RT(object callback) => -1;
         public string Named(Consumer<List<T>> callback) => "named";
         public string Named(object callback) => "object";
         public string Negative(Action<IEnumerable<T>> callback) => "delegate";
@@ -36,7 +38,7 @@ namespace StoredDelegateRanking {
     @InlineData(true)
     func OnlyTheProvenNaturalDelegateBeatsObject(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let oracle = fixture.CompileCSharpExecutable(`using System;
+        var oracleCode = `using System;
 using System.Collections.Generic;
 using StoredDelegateRanking;
 static void Probe<T>() {
@@ -50,7 +52,22 @@ static void Probe<T>() {
     Console.WriteLine(slots.Named(wide));
 }
 Probe<string>();
-` + Slots, "StoredDelegateOracle")
+`
+        for element in[]string{"string", "int", "object"} {
+            oracleCode += `{
+    var calls = 0;
+    Action<IEnumerable<ELEMENT>> wide = _ => calls++;
+    Action<List<ELEMENT>> narrow = _ => { };
+    var slots = new Slots<ELEMENT>();
+    Console.WriteLine(slots.Wide(wide));
+    Console.WriteLine(calls);
+    Console.WriteLine(slots.RT(wide));
+    Console.WriteLine(slots.Negative(narrow));
+    Console.WriteLine(slots.Named(wide));
+}
+`.Replace("ELEMENT", element)
+        }
+        let oracle = fixture.CompileCSharpExecutable(oracleCode + Slots, "StoredDelegateOracle")
 
         let producer = Path.Combine(fixture.Directory, "StoredDelegateRanking.dll")
         let compilation = CSharpCompilation.Create(
@@ -72,7 +89,7 @@ static class Probe {
 }
 `))
         Assert.Contains(ambiguous.GetDiagnostics(), diagnostic -> diagnostic.Id == "CS0121")
-        let program = fixture.Compile(`import System
+        var consumerCode = `import System
 import System.Collections.Generic
 import StoredDelegateRanking
 
@@ -88,17 +105,40 @@ func Probe[T](value T) {
     Console.WriteLine(slots.Ambiguous(wide))
 }
 Probe("anchor")
-`, "StoredDelegateSpecificity", true, fixture
-            .ReferencePackArguments(explicitReferences)
-            .Append("/r:" + producer)
-            .ToArray())
+`
+        for element in[]string{"string", "int32", "object"} {
+            consumerCode += `{
+    var calls = 0
+    let wide (IEnumerable[ELEMENT]) -> void = (_ IEnumerable[ELEMENT]) -> { calls++ }
+    let narrow (List[ELEMENT]) -> void = (_ List[ELEMENT]) -> {}
+    let slots = Slots[ELEMENT]()
+    Console.WriteLine(slots.Wide(wide))
+    Console.WriteLine(calls)
+    Console.WriteLine(slots.RT(wide))
+    Console.WriteLine(slots.Negative(narrow))
+    Console.WriteLine(slots.Named(wide))
+}
+`.Replace("ELEMENT", element)
+        }
+        consumerCode += `let ambiguous (IEnumerable[string]) -> void = (_ IEnumerable[string]) -> {}
+Console.WriteLine(Slots[string]().Ambiguous(ambiguous))
+`
+        let program = fixture.Compile(
+            consumerCode,
+            "StoredDelegateSpecificity",
+            true,
+            fixture.ReferencePackArguments(explicitReferences).Append("/r:" + producer).ToArray()
+        )
         IlVerifier.Verify(program, []string{producer})
         File.Copy(
             Path.ChangeExtension(program, ".runtimeconfig.json"),
             Path.ChangeExtension(oracle, ".runtimeconfig.json")
         )
         let expected = fixture.Run(oracle)
-        Assert.Equal("delegate\n1\nobject\nobject\n", expected)
-        Assert.Equal(expected + "object\n", fixture.Run(program))
+        let generic = "delegate\n1\nobject\nobject\n"
+        let closed = "delegate\n1\nstring\nobject\nobject\n"
+        let framework = closed + closed + closed
+        Assert.Equal(generic + framework, expected)
+        Assert.Equal(generic + "object\n" + framework + "object\n", fixture.Run(program))
     }
 }

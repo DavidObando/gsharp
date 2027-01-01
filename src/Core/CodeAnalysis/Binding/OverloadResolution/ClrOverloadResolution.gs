@@ -1382,7 +1382,9 @@ internal shared class ClrOverloadResolution {
                         symbolicParameterType != nil {
                         for form in applicable {
                             if !form.IsExpanded &&
-                                form.Conversions[0] == ImplicitConversionKind.Reference &&
+                                form.Conversions[0] is (
+                                    ImplicitConversionKind.Reference or ImplicitConversionKind.StructuralProjection
+                                ) &&
                                 form.Method is MethodInfo delegateMethod &&
                                 IsBetterStoredDelegateOverload(
                                     source,
