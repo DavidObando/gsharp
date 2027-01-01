@@ -37,9 +37,7 @@ class Issue7354DelegateNilableArgumentTests {
 
     @Fact
     func NilableParameterAndNarrowedArgumentCompile() {
-        Assert.Empty(
-            Errors(
-                `import System
+        Assert.Empty(Errors(`import System
 import System.Collections.Generic
 func A(h Func[string?, int32], x string?) int32 -> h(x)
 func B[T class](h Func[T?, int32], x T?) int32 -> h(x)
@@ -49,9 +47,7 @@ func D(h Func[string, int32], x string?) int32 {
         return h(x)
     }
     return h(x!!)
-}`
-            )
-        )
+}`))
     }
 
     @Fact
@@ -82,8 +78,7 @@ public static class Annotated
 }`
         using let library = CSharpFixture(librarySource)
         using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
-        let diagnostics = Errors(
-            `import Issue7354.Library
+        let diagnostics = Errors(`import Issue7354.Library
 func A(x string?) int32 -> Legacy.Function(x)
 func B(x string?) int32 -> Legacy.Named(x)
 func C(h Oblivious, x string?) int32 -> h.Invoke(x)
@@ -91,9 +86,7 @@ func D(x string?) int32 -> Annotated.NilableFunction(x)
 func E(x string?) int32 -> Annotated.NilableNamed(x)
 func F(x string?) int32 -> Annotated.Function(x)
 func G(x string?) int32 -> Annotated.Named(x)
-func H(h Strict, x string?) int32 -> h.Invoke(x)`,
-            resolver
-        )
+func H(h Strict, x string?) int32 -> h.Invoke(x)`, resolver)
         Assert.Equal([]string{"GS0155", "GS0155", "GS0155"}, diagnostics.Select((d Diagnostic) -> d.Id))
         Assert.Equal([]int32{7, 8, 9}, diagnostics.Select((d Diagnostic) -> d.Location.StartLine + 1).Order())
     }
@@ -108,7 +101,9 @@ func H(h Strict, x string?) int32 -> h.Invoke(x)`,
             let compilation = Compilation(resolver, SyntaxTree.Parse(SourceText.From(source))){
                 Nullability = NullabilityMode.PlatformTypes
             }
-            return compilation.GlobalScope.Diagnostics
+            return compilation
+                .GlobalScope
+                .Diagnostics
                 .AddRange(compilation.BoundProgram.Diagnostics)
                 .Where((d Diagnostic) -> d.IsError)
                 .ToImmutableArray()
