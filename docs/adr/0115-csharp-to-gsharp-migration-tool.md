@@ -370,6 +370,12 @@ Defaults: top-level declarations default to `public` (ADR-0014); top-level `priv
 | `protected` | `internal` + triage note (no top-level `protected`) | `protected` (issue #950) |
 | `protected internal` / `private protected` | `internal` + triage note | `internal` + triage note |
 
+For a cross-assembly override of a `protected internal` method, property,
+or indexer in another migrated project, cs2gs reports
+`CS2GS-PROTECTED-INTERNAL-OVERRIDE` on the override. The base declaration still
+receives a warning: `internal` keeps assembly access but prevents overrides
+from another assembly.
+
 Since issue #950, G# has a first-class `protected` member modifier (CIL
 `family`), so the translator maps C# `protected` members directly to G#
 `protected`. Because `protected` is only valid on members of an inheritable
@@ -457,7 +463,11 @@ A C# **collection initializer** now maps to the canonical G# **collection initia
 
 #### B.17 Explicit casts → checked conversions — ADR-0049, ADR-0167
 
-A C# numeric/value cast `(T)expr` maps to the G# conversion call `T(expr)`; a nullable value target maps to `T?(expr)`. A C# reference cast maps to the constructor-independent `cast[T](expr)` form (`cast[T?](expr)` for a nullable-annotated target), preventing an applicable `T(object)` or `T(Base)` constructor from constructing a new object instead of casting. Reference downcasts use CLR `castclass` semantics, preserving null and throwing `InvalidCastException` for an incompatible non-null value. C# `expr as T` remains G# `expr as T`, the nullable testing conversion from ADR-0160. Numeric narrowing is unchanged: the CLR truncates a `float64`→`int32` conversion toward zero exactly as C# `(int)` does, so `(int)Math.Floor(d*100.0 + 0.5)` remains bit-for-bit faithful.
+A C# numeric/value cast `(T)expr` maps to the G# conversion call `T(expr)`; a nullable value target maps to `T?(expr)`. A C# reference cast maps to the constructor-independent `cast[T](expr)` form (`cast[T?](expr)` for a nullable-annotated target), preventing an applicable `T(object)` or `T(Base)` constructor from constructing a new object instead of casting. Use the same intrinsic for user-defined conversions and unboxing to named types where the call could select a constructor. A literal `null` or `null!` uses a typed `default(T)` to keep overload resolution without a constructor call. Reference downcasts use CLR `castclass` semantics, preserving null and throwing `InvalidCastException` for an incompatible non-null value. C# `expr as T` remains G# `expr as T`, the nullable testing conversion from ADR-0160. Numeric narrowing is unchanged: the CLR truncates a `float64`→`int32` conversion toward zero exactly as C# `(int)` does, so `(int)Math.Floor(d*100.0 + 0.5)` remains bit-for-bit faithful.
+
+When C# proves that an `as` operand is non-null and the conversion is an
+identity or implicit reference conversion, cs2gs uses `cast[T]`. True testing
+conversions still use `as`, so a failed test still returns `nil`.
 
 #### B.18 Sibling static-call qualification in non-entry static classes — ADR-0053
 
@@ -486,6 +496,11 @@ comparison also works when `T` closes over a value type. The named data classes
 that represent C# anonymous objects carry a generated-code marker; the
 compiler uses their primary properties, in constructor order, for
 `NewExpression.Members`. Ordinary named data classes do not get this list.
+Units in one assembly share a declaration for each ordered anonymous shape
+with matching emitted member contracts. In project migration, shapes shared
+across packages move to unnamed companion units. Other units can use their
+simple names without a package qualifier. Different assemblies retain
+separate declarations.
 String indexing quotes a call to `String.get_Chars`, not an array access.
 Quoted `Nullable<T>.Value` reads retain the CLR property; ordinary code still
 uses `!!` to read the value.
@@ -844,6 +859,9 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   the nullable annotation on the delegate type is dropped (a field-like event is
   nil-initialized). `EventHandler<T>` renders through the type mapper as its
   delegate signature (`event X (object?, T) -> void`).
+  An initialized field-like event uses a nullable backing field at its original
+  initialization position. Generated `add` and `remove` accessors use
+  `Interlocked.CompareExchange`, and raises read the field.
 - **UTF-8 string literal `"…"u8` → byte slice `[]uint8{ … }`.** A
   `Utf8StringLiteralExpression` maps to a G# byte-slice literal of the UTF-8
   bytes (`"AB"u8` → `[]uint8{ 0x41, 0x42 }`).
