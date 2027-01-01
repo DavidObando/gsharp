@@ -8,6 +8,56 @@ import System
 import Xunit
 
 class Issue7072FunctionConversionTests {
+    @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func ExplicitImportedTypeArgumentsContextualizeLiteralReturns(stringMode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", stringMode)
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let api = fixture.CompileCSharp(`
+using System;
+namespace ExplicitResults;
+public static class Api {
+    public static R Apply<T, R>(T input, Func<T, R> convert) => convert(input);
+    public static R ApplyInt<R>(int input, Func<int, R> convert) => convert(input);
+    public static string Pick<T>(Action action) => "Action";
+    public static string Pick<T>(Func<object> function) => "Func";
+    public static string PickTask<T>(Action action) => "Action";
+    public static string PickTask<T>(Func<System.Threading.Tasks.Task> function) => "Func";
+}
+`, "ExplicitResults")
+            let dll = fixture.Compile(`
+import System
+import ExplicitResults
+struct V { var X int32 }
+func Signed(value nint) decimal -> value
+func Unsigned(value nuint) decimal -> value
+Console.WriteLine(Signed(nint(-42)))
+Console.WriteLine(Unsigned(nuint(42)))
+Console.WriteLine(Api.Apply[int32, uint8](3, (x int32) -> 7))
+Console.WriteLine(Api.ApplyInt[object](4, (x int32) -> V{X: 1}) is V)
+var n = 0
+Console.WriteLine(Api.Pick[Exception](() -> n = 1))
+Console.WriteLine(Api.Pick[Exception](() -> { throw Exception() }))
+Console.WriteLine(Api.PickTask[Exception](() -> { throw Exception() }))
+`, "ExplicitResultsConsumer", true, "/r:" + api)
+            IlVerifier.Verify(dll, additionalReferences: []string{api})
+            Assert.Equal("-42\n42\n7\nTrue\nAction\nAction\nAction\n", fixture.Run(dll))
+            let (code, log) = fixture.TryCompile(`
+import System
+import ExplicitResults
+let stored Func[int32, int32] = (x int32) -> 7
+Console.WriteLine(Api.Apply[int32, uint8](3, stored))
+`, "ExplicitResultsStored", true, "/r:" + api)
+            Assert.NotEqual(0, code)
+            Assert.Contains("GS0159", log)
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
     @Fact
     func CollectionsAdaptLiteralsButNotStoredValueReturns() {
         using let fixture = NativeSliceLanguageTests.Fixture()
