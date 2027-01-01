@@ -44,4 +44,29 @@ func Main() {
         let output = ImportedMemberMatrixTests.CompileAndRun(source)
         Assert.Equal("3\nTrue\nsomenonesome\n4\nTrue\n", output.ReplaceLineEndings("\n"))
     }
+
+    @Fact
+    func FreeConversionOperator_PlainTypeOwnsBeforeNullableType() {
+        const source = `package i7282owner
+import System
+
+struct Source7282 {
+    var V int32
+}
+
+struct Target7282 {
+    var V int32
+}
+
+func operator implicit(s Source7282?) Target7282 -> Target7282{V: 5}
+
+func Main() {
+    let converted Target7282 = Source7282{V: 1}
+    Console.WriteLine(converted.V)
+    Console.WriteLine(typeof(Target7282).GetMethod("op_Implicit") != nil)
+    Console.WriteLine(typeof(Source7282).GetMethod("op_Implicit") == nil)
+}`
+        let output = ImportedMemberMatrixTests.CompileAndRun(source)
+        Assert.Equal("5\nTrue\nTrue\n", output.ReplaceLineEndings("\n"))
+    }
 }

@@ -1063,19 +1063,22 @@ internal partial class DeclarationBinder {
             declaringType.Definition ?? declaringType
         }
         // Issue #7282: as in C#, `S?` also names the struct `S` here. The signature keeps `S?`.
-        let sourceOwner StructSymbol? = TryGetSamePackageOwner(sourceType.UnwrapAnyNullability(), $package)
-        let targetOwner = TryGetSamePackageOwner(targetType.UnwrapAnyNullability(), $package)
+        let sourceOwner StructSymbol? = TryGetSamePackageOwner(sourceType, $package)
+        let targetOwner = TryGetSamePackageOwner(targetType, $package)
+        let liftedSourceOwner = TryGetSamePackageOwner(sourceType.UnwrapAnyNullability(), $package)
+        let liftedTargetOwner = TryGetSamePackageOwner(targetType.UnwrapAnyNullability(), $package)
         let owner StructSymbol? = if declaringDefinition != nil {
             (
-                if object.ReferenceEquals(sourceOwner, declaringDefinition) ||
-                    object.ReferenceEquals(targetOwner, declaringDefinition) {
+                if object.ReferenceEquals(liftedSourceOwner, declaringDefinition) ||
+                    object.ReferenceEquals(liftedTargetOwner, declaringDefinition) {
                     declaringDefinition
                 } else {
                     default(StructSymbol?)
                 }
             )
         } else {
-            sourceOwner ?? targetOwner
+            // A free operator keeps its declaring type in metadata: `S?` counts only when no plain type does.
+            sourceOwner ?? targetOwner ?? liftedSourceOwner ?? liftedTargetOwner
         }
         if owner == nil {
             Diagnostics.ReportConversionOperatorMustInvolveEnclosingType(syntax.Identifier.Location)
