@@ -754,29 +754,37 @@ public class Effects {
 public data struct Box(Items []int32) {
     public var X int32 = Effects.Mark("D", 7)
 }
-public data struct ListBox(Items List[int32])
+public data struct ListBox(Items List[int32])`
+        const invalidLibrary = library + `
 public func Local() Box -> Box{Items: {Effects.Mark("E", 4)}}`
-        const source = `import population5296
-import System
-try { let local = Local() }
-catch (ex Exception) { Console.WriteLine(Effects.Trace + ":" + ex.GetType().Name) }
-Effects.Trace = ""
-try { let first = Box{Items: {Effects.Mark("E", 4)}} }
-catch (ex Exception) { Console.WriteLine(Effects.Trace + ":" + ex.GetType().Name) }
-Effects.Trace = ""
-try { let second = population5296.Box{Items: {Effects.Mark("E", 4)}} }
-catch (ex Exception) { Console.WriteLine(Effects.Trace + ":" + ex.GetType().Name) }`
         using let fixture = NativeSliceLanguageTests.Fixture()
+        let (libraryCode, libraryOutput) = fixture.TryCompile(
+            invalidLibrary,
+            "invalidproducer",
+            executable: false
+        )
+        Assert.NotEqual(0, libraryCode)
+        Assert.Contains("error GS0369:", libraryOutput)
+        Assert.Equal(1, libraryOutput.Split("error GS0369:", StringSplitOptions.None).Length - 1)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "invalidproducer.dll")))
         let reference = Path.Combine(fixture.Directory, "producer.ref.dll")
         let producer = fixture.Compile(library, "population5296", executable: false, "/refout:" + reference)
         IlVerifier.Verify(producer)
         let selected = if useReferenceAssembly { reference } else { producer }
-        let consumer = fixture.Compile(source, "consumer", executable: true, "/r:" + selected)
-        IlVerifier.Verify(consumer, []string{producer})
-        Assert.Equal(
-            ExpectedConsoleBytes("DE:NotSupportedException\nDE:NotSupportedException\nDE:NotSupportedException\n"),
-            fixture.RunBytes(consumer)
-        )
+        for source in[]string{
+            `import population5296
+import System
+let first = Box{Items: {Effects.Mark("E", 4)}}`,
+            `import population5296
+import System
+let second = population5296.Box{Items: {Effects.Mark("E", 4)}}`
+        } {
+            let (code, output) = fixture.TryCompile(source, "consumer", executable: true, "/r:" + selected)
+            Assert.NotEqual(0, code)
+            Assert.Contains("error GS0369:", output)
+            Assert.Equal(1, output.Split("error GS0369:", StringSplitOptions.None).Length - 1)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "consumer.dll")))
+        }
         for value in[]string{"{1}", "List[int32]()"} {
             let rejectedReference = Path.Combine(fixture.Directory, "duplicate.ref.dll")
             let (code, output) = fixture.TryCompile(
