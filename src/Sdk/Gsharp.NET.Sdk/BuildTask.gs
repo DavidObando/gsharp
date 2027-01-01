@@ -447,7 +447,13 @@ open class BuildTask : Task, ICancelableTask {
             this.CommandLineArgs = commandLineArgs
         }
         if ParseBool(this.SkipCompilerExecution) {
-            if ParseBool(this.ProvideCommandLineArgs) {
+            // ADR-0242 item 5: the editor reads the target OS from the response file. A design-time build
+            // writes it only for a windows target, or to replace a file that can hold a stale one.
+            if ParseBool(this.ProvideCommandLineArgs) &&
+                (
+                    string.Equals(this.TargetOS, "windows", StringComparison.Ordinal) ||
+                        File.Exists(this.ResponseFilePath)
+                ) {
                 WriteResponseFile(args)
             }
             return true

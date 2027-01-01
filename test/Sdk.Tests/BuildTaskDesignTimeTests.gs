@@ -44,6 +44,46 @@ open class BuildTaskDesignTimeTests {
     }
 
     @Theory
+    @InlineData("windows", false, true)
+    @InlineData("any", true, true)
+    @InlineData("any", false, false)
+    func SkipCompilerExecution_PublishesTargetOSOptions(targetOS string, existing bool, written bool) {
+        let tempDirectory = Path.Combine(Path.GetTempPath(), "gsharp-target-os-" + Guid.NewGuid().ToString("N"))
+        let responseFile = Path.Combine(tempDirectory, "project.rsp")
+        if existing {
+            Directory.CreateDirectory(tempDirectory)
+            File.WriteAllText(responseFile, "/targetos:windows")
+        }
+        try {
+            let task = BuildTask{
+                GsharpCompilerFullPath: Path.Combine(tempDirectory, "missing-gsc.dll"),
+                OutputPath: tempDirectory,
+                OutputName: "DesignTime",
+                TempOutputPath: tempDirectory,
+                TargetFramework: "net10.0",
+                BasePath: tempDirectory,
+                OutputType: "Library",
+                TargetOS: targetOS,
+                Compile: cast[[]ITaskItem]([]TaskItem{TaskItem("Program.gs")}),
+                References: cast[[]ITaskItem](Array.Empty[TaskItem]()),
+                ResponseFilePath: responseFile,
+                SkipCompilerExecution: "true",
+                ProvideCommandLineArgs: "true"
+            }
+            Assert.True(task.Execute())
+            Assert.Equal(written, File.Exists(responseFile))
+            if written {
+                let lines = File.ReadAllLines(responseFile)
+                Assert.Equal(targetOS == "windows", lines.Contains("/targetos:windows"))
+            }
+        } finally {
+            if Directory.Exists(tempDirectory) {
+                Directory.Delete(tempDirectory, true)
+            }
+        }
+    }
+
+    @Theory
     @InlineData("true", "/optimize+")
     @InlineData("false", "/optimize-")
     func Optimization_ForwardsCompilerFlag(optimization string, expectedArgument string) {
