@@ -944,6 +944,8 @@ internal shared class ClrOverloadResolution {
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ]()
         var hasParamsCandidate = false
+        // Issue #7353: the forms that match a source enum only through its `int32` projection.
+        let enumProjected = HashSet[[]ImplicitConversionKind]()
         for rawCandidate in candidateList {
             if object.ReferenceEquals(rawCandidate, nil) {
                 continue
@@ -985,7 +987,8 @@ internal shared class ClrOverloadResolution {
                     symbolicArgTypes,
                     symbolicArgumentConversionClassifier,
                     trailingParameterCountToIgnore,
-                    missingArgHierarchy
+                    missingArgHierarchy,
+                    enumProjected
                 )
                 if carrier != nil {
                     hasParamsCandidate = true
@@ -1019,7 +1022,8 @@ internal shared class ClrOverloadResolution {
                     applicable.RemoveAt(i)
                     continue
                 }
-                if !HasDelegateRefKindMismatch(applicable[i].Conversions) &&
+                if !enumProjected.Contains(applicable[i].Conversions) &&
+                    !HasDelegateRefKindMismatch(applicable[i].Conversions) &&
                     !HasUserDefinedConversionNullabilityMismatch(applicable[i].Conversions) &&
                     !applicable[i].Conversions.Contains(ImplicitConversionKind.MixedNilLambdaApplicability) {
                     hasUsableNormalForm = true
@@ -1114,6 +1118,9 @@ internal shared class ClrOverloadResolution {
                 out var conversions,
                 out var needsSpanMaterialization
             ) {
+                if enumProjected.Contains(candidate.Conversions) {
+                    enumProjected.Add(conversions)
+                }
                 let form = (
                     candidate.Method,
                     conversions,
@@ -1224,7 +1231,8 @@ internal shared class ClrOverloadResolution {
                     symbolicArgTypes,
                     symbolicArgumentConversionClassifier,
                     trailingParameterCountToIgnore,
-                    hierarchy
+                    hierarchy,
+                    enumProjected
                 )
             } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectable) {
                 if ShouldRecordUnprojectableMissingRef(
@@ -1252,6 +1260,7 @@ internal shared class ClrOverloadResolution {
             symbolicSpanArguments == nil &&
             !legacy.Any(
                 candidate -> (!staticRecoveryContext || candidate.Method.IsStatic) &&
+                    !enumProjected.Contains(candidate.Conversions) &&
                     !HasDelegateRefKindMismatch(candidate.Conversions) &&
                     !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) &&
                     !HasSymbolicConversionMismatch(candidate.Conversions) &&
@@ -1329,7 +1338,8 @@ internal shared class ClrOverloadResolution {
                     staticRecoveryContext,
                     modernRanking: false,
                     releasedContextualTie: asyncValueLiteral,
-                    releasedShapeProbe: releasedOnly
+                    releasedShapeProbe: releasedOnly,
+                    enumProjected: enumProjected
                 )
             }
             let released = SelectReleased(legacy)
@@ -1629,7 +1639,8 @@ internal shared class ClrOverloadResolution {
             preferDerivedDeclaringType,
             requireUniqueApplicable,
             staticRecoveryContext,
-            modernRanking: true
+            modernRanking: true,
+            enumProjected: enumProjected
         )
     }
 
@@ -2136,8 +2147,14 @@ internal shared class ClrOverloadResolution {
         staticRecoveryContext bool,
         modernRanking bool,
         releasedContextualTie bool = false,
-        releasedShapeProbe bool = false
+        releasedShapeProbe bool = false,
+        enumProjected HashSet[[]ImplicitConversionKind]? = nil
     ) Result[T] {
+        // Issue #7353: as in C#, a source enum does not prefer a numeric parameter. A form that needs
+        // the projection binds only when no other form applies.
+        if enumProjected != nil && applicable.Any(candidate -> !enumProjected.Contains(candidate.Conversions)) {
+            applicable.RemoveAll(candidate -> enumProjected.Contains(candidate.Conversions))
+        }
         if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             let refKindMatched = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -7625,7 +7642,8 @@ internal shared class ClrOverloadResolution {
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
-        missingArgHierarchy MissingArgHierarchyBox? = nil
+        missingArgHierarchy MissingArgHierarchyBox? = nil,
+        enumProjected HashSet[[]ImplicitConversionKind]? = nil
     ) {
         {
             // Stream F follow-up: when the candidate is an open generic method
@@ -7986,6 +8004,7 @@ internal shared class ClrOverloadResolution {
             let conversions = [argTypes.Count]ImplicitConversionKind
             let paramTypes = [argTypes.Count]Type
             var ok = true
+            var projectsEnum = false
             for var i = 0; i < argTypes.Count; i++ {
                 let paramIndex = if mapping != nil { mapping[i] } else { i }
                 paramTypes[i] = if paramTypeRewrite != nil {
@@ -8098,13 +8117,14 @@ internal shared class ClrOverloadResolution {
                             ImplicitConversionKind.ArrayToSpanBeforeSuspension
                     ) &&
                     erasedArgumentMismatchCheck != nil &&
-                    erasedArgumentMismatchCheck(i, paramTypes[i]) &&
-                    (
-                        !IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine) ||
-                            explicitTypeArgumentMismatchCheck?(i, rawCandidate) == true
-                    ) {
-                    ok = false
-                    break
+                    erasedArgumentMismatchCheck(i, paramTypes[i]) {
+                    let erasedSlot = IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine)
+                    if !erasedSlot && IsSourceEnumArgument(erasedArgumentMismatchCheck, i) {
+                        projectsEnum = true
+                    } else if !erasedSlot || explicitTypeArgumentMismatchCheck?(i, rawCandidate) == true {
+                        ok = false
+                        break
+                    }
                 }
                 if conv == ImplicitConversionKind.None {
                     // Issue #2640: handler conversion is contextual: only an
@@ -8237,9 +8257,17 @@ internal shared class ClrOverloadResolution {
             }
             if ok {
                 applicable.Add((candidate, conversions, paramTypes, mapping, false))
+                if projectsEnum {
+                    enumProjected?.Add(conversions)
+                }
             }
         }
     }
+
+    /// Issue #7353: asks a mismatch check whether an argument is a source enum. A mismatch against
+    /// `int32` itself comes only from the enum projection, because `int32` holds no erasure surrogate.
+    private func IsSourceEnumArgument(mismatchCheck(int32, Type) -> bool, index int32) bool ->
+    mismatchCheck(index, typeof(int32))
 
     /// Issue #4086: an in-scope type parameter is represented by
     /// (cref:object) during CLR overload resolution. Preserve the
@@ -8391,7 +8419,8 @@ internal shared class ClrOverloadResolution {
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
-        missingArgHierarchy MissingArgHierarchyBox? = nil
+        missingArgHierarchy MissingArgHierarchyBox? = nil,
+        enumProjected HashSet[[]ImplicitConversionKind]? = nil
     ) {
         paramsCarrier = nil
         let rawParameters = rawCandidate.GetParameters()
@@ -8610,6 +8639,7 @@ internal shared class ClrOverloadResolution {
                 }
             }
         }
+        var projectsEnum = false
         let conversions = [argTypes.Count]ImplicitConversionKind
         let paramTypes = [argTypes.Count]Type
         for var i = 0; i < argTypes.Count; i++ {
@@ -8717,7 +8747,10 @@ internal shared class ClrOverloadResolution {
                 erasedArgumentMismatchCheck != nil &&
                 erasedArgumentMismatchCheck(i, target) &&
                 !IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
-                return
+                if !IsSourceEnumArgument(erasedArgumentMismatchCheck, i) {
+                    return
+                }
+                projectsEnum = true
             }
             if conv == ImplicitConversionKind.None {
                 if structuralProjectionArgumentCheck != nil && structuralProjectionArgumentCheck(i, target) {
@@ -8778,6 +8811,9 @@ internal shared class ClrOverloadResolution {
         // post-resolution lowering (matches the prior signature).
         let storedMapping = if hasNamed { mapping } else { default([]?int32) }
         applicable.Add((candidate, conversions, paramTypes, storedMapping, true))
+        if projectsEnum {
+            enumProjected?.Add(conversions)
+        }
     }
 
     /// Issue #506 follow-up: infers method type arguments for an open generic
