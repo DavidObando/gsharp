@@ -75,6 +75,10 @@ import System
 import System.Text.Json.Nodes
 
 class C {
+    shared {
+        prop Static string { get; set; }
+    }
+
     prop Auto string { get; set; }
     var Stored string
     prop When DateTimeOffset { get; set; }
@@ -87,10 +91,6 @@ class C {
         o["c"] = Static
         o["d"] = When.ToUnixTimeSeconds()
         o["e"] = this.Qualified
-    }
-
-    shared {
-        prop Static string { get; set; }
     }
 }
 `

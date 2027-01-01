@@ -957,9 +957,6 @@ partial class SemanticModel {
             } else if current is BoundConversionExpression conversion &&
                 IsSynthesizedWrapper(conversion, conversion.Expression) {
                 current = conversion.Expression
-            } else if current is BoundClrConversionCallExpression operatorCall &&
-                IsUnwrittenOperatorCall(operatorCall) {
-                current = operatorCall.Source
             } else if current is BoundNullConditionalAccessExpression hop {
                 // The member a `?.` hop reads is its non-nil access.
                 if captures != nil {
@@ -980,16 +977,6 @@ partial class SemanticModel {
         }
         return current
     }
-
-    // #7312: an operator call the user did not write is anchored where its operand is, or on the
-    // accessor that ends in it (`a.B()`). A rewritten operand (an auto-property read) carries no
-    // implicit-conversion provenance, so the anchors decide.
-    private func IsUnwrittenOperatorCall(operatorCall BoundClrConversionCallExpression) bool -> object.ReferenceEquals(
-        operatorCall.Syntax,
-        operatorCall.Source.Syntax
-    ) ||
-        operatorCall.Syntax is AccessorExpressionSyntax accessor &&
-        object.ReferenceEquals(TerminalSegment(accessor), operatorCall.Source.Syntax)
 
     // For type queries, a conversion anchored on the whole accessor is implicit
     // only when its operand is the queried receiver, not a conversion argument.
