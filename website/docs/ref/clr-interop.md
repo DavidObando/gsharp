@@ -87,6 +87,8 @@ Later cs2gs adoption remains tracked by #5242 and #5218.
 
 Imported instance members use ordinary member syntax. Static members are accessed through the imported type. Properties and indexers bind as property/index expressions or assignments.
 
+An imported indexer's argument types use the nullability of the accessor parameters. When metadata omits a parameter annotation, the accessor's nullable context takes precedence over the declaring type's context.
+
 In a class with an imported base, a bare call that has no applicable overload can use an inherited method. Normal lookup runs first at each call site. In a nested class, an inherited static method can take precedence over a static method of an enclosing class.
 
 ```gsharp

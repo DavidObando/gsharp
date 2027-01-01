@@ -1445,10 +1445,21 @@ class Conversion {
                     }
                     return Conversion.None
                 }
-                // Reference widening changes only the outer annotation. Value lifting uses its own rules.
+                // Compare the nested contracts before adding the outer nullable wrapper.
                 let referenceTarget = IsReferenceLikeTarget(toNullableUnderlying)
-                let liftingSource = if referenceTarget { annotatedFrom ?? from } else { from }
+                let liftingSource = annotatedFrom ?? from
                 if ClassifyNonStructural(liftingSource, toNullableUnderlying).IsIdentity {
+                    return Conversion.Implicit
+                }
+                // Preserve legacy value lifts only where a nested contract is oblivious.
+                if !referenceTarget &&
+                    (ContainsPlatformType(liftingSource) || ContainsPlatformType(toNullableUnderlying)) &&
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(liftingSource, toNullableUnderlying) &&
+                    RelatePlatformArguments(liftingSource, toNullableUnderlying) is
+                PlatformArgumentRelation.Same or
+                    PlatformArgumentRelation.Widening or
+                    PlatformArgumentRelation.IllegalFromPlatform or
+                    PlatformArgumentRelation.IllegalToPlatform {
                     return Conversion.Implicit
                 }
                 if from is TupleTypeSymbol fromTupleToNullable &&

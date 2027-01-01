@@ -1,0 +1,29 @@
+name: Native interop COM evidence
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-com-evidence.yml'
+      - 'src/Core/CodeAnalysis/Binding/PInvokeBinder.gs'
+      - 'src/Core/CodeAnalysis/Emit/FunctionEmitter.gs'
+      - 'test/Compiler.Tests/Emit/Issue727PInvokeEmitTests.gs'
+
+permissions:
+  contents: read
+
+jobs:
+  com:
+    name: CoreCLR COM descriptors (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: '10.0.x'
+      - name: Restore ILVerify
+        run: dotnet tool restore
+      - name: Run IUnknown, IDispatch, and Interface round trips
+        run: dotnet test test/Compiler.Tests/Compiler.Tests.gsproj --configuration Release --filter "FullyQualifiedName~PInvoke_ComObject_UsesRuntimeMarshallingOnWindows"

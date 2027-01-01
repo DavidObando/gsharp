@@ -39,19 +39,27 @@ Console.WriteLine(Absolute(Number.Negative) == Number.Positive)
         Assert.Equal("True${Environment.NewLine}", CompileAndRun(source))
     }
 
-    @Fact
-    func PInvoke_IUnknownObject_UsesRuntimeMarshallingOnWindows() {
+    @Theory
+    @InlineData("IUnknown")
+    @InlineData("IDispatch")
+    @InlineData("Interface")
+    func PInvoke_ComObject_UsesRuntimeMarshallingOnWindows(descriptor string) {
         if !RuntimeInformation.IsOSPlatform(OSPlatform.Windows) {
             return
         }
-        const source = `package P
+        let source = `package P
 import System
 import System.Runtime.InteropServices
+@ComVisible(true)
+@ClassInterface(ClassInterfaceType.AutoDispatch)
+public class DispatchObject {
+    public func Value() int32 -> 1
+}
 @DllImport("msvcrt", EntryPoint: "memcmp", CallingConvention: CallingConvention.Cdecl)
-func Compare(@MarshalAs(UnmanagedType.IUnknown) first Object, @MarshalAs(UnmanagedType.IUnknown) second Object, bytes nuint) int32;
-let value Object = Object()
+func Compare(@MarshalAs(UnmanagedType.DESCRIPTOR) first Object, @MarshalAs(UnmanagedType.DESCRIPTOR) second Object, bytes nuint) int32;
+let value Object = DispatchObject()
 Console.WriteLine(Compare(value, value, 0))
-`
+`.Replace("DESCRIPTOR", descriptor)
         Assert.Equal("0${Environment.NewLine}", CompileAndRun(source))
     }
 
