@@ -353,6 +353,17 @@ CompilationImportContext          per compilation: consumer assembly name, Inter
 | Attributes consumed by the compiler | decoded by well-known name without constructing the attribute type: `Nullable`, `NullableContext`, `TupleElementNames`, `Dynamic`, `NativeInteger`, `IsReadOnly`, `IsByRefLike`, `IsUnmanaged`, `InlineArray`, `Obsolete`, `Experimental`, `ParamArray`, `ParamCollection`, `AsyncMethodBuilder`, `Extension`, `RequiredMember`, `SetsRequiredMembers`, `CompilerFeatureRequired`, `NotNullIfNotNull`, `NotNullWhen`, `MemberNotNull(When)`, `DoesNotReturn`, `DecimalConstant`, `DateTimeConstant`, `Optional`, `In`, `ScopedRef`, `UnscopedRef`, `RefSafetyRules`, `InterpolatedStringHandler(Argument)`, `CallerMemberName` and the other `Caller*`, `CollectionBuilder`, `DefaultMember`, `AttributeUsage`, `InternalsVisibleTo`, `AssemblyMetadata("GSharp.TypeSemantics")`, `Gsharp.Concurrency.Suspending`, `GSharp.MagicCollectionFields` | `CustomAttribute` blob through `ICustomAttributeTypeProvider` |
 | Assembly identity | `AssemblyIdentity(name, version, culture, public key token)` on the module | `AssemblyDefinition` |
 
+The runtime's `System.Runtime` facade forwards core types to `System.Private.CoreLib`.
+The reference assembly can instead define those types for compilation.
+These are not interchangeable in a reference set. If the visible surface of a
+used library requires `System.Private.CoreLib` but the compilation supplies only
+a reference core library, both metadata modes reject the use with GS0658. The
+check includes visible bases, interfaces, constraints, signatures and attributes.
+Private definitions and method bodies do not count; internal definitions count
+only if visible to the consumer. The compiler's host fallback does not count as
+a supplied reference. A simple call or constant access can still be rejected
+when it uses a library with an incompatible visible surface.
+
 ### 7. The closed inventory
 
 Every question the compiler asks of an imported entity is listed here with its

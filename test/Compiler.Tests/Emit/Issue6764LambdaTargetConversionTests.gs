@@ -39,7 +39,7 @@ public class Api {
     public static string Other(Func<Task<object?>> _, object value) => "Task";
     public static string Other(Func<ValueTask> _, string value) => "ValueTask";
 }
-`, "ImportedAsyncNil")
+`, "ImportedAsyncNil", explicitReferences: true)
             let args = fixture.ReferencePackArguments(true).Append("/r:" + library).ToArray()
             let app = fixture.Compile(`
 import ImportedAsyncNil

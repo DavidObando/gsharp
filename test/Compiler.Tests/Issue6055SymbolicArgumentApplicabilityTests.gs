@@ -1427,11 +1427,11 @@ Console.WriteLine(object.ReferenceEquals(AsShape[object](source), source))`, "ch
     func ProjectedConstructorMismatchDoesNotBecomeACast(mode MetadataModelMode) {
         using let model = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let contract = fixture.CompileCSharp(`using System.Collections.Generic;
+        let contract = fixture.CompileCSharpAgainst(`using System.Collections.Generic;
 namespace ConstructorSlots;
 public class R<T> { public R(IEnumerable<List<T>> items) { Count = new List<List<T>>(items).Count; }
     public int Count { get; }
-}`, "ProjectedConstructor")
+}`, "ProjectedConstructor", ReferenceClosure.RefPackAssemblies())
         let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + contract}).ToArray()
         let (code, diagnostics) = fixture.TryCompile(`import System.Collections.Generic
 import ConstructorSlots
