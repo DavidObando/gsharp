@@ -345,17 +345,44 @@ open class MigrationPipelineTests {
         let app = CreateFriendAssemblyFixture(corpus, sourceRoot)
         let sourceDir string? = Path.GetDirectoryName(app.ProjectPath)
         File.Delete(Path.Combine(sourceDir!!, "FriendAssembly.cs"))
-        File.WriteAllText(Path.Combine(sourceDir!!, "Mixed.cs"), `namespace Split.Deep.Inner
+        File.WriteAllText(Path.Combine(sourceDir!!, "ReferenceTypes.cs"), `
+namespace Li { public sealed class Item { } }
+namespace Mo { public sealed class Item { } public sealed class GlobalEntry { } }
+`)
+        File.WriteAllText(Path.Combine(sourceDir!!, "GlobalEntry.cs"), "public sealed class GlobalEntry { }")
+        File.WriteAllText(Path.Combine(sourceDir!!, "Mixed.cs"), `
+#nullable enable
+using System;
+using System.Collections.Generic;
+using Li;
+namespace Split.Deep.Inner
 {
+    public sealed class User { }
+
     public sealed class DeepThing
     {
+        public object Read(int Split) => new { Value = Split };
+
+        public object ReadMembers(Split.User own, global::GlobalEntry global,
+            Li.Item left, Mo.Item right, List<Split.User> users,
+            Func<Split.User?[], (Li.Item, Mo.Item)> read) =>
+            new { User = own, Global = global, Left = left, Right = right, Users = users, Read = read };
     }
 }
 
 namespace Split
 {
+    using Split.Deep.Inner;
+    public sealed class User { }
+
     public sealed class ShallowThing
     {
+        public object Read(int value) => new { Value = value };
+
+        public object ReadMembers(User own, global::GlobalEntry global,
+            Li.Item left, Mo.Item right, List<User> users,
+            Func<User?[], (Li.Item, Mo.Item)> read) =>
+            new { User = own, Global = global, Left = left, Right = right, Users = users, Read = read };
     }
 }
 
@@ -388,7 +415,30 @@ public delegate void GlobalCallback();`)
             .GetFiles(projectDir, "Mixed*.gs")
             .OrderBy((path string) -> path, StringComparer.Ordinal)
             .ToArray()
-        Assert.Equal(2, units.Length)
+        Assert.Equal(3, units.Length)
+        let anonymousPath = Assert.Single(
+            units,
+            (path string) -> Path.GetFileName(path).Contains(".anonymous", StringComparison.Ordinal)
+        )
+        let anonymous = File.ReadAllText(anonymousPath)
+        Assert.DoesNotContain("package ", anonymous, StringComparison.Ordinal)
+        Assert.DoesNotContain("import Li", anonymous, StringComparison.Ordinal)
+        Assert.DoesNotContain("import Mo", anonymous, StringComparison.Ordinal)
+        Assert.Contains("data class AnonymousType", anonymous, StringComparison.Ordinal)
+        Assert.Contains("User Split.User", anonymous, StringComparison.Ordinal)
+        Assert.Contains("Global GlobalEntry", anonymous, StringComparison.Ordinal)
+        Assert.Contains("Left Li.Item", anonymous, StringComparison.Ordinal)
+        Assert.Contains("Right Mo.Item", anonymous, StringComparison.Ordinal)
+        Assert.Contains("Users System.Collections.Generic.List[Split.User]", anonymous, StringComparison.Ordinal)
+        Assert.Contains("[]Split.User?", anonymous, StringComparison.Ordinal)
+        let compiled = GscInvoker(compiler).Compile(
+            Directory.GetFiles(projectDir, "*.gs"),
+            Path.Combine(projectDir, "anonymous-contract.dll"),
+            TargetKind.Library,
+            Array.Empty[string]()
+        )
+        Assert.True(compiled.ExitCode == 0, compiled.Output)
+        Assert.Contains(RepositoryPaths.PathBelow(destinationRoot, anonymousPath), options.RepositoryAdditionalFiles!!)
         let primary = File.ReadAllText(Path.Combine(projectDir, "Mixed.gs"))
         Assert.StartsWith("package Split", primary, StringComparison.Ordinal)
         Assert.DoesNotContain("package Split.Deep", primary, StringComparison.Ordinal)
