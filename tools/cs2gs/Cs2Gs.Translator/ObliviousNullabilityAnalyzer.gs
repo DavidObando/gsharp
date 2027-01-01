@@ -9591,6 +9591,18 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
+    internal func HasFixedImportedGetterContract(compilation CSharpCompilation, property IPropertySymbol) bool {
+        for inherited in InheritedDeclarations(property) {
+            if inherited is IPropertySymbol contract &&
+                !SymbolEqualityComparer.Default.Equals(compilation.Assembly, contract.ContainingAssembly) &&
+                !TryGetSourceMember(compilation, contract, out _, out _) &&
+                !IsImportedStatedNullablePosition(contract, compilation) {
+                return true
+            }
+        }
+        return false
+    }
+
     // The base-class overrides and interface members `member` inherits its
     // signature from.
     private func InheritedDeclarations(member ISymbol?) sequence[ISymbol] {
