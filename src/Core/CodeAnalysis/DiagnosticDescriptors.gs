@@ -1217,7 +1217,7 @@ internal shared class DiagnosticDescriptors {
     internal let PInvokeUnsupportedMarshallingType DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0323",
         DiagnosticSeverity.Error,
-        "Type '{0}' is not supported for P/Invoke marshalling in v1."
+        "Type '{0}' is not supported for P/Invoke marshalling{1}."
     )
     internal let PInvokeMustNotHaveBody DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0324",
@@ -1357,7 +1357,7 @@ internal shared class DiagnosticDescriptors {
     internal let PInvokeNonBlittableByRefPointee DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0352",
         DiagnosticSeverity.Error,
-        "'ref'/'out'/'in' parameter '{0}' requires a blittable pointee; '{1}' is not blittable. Use a blittable primitive (e.g. 'int32', 'int64', 'nint'), or a struct annotated with '@StructLayout(LayoutKind.Sequential)'."
+        "'ref'/'out'/'in' parameter '{0}' {1}"
     )
     internal let PInvokeDelegateMissingUnmanagedFunctionPointer DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0353",
@@ -2769,6 +2769,11 @@ internal shared class DiagnosticDescriptors {
         "GS0704",
         DiagnosticSeverity.Error,
         "Cannot supply a zero value for imported struct '{0}': collection field '{1}' requires a compiler-generated zero constructor. Use 'var x = {0}{{}}' when the struct has no 'init()' of its own, or initialize it explicitly. If the library was built with an older compiler, rebuild it."
+    )
+    internal let MutationOfLetReceiver DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0707",
+        DiagnosticSeverity.Warning,
+        "Member '{0}' {1} its receiver. This call may update the 'let' storage today, but will work on a copy in a later version. Use 'var' to keep changes."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",

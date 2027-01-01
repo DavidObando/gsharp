@@ -1226,7 +1226,7 @@ internal class FunctionEmitter {
         // the function's parameter list.
         let stringParamIndices = List[int32]()
         for var i = 0; i < function.Parameters.Length; i++ {
-            if function.Parameters[i].Type == TypeSymbol.String {
+            if pInvoke.UsesGeneratedStringMarshalling(function.Parameters[i].Type) {
                 stringParamIndices.Add(i)
             }
         }
@@ -1348,7 +1348,7 @@ internal class FunctionEmitter {
         BlobEncoder(innerSigBlob).MethodSignature(isInstanceMethod: false).Parameters(
             function.Parameters.Length,
             (r ReturnTypeEncoder) -> {
-                if function.Type == TypeSymbol.String {
+                if pInvoke.UsesGeneratedStringMarshalling(function.Type) {
                     // ADR-0092 §2 — a `string` return is marshalled by the
                     // outer stub. The PreserveSig/blittable inner returns the
                     // raw native pointer as IntPtr (symmetric to the IntPtr
@@ -1362,7 +1362,7 @@ internal class FunctionEmitter {
             (ps ParametersEncoder) -> {
                 for p in function.Parameters {
                     let slot = ps.AddParameter().Type(isByRef: p.RefKind != RefKind.None)
-                    if p.Type == TypeSymbol.String {
+                    if pInvoke.UsesGeneratedStringMarshalling(p.Type) {
                         // Marshal-as-IntPtr — the blittable form the
                         // outer stub passes after explicit marshalling.
                         slot.IntPtr()
@@ -1481,13 +1481,12 @@ internal class FunctionEmitter {
         // null / IntPtr.Zero respectively, so the stub does not need null
         // guards.
         let marshalType = typeof(Marshal)
-        let isUtf16 = Invariant
-            .Required(
-                function.PInvokeMetadata,
-                "a LibraryImport function has P/Invoke metadata",
-                expression: "function.PInvokeMetadata"
-            )
-            .StringMarshalling == StringMarshalling.Utf16
+        let metadata = Invariant.Required(
+            function.PInvokeMetadata,
+            "a LibraryImport function has P/Invoke metadata",
+            expression: "function.PInvokeMetadata"
+        )
+        let isUtf16 = metadata.StringMarshalling == StringMarshalling.Utf16
         var convertRef = default(MemberReferenceHandle)
         var freeRef = default(MemberReferenceHandle)
         if stringParamIndices.Count > 0 {
@@ -1505,7 +1504,7 @@ internal class FunctionEmitter {
         // returned native buffer is NON-OWNING (the native side owns it, e.g.
         // `getenv`), so the stub never frees it — see the ADR-0092
         // return-marshalling table.
-        let returnIsString = function.Type == TypeSymbol.String
+        let returnIsString = metadata.UsesGeneratedStringMarshalling(function.Type)
         var ptrToStringRef = default(MemberReferenceHandle)
         if returnIsString {
             let ptrToStringName = if isUtf16 { "PtrToStringUni" } else { "PtrToStringUTF8" }
