@@ -15,18 +15,16 @@ import System.Runtime.InteropServices
 /// (cref:System.Reflection.TypeAttributes) layout flag and to
 /// write a `ClassLayout` row when (cref:Pack) or
 /// (cref:Size) is specified.
-/// @remarks Only (cref:LayoutKind.Sequential) and (cref:LayoutKind.Explicit)
-/// are accepted in v1; (cref:LayoutKind.Auto) is rejected with
-/// `GS0346` because Auto-layout types are not portable across the
-/// P/Invoke boundary (the CLR is permitted to reorder Auto-layout
-/// fields). See ADR-0093 §1 for the full rationale.
+/// @remarks An explicit (cref:LayoutKind.Auto) is preserved for managed code
+/// (ADR-0244). Auto-layout types are rejected in native signatures, because
+/// the CLR is permitted to reorder their fields.
 ///
 /// When this metadata is `null`, the emitter falls back to the
 /// historical defaults: (cref:LayoutKind.Sequential) for
 /// `struct` and (cref:LayoutKind.Auto) for `class`.
 data class StructLayoutMetadata : IEquatable[StructLayoutMetadata] {
     /// Initializes a new instance of the (cref:StructLayoutMetadata) class.
-    /// @param layout The validated layout kind (Sequential or Explicit).
+    /// @param layout The validated layout kind (Sequential, Explicit or Auto).
     /// @param pack The optional `Pack` field; null when unspecified.
     /// @param size The optional `Size` field; null when unspecified.
     init(layout LayoutKind, pack int32?, size int32?) {
