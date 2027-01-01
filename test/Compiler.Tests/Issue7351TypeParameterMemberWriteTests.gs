@@ -10,8 +10,7 @@ class Issue7351TypeParameterMemberWriteTests {
     @Fact
     func BareMemberReceiversWriteThroughTheReference() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let dll = fixture.Compile(
-            `import System
+        let dll = fixture.Compile(`import System
 open class B {
     var X int32
 }
@@ -69,10 +68,7 @@ var s = S[B]{item: B()}
 s.Run()
 var c = C[B]()
 c.Run(B())
-`,
-            "type-parameter-member-write",
-            true
-        )
+`, "type-parameter-member-write", true)
         IlVerifier.Verify(dll)
         Assert.Equal("1\n2\n3\n4\n5\n6\n7\n9\n", fixture.Run(dll))
     }

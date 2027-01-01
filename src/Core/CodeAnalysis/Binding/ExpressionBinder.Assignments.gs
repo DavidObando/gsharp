@@ -1805,7 +1805,8 @@ internal partial class ExpressionBinder {
                     )
                     // A bare member name has no local slot. Thus the store uses the bound member read (#7351).
                     if implicitFieldReceiverExpr != nil ||
-                        assignmentReceiver is BoundUnaryExpression or BoundConversionExpression {
+                        assignmentReceiver is BoundUnaryExpression or
+                        BoundConversionExpression {
                         return BoundFieldAssignmentExpression.WithExpressionReceiver(
                             nil,
                             assignmentReceiver,
