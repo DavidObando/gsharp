@@ -1508,8 +1508,8 @@ internal partial class ExpressionBinder {
         ){CapturedIndexExpression = block.CapturedIndexExpression, IsSyntheticCapture = block.IsSyntheticCapture}
         case _ when RefCapabilities.IsConstantRead(branch) ||
             RefCapabilities.IsImportedReadOnlyStaticRead(branch): conversions
-            .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
-            .Operand
+                .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
+                .Operand
         default: branch
     }
 
