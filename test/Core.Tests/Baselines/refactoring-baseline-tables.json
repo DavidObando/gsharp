@@ -8,7 +8,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=12 sha256=BAB5CB3397F52A17"
+      "rows=13 sha256=BD2F45AFCFBE4093"
     ],
     "FieldDef": [
       "rows=9 sha256=800FFBB82CF71E88"
@@ -23,7 +23,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=12 sha256=48FECC458EEAD99E"
+      "rows=13 sha256=E9AF01DE7C3725F0"
     ],
     "MethodBodies": [
       "rows=8 sha256=FCC11B1C52D2F27B"
@@ -38,7 +38,7 @@
       "rows=4 sha256=89D072A7B23D078F"
     ],
     "TypeRef": [
-      "rows=10 sha256=C57688EAFC8A357C"
+      "rows=11 sha256=5DE2A138D6339B6E"
     ]
   },
   "samples/AllowsRefStruct.gs": {
@@ -52,7 +52,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=28 sha256=87AB1AF37FC63C4D"
+      "rows=29 sha256=ECE7E0206621732A"
     ],
     "FieldDef": [
       "rows=14 sha256=90CC9C87404133CE"
@@ -67,7 +67,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=56 sha256=EF97534016DFF59A"
+      "rows=57 sha256=2D0DEA1A3791C169"
     ],
     "MethodBodies": [
       "rows=29 sha256=1B7545AA3C288941"
@@ -82,7 +82,7 @@
       "rows=8 sha256=D6DE57618F17C46C"
     ],
     "TypeRef": [
-      "rows=37 sha256=AD02CA2CFD38DFC5"
+      "rows=38 sha256=82EBB82EE099B010"
     ]
   },
   "samples/AnonymousVariadicFunctionType.gs": {
@@ -94,7 +94,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=FF19436B7074A129"
+      "rows=4 sha256=A467BCED57620419"
     ],
     "FieldDef": [
       "rows=2 sha256=EFCD763D0DFFA711"
@@ -109,7 +109,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=EBA705E204D001E7"
+      "rows=9 sha256=225E1BCEC6390822"
     ],
     "MethodBodies": [
       "rows=4 sha256=7116DBA9A2C29EF3"
@@ -124,7 +124,7 @@
       "rows=2 sha256=4AFA87763067F1DE"
     ],
     "TypeRef": [
-      "rows=9 sha256=8C2413E79FC0D2AB"
+      "rows=10 sha256=6D58A962C6A01348"
     ]
   },
   "samples/Arithmetic.gs": {
@@ -136,7 +136,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6EF3EE7D925C65EA"
+      "rows=4 sha256=37B99C1E29671AE8"
     ],
     "FieldDef": [
       "rows=1 sha256=C7AA2C7873EAA4EA"
@@ -151,7 +151,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=4BD910646AA64AE5"
+      "rows=5 sha256=72A18471F2AE3853"
     ],
     "MethodBodies": [
       "rows=3 sha256=BAC119FD78958AAF"
@@ -166,7 +166,7 @@
       "rows=2 sha256=EA8D14889BE9699F"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/Arrays.gs": {
@@ -178,7 +178,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=0922E4BC292B0E64"
+      "rows=4 sha256=63B925E819AB75B2"
     ],
     "FieldDef": [
       "rows=3 sha256=802B88FB142A48BC"
@@ -193,7 +193,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=4FBBB709C74A3724"
+      "rows=6 sha256=2ECFF2DFF389C1DA"
     ],
     "MethodBodies": [
       "rows=2 sha256=DE815EC0F33596D7"
@@ -208,7 +208,7 @@
       "rows=2 sha256=172D8A8F37A7B522"
     ],
     "TypeRef": [
-      "rows=7 sha256=D5042B0DA6F514C9"
+      "rows=8 sha256=268F96E1261366E7"
     ]
   },
   "samples/ArrowFunctionTypeClause.gs": {
@@ -220,7 +220,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=13 sha256=55F47D795D4EE1E3"
+      "rows=14 sha256=C93F3B22CE6054F0"
     ],
     "FieldDef": [
       "rows=11 sha256=0B33F622A8A10F11"
@@ -235,7 +235,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=30 sha256=93A0CFED4E497AA0"
+      "rows=31 sha256=AFC737F5F7654814"
     ],
     "MethodBodies": [
       "rows=14 sha256=BE88B15872A098E0"
@@ -250,7 +250,7 @@
       "rows=5 sha256=672BF3A93427CF82"
     ],
     "TypeRef": [
-      "rows=20 sha256=ECBB2AFDDDD77CC5"
+      "rows=21 sha256=33F9B45737364BBA"
     ]
   },
   "samples/ArrowLambda.gs": {
@@ -262,7 +262,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=F32298A77C9E1E99"
+      "rows=4 sha256=4CE0172371052429"
     ],
     "FieldDef": [
       "rows=7 sha256=75F8B126605154A2"
@@ -277,7 +277,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=13 sha256=B5FB4980F02DBD44"
+      "rows=14 sha256=089AD0630E0348CE"
     ],
     "MethodBodies": [
       "rows=10 sha256=CF7A526B8E9AFD0C"
@@ -292,7 +292,7 @@
       "rows=2 sha256=93AFDC048CF1CA07"
     ],
     "TypeRef": [
-      "rows=9 sha256=BAE147B61B84B35F"
+      "rows=10 sha256=6B45B3101678750A"
     ]
   },
   "samples/AsyncAwaitInLoop.gs": {
@@ -304,7 +304,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=2204FFFA61C012D5"
+      "rows=7 sha256=DFDA85EFA4703A0D"
     ],
     "FieldDef": [
       "rows=4 sha256=0BA3D004E6D7B414"
@@ -319,7 +319,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=22 sha256=A80A4631A5DF865F"
+      "rows=23 sha256=BBAA404D1B015786"
     ],
     "MethodBodies": [
       "rows=5 sha256=DDE524EE5D869DC8"
@@ -334,7 +334,7 @@
       "rows=3 sha256=A3FE1CF8A57EC76D"
     ],
     "TypeRef": [
-      "rows=15 sha256=14AFD1D72288F8B6"
+      "rows=16 sha256=5DD9CE3FA945C63B"
     ]
   },
   "samples/AsyncAwaitInNestedLoop.gs": {
@@ -346,7 +346,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=18FD81C0FA8783EA"
+      "rows=7 sha256=DD0C96AF0744B877"
     ],
     "FieldDef": [
       "rows=5 sha256=FBA404C96F5621C6"
@@ -361,7 +361,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=22 sha256=A80A4631A5DF865F"
+      "rows=23 sha256=BBAA404D1B015786"
     ],
     "MethodBodies": [
       "rows=5 sha256=6245DA38808A17D9"
@@ -376,7 +376,7 @@
       "rows=3 sha256=570E51D92D5E270A"
     ],
     "TypeRef": [
-      "rows=15 sha256=14AFD1D72288F8B6"
+      "rows=16 sha256=5DD9CE3FA945C63B"
     ]
   },
   "samples/AsyncClassMethod.gs": {
@@ -388,7 +388,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=18 sha256=8376D815AF4D24C6"
+      "rows=19 sha256=AFFF02D15D44D5A4"
     ],
     "FieldDef": [
       "rows=17 sha256=86B5FDDC91550BE4"
@@ -403,7 +403,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=30 sha256=F7D8F720AC24632B"
+      "rows=31 sha256=140268352B6D47F5"
     ],
     "MethodBodies": [
       "rows=14 sha256=E41F7373E94836ED"
@@ -418,7 +418,7 @@
       "rows=7 sha256=85A497078E203DE7"
     ],
     "TypeRef": [
-      "rows=18 sha256=667765D4C4E96CCD"
+      "rows=19 sha256=C40E8DCAF8ECC6A8"
     ]
   },
   "samples/AsyncGoScopeJoin.gs": {
@@ -431,7 +431,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=7 sha256=D3921BE2BD76207C"
+      "rows=8 sha256=C83D4A1A9514BBA8"
     ],
     "FieldDef": [
       "rows=3 sha256=D1E76268F06CCAB4"
@@ -446,7 +446,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=23 sha256=6D3F3A9881D4C10C"
+      "rows=24 sha256=3B052D43C3E6C722"
     ],
     "MethodBodies": [
       "rows=7 sha256=F0F4CD1D597EAE0D"
@@ -461,7 +461,7 @@
       "rows=4 sha256=6F8E278AC5FB32CF"
     ],
     "TypeRef": [
-      "rows=20 sha256=D34E7FE50DCAD18F"
+      "rows=21 sha256=8969F3C981549FE8"
     ]
   },
   "samples/AsyncLet.gs": {
@@ -475,7 +475,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=17 sha256=944C3B978D7A9DE1"
+      "rows=18 sha256=19E0012B8A370872"
     ],
     "FieldDef": [
       "rows=36 sha256=089A5B43B43F43A0"
@@ -490,7 +490,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=56 sha256=11706CF8B9E6FC25"
+      "rows=57 sha256=9F3EA031BE5B3075"
     ],
     "MethodBodies": [
       "rows=14 sha256=95F4FB46A8BC9A00"
@@ -505,7 +505,7 @@
       "rows=7 sha256=1EC6DA21DD9D3B41"
     ],
     "TypeRef": [
-      "rows=33 sha256=D0EFFC8553650A93"
+      "rows=34 sha256=033A9A535C41F057"
     ]
   },
   "samples/AsyncMultiAwaitInLoop.gs": {
@@ -517,7 +517,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=438A6FB4E9E7BD22"
+      "rows=7 sha256=5B48B9EDD19242AC"
     ],
     "FieldDef": [
       "rows=4 sha256=0BA3D004E6D7B414"
@@ -532,7 +532,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=22 sha256=A80A4631A5DF865F"
+      "rows=23 sha256=BBAA404D1B015786"
     ],
     "MethodBodies": [
       "rows=5 sha256=3A83FE6139E044EC"
@@ -547,7 +547,7 @@
       "rows=3 sha256=072D5B310C03E37D"
     ],
     "TypeRef": [
-      "rows=15 sha256=14AFD1D72288F8B6"
+      "rows=16 sha256=5DD9CE3FA945C63B"
     ]
   },
   "samples/AsyncTask.gs": {
@@ -560,7 +560,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=10 sha256=C12753B2AC53AAC4"
+      "rows=11 sha256=E138659389C544AF"
     ],
     "FieldDef": [
       "rows=11 sha256=AC9A4A7AE4819B35"
@@ -575,7 +575,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=30 sha256=84570D2A0AF8FB0C"
+      "rows=31 sha256=4A9A91DE662CF4FD"
     ],
     "MethodBodies": [
       "rows=10 sha256=55682D849AFB3223"
@@ -590,7 +590,7 @@
       "rows=5 sha256=DBD409D6B373BB77"
     ],
     "TypeRef": [
-      "rows=23 sha256=0D32018B9F76E7A8"
+      "rows=24 sha256=E8A842F417821DD4"
     ]
   },
   "samples/AsyncValueReturns.gs": {
@@ -603,7 +603,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=16 sha256=57B631B927922A51"
+      "rows=17 sha256=A68D5B351F972178"
     ],
     "FieldDef": [
       "rows=20 sha256=01044DC4FD60864E"
@@ -618,10 +618,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=48 sha256=A08A910690D51E94"
+      "rows=49 sha256=33388E8BB99F7475"
     ],
     "MethodBodies": [
-      "rows=16 sha256=4A92A586C78C5696"
+      "rows=16 sha256=56E142B91C180246"
     ],
     "MethodDef": [
       "rows=16 sha256=739C7B6700B8E80E"
@@ -633,7 +633,7 @@
       "rows=7 sha256=35F3F49E2434475A"
     ],
     "TypeRef": [
-      "rows=24 sha256=620265ED6BD4A9D8"
+      "rows=25 sha256=BFCACEC1F3CE036B"
     ]
   },
   "samples/BaseConstructor.gs": {
@@ -645,7 +645,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=15 sha256=CAF4B790AF2A19B5"
+      "rows=16 sha256=25F5FC931EFEF241"
     ],
     "FieldDef": [
       "rows=7 sha256=503F58CB8602766D"
@@ -660,7 +660,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=24DFF9125F152F79"
+      "rows=9 sha256=BEA73F276B592DE8"
     ],
     "MethodBodies": [
       "rows=8 sha256=04C1AD7A0FC5202D"
@@ -675,7 +675,7 @@
       "rows=6 sha256=7F00B277E8F166DC"
     ],
     "TypeRef": [
-      "rows=8 sha256=B09EED7BA30AE392"
+      "rows=9 sha256=6FC05678F3E36974"
     ]
   },
   "samples/ChannelOwnership.gs": {
@@ -689,7 +689,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=8 sha256=A979ABB02465A2CF"
+      "rows=9 sha256=18809CCE708C2794"
     ],
     "FieldDef": [
       "rows=14 sha256=4E4519AFDD40AC69"
@@ -704,7 +704,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=29 sha256=399B01DACC8B0BEB"
+      "rows=30 sha256=8542DD99E8B4BE84"
     ],
     "MethodBodies": [
       "rows=8 sha256=B4D7DC22BAF3548A"
@@ -719,7 +719,7 @@
       "rows=4 sha256=4C133658E8E63166"
     ],
     "TypeRef": [
-      "rows=29 sha256=BC1D474863B8A00B"
+      "rows=30 sha256=F02B78275FD794E8"
     ]
   },
   "samples/Channels.gs": {
@@ -733,7 +733,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=C819BBCF23A687CF"
+      "rows=4 sha256=1E416B72A18AC1ED"
     ],
     "FieldDef": [
       "rows=5 sha256=CA4D3C5EBD605421"
@@ -748,7 +748,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=F1078C14ED7D9E0B"
+      "rows=9 sha256=4E79E6C4F86B7FD4"
     ],
     "MethodBodies": [
       "rows=2 sha256=2941B5B013226589"
@@ -763,7 +763,7 @@
       "rows=2 sha256=A8735E63BE1855A7"
     ],
     "TypeRef": [
-      "rows=9 sha256=9C72D8EC7FBD733F"
+      "rows=10 sha256=1F6CD00152315193"
     ]
   },
   "samples/Class.gs": {
@@ -775,7 +775,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=22 sha256=4E3998996E2ADAC0"
+      "rows=23 sha256=8ED12A0CDAF50B7A"
     ],
     "FieldDef": [
       "rows=16 sha256=DF0B557F3EF1178B"
@@ -790,7 +790,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=C4D02A6B790C29F8"
+      "rows=7 sha256=D823BCB5D63A5427"
     ],
     "MethodBodies": [
       "rows=18 sha256=BADFDAEDAEB808AE"
@@ -805,7 +805,7 @@
       "rows=9 sha256=D5FCE3B510B4025A"
     ],
     "TypeRef": [
-      "rows=6 sha256=AFB2A901A5A93092"
+      "rows=7 sha256=D485B53ED7B14F1C"
     ]
   },
   "samples/ClrMethodGroupToDelegate.gs": {
@@ -817,7 +817,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=E3EB5B38A11F4A88"
+      "rows=4 sha256=A22A3FA41C41CEF6"
     ],
     "FieldDef": [
       "rows=4 sha256=C7363DB663E5F97C"
@@ -832,7 +832,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=15 sha256=F10508768E220567"
+      "rows=16 sha256=A2BF147309BE00BE"
     ],
     "MethodBodies": [
       "rows=2 sha256=4113AE9DE957ED87"
@@ -847,7 +847,7 @@
       "rows=2 sha256=FD76ACDF97F896F3"
     ],
     "TypeRef": [
-      "rows=9 sha256=755FB81E7A0238C4"
+      "rows=10 sha256=55DFF2E74BEDCAB3"
     ]
   },
   "samples/CollectionInitializers.gs": {
@@ -860,7 +860,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1566ABC5BC6097A4"
+      "rows=4 sha256=F2E95BD48134588B"
     ],
     "FieldDef": [
       "rows=7 sha256=38B8B86A57968132"
@@ -875,7 +875,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=27 sha256=B789831EE9953971"
+      "rows=28 sha256=568C857B85732262"
     ],
     "MethodBodies": [
       "rows=2 sha256=65628482087C1600"
@@ -890,7 +890,7 @@
       "rows=2 sha256=A48C99CBE4A3DB75"
     ],
     "TypeRef": [
-      "rows=10 sha256=3A14DF2779BC02B5"
+      "rows=11 sha256=1A97614B9CE094D8"
     ]
   },
   "samples/ConversionOperators.gs": {
@@ -902,7 +902,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=CECC691861DB5E0B"
+      "rows=6 sha256=D98DE973D02520B7"
     ],
     "FieldDef": [
       "rows=6 sha256=FCDCD87116C8A0F9"
@@ -917,7 +917,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=69634B067E982286"
+      "rows=5 sha256=2054BACC1A6D97F9"
     ],
     "MethodBodies": [
       "rows=6 sha256=744F2DADA3C166E4"
@@ -932,7 +932,7 @@
       "rows=4 sha256=2B64AAE6D337079F"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/CountWords.gs": {
@@ -945,7 +945,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=97680C317B5C9693"
+      "rows=4 sha256=4C5FAFD3C785F298"
     ],
     "FieldDef": [
       "rows=2 sha256=408B4EFCB6334D6E"
@@ -960,7 +960,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=18 sha256=BF5E5A12449A743F"
+      "rows=19 sha256=86D43DECDEB6EB84"
     ],
     "MethodBodies": [
       "rows=2 sha256=F391B23BD9FF8873"
@@ -975,7 +975,7 @@
       "rows=2 sha256=99F134E055CFB784"
     ],
     "TypeRef": [
-      "rows=10 sha256=5431D10AFD5E37DF"
+      "rows=11 sha256=9B44E9A7B6A42F58"
     ]
   },
   "samples/DataStruct.gs": {
@@ -988,7 +988,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=15 sha256=D03EC8FB8E4915CB"
+      "rows=16 sha256=D42EB9D35DA58025"
     ],
     "FieldDef": [
       "rows=6 sha256=475CFC8A87A7C07A"
@@ -1003,7 +1003,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=14 sha256=0F89C2B2846FF2F8"
+      "rows=15 sha256=CA19DC85C78DAFB7"
     ],
     "MethodBodies": [
       "rows=11 sha256=C0EC898090856E89"
@@ -1018,7 +1018,7 @@
       "rows=3 sha256=D1F70AAB0E610F52"
     ],
     "TypeRef": [
-      "rows=12 sha256=D154B90BA22FC2AD"
+      "rows=13 sha256=E9D876B3810A74F5"
     ]
   },
   "samples/DataStructErgonomics.gs": {
@@ -1031,7 +1031,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=15 sha256=D39DED23C46F684B"
+      "rows=16 sha256=18FF75F6B1E31ABD"
     ],
     "FieldDef": [
       "rows=11 sha256=47F0DF8931F45DF2"
@@ -1046,7 +1046,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=15 sha256=340CC94F5919B4B5"
+      "rows=16 sha256=DB6116C48466676D"
     ],
     "MethodBodies": [
       "rows=11 sha256=367EC3D58ACEB6D6"
@@ -1061,7 +1061,7 @@
       "rows=3 sha256=199429E3CB4893E0"
     ],
     "TypeRef": [
-      "rows=12 sha256=D154B90BA22FC2AD"
+      "rows=13 sha256=E9D876B3810A74F5"
     ]
   },
   "samples/DefaultExpression.gs": {
@@ -1073,7 +1073,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=885C7C90D09F5A55"
+      "rows=5 sha256=4C5AA8FC24989B8A"
     ],
     "FieldDef": [
       "rows=4 sha256=E06CE79358FA8500"
@@ -1088,7 +1088,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=183AE1648A184D49"
+      "rows=11 sha256=19936B05DBC27459"
     ],
     "MethodBodies": [
       "rows=5 sha256=C831E7EE577F1FDB"
@@ -1103,7 +1103,7 @@
       "rows=2 sha256=1B19F5FE8432036A"
     ],
     "TypeRef": [
-      "rows=10 sha256=1414790E9AF20C19"
+      "rows=11 sha256=40AB5BE10A1AF45E"
     ]
   },
   "samples/DefaultInterfaceMethods.gs": {
@@ -1115,7 +1115,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=10 sha256=1A704042AE158E25"
+      "rows=11 sha256=C095E81E5C7074CC"
     ],
     "FieldDef": [
       "rows=3 sha256=9FC1275305C15982"
@@ -1130,7 +1130,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=EAA7A50F8D426DE5"
+      "rows=10 sha256=78ABF799DBCCE03E"
     ],
     "MethodBodies": [
       "rows=9 sha256=1432B980BF8AEDDC"
@@ -1145,7 +1145,7 @@
       "rows=5 sha256=CE54C59F2856A694"
     ],
     "TypeRef": [
-      "rows=7 sha256=C448D19D51452614"
+      "rows=8 sha256=23F277828D9116F3"
     ]
   },
   "samples/Defer.gs": {
@@ -1157,7 +1157,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1FB851082472A7FA"
+      "rows=4 sha256=E3ED08CB4575D989"
     ],
     "FieldDef": [
       "rows=1 sha256=5579EC743EC78BCA"
@@ -1172,7 +1172,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=B8DBADFC0840210B"
+      "rows=10 sha256=5F085F79A9B9D4DE"
     ],
     "MethodBodies": [
       "rows=3 sha256=98BE0E96592B0BB7"
@@ -1187,7 +1187,7 @@
       "rows=2 sha256=1A46BA779BB20A7E"
     ],
     "TypeRef": [
-      "rows=9 sha256=0A1F9EBF36C72D1E"
+      "rows=10 sha256=D4E6A119224F53A2"
     ]
   },
   "samples/Deinit.gs": {
@@ -1199,7 +1199,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=8DC94EA91341275C"
+      "rows=10 sha256=3B3C88CB47F13628"
     ],
     "FieldDef": [
       "rows=2 sha256=7589787677A250EF"
@@ -1214,7 +1214,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=B44BCEABCD93C657"
+      "rows=10 sha256=13F2C809D3F8B837"
     ],
     "MethodBodies": [
       "rows=8 sha256=0A34C6FB8D16CE40"
@@ -1229,7 +1229,7 @@
       "rows=4 sha256=18D10CDCAF2AF1A6"
     ],
     "TypeRef": [
-      "rows=8 sha256=9CBDEDB9C3466AC8"
+      "rows=9 sha256=C6993B978A6785CC"
     ]
   },
   "samples/DelegateCallSyntax.gs": {
@@ -1241,7 +1241,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=32A019C40D69FE82"
+      "rows=4 sha256=041CE796873EAC67"
     ],
     "FieldDef": [
       "rows=4 sha256=FEE7FFD0D7373B41"
@@ -1256,7 +1256,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=14 sha256=64D8443BC29149E6"
+      "rows=15 sha256=53664816B5F2B325"
     ],
     "MethodBodies": [
       "rows=6 sha256=81C013715B8EA714"
@@ -1271,7 +1271,7 @@
       "rows=2 sha256=15BDDAB0DF594E9A"
     ],
     "TypeRef": [
-      "rows=9 sha256=E7838EFDFC5471B3"
+      "rows=10 sha256=E3D6FFCDE040A20A"
     ]
   },
   "samples/DiscriminatedUnion.gs": {
@@ -1283,7 +1283,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=17 sha256=AB4FF62E5B28F83D"
+      "rows=18 sha256=EA366248F6338155"
     ],
     "FieldDef": [
       "rows=5 sha256=42DCB762A0F4E9FF"
@@ -1298,7 +1298,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=97417498763BD048"
+      "rows=9 sha256=51C79387D3C0B146"
     ],
     "MethodBodies": [
       "rows=9 sha256=741F617AAC18B79E"
@@ -1313,7 +1313,7 @@
       "rows=6 sha256=3F9937751A76AFC1"
     ],
     "TypeRef": [
-      "rows=9 sha256=2742C36E69F84714"
+      "rows=10 sha256=B82FB7009F1B236A"
     ]
   },
   "samples/Enum.gs": {
@@ -1325,7 +1325,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=19690855FEF0CE6A"
+      "rows=5 sha256=67F8533665E0A762"
     ],
     "FieldDef": [
       "rows=6 sha256=1FE4B8AC08D78D24"
@@ -1340,7 +1340,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=09A107B69DBE64C6"
+      "rows=5 sha256=5E7DE191A0DC5465"
     ],
     "MethodBodies": [
       "rows=2 sha256=E804B41EF9EFCBF3"
@@ -1355,7 +1355,7 @@
       "rows=3 sha256=B8DF66F711D46878"
     ],
     "TypeRef": [
-      "rows=6 sha256=81222661AEC6A00E"
+      "rows=7 sha256=313CC3AE1FF1F20E"
     ]
   },
   "samples/EventSubscription.gs": {
@@ -1367,7 +1367,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=A67D9CE3FBDCD02F"
+      "rows=4 sha256=CBE803A5FF5959D3"
     ],
     "FieldDef": [
       "rows=1 sha256=63779E84ABA530D3"
@@ -1382,7 +1382,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=7 sha256=75D058533A1D3DC5"
+      "rows=8 sha256=D5424321C75CB7DF"
     ],
     "MethodBodies": [
       "rows=3 sha256=3FA1362D68E5332C"
@@ -1397,7 +1397,7 @@
       "rows=2 sha256=B12067C2341D8EEC"
     ],
     "TypeRef": [
-      "rows=8 sha256=A454BE5A4DAC1354"
+      "rows=9 sha256=B3FD3C6404D4C6CD"
     ]
   },
   "samples/Exceptions.gs": {
@@ -1409,7 +1409,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=0D51AEA14BCF6003"
+      "rows=4 sha256=092E9BB1A95E5A22"
     ],
     "FieldDef": [
       "rows=3 sha256=EEC478C891F4D673"
@@ -1424,7 +1424,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=D33097264CD7C1E9"
+      "rows=7 sha256=DA4673E99D8F9A9A"
     ],
     "MethodBodies": [
       "rows=2 sha256=A60D2CF2524F2F1E"
@@ -1439,7 +1439,7 @@
       "rows=2 sha256=AB6E0DB00FFC3E6E"
     ],
     "TypeRef": [
-      "rows=8 sha256=F6278F7A4890EE98"
+      "rows=9 sha256=9F196C8D23FC63DA"
     ]
   },
   "samples/Exhaustiveness.gs": {
@@ -1451,7 +1451,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=BDC2441388024628"
+      "rows=5 sha256=F5C8CD0ED95C6F06"
     ],
     "FieldDef": [
       "rows=6 sha256=1FE4B8AC08D78D24"
@@ -1466,7 +1466,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=F13BBF64462477DE"
+      "rows=10 sha256=DF1434E2E9EFF4AD"
     ],
     "MethodBodies": [
       "rows=2 sha256=167C9715998BECA3"
@@ -1481,7 +1481,7 @@
       "rows=3 sha256=51506119F8C5842C"
     ],
     "TypeRef": [
-      "rows=8 sha256=A10497063DFB596B"
+      "rows=9 sha256=2D37EDCB9BF67A0D"
     ]
   },
   "samples/ExplicitConstructor.gs": {
@@ -1493,7 +1493,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=18 sha256=F8B08A385455AAE5"
+      "rows=19 sha256=522470F8BC2829A9"
     ],
     "FieldDef": [
       "rows=10 sha256=F9B258CDEA43EFD7"
@@ -1508,10 +1508,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=817B2553D1AED196"
+      "rows=9 sha256=7221B4427FFACC5B"
     ],
     "MethodBodies": [
-      "rows=9 sha256=213CD15BB1A42F1D"
+      "rows=9 sha256=55C541268B783E48"
     ],
     "MethodDef": [
       "rows=9 sha256=DF40B8825F199B9B"
@@ -1523,7 +1523,7 @@
       "rows=7 sha256=BE2081ECA626FC39"
     ],
     "TypeRef": [
-      "rows=7 sha256=1B6199DDABE6629C"
+      "rows=8 sha256=C308F58A621844ED"
     ]
   },
   "samples/ExpressionEval.gs": {
@@ -1535,7 +1535,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=13 sha256=7B080D216C423140"
+      "rows=14 sha256=5C78D5E01757F3F1"
     ],
     "FieldDef": [
       "rows=6 sha256=057A3C5E07D2B2D1"
@@ -1550,7 +1550,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=86738D2EC39AE6D9"
+      "rows=7 sha256=D3738C1399A084D5"
     ],
     "MethodBodies": [
       "rows=6 sha256=A4909A4E3EDB9E54"
@@ -1565,7 +1565,7 @@
       "rows=6 sha256=4800EDCBD4513684"
     ],
     "TypeRef": [
-      "rows=7 sha256=C417E9D113E261C4"
+      "rows=8 sha256=CB2580C7C1E34F8D"
     ]
   },
   "samples/ExtensionFunctions.gs": {
@@ -1577,7 +1577,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=904C36567348FB4B"
+      "rows=7 sha256=4E7DC90DE8561D38"
     ],
     "FieldDef": [
       "rows=2 sha256=B942D45541E34A6B"
@@ -1592,10 +1592,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=47B3A9BD720E2960"
+      "rows=6 sha256=64E9F66399B6BC7C"
     ],
     "MethodBodies": [
-      "rows=4 sha256=9E78DAEBFC58CC55"
+      "rows=4 sha256=D41DA5943E743B12"
     ],
     "MethodDef": [
       "rows=4 sha256=A8A4AA8EAA3E5F38"
@@ -1607,7 +1607,7 @@
       "rows=2 sha256=D2FE30921FA566FF"
     ],
     "TypeRef": [
-      "rows=6 sha256=1D1F0FE5877E8C35"
+      "rows=7 sha256=8D1F9310A4436F15"
     ]
   },
   "samples/FanInMerge.gs": {
@@ -1621,7 +1621,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=20 sha256=8BD3180DA7205E29"
+      "rows=21 sha256=82A63CD7EF9309A1"
     ],
     "FieldDef": [
       "rows=49 sha256=CC82ED29DAD399B3"
@@ -1636,7 +1636,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=39 sha256=5CC57EB3A09B3CFB"
+      "rows=40 sha256=D0BDF92D1DFACE9E"
     ],
     "MethodBodies": [
       "rows=22 sha256=46CD6BFDAF0463EF"
@@ -1651,7 +1651,7 @@
       "rows=10 sha256=5D7928C314F62C4B"
     ],
     "TypeRef": [
-      "rows=30 sha256=249E45672CD6E06E"
+      "rows=31 sha256=C478AA25A2CE1174"
     ]
   },
   "samples/ForIn.gs": {
@@ -1664,7 +1664,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=CD487256D11876AC"
+      "rows=10 sha256=ACAC2C0D7DA6E407"
     ],
     "FieldDef": [
       "rows=5 sha256=819132A0C3E54F96"
@@ -1679,7 +1679,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=20 sha256=99087FE3D6FB4815"
+      "rows=21 sha256=0230BDBC11D8BBAB"
     ],
     "MethodBodies": [
       "rows=7 sha256=DE08A69000652E83"
@@ -1694,7 +1694,7 @@
       "rows=4 sha256=F9EC12C778777069"
     ],
     "TypeRef": [
-      "rows=12 sha256=FEF5D754783CEA15"
+      "rows=13 sha256=A54493FC78F1D6AE"
     ]
   },
   "samples/FriendlyNumericAliases.gs": {
@@ -1706,7 +1706,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=25F5AE57C68942AA"
+      "rows=4 sha256=6675C9DE4C5746C3"
     ],
     "FieldDef": [
       "rows=5 sha256=E46D99B2A76C9D6C"
@@ -1721,7 +1721,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=7 sha256=1EFB8C10A6E3648C"
+      "rows=8 sha256=45DEF7E211EC9E0C"
     ],
     "MethodBodies": [
       "rows=8 sha256=3A84968B681DB505"
@@ -1736,7 +1736,7 @@
       "rows=2 sha256=18AF73E73B16476C"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/FuncToDelegate.gs": {
@@ -1748,7 +1748,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=F29B539420FE4F40"
+      "rows=4 sha256=91D845CE817463F9"
     ],
     "FieldDef": [
       "rows=5 sha256=E0DE7608C727E7A1"
@@ -1763,7 +1763,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=12 sha256=2C8158D2D1A73E44"
+      "rows=13 sha256=EF2BEDF34DBA4BCA"
     ],
     "MethodBodies": [
       "rows=7 sha256=9C0CF9F73486CE97"
@@ -1778,7 +1778,7 @@
       "rows=2 sha256=6AC515CD13A5FE29"
     ],
     "TypeRef": [
-      "rows=8 sha256=BA3D5FF68389BFA9"
+      "rows=9 sha256=36B1E723161C46E7"
     ]
   },
   "samples/FuncToSystemDelegate.gs": {
@@ -1790,7 +1790,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1BF8A75A7B68A167"
+      "rows=4 sha256=E90FCA51BAE35A67"
     ],
     "FieldDef": [
       "rows=3 sha256=59A78E9E57F28991"
@@ -1805,7 +1805,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=7 sha256=9EBDAF7EF55D75D3"
+      "rows=8 sha256=59F005C1AD4DBED7"
     ],
     "MethodBodies": [
       "rows=4 sha256=7258215E44F37939"
@@ -1820,7 +1820,7 @@
       "rows=2 sha256=A8CDDE7903CD8970"
     ],
     "TypeRef": [
-      "rows=9 sha256=25EEA0799875C6B9"
+      "rows=10 sha256=7B06C0F4ABDB0BDB"
     ]
   },
   "samples/GenericConstruction.gs": {
@@ -1833,7 +1833,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=8A751A85EE6975C0"
+      "rows=4 sha256=229726BFE8997D5C"
     ],
     "FieldDef": [
       "rows=6 sha256=950F7CE6F3195DCF"
@@ -1848,7 +1848,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=24 sha256=29D7CC4F2B02917E"
+      "rows=25 sha256=C41CAB21316D3898"
     ],
     "MethodBodies": [
       "rows=2 sha256=B5DB965D04617BDF"
@@ -1863,7 +1863,7 @@
       "rows=2 sha256=B50116256D1B5A9B"
     ],
     "TypeRef": [
-      "rows=8 sha256=745A50E53D68A486"
+      "rows=9 sha256=29081D354D344FCF"
     ]
   },
   "samples/GenericEquality.gs": {
@@ -1875,7 +1875,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=3F4BF0AA3F175E8D"
+      "rows=6 sha256=483853B18B1CB8BE"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -1890,7 +1890,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=8A2918751466E2B7"
+      "rows=7 sha256=3D2C5C791C58C046"
     ],
     "MethodBodies": [
       "rows=4 sha256=36A8BF360D042DD8"
@@ -1905,7 +1905,7 @@
       "rows=2 sha256=48638991E4937019"
     ],
     "TypeRef": [
-      "rows=6 sha256=2BA7AD7FEBA1E93E"
+      "rows=7 sha256=6D2139F8775B36EE"
     ]
   },
   "samples/GenericExtensionFunctions.gs": {
@@ -1917,7 +1917,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=69CBF5E19D9C1AA1"
+      "rows=10 sha256=BBC5AAA734C9FDB8"
     ],
     "FieldDef": [
       "rows=1 sha256=7A4EF08644AE82B4"
@@ -1932,7 +1932,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=7 sha256=37CCC2C3BB2CAEFE"
+      "rows=8 sha256=E95E7C3011021FA7"
     ],
     "MethodBodies": [
       "rows=4 sha256=EE80DAFF5F40F88B"
@@ -1947,7 +1947,7 @@
       "rows=2 sha256=41FB2C506FC17E00"
     ],
     "TypeRef": [
-      "rows=7 sha256=F136BA6BA91544D6"
+      "rows=8 sha256=86DF843796CC48B0"
     ]
   },
   "samples/GenericLocalRecursion.gs": {
@@ -1959,7 +1959,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=16 sha256=0541008CCDBBBA65"
+      "rows=17 sha256=9404B501362C6DB9"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -1974,7 +1974,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=11 sha256=E3CE83FFA8736A37"
+      "rows=12 sha256=8E02339C7997C6F5"
     ],
     "MethodBodies": [
       "rows=12 sha256=3952CD753A1D467E"
@@ -1989,7 +1989,7 @@
       "rows=5 sha256=2710EA2D473692BE"
     ],
     "TypeRef": [
-      "rows=8 sha256=EDE45892BD9EDF4D"
+      "rows=9 sha256=1809D32AE66EBEE4"
     ]
   },
   "samples/GenericMethodDelegates.gs": {
@@ -2001,7 +2001,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=11 sha256=DC1EC432B57F9C67"
+      "rows=12 sha256=CA582AEF78068B0A"
     ],
     "FieldDef": [
       "rows=3 sha256=00CB465A3344916B"
@@ -2016,7 +2016,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=25 sha256=FA6750695FA4A737"
+      "rows=26 sha256=8507DA5B3830248E"
     ],
     "MethodBodies": [
       "rows=12 sha256=90A5B1A2936BDA0E"
@@ -2031,7 +2031,7 @@
       "rows=3 sha256=4F99B77E52928FB5"
     ],
     "TypeRef": [
-      "rows=10 sha256=938B9C172716C239"
+      "rows=11 sha256=ACD6AD59B16516FC"
     ]
   },
   "samples/GenericMethodTypeArgs.gs": {
@@ -2045,7 +2045,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=457C47EA91EA4EE0"
+      "rows=5 sha256=4692156519E51004"
     ],
     "FieldDef": [
       "rows=6 sha256=7C8A18F5562E1587"
@@ -2060,7 +2060,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=16 sha256=9D547DE35826ABFB"
+      "rows=17 sha256=3A0E6AF30F1BE47B"
     ],
     "MethodBodies": [
       "rows=2 sha256=D966452DC4E7C661"
@@ -2075,7 +2075,7 @@
       "rows=2 sha256=9380D6037B9C9307"
     ],
     "TypeRef": [
-      "rows=12 sha256=E757F20D105E3C09"
+      "rows=13 sha256=F59273E13729DC9F"
     ]
   },
   "samples/GenericMethodUserTypeArg.gs": {
@@ -2087,7 +2087,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=A28790A965E951B8"
+      "rows=7 sha256=34F52A0752EF0F3C"
     ],
     "FieldDef": [
       "rows=4 sha256=9A8FE943DFF4B99B"
@@ -2102,7 +2102,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=7 sha256=C307764DE5CCB4D4"
+      "rows=8 sha256=C86089D6D2C9CEAA"
     ],
     "MethodBodies": [
       "rows=4 sha256=F24E6DC1484618F3"
@@ -2117,7 +2117,7 @@
       "rows=3 sha256=442271ABC6C498ED"
     ],
     "TypeRef": [
-      "rows=8 sha256=C01CD3C7B6C9FF12"
+      "rows=9 sha256=3904DBA0046DA38F"
     ]
   },
   "samples/GenericMethods.gs": {
@@ -2129,7 +2129,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=18 sha256=29C7ED6D5F014DAF"
+      "rows=19 sha256=C568016B01542D99"
     ],
     "FieldDef": [
       "rows=3 sha256=2216A35BE26D52AC"
@@ -2144,7 +2144,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=11 sha256=7A8C0BFBDE467871"
+      "rows=12 sha256=93CB378CEEE5888A"
     ],
     "MethodBodies": [
       "rows=10 sha256=D2E50F72B2511548"
@@ -2159,7 +2159,7 @@
       "rows=5 sha256=5904BAF9E32C8EEC"
     ],
     "TypeRef": [
-      "rows=7 sha256=79AB3B360901A3D2"
+      "rows=8 sha256=E1DD9FA8BACF100F"
     ]
   },
   "samples/GenericNamedDelegate.gs": {
@@ -2171,7 +2171,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=10 sha256=C5C970216BD75750"
+      "rows=11 sha256=979C7D49BAA98CDC"
     ],
     "FieldDef": [
       "rows=4 sha256=F22C70ADBBD2DF4A"
@@ -2186,10 +2186,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=15 sha256=10B295478D8481A8"
+      "rows=16 sha256=C042A6E017F53300"
     ],
     "MethodBodies": [
-      "rows=11 sha256=292D1DA9E11E5294"
+      "rows=11 sha256=93B0B72E68EBB0AD"
     ],
     "MethodDef": [
       "rows=11 sha256=1362C077E7C89936"
@@ -2201,7 +2201,7 @@
       "rows=5 sha256=736639E514C42555"
     ],
     "TypeRef": [
-      "rows=9 sha256=C25C906D96F6F042"
+      "rows=10 sha256=25201118A3555672"
     ]
   },
   "samples/GenericTypeParameterAsTypeArgument.gs": {
@@ -2214,7 +2214,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=D26430212CE9D3AD"
+      "rows=7 sha256=79F970F4CB646E46"
     ],
     "FieldDef": [
       "rows=4 sha256=6EE6139831FBD66B"
@@ -2229,7 +2229,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=15 sha256=36DA3A48E36AF7EC"
+      "rows=16 sha256=F75570FAE7CCF8B3"
     ],
     "MethodBodies": [
       "rows=5 sha256=E10F627A7610CBC1"
@@ -2244,7 +2244,7 @@
       "rows=2 sha256=DC27A84C16CDCFA6"
     ],
     "TypeRef": [
-      "rows=8 sha256=6D92F3E13FFE8469"
+      "rows=9 sha256=DB1346B2959F1574"
     ]
   },
   "samples/GetOnlyCollectionInit.gs": {
@@ -2257,7 +2257,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=12 sha256=15DE7A583B781B89"
+      "rows=13 sha256=399D695BBEF89261"
     ],
     "FieldDef": [
       "rows=6 sha256=0FA5DE3BE29535F2"
@@ -2272,7 +2272,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=20 sha256=D2227805508A6D4E"
+      "rows=21 sha256=DE9E8273881D756E"
     ],
     "MethodBodies": [
       "rows=9 sha256=2B39C4F8762E2535"
@@ -2287,7 +2287,7 @@
       "rows=3 sha256=3DEAE78EEC95DA27"
     ],
     "TypeRef": [
-      "rows=15 sha256=F285746B2E4083A8"
+      "rows=16 sha256=108A031E33EB5952"
     ]
   },
   "samples/GoScope.gs": {
@@ -2301,7 +2301,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=10 sha256=83BF3736C1121E65"
+      "rows=11 sha256=6012B59A6D26DD88"
     ],
     "FieldDef": [
       "rows=16 sha256=3B89FBD620BC89EC"
@@ -2316,7 +2316,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=25 sha256=89171939ABCBF4FB"
+      "rows=26 sha256=2BBA16ECF206FF6A"
     ],
     "MethodBodies": [
       "rows=11 sha256=336222986C0E55C1"
@@ -2331,7 +2331,7 @@
       "rows=6 sha256=65D820E350799046"
     ],
     "TypeRef": [
-      "rows=23 sha256=D71CA0CDABF4B3BF"
+      "rows=24 sha256=7EC0A1FBAF783774"
     ]
   },
   "samples/HelloWorld.gs": {
@@ -2343,7 +2343,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6EF3EE7D925C65EA"
+      "rows=4 sha256=37B99C1E29671AE8"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -2358,7 +2358,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=8850DD73DD300EC2"
+      "rows=5 sha256=CA000B2382A73FF2"
     ],
     "MethodBodies": [
       "rows=2 sha256=EB0B3CA72F24CEF4"
@@ -2373,7 +2373,7 @@
       "rows=2 sha256=63E9C70F573611A4"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/IfExpression.gs": {
@@ -2385,7 +2385,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=E2E15D8743AF3F26"
+      "rows=6 sha256=643B77EB1A0FF1D8"
     ],
     "FieldDef": [
       "rows=8 sha256=A5F78F954A7C263C"
@@ -2400,7 +2400,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=5BFCBFFEB33D5624"
+      "rows=7 sha256=2C1F32628562A24C"
     ],
     "MethodBodies": [
       "rows=4 sha256=69B46A3C6FEE10D7"
@@ -2415,7 +2415,7 @@
       "rows=2 sha256=04EBED127DD842E6"
     ],
     "TypeRef": [
-      "rows=6 sha256=605CFF0177EED379"
+      "rows=7 sha256=6E48E1CE516A659B"
     ]
   },
   "samples/IfLetGuardLet.gs": {
@@ -2427,7 +2427,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=7 sha256=1798D9907F71CA80"
+      "rows=8 sha256=52DA5B51B193D08A"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -2442,10 +2442,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=11 sha256=96304F3E3DAF2243"
+      "rows=12 sha256=8A88C01B5A74F651"
     ],
     "MethodBodies": [
-      "rows=6 sha256=5FC6DD04214C98CB"
+      "rows=6 sha256=D89DE8F428DB64BE"
     ],
     "MethodDef": [
       "rows=6 sha256=CD5B8A487369E6D6"
@@ -2457,7 +2457,7 @@
       "rows=2 sha256=24D77411FD2F13FE"
     ],
     "TypeRef": [
-      "rows=7 sha256=38A213794EBF72EF"
+      "rows=8 sha256=27434CFDC652A050"
     ]
   },
   "samples/ImplicitImport.gs": {
@@ -2469,7 +2469,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6EF3EE7D925C65EA"
+      "rows=4 sha256=37B99C1E29671AE8"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -2484,7 +2484,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=8850DD73DD300EC2"
+      "rows=5 sha256=CA000B2382A73FF2"
     ],
     "MethodBodies": [
       "rows=2 sha256=EB0B3CA72F24CEF4"
@@ -2499,7 +2499,7 @@
       "rows=2 sha256=E12976C99393CCA6"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/ImportAlias.gs": {
@@ -2511,7 +2511,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6EF3EE7D925C65EA"
+      "rows=4 sha256=37B99C1E29671AE8"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -2526,7 +2526,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=8850DD73DD300EC2"
+      "rows=5 sha256=CA000B2382A73FF2"
     ],
     "MethodBodies": [
       "rows=2 sha256=EB0B3CA72F24CEF4"
@@ -2541,7 +2541,7 @@
       "rows=2 sha256=6462824C4A142C99"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/ImportedBaseClass.gs": {
@@ -2553,7 +2553,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=315A4D233E5A9473"
+      "rows=10 sha256=FFA0AD4373875693"
     ],
     "FieldDef": [
       "rows=3 sha256=C861371CF2BD8AFF"
@@ -2568,7 +2568,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=16 sha256=47CFDD10E6565EF3"
+      "rows=17 sha256=2298E7C0087A2D91"
     ],
     "MethodBodies": [
       "rows=5 sha256=FFC75299B5A00A5E"
@@ -2583,7 +2583,7 @@
       "rows=4 sha256=50611DD74C978C71"
     ],
     "TypeRef": [
-      "rows=8 sha256=0F4F79B744395D59"
+      "rows=9 sha256=A0FB545A14099470"
     ]
   },
   "samples/ImportedTypeCtorInFunc.gs": {
@@ -2595,7 +2595,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=531BD686A36FD823"
+      "rows=7 sha256=9D721D1081A52534"
     ],
     "FieldDef": [
       "rows=2 sha256=86374AA0225D1FEA"
@@ -2610,7 +2610,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=3E1B4D6B57255824"
+      "rows=9 sha256=EBD91783BF9D9004"
     ],
     "MethodBodies": [
       "rows=6 sha256=02D341250F891F57"
@@ -2625,7 +2625,7 @@
       "rows=3 sha256=F07EDB14CA359233"
     ],
     "TypeRef": [
-      "rows=7 sha256=007AB75205FBC1CD"
+      "rows=8 sha256=7E434BEB6F8B9450"
     ]
   },
   "samples/InPlaceElementWrites.gs": {
@@ -2637,7 +2637,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=43D1C115153E14D5"
+      "rows=7 sha256=0B33590711DEE69B"
     ],
     "FieldDef": [
       "rows=10 sha256=E0A04734017A3A57"
@@ -2652,7 +2652,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=4BD910646AA64AE5"
+      "rows=5 sha256=72A18471F2AE3853"
     ],
     "MethodBodies": [
       "rows=8 sha256=08FDD48425F8AE7F"
@@ -2667,7 +2667,7 @@
       "rows=5 sha256=9E5DCF5FFBA7D7B8"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/InlineStruct.gs": {
@@ -2679,7 +2679,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=27 sha256=6F84CAF4C1D8F18C"
+      "rows=28 sha256=A3880DD3D5485E9A"
     ],
     "FieldDef": [
       "rows=8 sha256=DEA0D9CCBA79E57D"
@@ -2694,7 +2694,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=13 sha256=5874ADCDB80BE5CE"
+      "rows=14 sha256=9CF887CCB169AD47"
     ],
     "MethodBodies": [
       "rows=19 sha256=DF3363B8E35610FB"
@@ -2709,7 +2709,7 @@
       "rows=4 sha256=0DAB918C08860C81"
     ],
     "TypeRef": [
-      "rows=9 sha256=5A513AB42349AB16"
+      "rows=10 sha256=7785B6921761B43E"
     ]
   },
   "samples/InterfaceDiamondDisambiguation.gs": {
@@ -2721,7 +2721,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=12 sha256=AC66F75C7049A9B3"
+      "rows=13 sha256=B4D0194AB2F8461A"
     ],
     "FieldDef": [
       "rows=4 sha256=C402C9A4C958C992"
@@ -2736,7 +2736,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=85575864FFA16059"
+      "rows=7 sha256=316F0F11C96D41B8"
     ],
     "MethodBodies": [
       "rows=9 sha256=5F557080D5FF9CC0"
@@ -2751,7 +2751,7 @@
       "rows=7 sha256=B5627F4807D421ED"
     ],
     "TypeRef": [
-      "rows=7 sha256=57A76CF86215B3F8"
+      "rows=8 sha256=C71FEE107A165D62"
     ]
   },
   "samples/InterfaceUpcast.gs": {
@@ -2763,7 +2763,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=10 sha256=21F514AF42D83C48"
+      "rows=11 sha256=B401D5B614861273"
     ],
     "FieldDef": [
       "rows=3 sha256=799A9D668B4EDC92"
@@ -2778,7 +2778,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=D10341D8108961F4"
+      "rows=11 sha256=6859F1E6322CE4B8"
     ],
     "MethodBodies": [
       "rows=10 sha256=53DB35D8D6503AC3"
@@ -2793,7 +2793,7 @@
       "rows=5 sha256=6E85F07B3E992071"
     ],
     "TypeRef": [
-      "rows=8 sha256=B0FE0356B3430870"
+      "rows=9 sha256=71DBBD083723877C"
     ]
   },
   "samples/InterpolatedString.gs": {
@@ -2805,7 +2805,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1AEB186D12AE1153"
+      "rows=4 sha256=B10B9AB565C18F71"
     ],
     "FieldDef": [
       "rows=2 sha256=078627EED1AB18AE"
@@ -2820,7 +2820,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=BC34FAB6AE3EF8C6"
+      "rows=9 sha256=3C217C09927C13F2"
     ],
     "MethodBodies": [
       "rows=2 sha256=E1F918D9A69016D3"
@@ -2835,7 +2835,7 @@
       "rows=2 sha256=711C87208E5AFFEE"
     ],
     "TypeRef": [
-      "rows=6 sha256=0750DA01E847010B"
+      "rows=7 sha256=3638EF0E029ABD6D"
     ]
   },
   "samples/InterpolatedStringFormat.gs": {
@@ -2847,7 +2847,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=D7EB7DD66F668A06"
+      "rows=4 sha256=F8F33C035113F238"
     ],
     "FieldDef": [
       "rows=3 sha256=313382D22EA23D84"
@@ -2862,7 +2862,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=12 sha256=BD1222A1144E9AD7"
+      "rows=13 sha256=729BBE3F0F383CF7"
     ],
     "MethodBodies": [
       "rows=2 sha256=53B3650ACF67AFEC"
@@ -2877,7 +2877,7 @@
       "rows=2 sha256=615CAB33B46725EC"
     ],
     "TypeRef": [
-      "rows=8 sha256=152B51EEEC2D4385"
+      "rows=9 sha256=90D080B299F6F3DD"
     ]
   },
   "samples/InterpolatedStringFormattable.gs": {
@@ -2889,7 +2889,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=EF08538A42624005"
+      "rows=4 sha256=99B8C6F67D2C2065"
     ],
     "FieldDef": [
       "rows=3 sha256=00E861296E3698B9"
@@ -2904,7 +2904,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=4E7101CEFE0494DD"
+      "rows=9 sha256=BE2FB7F76C2E7EB8"
     ],
     "MethodBodies": [
       "rows=3 sha256=57177F006A1F8385"
@@ -2919,7 +2919,7 @@
       "rows=2 sha256=9CEA6B1A9AED55AD"
     ],
     "TypeRef": [
-      "rows=11 sha256=36D714EFF60FE4BC"
+      "rows=12 sha256=3B2E8176512F8C30"
     ]
   },
   "samples/InterpolatedStringRichHoles.gs": {
@@ -2931,7 +2931,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=CE4899658820C31D"
+      "rows=4 sha256=4D418CB8ED78CE9C"
     ],
     "FieldDef": [
       "rows=1 sha256=7A4EF08644AE82B4"
@@ -2946,7 +2946,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=04027E7B853E9F16"
+      "rows=10 sha256=0BF549A6470080E1"
     ],
     "MethodBodies": [
       "rows=2 sha256=02FC5A74BA058D88"
@@ -2961,7 +2961,7 @@
       "rows=2 sha256=92E48E6B1D3DA95A"
     ],
     "TypeRef": [
-      "rows=7 sha256=38A213794EBF72EF"
+      "rows=8 sha256=27434CFDC652A050"
     ]
   },
   "samples/LambdaBindingInference.gs": {
@@ -2973,7 +2973,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1A8273BE1984A9D2"
+      "rows=4 sha256=22C73D196AFB46D5"
     ],
     "FieldDef": [
       "rows=9 sha256=073420EE9CD0F29A"
@@ -2988,7 +2988,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=15 sha256=08DE7DC0B1E5AC26"
+      "rows=16 sha256=3DE1B088BA8B05F1"
     ],
     "MethodBodies": [
       "rows=10 sha256=4D001F5791120C72"
@@ -3003,7 +3003,7 @@
       "rows=2 sha256=08F163E8CABF1C65"
     ],
     "TypeRef": [
-      "rows=9 sha256=BAE147B61B84B35F"
+      "rows=10 sha256=6B45B3101678750A"
     ]
   },
   "samples/LinqExtensions.gs": {
@@ -3017,7 +3017,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=A2CBD0EFACB74439"
+      "rows=4 sha256=64ECF906BC01114A"
     ],
     "FieldDef": [
       "rows=3 sha256=BD1E9EB8BB4CE33E"
@@ -3032,7 +3032,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=16 sha256=0D56C463BE6F91A7"
+      "rows=17 sha256=469C0C19CFC11693"
     ],
     "MethodBodies": [
       "rows=6 sha256=42DCA27C0EBB7B06"
@@ -3047,7 +3047,7 @@
       "rows=2 sha256=98E7FFA4BC3DA960"
     ],
     "TypeRef": [
-      "rows=12 sha256=FAFB291C9CAF31EE"
+      "rows=13 sha256=DDB8E3FF69A9822E"
     ]
   },
   "samples/Loop.gs": {
@@ -3059,7 +3059,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1AEB186D12AE1153"
+      "rows=4 sha256=B10B9AB565C18F71"
     ],
     "FieldDef": [
       "rows=1 sha256=2770AE9E92B50881"
@@ -3074,7 +3074,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=BC34FAB6AE3EF8C6"
+      "rows=9 sha256=3C217C09927C13F2"
     ],
     "MethodBodies": [
       "rows=2 sha256=E372515A8D325FBA"
@@ -3089,7 +3089,7 @@
       "rows=2 sha256=48A07BEC85F26380"
     ],
     "TypeRef": [
-      "rows=6 sha256=0750DA01E847010B"
+      "rows=7 sha256=3638EF0E029ABD6D"
     ]
   },
   "samples/MapForIn.gs": {
@@ -3102,7 +3102,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=7ECA3D191A139080"
+      "rows=5 sha256=9D75ABC71DACC198"
     ],
     "FieldDef": [
       "rows=4 sha256=DA1F9FAF9CAEAB41"
@@ -3117,7 +3117,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=20 sha256=E2BB1A1B9F1AE6B6"
+      "rows=21 sha256=BD1A35A4FE0EE90A"
     ],
     "MethodBodies": [
       "rows=3 sha256=A0A755320EF515D3"
@@ -3132,7 +3132,7 @@
       "rows=2 sha256=6B96F8B5D86874F2"
     ],
     "TypeRef": [
-      "rows=14 sha256=A19639438DFFCF3B"
+      "rows=15 sha256=578491DA69D31EAE"
     ]
   },
   "samples/MethodGroupToDelegate.gs": {
@@ -3144,7 +3144,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=B9C09A5E297381B1"
+      "rows=4 sha256=BFC2348814F73EB1"
     ],
     "FieldDef": [
       "rows=3 sha256=F2F3277982659B8C"
@@ -3159,7 +3159,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=9B1DD42E55BB93C3"
+      "rows=10 sha256=B5C792A43DE0F166"
     ],
     "MethodBodies": [
       "rows=6 sha256=C35E42088A8F6742"
@@ -3174,7 +3174,7 @@
       "rows=2 sha256=40B86F962F609B18"
     ],
     "TypeRef": [
-      "rows=7 sha256=CEFD33D7828F703A"
+      "rows=8 sha256=AEBD07280A9AC9C6"
     ]
   },
   "samples/MethodsWithReceivers.gs": {
@@ -3186,7 +3186,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=1D1B7DFA524317C3"
+      "rows=7 sha256=0C56E5B3B445019B"
     ],
     "FieldDef": [
       "rows=3 sha256=46630DF90F6562D8"
@@ -3201,7 +3201,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=5CEBB8AFFF0422DD"
+      "rows=6 sha256=36AFC92709759DBB"
     ],
     "MethodBodies": [
       "rows=4 sha256=3F68FEFD6F69E77B"
@@ -3216,7 +3216,7 @@
       "rows=3 sha256=C90BE4DA9EF6BBBD"
     ],
     "TypeRef": [
-      "rows=6 sha256=AFB2A901A5A93092"
+      "rows=7 sha256=D485B53ED7B14F1C"
     ]
   },
   "samples/MixedInitializers.gs": {
@@ -3229,7 +3229,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=C01BDAC18E940A55"
+      "rows=7 sha256=BBBF821C7B3DF091"
     ],
     "FieldDef": [
       "rows=6 sha256=47CB122C604C0CA3"
@@ -3244,7 +3244,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=17 sha256=9F1C570D9E5A30D8"
+      "rows=18 sha256=9E9C778ED65E0294"
     ],
     "MethodBodies": [
       "rows=5 sha256=92964301C225D18B"
@@ -3259,7 +3259,7 @@
       "rows=3 sha256=B60043A7A587DAB3"
     ],
     "TypeRef": [
-      "rows=9 sha256=0BAF68E7C934DAB3"
+      "rows=10 sha256=26F39581A4D8AFF9"
     ]
   },
   "samples/MutuallyRecursiveGenericTypes.gs": {
@@ -3271,7 +3271,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=29 sha256=F5C08625AE075331"
+      "rows=30 sha256=C5C60CF30EF36441"
     ],
     "FieldDef": [
       "rows=13 sha256=D432841F2B0D2AD9"
@@ -3286,7 +3286,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=24 sha256=A4FBDE74F2DC0F3E"
+      "rows=25 sha256=D4C971588EEA27EB"
     ],
     "MethodBodies": [
       "rows=14 sha256=63E619A588A35EA1"
@@ -3301,7 +3301,7 @@
       "rows=10 sha256=73914B37AB712B61"
     ],
     "TypeRef": [
-      "rows=7 sha256=79AB3B360901A3D2"
+      "rows=8 sha256=E1DD9FA8BACF100F"
     ]
   },
   "samples/NamedArguments.gs": {
@@ -3313,7 +3313,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=BD72FCADA4289578"
+      "rows=7 sha256=AB65E7AF760DAD23"
     ],
     "FieldDef": [
       "rows=4 sha256=382D71C12D24A9C8"
@@ -3328,7 +3328,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=7 sha256=949426BB5FCBAF22"
+      "rows=8 sha256=F8D2C9A5005B3650"
     ],
     "MethodBodies": [
       "rows=6 sha256=6F3835C1087CC20C"
@@ -3343,7 +3343,7 @@
       "rows=3 sha256=54B60A647BDB8334"
     ],
     "TypeRef": [
-      "rows=8 sha256=A5482A06B358FD42"
+      "rows=9 sha256=47E29722A5C6564F"
     ]
   },
   "samples/NamedDelegate.gs": {
@@ -3355,7 +3355,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=1658EB8519F7719E"
+      "rows=6 sha256=F9138F0EB2D36676"
     ],
     "FieldDef": [
       "rows=2 sha256=B1956B3658494364"
@@ -3370,7 +3370,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=66374438D7DBB422"
+      "rows=7 sha256=9CBB951510EFA05C"
     ],
     "MethodBodies": [
       "rows=8 sha256=002EF5BC55B49CEF"
@@ -3385,7 +3385,7 @@
       "rows=4 sha256=08C3C879A51CB099"
     ],
     "TypeRef": [
-      "rows=7 sha256=2BEB7F6281638D84"
+      "rows=8 sha256=4A35C2488A8CFC38"
     ]
   },
   "samples/NamedTupleElements.gs": {
@@ -3397,7 +3397,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=14 sha256=EC93D2D0A1C8B98E"
+      "rows=15 sha256=6C9DF28064591C53"
     ],
     "FieldDef": [
       "rows=5 sha256=DDCC3CA2ADFA72BC"
@@ -3412,7 +3412,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=18 sha256=E25ECE3897FD636A"
+      "rows=19 sha256=7DED5A8B0C85F2FC"
     ],
     "MethodBodies": [
       "rows=3 sha256=88D5162E4E11A242"
@@ -3427,7 +3427,7 @@
       "rows=2 sha256=DD1E7D39D3C0E871"
     ],
     "TypeRef": [
-      "rows=9 sha256=F7A3C397E81B4ED7"
+      "rows=10 sha256=4CA482D22F4F1AD4"
     ]
   },
   "samples/NativeSlices.gs": {
@@ -3440,7 +3440,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=7 sha256=6D4A288AE41F7F93"
+      "rows=8 sha256=C31B9107A69A771F"
     ],
     "FieldDef": [
       "rows=2 sha256=6C5DC09FD69C17BE"
@@ -3455,7 +3455,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=C539328571C28BC1"
+      "rows=11 sha256=1A8409CC674EA648"
     ],
     "MethodBodies": [
       "rows=5 sha256=98EDA7880D48127C"
@@ -3470,7 +3470,7 @@
       "rows=3 sha256=D2594B16A19C1DF7"
     ],
     "TypeRef": [
-      "rows=7 sha256=D1289CFF8DBBBA4C"
+      "rows=8 sha256=844096C02E988716"
     ]
   },
   "samples/NestedTypeOfConstructedGeneric.gs": {
@@ -3483,7 +3483,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=4BE9C4F1F4535BEA"
+      "rows=6 sha256=65B92C748018E7A5"
     ],
     "FieldDef": [
       "rows=6 sha256=B5CED5E23900D5F2"
@@ -3498,7 +3498,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=17 sha256=105AAA6E85BEC55B"
+      "rows=18 sha256=364F60C0EBD475EC"
     ],
     "MethodBodies": [
       "rows=2 sha256=940CECB36198D2C9"
@@ -3513,7 +3513,7 @@
       "rows=2 sha256=B50116256D1B5A9B"
     ],
     "TypeRef": [
-      "rows=11 sha256=303C79B75043CBD8"
+      "rows=12 sha256=6A5FF11166FF0ADF"
     ]
   },
   "samples/NullCoalescingAssignment.gs": {
@@ -3525,7 +3525,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=A8FE5E4E1546B068"
+      "rows=10 sha256=637CF69B278702EB"
     ],
     "FieldDef": [
       "rows=6 sha256=25310F205A27844A"
@@ -3540,7 +3540,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=13 sha256=03A2E61992402C3F"
+      "rows=14 sha256=2785772BC3E5060B"
     ],
     "MethodBodies": [
       "rows=4 sha256=4EE1AAADE6DAE5D9"
@@ -3555,7 +3555,7 @@
       "rows=3 sha256=0983CB7FFF21A2B7"
     ],
     "TypeRef": [
-      "rows=9 sha256=3CDBC459B77F9280"
+      "rows=10 sha256=145597E8175B36F9"
     ]
   },
   "samples/NullConditionalIndexing.gs": {
@@ -3568,7 +3568,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=46C34A176754158B"
+      "rows=6 sha256=CA173880F1239E59"
     ],
     "FieldDef": [
       "rows=1 sha256=611AFB3315A813B2"
@@ -3583,7 +3583,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=12 sha256=F5858D667FC07C78"
+      "rows=13 sha256=D5BD380EC8DE4C33"
     ],
     "MethodBodies": [
       "rows=5 sha256=3919C93E978001F4"
@@ -3598,7 +3598,7 @@
       "rows=2 sha256=C9B94DE93AEB9B38"
     ],
     "TypeRef": [
-      "rows=9 sha256=2CD027B15D630FD2"
+      "rows=10 sha256=A9B04CE04AF342BA"
     ]
   },
   "samples/NullableFlow.gs": {
@@ -3610,7 +3610,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=D86A76F02D6D1438"
+      "rows=6 sha256=567D3C62113A186F"
     ],
     "FieldDef": [
       "rows=2 sha256=8DA85BB1ACEF48C0"
@@ -3625,7 +3625,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=AA2908B3A0358C25"
+      "rows=9 sha256=E2AE18CB34D623FA"
     ],
     "MethodBodies": [
       "rows=2 sha256=5B60EDD8B6559A37"
@@ -3640,7 +3640,7 @@
       "rows=2 sha256=7F732BAC9501AB75"
     ],
     "TypeRef": [
-      "rows=7 sha256=71E44028E4D6C162"
+      "rows=8 sha256=AB39FFCAF05EB82F"
     ]
   },
   "samples/Operators.gs": {
@@ -3652,7 +3652,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=554E5DA42F3FAA5E"
+      "rows=7 sha256=C695A16EFB5EE34A"
     ],
     "FieldDef": [
       "rows=6 sha256=A130B73B87EBF7DA"
@@ -3667,7 +3667,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=782CF18876927AA6"
+      "rows=7 sha256=5CA6D0CD210A2527"
     ],
     "MethodBodies": [
       "rows=7 sha256=91992C471F7A3C86"
@@ -3682,7 +3682,7 @@
       "rows=3 sha256=7698CEFD10D21022"
     ],
     "TypeRef": [
-      "rows=6 sha256=AFB2A901A5A93092"
+      "rows=7 sha256=D485B53ED7B14F1C"
     ]
   },
   "samples/OptionalExtensionArgs.gs": {
@@ -3696,7 +3696,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=D42CE41BE0717114"
+      "rows=5 sha256=E6BEA144CFA442BD"
     ],
     "FieldDef": [
       "rows=2 sha256=59E2DBEF36704949"
@@ -3711,7 +3711,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=15 sha256=88BA94F0C3B8E74C"
+      "rows=16 sha256=E55412A35CD0535C"
     ],
     "MethodBodies": [
       "rows=3 sha256=AEFE03061B138161"
@@ -3726,7 +3726,7 @@
       "rows=2 sha256=B49797BB2211E8D1"
     ],
     "TypeRef": [
-      "rows=15 sha256=55DA805607431AC9"
+      "rows=16 sha256=AFAA6C4A85634FBA"
     ]
   },
   "samples/PInvoke.gs": {
@@ -3738,7 +3738,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6EF3EE7D925C65EA"
+      "rows=4 sha256=37B99C1E29671AE8"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -3753,7 +3753,7 @@
       "rows=1 sha256=96900D8D79F1B8AC"
     ],
     "MemberRef": [
-      "rows=4 sha256=7A5C700711267901"
+      "rows=5 sha256=655CF6AD6DC02067"
     ],
     "MethodBodies": [
       "rows=3 sha256=BB7D4D35ABF0C3B8"
@@ -3768,7 +3768,7 @@
       "rows=2 sha256=9F4A0145A00EF1AE"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/PInvokeFunctionPointer.gs": {
@@ -3781,7 +3781,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=70629615680E24F1"
+      "rows=7 sha256=FA4D917F509E073A"
     ],
     "FieldDef": [
       "rows=3 sha256=C9A641ECB294B56F"
@@ -3796,10 +3796,10 @@
       "rows=2 sha256=391C16976E155814"
     ],
     "MemberRef": [
-      "rows=11 sha256=A5A94298E785270A"
+      "rows=12 sha256=49CF7400BA35ABAF"
     ],
     "MethodBodies": [
-      "rows=7 sha256=C3A7A996F0BDB2AF"
+      "rows=7 sha256=2DF66296593FC210"
     ],
     "MethodDef": [
       "rows=7 sha256=BAD0AF1DE98C9648"
@@ -3811,7 +3811,7 @@
       "rows=3 sha256=81DE1D5B515BA73C"
     ],
     "TypeRef": [
-      "rows=11 sha256=0BC71E82B711A7B5"
+      "rows=12 sha256=7334C800348A845D"
     ]
   },
   "samples/PInvokeLibraryImport.gs": {
@@ -3824,7 +3824,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=D601D95D1980C5AF"
+      "rows=4 sha256=5E646FF0E40B58F1"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -3839,7 +3839,7 @@
       "rows=1 sha256=31C0C672BB2337AD"
     ],
     "MemberRef": [
-      "rows=6 sha256=A0BB03EDC2CFD0BA"
+      "rows=7 sha256=2484B3817E7925DC"
     ],
     "MethodBodies": [
       "rows=4 sha256=A4E574DD4516DCD0"
@@ -3854,7 +3854,7 @@
       "rows=2 sha256=2590A00FB8CA0BF6"
     ],
     "TypeRef": [
-      "rows=6 sha256=7C17716D4B119A63"
+      "rows=7 sha256=7BD867895027365C"
     ]
   },
   "samples/PInvokeLibraryImportStringReturn.gs": {
@@ -3867,7 +3867,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=064D0AE25E8F780C"
+      "rows=4 sha256=12D5F222E5880192"
     ],
     "FieldDef": [
       "rows=1 sha256=B66D1FF11CA79F12"
@@ -3882,7 +3882,7 @@
       "rows=2 sha256=CECC17BE553B4BB7"
     ],
     "MemberRef": [
-      "rows=7 sha256=63C246A6FA23DE9F"
+      "rows=8 sha256=C8C56AE5E582EDDC"
     ],
     "MethodBodies": [
       "rows=6 sha256=8317AABC8B5E7C1D"
@@ -3897,7 +3897,7 @@
       "rows=2 sha256=346F713019C59D91"
     ],
     "TypeRef": [
-      "rows=6 sha256=7C17716D4B119A63"
+      "rows=7 sha256=7BD867895027365C"
     ]
   },
   "samples/PInvokeMarshalAs.gs": {
@@ -3909,7 +3909,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6EF3EE7D925C65EA"
+      "rows=4 sha256=37B99C1E29671AE8"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -3924,7 +3924,7 @@
       "rows=3 sha256=8CE6CB388F2ABF06"
     ],
     "MemberRef": [
-      "rows=4 sha256=E3866B127E98CF67"
+      "rows=5 sha256=8B554A7014FC1E45"
     ],
     "MethodBodies": [
       "rows=5 sha256=38DFBDB138CC2CE9"
@@ -3939,7 +3939,7 @@
       "rows=2 sha256=A88D005E46948840"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/PInvokeRefOutIn.gs": {
@@ -3951,7 +3951,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=F4D482725C2D5A9F"
+      "rows=5 sha256=B293ACD391E9DB6B"
     ],
     "FieldDef": [
       "rows=6 sha256=E565996F236CAA65"
@@ -3966,7 +3966,7 @@
       "rows=2 sha256=00550B476D9722A2"
     ],
     "MemberRef": [
-      "rows=5 sha256=74ABB11FA66F0D7B"
+      "rows=6 sha256=283454BD19129210"
     ],
     "MethodBodies": [
       "rows=4 sha256=950C30B3181EAEC0"
@@ -3981,7 +3981,7 @@
       "rows=3 sha256=CEF14A2438687488"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/PInvokeStructMarshalling.gs": {
@@ -3993,7 +3993,7 @@
       "rows=1 sha256=FB27FA75E65D2E4E"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=AC29098DA9B5CF65"
+      "rows=6 sha256=3D4590A9AF4EFC37"
     ],
     "FieldDef": [
       "rows=7 sha256=DEA0154EFA5C8943"
@@ -4008,7 +4008,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=75B15BA988AAB674"
+      "rows=6 sha256=E95D43A64BB9642E"
     ],
     "MethodBodies": [
       "rows=2 sha256=E475573FD2F0305E"
@@ -4023,7 +4023,7 @@
       "rows=4 sha256=C29DDCD8C901A411"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/ParenthesizedReceiver.gs": {
@@ -4035,7 +4035,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6016328CBDC99B7D"
+      "rows=4 sha256=EDE09366882B0537"
     ],
     "FieldDef": [
       "rows=4 sha256=9A2EEC3C01BC3E77"
@@ -4050,7 +4050,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=E173E602E765A5CA"
+      "rows=10 sha256=ADC562A91365FD63"
     ],
     "MethodBodies": [
       "rows=2 sha256=1728A9FDC58CCFFD"
@@ -4065,7 +4065,7 @@
       "rows=2 sha256=3F98E7D8EDAC10B0"
     ],
     "TypeRef": [
-      "rows=8 sha256=E035A805223A4479"
+      "rows=9 sha256=6FF8480AD2C793EB"
     ]
   },
   "samples/PatternSwitch.gs": {
@@ -4078,7 +4078,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=24 sha256=4ABA73B81C71943F"
+      "rows=25 sha256=79319E59B4501116"
     ],
     "FieldDef": [
       "rows=5 sha256=0D7F5786CDCBAEA2"
@@ -4093,10 +4093,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=17 sha256=E235D92B0EE4CCBC"
+      "rows=18 sha256=DC60CF65B5FE5B21"
     ],
     "MethodBodies": [
-      "rows=18 sha256=BCA199D44249F6F0"
+      "rows=18 sha256=F47653C22EEF2B93"
     ],
     "MethodDef": [
       "rows=18 sha256=C40F73A836A2A7E9"
@@ -4108,7 +4108,7 @@
       "rows=6 sha256=30AA8ED819A6EB5E"
     ],
     "TypeRef": [
-      "rows=13 sha256=F35E547DEB763A60"
+      "rows=14 sha256=7C9E07564B56A4A9"
     ]
   },
   "samples/Patterns.gs": {
@@ -4120,7 +4120,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6016328CBDC99B7D"
+      "rows=4 sha256=EDE09366882B0537"
     ],
     "FieldDef": [
       "rows=4 sha256=75618A53FC91197E"
@@ -4135,7 +4135,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=EF33753B181BA6CA"
+      "rows=10 sha256=51DB7DE490CF07EE"
     ],
     "MethodBodies": [
       "rows=2 sha256=BB1F941D7DEFAE6E"
@@ -4150,7 +4150,7 @@
       "rows=2 sha256=B59EE197D3397D48"
     ],
     "TypeRef": [
-      "rows=8 sha256=80091782D022B65E"
+      "rows=9 sha256=4807BD8FE07FCE01"
     ]
   },
   "samples/Pipeline.gs": {
@@ -4164,7 +4164,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=13 sha256=BA75274E27D2440F"
+      "rows=14 sha256=452A2C2DEC033F55"
     ],
     "FieldDef": [
       "rows=25 sha256=17A7629216B9B03A"
@@ -4179,7 +4179,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=38 sha256=9D23A421B7DC2CDF"
+      "rows=39 sha256=9A502D33D34E4459"
     ],
     "MethodBodies": [
       "rows=12 sha256=6D9E2249BF0D6310"
@@ -4194,7 +4194,7 @@
       "rows=6 sha256=95CC9B34189A001A"
     ],
     "TypeRef": [
-      "rows=31 sha256=60AEAAA0C918FF3B"
+      "rows=32 sha256=A79F767D1D30CF4F"
     ]
   },
   "samples/PortScan.gs": {
@@ -4209,7 +4209,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=11 sha256=6BB2F19B201CAFAE"
+      "rows=12 sha256=C2BA517535EB0435"
     ],
     "FieldDef": [
       "rows=19 sha256=E089F9EE82D19C79"
@@ -4224,7 +4224,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=36 sha256=D8CD577721B84416"
+      "rows=37 sha256=B0959F97E57F6794"
     ],
     "MethodBodies": [
       "rows=13 sha256=591F686F89289458"
@@ -4239,7 +4239,7 @@
       "rows=7 sha256=F5192922507CD130"
     ],
     "TypeRef": [
-      "rows=26 sha256=20D702321193FE3C"
+      "rows=27 sha256=869F083E6A7BC312"
     ]
   },
   "samples/PrimaryCtorVariadic.gs": {
@@ -4252,7 +4252,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=51 sha256=EB991A018E67DCC2"
+      "rows=52 sha256=E5BF62AE261148B3"
     ],
     "FieldDef": [
       "rows=14 sha256=F6064DD17146AC07"
@@ -4267,7 +4267,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=29 sha256=968E21E7791E5960"
+      "rows=30 sha256=B921777A8450AEE1"
     ],
     "MethodBodies": [
       "rows=30 sha256=5FC629027808E2D6"
@@ -4282,7 +4282,7 @@
       "rows=6 sha256=461C3B34D380C3A6"
     ],
     "TypeRef": [
-      "rows=19 sha256=C806E8DA1952FE3C"
+      "rows=20 sha256=484AC30AC79A6B64"
     ]
   },
   "samples/PrivateInterfaceHelpers.gs": {
@@ -4294,7 +4294,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=10 sha256=3C471CB878182EE9"
+      "rows=11 sha256=531BDC419691EF36"
     ],
     "FieldDef": [
       "rows=2 sha256=A29374C5E2C02BEB"
@@ -4309,7 +4309,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=5CEBB8AFFF0422DD"
+      "rows=6 sha256=36AFC92709759DBB"
     ],
     "MethodBodies": [
       "rows=8 sha256=EC92751F355E88CA"
@@ -4324,7 +4324,7 @@
       "rows=5 sha256=0770D30DC54922B9"
     ],
     "TypeRef": [
-      "rows=6 sha256=AFB2A901A5A93092"
+      "rows=7 sha256=D485B53ED7B14F1C"
     ]
   },
   "samples/RawString.gs": {
@@ -4336,7 +4336,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6EF3EE7D925C65EA"
+      "rows=4 sha256=37B99C1E29671AE8"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -4351,7 +4351,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=8850DD73DD300EC2"
+      "rows=5 sha256=CA000B2382A73FF2"
     ],
     "MethodBodies": [
       "rows=2 sha256=863F6BECCCBEB304"
@@ -4366,7 +4366,7 @@
       "rows=2 sha256=EA81F1572933831E"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/Records.gs": {
@@ -4379,7 +4379,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=15 sha256=685916697DB60341"
+      "rows=16 sha256=7552168BBD49599E"
     ],
     "FieldDef": [
       "rows=6 sha256=475CFC8A87A7C07A"
@@ -4394,7 +4394,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=14 sha256=0F89C2B2846FF2F8"
+      "rows=15 sha256=CA19DC85C78DAFB7"
     ],
     "MethodBodies": [
       "rows=11 sha256=C0EC898090856E89"
@@ -4409,7 +4409,7 @@
       "rows=3 sha256=B5022FF7186BB28B"
     ],
     "TypeRef": [
-      "rows=12 sha256=D154B90BA22FC2AD"
+      "rows=13 sha256=E9D876B3810A74F5"
     ]
   },
   "samples/RefIncrement.gs": {
@@ -4421,7 +4421,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6EF3EE7D925C65EA"
+      "rows=4 sha256=37B99C1E29671AE8"
     ],
     "FieldDef": [
       "rows=1 sha256=7A4EF08644AE82B4"
@@ -4436,7 +4436,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=4BD910646AA64AE5"
+      "rows=5 sha256=72A18471F2AE3853"
     ],
     "MethodBodies": [
       "rows=3 sha256=8DCC404F7C4B4885"
@@ -4451,7 +4451,7 @@
       "rows=2 sha256=32B78BD82709A258"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/RefStructGenericField.gs": {
@@ -4463,7 +4463,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=7 sha256=21149A31C784AAFF"
+      "rows=8 sha256=A05A2E5A86650458"
     ],
     "FieldDef": [
       "rows=1 sha256=C71ADE01A1D3F1F6"
@@ -4478,7 +4478,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=C4650A7E8D44564E"
+      "rows=10 sha256=2EB45C209558563D"
     ],
     "MethodBodies": [
       "rows=3 sha256=A3383663B74CBC17"
@@ -4493,7 +4493,7 @@
       "rows=3 sha256=1B6282675DBD1604"
     ],
     "TypeRef": [
-      "rows=10 sha256=71922E711700AC95"
+      "rows=11 sha256=8C50F3C9209C535D"
     ]
   },
   "samples/RefStructSpan.gs": {
@@ -4506,7 +4506,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=5D4DE3B6A4D3E30B"
+      "rows=4 sha256=6211814B9CDEEABB"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -4521,7 +4521,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=7051C0677FBAA7B0"
+      "rows=11 sha256=559315ED5C19332A"
     ],
     "MethodBodies": [
       "rows=4 sha256=3BA0A7FC02723E37"
@@ -4536,7 +4536,7 @@
       "rows=2 sha256=FEE155BA95128E2F"
     ],
     "TypeRef": [
-      "rows=8 sha256=D6A8F54D1D24853B"
+      "rows=9 sha256=EBF2D19200963A33"
     ]
   },
   "samples/ReifiedGenerics.gs": {
@@ -4549,7 +4549,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=31 sha256=A9003F24DCC27600"
+      "rows=32 sha256=A9E11947B162E05B"
     ],
     "FieldDef": [
       "rows=9 sha256=CB004FA27ED39B6E"
@@ -4564,7 +4564,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=36 sha256=975A51925B65DFD5"
+      "rows=37 sha256=4468A678A62720E6"
     ],
     "MethodBodies": [
       "rows=14 sha256=4BD358A4246BF8B4"
@@ -4579,7 +4579,7 @@
       "rows=4 sha256=CE47CCFE186DA90B"
     ],
     "TypeRef": [
-      "rows=13 sha256=0DC341DE66321051"
+      "rows=14 sha256=0B48DC49CEB3EFB3"
     ]
   },
   "samples/ScopeAll.gs": {
@@ -4593,7 +4593,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=14 sha256=3091B6F5BEA948B6"
+      "rows=15 sha256=DC626CD7FCE0FFF7"
     ],
     "FieldDef": [
       "rows=30 sha256=1B5C5FEF605266F5"
@@ -4608,7 +4608,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=51 sha256=A798ABADC30E7A42"
+      "rows=52 sha256=D457AB63EDE4E207"
     ],
     "MethodBodies": [
       "rows=14 sha256=A4DE6685BB85D3F9"
@@ -4623,7 +4623,7 @@
       "rows=7 sha256=267A936757874F38"
     ],
     "TypeRef": [
-      "rows=39 sha256=6F804CC877C940CA"
+      "rows=40 sha256=17259BDABB073B31"
     ]
   },
   "samples/Sealed.gs": {
@@ -4635,7 +4635,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=12 sha256=7EC6F04B18273C31"
+      "rows=13 sha256=95A12126064C0E14"
     ],
     "FieldDef": [
       "rows=4 sha256=FBDF8E49A01E785C"
@@ -4650,7 +4650,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=FD27F965444FB52A"
+      "rows=7 sha256=845B0A8C6FC59ECE"
     ],
     "MethodBodies": [
       "rows=6 sha256=163A8F7B5673B89C"
@@ -4665,7 +4665,7 @@
       "rows=5 sha256=96EFED11887A24AA"
     ],
     "TypeRef": [
-      "rows=7 sha256=C417E9D113E261C4"
+      "rows=8 sha256=CB2580C7C1E34F8D"
     ]
   },
   "samples/Select.gs": {
@@ -4680,7 +4680,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=8 sha256=8F6D99B9EE07A1B6"
+      "rows=9 sha256=293FDAAB253EAFEC"
     ],
     "FieldDef": [
       "rows=12 sha256=EA629FA6B4079C0E"
@@ -4695,7 +4695,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=41 sha256=9E921FD47CBB8A84"
+      "rows=42 sha256=EBECF6F534D8580B"
     ],
     "MethodBodies": [
       "rows=7 sha256=8A306458799CB48C"
@@ -4710,7 +4710,7 @@
       "rows=4 sha256=65B295743EC48C6A"
     ],
     "TypeRef": [
-      "rows=28 sha256=42841F608CEF622F"
+      "rows=29 sha256=7358C21D20FB0CB4"
     ]
   },
   "samples/SliceLinqUntypedLambda.gs": {
@@ -4724,7 +4724,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=15 sha256=4A7BA93D57CD5DB5"
+      "rows=16 sha256=563A1D899E4693E5"
     ],
     "FieldDef": [
       "rows=5 sha256=B89EE1B0D55C133F"
@@ -4739,10 +4739,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=31 sha256=3F81F3F94179FC12"
+      "rows=32 sha256=1FEE09EDF45FF4CE"
     ],
     "MethodBodies": [
-      "rows=20 sha256=F76DA6EF0D479569"
+      "rows=20 sha256=B99CE75BA95B8DEF"
     ],
     "MethodDef": [
       "rows=20 sha256=DCD2961A3FD57820"
@@ -4754,7 +4754,7 @@
       "rows=3 sha256=893A49DE4A62DFEF"
     ],
     "TypeRef": [
-      "rows=20 sha256=FA6D739F21BAA9E6"
+      "rows=21 sha256=6C8FA1D1B3A84484"
     ]
   },
   "samples/SlicePattern.gs": {
@@ -4766,7 +4766,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6016328CBDC99B7D"
+      "rows=4 sha256=EDE09366882B0537"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -4781,7 +4781,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=4B1A2CCC0113204C"
+      "rows=10 sha256=2EC0F823E067215B"
     ],
     "MethodBodies": [
       "rows=6 sha256=96A1B9477BB20B92"
@@ -4796,7 +4796,7 @@
       "rows=2 sha256=B8AF780795104B74"
     ],
     "TypeRef": [
-      "rows=8 sha256=4EFA6BC88125E486"
+      "rows=9 sha256=4554214ADBAFA6D8"
     ]
   },
   "samples/Slices.gs": {
@@ -4809,7 +4809,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=8394B463081FCD5D"
+      "rows=4 sha256=90589E30EC225EF3"
     ],
     "FieldDef": [
       "rows=4 sha256=8A1641ED36D29664"
@@ -4824,7 +4824,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=14 sha256=0DEAF38ECE450817"
+      "rows=15 sha256=CA2A1B957A30C419"
     ],
     "MethodBodies": [
       "rows=2 sha256=A4C33A7AD3425A4E"
@@ -4839,7 +4839,7 @@
       "rows=2 sha256=30C66D6DA3FF2FCC"
     ],
     "TypeRef": [
-      "rows=8 sha256=D784AF8765D906AA"
+      "rows=9 sha256=EE30972AABFDA31F"
     ]
   },
   "samples/SmartCast.gs": {
@@ -4851,7 +4851,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=12 sha256=27105A24B4E21A7E"
+      "rows=13 sha256=7CF2A902E5DDBA48"
     ],
     "FieldDef": [
       "rows=3 sha256=31CFA13C53D5C362"
@@ -4866,7 +4866,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=85575864FFA16059"
+      "rows=7 sha256=316F0F11C96D41B8"
     ],
     "MethodBodies": [
       "rows=14 sha256=92ACDDC35BB919F7"
@@ -4881,7 +4881,7 @@
       "rows=5 sha256=93EA8A0D7F067B80"
     ],
     "TypeRef": [
-      "rows=7 sha256=57A76CF86215B3F8"
+      "rows=8 sha256=C71FEE107A165D62"
     ]
   },
   "samples/SmartCastExtensions.gs": {
@@ -4893,7 +4893,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=12 sha256=96E184A0D59E3F38"
+      "rows=13 sha256=E4DD4288102FD555"
     ],
     "FieldDef": [
       "rows=3 sha256=31CFA13C53D5C362"
@@ -4908,7 +4908,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=BECABB43728ACEC4"
+      "rows=9 sha256=ED8E9A041CDA5307"
     ],
     "MethodBodies": [
       "rows=14 sha256=D77138C37BAD5C70"
@@ -4923,7 +4923,7 @@
       "rows=5 sha256=F12FB2C3A7309478"
     ],
     "TypeRef": [
-      "rows=7 sha256=57A76CF86215B3F8"
+      "rows=8 sha256=C71FEE107A165D62"
     ]
   },
   "samples/SpanComprehensive.gs": {
@@ -4935,7 +4935,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=5 sha256=BB710D101CA1FE4C"
+      "rows=6 sha256=24260BEC58F9AE4A"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -4950,7 +4950,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=12 sha256=81F8DFACCCE84934"
+      "rows=13 sha256=8D7A9C8048524073"
     ],
     "MethodBodies": [
       "rows=4 sha256=BB6A6FBE23723F2D"
@@ -4965,7 +4965,7 @@
       "rows=2 sha256=5545F0D56CD7CBDE"
     ],
     "TypeRef": [
-      "rows=9 sha256=AAF7601360479913"
+      "rows=10 sha256=D8E7D47C38CB542A"
     ]
   },
   "samples/SpanIndexing.gs": {
@@ -4977,7 +4977,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1FB851082472A7FA"
+      "rows=4 sha256=E3ED08CB4575D989"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -4992,7 +4992,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=D1C26FE5FDF143D9"
+      "rows=10 sha256=D7DA85137D0D09C4"
     ],
     "MethodBodies": [
       "rows=4 sha256=FCB953C8CD604E12"
@@ -5007,7 +5007,7 @@
       "rows=2 sha256=10C6DFFD8A7DC5BC"
     ],
     "TypeRef": [
-      "rows=9 sha256=AAF7601360479913"
+      "rows=10 sha256=D8E7D47C38CB542A"
     ]
   },
   "samples/StaticVirtualInterfaces.gs": {
@@ -5019,7 +5019,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=10 sha256=D91A3F54C77E6B53"
+      "rows=11 sha256=4861E07A85DA81F7"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -5034,7 +5034,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=5CEBB8AFFF0422DD"
+      "rows=6 sha256=36AFC92709759DBB"
     ],
     "MethodBodies": [
       "rows=11 sha256=857AAC0E52A2A705"
@@ -5049,7 +5049,7 @@
       "rows=5 sha256=263295516D983C15"
     ],
     "TypeRef": [
-      "rows=6 sha256=AFB2A901A5A93092"
+      "rows=7 sha256=D485B53ED7B14F1C"
     ]
   },
   "samples/Struct.gs": {
@@ -5061,7 +5061,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=D6A5175AA28172A8"
+      "rows=5 sha256=7193855A5496DB75"
     ],
     "FieldDef": [
       "rows=5 sha256=A232E203DF3A73CB"
@@ -5076,7 +5076,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=4BD910646AA64AE5"
+      "rows=5 sha256=72A18471F2AE3853"
     ],
     "MethodBodies": [
       "rows=2 sha256=55885C7479607425"
@@ -5091,7 +5091,7 @@
       "rows=3 sha256=D81E6E84295B73DB"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/SwitchExpression.gs": {
@@ -5104,7 +5104,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=24 sha256=19FB90130B328FC0"
+      "rows=25 sha256=9BF7862AFD7345D9"
     ],
     "FieldDef": [
       "rows=10 sha256=7BCEE9D9122D1559"
@@ -5119,10 +5119,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=18 sha256=84F59241ABC68202"
+      "rows=19 sha256=D7DA0F96F84E6667"
     ],
     "MethodBodies": [
-      "rows=15 sha256=8E3495282C74A89E"
+      "rows=15 sha256=4FD234860F625479"
     ],
     "MethodDef": [
       "rows=15 sha256=8332A7832DBD116D"
@@ -5134,7 +5134,7 @@
       "rows=6 sha256=80C07B856402C00B"
     ],
     "TypeRef": [
-      "rows=14 sha256=66B3E8D701857A9F"
+      "rows=15 sha256=FA866988E19055B0"
     ]
   },
   "samples/TryParseOutVar.gs": {
@@ -5146,7 +5146,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=012C8D505752315C"
+      "rows=4 sha256=00D8F3781E7605C5"
     ],
     "FieldDef": [
       "rows=2 sha256=7EF020F471879A8A"
@@ -5161,7 +5161,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=CFB162A20503F8AE"
+      "rows=7 sha256=D258222FC85AA074"
     ],
     "MethodBodies": [
       "rows=3 sha256=07681AB98D8FCD71"
@@ -5176,7 +5176,7 @@
       "rows=2 sha256=2F2BBE0FFD1C3A2E"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/TupleArrowElements.gs": {
@@ -5188,7 +5188,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=11 sha256=5279E1FBE5754C6C"
+      "rows=12 sha256=397C532C52297AC7"
     ],
     "FieldDef": [
       "rows=11 sha256=99250FF3006659C1"
@@ -5203,7 +5203,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=24 sha256=14D8EF247436DF45"
+      "rows=25 sha256=1569ACDA11399D03"
     ],
     "MethodBodies": [
       "rows=12 sha256=FDE435C10D8D3986"
@@ -5218,7 +5218,7 @@
       "rows=2 sha256=C06857CED2E5CC6E"
     ],
     "TypeRef": [
-      "rows=10 sha256=F935575BEADBE88C"
+      "rows=11 sha256=80A5343104A4761A"
     ]
   },
   "samples/TupleEquality.gs": {
@@ -5230,7 +5230,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=8 sha256=3277690B518230A5"
+      "rows=9 sha256=8B0F004A22BD8F9E"
     ],
     "FieldDef": [
       "rows=4 sha256=99BEA94A0BB7A8F6"
@@ -5245,7 +5245,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=23 sha256=3737093468A976F9"
+      "rows=24 sha256=F634B6706C3B9392"
     ],
     "MethodBodies": [
       "rows=5 sha256=26002E207AB1CAD2"
@@ -5260,7 +5260,7 @@
       "rows=3 sha256=B59EF825EE428D87"
     ],
     "TypeRef": [
-      "rows=9 sha256=5C2A0F2DAE17E1D0"
+      "rows=10 sha256=9F3B6AA4F21E533D"
     ]
   },
   "samples/TupleSequenceIterators.gs": {
@@ -5272,7 +5272,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=18 sha256=A3CCC1D33F3781AC"
+      "rows=19 sha256=00D4B91F426CA3FE"
     ],
     "FieldDef": [
       "rows=19 sha256=1E7F7F05459E5E99"
@@ -5287,7 +5287,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=57 sha256=E578943EF22B76EF"
+      "rows=58 sha256=6F539C7894B07497"
     ],
     "MethodBodies": [
       "rows=21 sha256=77B390FDD58FA0C7"
@@ -5302,7 +5302,7 @@
       "rows=5 sha256=E54204D18FEB9256"
     ],
     "TypeRef": [
-      "rows=18 sha256=5F0151270AC266E3"
+      "rows=19 sha256=AF37C6AB511B54AD"
     ]
   },
   "samples/UserRefStruct.gs": {
@@ -5314,7 +5314,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=73B711D665417D23"
+      "rows=10 sha256=0FCB3144FD867A86"
     ],
     "FieldDef": [
       "rows=3 sha256=4BD4DA59D0845D98"
@@ -5329,7 +5329,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=194D26DEC870792B"
+      "rows=10 sha256=8956C2E07B275851"
     ],
     "MethodBodies": [
       "rows=6 sha256=0D217B97D69891F0"
@@ -5344,7 +5344,7 @@
       "rows=4 sha256=CB1787E0708327FA"
     ],
     "TypeRef": [
-      "rows=9 sha256=23B7207486431396"
+      "rows=10 sha256=0CD0099946FC012C"
     ]
   },
   "samples/ValueTypeObjectMethods.gs": {
@@ -5356,7 +5356,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=4F364FF67368AAD1"
+      "rows=4 sha256=54287B7860059105"
     ],
     "FieldDef": [
       "rows=5 sha256=62168CA051C785DE"
@@ -5371,7 +5371,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=FF791B7D0D3C5A38"
+      "rows=11 sha256=23FC2242065B0BBD"
     ],
     "MethodBodies": [
       "rows=2 sha256=B6205D0ADA9A251C"
@@ -5386,7 +5386,7 @@
       "rows=2 sha256=98DB277F21F3E784"
     ],
     "TypeRef": [
-      "rows=9 sha256=A997BDC20CC76470"
+      "rows=10 sha256=207DDFD69000BCC0"
     ]
   },
   "samples/Variadic.gs": {
@@ -5398,7 +5398,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=C80BDD3179915BB3"
+      "rows=7 sha256=E245A8531D878195"
     ],
     "FieldDef": [
       "rows=3 sha256=FE9FA3171FE35EA1"
@@ -5413,7 +5413,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=9CCA896C2102156B"
+      "rows=7 sha256=8AE3A2F1CC850F26"
     ],
     "MethodBodies": [
       "rows=4 sha256=1EADBCAB63BB39AB"
@@ -5428,7 +5428,7 @@
       "rows=2 sha256=9594732CC410F61B"
     ],
     "TypeRef": [
-      "rows=8 sha256=9E648D65F451898A"
+      "rows=9 sha256=D37AC614DA78EF06"
     ]
   },
   "samples/VariadicCarriers.gs": {
@@ -5441,7 +5441,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=8 sha256=0E091CA26CA61BE4"
+      "rows=9 sha256=FEE3265B2CDC0DC6"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -5456,7 +5456,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=21 sha256=B3AA7A9F9110BE79"
+      "rows=22 sha256=3A95B32656D4EE43"
     ],
     "MethodBodies": [
       "rows=7 sha256=3005FFD5694D7846"
@@ -5471,7 +5471,7 @@
       "rows=2 sha256=BBEECB148B2BDFE3"
     ],
     "TypeRef": [
-      "rows=15 sha256=35780900012BE717"
+      "rows=16 sha256=3B04E046821BE39C"
     ]
   },
   "samples/VariadicDelegate.gs": {
@@ -5483,7 +5483,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=19059D4925F86726"
+      "rows=7 sha256=F25269F8D65FABF9"
     ],
     "FieldDef": [
       "rows=1 sha256=3936FB503565973E"
@@ -5498,7 +5498,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=F51B4120A5F2BB32"
+      "rows=7 sha256=7F1B154192F078B7"
     ],
     "MethodBodies": [
       "rows=5 sha256=11DE3890D274628E"
@@ -5513,7 +5513,7 @@
       "rows=3 sha256=8F2CC3FC6218DB74"
     ],
     "TypeRef": [
-      "rows=8 sha256=74604756FD639206"
+      "rows=9 sha256=595D6ECF991A72EB"
     ]
   },
   "samples/VariadicMethods.gs": {
@@ -5525,7 +5525,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=23 sha256=F96675764F785727"
+      "rows=24 sha256=83F42114468743B3"
     ],
     "FieldDef": [
       "rows=12 sha256=420651FCBADA4460"
@@ -5540,7 +5540,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=11 sha256=D1F51BC851C1B5DC"
+      "rows=12 sha256=539666C7B9A6F68C"
     ],
     "MethodBodies": [
       "rows=12 sha256=6522C9E61148EC61"
@@ -5555,7 +5555,7 @@
       "rows=7 sha256=797902598B9B0D16"
     ],
     "TypeRef": [
-      "rows=11 sha256=73B498B95D253046"
+      "rows=12 sha256=B1F43F91AFC807CB"
     ]
   },
   "samples/WebsiteBindings.gs": {
@@ -5567,7 +5567,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=668891165734E5A8"
+      "rows=4 sha256=8236BAD6DFDC5A0B"
     ],
     "FieldDef": [
       "rows=2 sha256=7FFCC6D7602BC9B9"
@@ -5582,7 +5582,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=1C298DF6C7B3B89C"
+      "rows=5 sha256=3D81134052E2C211"
     ],
     "MethodBodies": [
       "rows=2 sha256=B995E2F04146F3A1"
@@ -5597,7 +5597,7 @@
       "rows=2 sha256=12CC0727983A8B6F"
     ],
     "TypeRef": [
-      "rows=6 sha256=5C99BA1FF4BD234D"
+      "rows=7 sha256=55964B271A58DF18"
     ]
   },
   "samples/WebsiteConcurrency.gs": {
@@ -5611,7 +5611,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=7EC419D6DC820C77"
+      "rows=10 sha256=84251ED961637453"
     ],
     "FieldDef": [
       "rows=11 sha256=C1D9ED486D156E9C"
@@ -5626,7 +5626,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=25 sha256=89171939ABCBF4FB"
+      "rows=26 sha256=2BBA16ECF206FF6A"
     ],
     "MethodBodies": [
       "rows=9 sha256=F7EEAA644D149741"
@@ -5641,7 +5641,7 @@
       "rows=5 sha256=3BCD25422ACC0A43"
     ],
     "TypeRef": [
-      "rows=23 sha256=D71CA0CDABF4B3BF"
+      "rows=24 sha256=7EC0A1FBAF783774"
     ]
   },
   "samples/WebsiteData.gs": {
@@ -5654,7 +5654,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=25 sha256=ABB8471E9937F2B6"
+      "rows=26 sha256=FBDD3588FA5E6922"
     ],
     "FieldDef": [
       "rows=4 sha256=945BF3E98F83737D"
@@ -5669,7 +5669,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=20 sha256=97F2F5C3624CADC8"
+      "rows=21 sha256=2490D66D9CB1B538"
     ],
     "MethodBodies": [
       "rows=18 sha256=2515BBE92B3F8FFF"
@@ -5684,7 +5684,7 @@
       "rows=3 sha256=10F2B62D0AD7681D"
     ],
     "TypeRef": [
-      "rows=16 sha256=35AD7AB1190CE012"
+      "rows=17 sha256=09AA7DAFD347B51D"
     ]
   },
   "samples/WebsiteFallthrough.gs": {
@@ -5696,7 +5696,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=0A92E2E8886C8580"
+      "rows=4 sha256=6B141F73DE644940"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -5711,7 +5711,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=D8A6E9A5A26CF4A5"
+      "rows=6 sha256=250A57259E5E95F4"
     ],
     "MethodBodies": [
       "rows=3 sha256=E261403F2649C208"
@@ -5726,7 +5726,7 @@
       "rows=2 sha256=23B3D2934D596595"
     ],
     "TypeRef": [
-      "rows=6 sha256=522E0FACDDBDF313"
+      "rows=7 sha256=BAFB70A3BFB88ADE"
     ]
   },
   "samples/WebsiteGo.gs": {
@@ -5738,7 +5738,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=7 sha256=6D05DE1A11235CA6"
+      "rows=8 sha256=D8FF4E6AD5665554"
     ],
     "FieldDef": [
       "rows=4 sha256=1622FB83DFE5A1FD"
@@ -5753,10 +5753,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=0BA0FDC95E4B9D11"
+      "rows=10 sha256=11BBFD59BB4023A8"
     ],
     "MethodBodies": [
-      "rows=7 sha256=524475925145546A"
+      "rows=7 sha256=33691E686BCC7B2A"
     ],
     "MethodDef": [
       "rows=7 sha256=BFC50BE33F29F1EE"
@@ -5768,7 +5768,7 @@
       "rows=3 sha256=BA217B4A0C32B4F4"
     ],
     "TypeRef": [
-      "rows=9 sha256=17AC4FCBE20BB515"
+      "rows=10 sha256=427881CEA892E475"
     ]
   },
   "samples/WebsiteHero.gs": {
@@ -5781,7 +5781,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=31 sha256=D21766C60DBF9524"
+      "rows=32 sha256=61484215452D77A9"
     ],
     "FieldDef": [
       "rows=4 sha256=734A8A433314CCCA"
@@ -5796,7 +5796,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=19 sha256=FD24EBB35549B267"
+      "rows=20 sha256=F3F3067C4BB060F5"
     ],
     "MethodBodies": [
       "rows=19 sha256=8587CB09AEF7258A"
@@ -5811,7 +5811,7 @@
       "rows=3 sha256=FB490937D2088E5D"
     ],
     "TypeRef": [
-      "rows=16 sha256=7105A7B2F33724FE"
+      "rows=17 sha256=2BDE3DBA805B6F88"
     ]
   },
   "samples/WebsiteInterop.gs": {
@@ -5825,7 +5825,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=E886F13B20F5DC31"
+      "rows=4 sha256=B851519403DC7E02"
     ],
     "FieldDef": [
       "rows=2 sha256=EA98DA15C21C4774"
@@ -5840,7 +5840,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=11 sha256=2857D83B5E3DC0BA"
+      "rows=12 sha256=297121BE96D51BCC"
     ],
     "MethodBodies": [
       "rows=4 sha256=B8BE0C1BB15903B3"
@@ -5855,7 +5855,7 @@
       "rows=2 sha256=45CEF73074F48F64"
     ],
     "TypeRef": [
-      "rows=9 sha256=FCC5A0102E3D252E"
+      "rows=10 sha256=55113F902301B67A"
     ]
   },
   "samples/WebsiteKotlin.gs": {
@@ -5868,7 +5868,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=26 sha256=66BAFC3785923439"
+      "rows=27 sha256=775216C1CCEE3E02"
     ],
     "FieldDef": [
       "rows=4 sha256=622A39F24309CED9"
@@ -5883,7 +5883,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=24 sha256=89A71E1C6C5F0010"
+      "rows=25 sha256=06D38742E80FA1F1"
     ],
     "MethodBodies": [
       "rows=19 sha256=BFFF3A275E6DBF07"
@@ -5898,7 +5898,7 @@
       "rows=3 sha256=5460810A849E9555"
     ],
     "TypeRef": [
-      "rows=17 sha256=9CC3D862CBE5A947"
+      "rows=18 sha256=F82D8A75F3528DBF"
     ]
   },
   "samples/WebsiteNativeSlices.gs": {
@@ -5911,7 +5911,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=F47A4A1E8B1DA5C7"
+      "rows=7 sha256=5BF7D26A21B7828B"
     ],
     "FieldDef": [
       "rows=3 sha256=E1B2430CD824A642"
@@ -5926,7 +5926,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=07DF4ECFEBA01AA4"
+      "rows=10 sha256=5D5AB66B3E6B4B29"
     ],
     "MethodBodies": [
       "rows=2 sha256=E5018DC8A81AB2A6"
@@ -5941,7 +5941,7 @@
       "rows=2 sha256=D5D68B8B01D43DB9"
     ],
     "TypeRef": [
-      "rows=7 sha256=08C63137B5C8F7C8"
+      "rows=8 sha256=7FE0EB111EE7B30A"
     ]
   },
   "samples/WebsiteNullable.gs": {
@@ -5953,7 +5953,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=74F7E68227CACFA9"
+      "rows=5 sha256=96F8B26D4FC24E69"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -5968,7 +5968,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=E129E2FD1F5C5DDB"
+      "rows=10 sha256=FFADFE2FE9C8FF50"
     ],
     "MethodBodies": [
       "rows=3 sha256=5AC21CE080FAE4EB"
@@ -5983,7 +5983,7 @@
       "rows=2 sha256=F3911C1451EE20C4"
     ],
     "TypeRef": [
-      "rows=7 sha256=B7B4CA21AE2C05C6"
+      "rows=8 sha256=3A3034B299462B6C"
     ]
   },
   "samples/WebsiteReleaseContracts.gs": {
@@ -5997,7 +5997,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=10 sha256=1C4EFF10019E5637"
+      "rows=11 sha256=904A0FC5EF675AC7"
     ],
     "FieldDef": [
       "rows=6 sha256=C4FD0CA23D368D1C"
@@ -6012,10 +6012,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=26 sha256=AA850B4908E13159"
+      "rows=27 sha256=85DDF8F1CEA1F405"
     ],
     "MethodBodies": [
-      "rows=8 sha256=FFD719C2298135B6"
+      "rows=8 sha256=AAB42C464819AE92"
     ],
     "MethodDef": [
       "rows=8 sha256=4E569C404F702A50"
@@ -6027,7 +6027,7 @@
       "rows=4 sha256=70064533CF274B89"
     ],
     "TypeRef": [
-      "rows=18 sha256=F022DFEF1911CDE5"
+      "rows=19 sha256=E97CFEA7102762F1"
     ]
   },
   "samples/WebsiteSwift.gs": {
@@ -6040,7 +6040,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=15 sha256=5D1B7ACDCE20ED0C"
+      "rows=16 sha256=5A167C670614826E"
     ],
     "FieldDef": [
       "rows=4 sha256=08912E7C988DD285"
@@ -6055,7 +6055,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=21 sha256=14877EFB70159A78"
+      "rows=22 sha256=F84C6CC36C585AEE"
     ],
     "MethodBodies": [
       "rows=12 sha256=4A420B8EF727214B"
@@ -6070,7 +6070,7 @@
       "rows=3 sha256=0702FD1A465495BF"
     ],
     "TypeRef": [
-      "rows=14 sha256=4AEDF99DED881913"
+      "rows=15 sha256=A4CDD7013D50B8C9"
     ]
   },
   "samples/WhileAndLabeledLoops.gs": {
@@ -6082,7 +6082,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1AEB186D12AE1153"
+      "rows=4 sha256=B10B9AB565C18F71"
     ],
     "FieldDef": [
       "rows=4 sha256=BE267BD582EC796C"
@@ -6097,7 +6097,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=BC34FAB6AE3EF8C6"
+      "rows=9 sha256=3C217C09927C13F2"
     ],
     "MethodBodies": [
       "rows=2 sha256=99852E15F7FB2477"
@@ -6112,7 +6112,7 @@
       "rows=2 sha256=E22FC9B3DAAF69AE"
     ],
     "TypeRef": [
-      "rows=6 sha256=0750DA01E847010B"
+      "rows=7 sha256=3638EF0E029ABD6D"
     ]
   },
   "samples/WorkerPool.gs": {
@@ -6126,7 +6126,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=8 sha256=0CE8E7C440A5FC03"
+      "rows=9 sha256=E071C97F43982DBD"
     ],
     "FieldDef": [
       "rows=23 sha256=78130D3DE2F2A255"
@@ -6141,7 +6141,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=36 sha256=6A6A6D50139723F4"
+      "rows=37 sha256=E293F4CDF536CF5F"
     ],
     "MethodBodies": [
       "rows=7 sha256=B0EB6C01AE258438"
@@ -6156,7 +6156,7 @@
       "rows=4 sha256=C349CD2A4F74D226"
     ],
     "TypeRef": [
-      "rows=32 sha256=B76255720A16E0F8"
+      "rows=33 sha256=B4481BBCEA0CCDB2"
     ]
   },
   "samples/ZeroValues.gs": {
@@ -6168,7 +6168,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=1AEB186D12AE1153"
+      "rows=4 sha256=B10B9AB565C18F71"
     ],
     "FieldDef": [
       "rows=3 sha256=3EEBA9B462BC0E16"
@@ -6183,7 +6183,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=BC34FAB6AE3EF8C6"
+      "rows=9 sha256=3C217C09927C13F2"
     ],
     "MethodBodies": [
       "rows=2 sha256=C60B0B4009833373"
@@ -6198,7 +6198,7 @@
       "rows=2 sha256=1048EA946BC88A83"
     ],
     "TypeRef": [
-      "rows=6 sha256=0750DA01E847010B"
+      "rows=7 sha256=3638EF0E029ABD6D"
     ]
   },
   "samples/refactoring-baseline/AwaitInFieldAssignment.gs": {
@@ -6210,7 +6210,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=12 sha256=0ECEA1BB5A1E5D02"
+      "rows=13 sha256=C796DF81777AB470"
     ],
     "FieldDef": [
       "rows=9 sha256=2BB8666F01F6E14E"
@@ -6225,7 +6225,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=22 sha256=5933461E23A5416D"
+      "rows=23 sha256=1E8C5C87C7999F8B"
     ],
     "MethodBodies": [
       "rows=9 sha256=A28F76A10E88E84F"
@@ -6240,7 +6240,7 @@
       "rows=5 sha256=68AC7ED788BBFEC2"
     ],
     "TypeRef": [
-      "rows=17 sha256=5B8C165E40819C3F"
+      "rows=18 sha256=54F0CFF5FCD97C12"
     ]
   },
   "samples/refactoring-baseline/AwaitInIndexAssignment.gs": {
@@ -6252,7 +6252,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=8BD4A9EB197F4420"
+      "rows=10 sha256=E612FA47C58ED0E9"
     ],
     "FieldDef": [
       "rows=11 sha256=9D80A2C58202FD40"
@@ -6267,7 +6267,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=21 sha256=112ED726962E7018"
+      "rows=22 sha256=FBE941ADD9714C16"
     ],
     "MethodBodies": [
       "rows=8 sha256=670F82E07F4645EF"
@@ -6282,7 +6282,7 @@
       "rows=4 sha256=EBAA6EE928CA6E54"
     ],
     "TypeRef": [
-      "rows=17 sha256=EC0FE7391AC1DA18"
+      "rows=18 sha256=5963DB0BC16AA1A2"
     ]
   },
   "samples/refactoring-baseline/AwaitInUnary.gs": {
@@ -6294,7 +6294,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=9 sha256=6FB2FC24BBEFF7CD"
+      "rows=10 sha256=E1CE9081AB2C3DB7"
     ],
     "FieldDef": [
       "rows=8 sha256=6C3F8540BA48BA38"
@@ -6309,7 +6309,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=21 sha256=E6EEA55A2BAE6356"
+      "rows=22 sha256=56D1E58C7EAA3824"
     ],
     "MethodBodies": [
       "rows=8 sha256=E83856A08B840EDB"
@@ -6324,7 +6324,7 @@
       "rows=4 sha256=9019551BB7A94330"
     ],
     "TypeRef": [
-      "rows=16 sha256=F98F0298BCC26DE0"
+      "rows=17 sha256=5D04E8561F4AF9C8"
     ]
   },
   "samples/refactoring-baseline/EnumBitwise.gs": {
@@ -6336,7 +6336,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=0F3DC4B6EEB18ECE"
+      "rows=4 sha256=871A22ABFFA734EE"
     ],
     "FieldDef": [
       "rows=3 sha256=E6EA4BD1C56B2A64"
@@ -6351,10 +6351,10 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=4 sha256=720FDDB4E18F6682"
+      "rows=5 sha256=0C3DB571560A8E06"
     ],
     "MethodBodies": [
-      "rows=2 sha256=31958ED6D64085D0"
+      "rows=2 sha256=262489F74A54D799"
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
@@ -6366,7 +6366,7 @@
       "rows=2 sha256=BCDBDBC4CD3403DF"
     ],
     "TypeRef": [
-      "rows=6 sha256=143CE5971F174A0C"
+      "rows=7 sha256=4DC5FBB2C2577C66"
     ]
   },
   "samples/refactoring-baseline/ForInIEnumerable.gs": {
@@ -6379,7 +6379,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=F340F4BB165B8B62"
+      "rows=4 sha256=F4B837812AC85474"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
@@ -6394,7 +6394,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=EF8C38F42301AE6A"
+      "rows=11 sha256=3D19389DB21E990D"
     ],
     "MethodBodies": [
       "rows=3 sha256=D96B11117FB31230"
@@ -6409,7 +6409,7 @@
       "rows=2 sha256=03515FD043779318"
     ],
     "TypeRef": [
-      "rows=11 sha256=F3F748A194282A32"
+      "rows=12 sha256=FF37DAE3D7DC180D"
     ]
   },
   "samples/refactoring-baseline/GenericMethodSpec.gs": {
@@ -6421,7 +6421,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=523B9CEBC7D5AB81"
+      "rows=7 sha256=068F5493B2F4CA7A"
     ],
     "FieldDef": [
       "rows=3 sha256=B794E61DDEA18AEA"
@@ -6436,7 +6436,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=9 sha256=9DA7EDD9B1893C63"
+      "rows=10 sha256=DDC5502460D0EC7D"
     ],
     "MethodBodies": [
       "rows=3 sha256=609E146ED6D8CC40"
@@ -6451,7 +6451,7 @@
       "rows=3 sha256=56CF35FA8F9F4748"
     ],
     "TypeRef": [
-      "rows=9 sha256=F3DEA48D4E48BEF4"
+      "rows=10 sha256=FB5B633509888690"
     ]
   },
   "samples/refactoring-baseline/NullablePropertyRead.gs": {
@@ -6463,7 +6463,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=3F361145DB8A8CAA"
+      "rows=4 sha256=EF3676A327110148"
     ],
     "FieldDef": [
       "rows=1 sha256=23A46168D442B022"
@@ -6478,7 +6478,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=8 sha256=F7F9114725732717"
+      "rows=9 sha256=DBBE1E0AB063C50C"
     ],
     "MethodBodies": [
       "rows=2 sha256=91FCA4F48AB247D5"
@@ -6493,7 +6493,7 @@
       "rows=2 sha256=C327519A3817ACEF"
     ],
     "TypeRef": [
-      "rows=6 sha256=B0FCEB4B5EC10BCB"
+      "rows=7 sha256=BA45A3B7BC494DAF"
     ]
   },
   "samples/refactoring-baseline/NullableValueMember.gs": {
@@ -6505,7 +6505,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=B121E8FEE178C09B"
+      "rows=5 sha256=EA998FD72DE0764F"
     ],
     "FieldDef": [
       "rows=2 sha256=0F870B97F564D1AB"
@@ -6520,7 +6520,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=082D9A686EC13278"
+      "rows=11 sha256=DA679A4CDD48EB75"
     ],
     "MethodBodies": [
       "rows=2 sha256=037FD48007137592"
@@ -6535,7 +6535,7 @@
       "rows=2 sha256=14E03AD81077F84B"
     ],
     "TypeRef": [
-      "rows=8 sha256=672E298F5EBBE2CF"
+      "rows=9 sha256=21D4793A955FDC31"
     ]
   },
   "samples/refactoring-baseline/ReadOnlyAttr.gs": {
@@ -6547,7 +6547,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=15 sha256=AC95F493D81D595E"
+      "rows=16 sha256=613621674CF129B2"
     ],
     "FieldDef": [
       "rows=2 sha256=23BC4B60C857065B"
@@ -6562,7 +6562,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=12 sha256=E4856DBD9B087FB6"
+      "rows=13 sha256=18041A1BDD5BF684"
     ],
     "MethodBodies": [
       "rows=11 sha256=FF85947379F93C1F"
@@ -6577,7 +6577,7 @@
       "rows=3 sha256=A923DD2A2C005857"
     ],
     "TypeRef": [
-      "rows=9 sha256=5A513AB42349AB16"
+      "rows=10 sha256=7785B6921761B43E"
     ]
   },
   "samples/refactoring-baseline/RefStructByRefLike.gs": {
@@ -6589,7 +6589,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=6 sha256=6DCB6C730688E476"
+      "rows=7 sha256=98E849B41CA77143"
     ],
     "FieldDef": [
       "rows=1 sha256=9D10D6B502E1F090"
@@ -6604,7 +6604,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=6 sha256=7121DEFEC6BE00D0"
+      "rows=7 sha256=AAF7CD88B07639C9"
     ],
     "MethodBodies": [
       "rows=4 sha256=AB4B1FD2934D518A"
@@ -6619,7 +6619,7 @@
       "rows=3 sha256=356E945693462DF3"
     ],
     "TypeRef": [
-      "rows=7 sha256=3C20EF7573985EF2"
+      "rows=8 sha256=41F6CA551C0C8202"
     ]
   },
   "samples/refactoring-baseline/ReturnInTryFinally.gs": {
@@ -6631,7 +6631,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=789A71C9EFACE8F6"
+      "rows=4 sha256=1F5C7CC088A2BD9B"
     ],
     "FieldDef": [
       "rows=1 sha256=5579EC743EC78BCA"
@@ -6646,7 +6646,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=7 sha256=1A01F20F3DA83F0B"
+      "rows=8 sha256=CDD48A2EE2E30862"
     ],
     "MethodBodies": [
       "rows=3 sha256=DF0FEF029AFDC17E"
@@ -6661,7 +6661,7 @@
       "rows=2 sha256=5286EA4B6FAEFB9D"
     ],
     "TypeRef": [
-      "rows=7 sha256=5B2E50476A59731B"
+      "rows=8 sha256=E087962E21048366"
     ]
   },
   "samples/refactoring-baseline/ShortCircuitAnd.gs": {
@@ -6673,7 +6673,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=CA6AE7C7491F70CB"
+      "rows=4 sha256=CCFD06F38EF3B4B2"
     ],
     "FieldDef": [
       "rows=3 sha256=2212C0B3270D3103"
@@ -6688,7 +6688,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=41713A8969287CC7"
+      "rows=6 sha256=CE5313471CE81D2D"
     ],
     "MethodBodies": [
       "rows=3 sha256=2E1AB2986985AEB7"
@@ -6703,7 +6703,7 @@
       "rows=2 sha256=886463049B2BAC7D"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/refactoring-baseline/ShortCircuitOr.gs": {
@@ -6715,7 +6715,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=3 sha256=CA6AE7C7491F70CB"
+      "rows=4 sha256=CCFD06F38EF3B4B2"
     ],
     "FieldDef": [
       "rows=3 sha256=2212C0B3270D3103"
@@ -6730,7 +6730,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=5 sha256=41713A8969287CC7"
+      "rows=6 sha256=CE5313471CE81D2D"
     ],
     "MethodBodies": [
       "rows=3 sha256=0058CE01C2F3E75F"
@@ -6745,7 +6745,7 @@
       "rows=2 sha256=E818439A5D1BE6EF"
     ],
     "TypeRef": [
-      "rows=5 sha256=BF7AB5B66D0D5F92"
+      "rows=6 sha256=1FD599F5BD3AE2E3"
     ]
   },
   "samples/refactoring-baseline/YieldInTryFinally.gs": {
@@ -6757,7 +6757,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "CustomAttribute": [
-      "rows=4 sha256=656CAF84AB1DB858"
+      "rows=5 sha256=0A77D3A22788A281"
     ],
     "FieldDef": [
       "rows=3 sha256=2232BDBE2240E555"
@@ -6772,7 +6772,7 @@
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=12 sha256=775844464651ABEB"
+      "rows=13 sha256=56551D8220C15F9E"
     ],
     "MethodBodies": [
       "rows=11 sha256=92CA92B66F0E54C6"
@@ -6787,7 +6787,7 @@
       "rows=3 sha256=25B3D98AB90D57A6"
     ],
     "TypeRef": [
-      "rows=14 sha256=01986C67548317AA"
+      "rows=15 sha256=63223E1D4DF93E24"
     ]
   }
 }

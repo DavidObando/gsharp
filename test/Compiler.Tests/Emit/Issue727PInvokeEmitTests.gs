@@ -23,6 +23,47 @@ import Xunit
 /// underlying native entry point.
 open class Issue727PInvokeEmitTests {
     @Fact
+    func PInvoke_Enum_UsesTheUnderlyingNativeInteger() {
+        let library = if RuntimeInformation.IsOSPlatform(OSPlatform.Windows) { "msvcrt" } else { "libc" }
+        let source = `package P
+import System
+import System.Runtime.InteropServices
+enum Number {
+    Negative = -7,
+    Positive = 7
+}
+@DllImport("LIBRARY", EntryPoint: "abs", CallingConvention: CallingConvention.Cdecl)
+func Absolute(value Number) Number;
+Console.WriteLine(Absolute(Number.Negative) == Number.Positive)
+`.Replace("LIBRARY", library)
+        Assert.Equal("True${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    @Theory
+    @InlineData("IUnknown")
+    @InlineData("IDispatch")
+    @InlineData("Interface")
+    func PInvoke_ComObject_UsesRuntimeMarshallingOnWindows(descriptor string) {
+        if !RuntimeInformation.IsOSPlatform(OSPlatform.Windows) {
+            return
+        }
+        let source = `package P
+import System
+import System.Runtime.InteropServices
+@ComVisible(true)
+@ClassInterface(ClassInterfaceType.AutoDispatch)
+public class DispatchObject {
+    public func Value() int32 -> 1
+}
+@DllImport("msvcrt", EntryPoint: "memcmp", CallingConvention: CallingConvention.Cdecl)
+func Compare(@MarshalAs(UnmanagedType.DESCRIPTOR) first Object, @MarshalAs(UnmanagedType.DESCRIPTOR) second Object, bytes nuint) int32;
+let value Object = DispatchObject()
+Console.WriteLine(Compare(value, value, 0))
+`.Replace("DESCRIPTOR", descriptor)
+        Assert.Equal("0${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    @Fact
     func PInvoke_LibcStrLen_RoundTrip_ReturnsExpectedLength() {
         if !IsLibcCallable() {
             return // skip-not-fail per task spec on platforms without libc
