@@ -2,6 +2,11 @@
 
 package Cs2Gs.Tests
 
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import Xunit
 
 class Issue7246StructReceiverOrderTests {
@@ -49,5 +54,77 @@ public static class Demo {
     public static string Run() => new Owner().Run();
 }
 `, expectedOutput: "17:77:17:17:17:17:77:7", strictIl: true)
+    }
+
+    @Fact
+    func IndexerConditionalAndParenthesizedPropertyReceiversReadByValue() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public struct Meter {
+    public int Value;
+    public readonly int this[int argument] => Value * 10 + argument;
+    public readonly int Read(int argument) => Value * 10 + argument;
+}
+public class Owner {
+    public Meter Current { get; set; }
+    public static Meter Shared { get; set; }
+    static Meter Make(int v) => new Meter { Value = v };
+    static int ReplaceCurrent(Owner owner) { owner.Current = Make(7); return 7; }
+    static int ReplaceShared() { Shared = Make(7); return 7; }
+    int ShadowedByParameter(int current) => Current[ReplaceCurrent(this)] + current;
+    public string Run() {
+        Current = Make(1);
+        var shadowed = ShadowedByParameter(100);
+        Current = Make(1);
+        var indexed = Current[ReplaceCurrent(this)];
+        Shared = Make(1);
+        var sharedIndexed = Shared[ReplaceShared()];
+        Current = Make(1);
+        var wrapped = (Current).Read(ReplaceCurrent(this));
+        var other = new Owner { Current = Make(1) };
+        var conditional = other?.Current.Read(ReplaceCurrent(other));
+        other.Current = Make(1);
+        var conditionalIndexed = other?.Current[ReplaceCurrent(other)];
+        return $"{shadowed}:{indexed}:{sharedIndexed}:{wrapped}:{conditional}:{conditionalIndexed}";
+    }
+}
+public static class Demo {
+    public static string Run() => new Owner().Run();
+}
+`, expectedOutput: "117:17:17:17:17:17", strictIl: true)
+        Assert.Contains("let current = ", translated)
+        Assert.DoesNotContain("__", translated)
+    }
+
+    @Fact
+    func SnapshotNameInUseIsUnsupportedInsteadOfSynthesized() {
+        let tree = CSharpSyntaxTree.ParseText(`
+public struct Meter {
+    public readonly int Read(int argument) => argument;
+}
+public class Owner {
+    public Meter Current { get; set; }
+    static int Next() => 7;
+    public int Run(Owner current) => current.Current.Read(Next());
+}
+`, path: "Snippet.cs")
+        let compilation = CSharpCompilation.Create(
+            "Snippet7246",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), "Snippet.cs")
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Snippet.cs", tree, context.SemanticModel),
+                context
+            )
+        )
+        let diagnostic = Assert.Single(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("camel-case local name is not usable here", diagnostic.Message)
+        Assert.DoesNotContain("__", printed)
     }
 }

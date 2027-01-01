@@ -3588,7 +3588,7 @@ partial class CSharpToGSharpTranslator {
             out result GExpression?
         ) bool {
             result = nil
-            let (storage, suppressed, copy, borrow) = this.ClassifyConstrainedReceiver(recv)
+            let (storage, suppressed, copy, borrow, propertyValue) = this.ClassifyConstrainedReceiver(recv)
             if storage == nil ||
                 copy &&
                 DependsOnEnclosingConditionalReceiver(storage) &&
@@ -3620,7 +3620,19 @@ partial class CSharpToGSharpTranslator {
                     result = value
                 }
             } else if value != nil && copy {
-                let temp = this.NewHandlerTempName()
+                var temp = ""
+                if propertyValue {
+                    if !this.TryDeriveReceiverSnapshotName(storage, out temp) {
+                        this.context.ReportUnsupported(
+                            storage,
+                            "this struct property receiver needs a copy, but its camel-case local name is not usable here."
+                        )
+                        result = value
+                        return true
+                    }
+                } else {
+                    temp = this.NewHandlerTempName()
+                }
                 result = BlockExpression(
                     []GStatement{LocalDeclarationStatement(BindingKind.Let, temp, initializer: value)},
                     IdentifierExpression(temp)
@@ -3635,7 +3647,8 @@ partial class CSharpToGSharpTranslator {
             Storage Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
             Suppressed bool,
             Copy bool,
-            Borrow bool
+            Borrow bool,
+            PropertyValue bool
         ) {
             let receiverType = this.context.GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
             let genericReceiver = receiverType is ITypeParameterSymbol{IsReferenceType: false}
@@ -3649,7 +3662,7 @@ partial class CSharpToGSharpTranslator {
                 (!genericReceiver && !concreteReceiver) ||
                 this.IsWithinExpressionTreeLambda(recv) ||
                 this.IsWithinQuotedQueryClause(recv) {
-                return (nil, false, false, false)
+                return (nil, false, false, false, false)
             }
             let member = switch recv.Parent {
                 case MemberAccessExpressionSyntax or ElementAccessExpressionSyntax: recv.Parent
@@ -3658,7 +3671,7 @@ partial class CSharpToGSharpTranslator {
                 default: default(Microsoft.CodeAnalysis.SyntaxNode?)
             }
             if member == nil {
-                return (nil, false, false, false)
+                return (nil, false, false, false, false)
             }
             var access = member
             while access.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
@@ -3688,7 +3701,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if method == nil || method.IsStatic || method.IsExtensionMethod {
-                return (nil, false, false, false)
+                return (nil, false, false, false, false)
             }
             let mayMutate = !method.IsReadOnly &&
                 method.ContainingType?.IsReadOnly != true &&
@@ -3709,16 +3722,9 @@ partial class CSharpToGSharpTranslator {
             }
             let operation = this.context.SemanticModel.GetOperation(storage)
             // C# reads the property by value. Within its owner, G# can instead address the backing field.
-            if access.Parent is InvocationExpressionSyntax receiverCall &&
-                receiverCall.Expression == access &&
-                this.context.SemanticModel.GetOperation(receiverCall) is IInvocationOperation call &&
-                this.ReceiverReadsOwnAutoPropertyValue(operation, storage.SpanStart) &&
-                call.Arguments.Any(
-                    (argument IArgumentOperation) ->
-                    argument.ArgumentKind != ArgumentKind.DefaultValue &&
-                        !this.OperandEffectIsAtMostNullDereference(argument.Value)
-                ) {
-                return (storage, suppressed, true, false)
+            if this.ReceiverReadsOwnAutoPropertyValue(operation, storage.SpanStart) &&
+                this.ReceiverUseHasEffectfulOperands(member, access) {
+                return (storage, suppressed, true, false, true)
             }
             if method.MethodKind == MethodKind.PropertyGet &&
                 operation is IFieldReferenceOperation{Instance: {} owner} &&
@@ -3727,12 +3733,12 @@ partial class CSharpToGSharpTranslator {
                     .GetRawCSharpOpType(owner, RawRoslynTypeReason.SyntaxDispatch)
                     ?.IsReferenceType != true &&
                 !MayTranslateAsConstrainedStorage(owner) {
-                return (nil, false, false, false)
+                return (nil, false, false, false, false)
             }
             if !genericReceiver &&
                 operation is not IFieldReferenceOperation &&
                 !DependsOnEnclosingConditionalReceiver(storage) {
-                return (nil, false, false, false)
+                return (nil, false, false, false, false)
             }
             let writable = this.IsWritableConstrainedReceiver(operation, recv.SpanStart)
             // By-value properties are temporaries unless the translation can address readonly auto-property storage.
@@ -3755,7 +3761,8 @@ partial class CSharpToGSharpTranslator {
                                 (recv.Parent is ConditionalAccessExpressionSyntax || IsWriteTarget(member))
                         ) ||
                             this.IsStaticFieldInitializerReceiver(field, recv.SpanStart)
-                    )
+                    ),
+                false
             )
         }
 
@@ -3796,6 +3803,69 @@ partial class CSharpToGSharpTranslator {
                 IParameterReferenceOperation or
                 IFieldReferenceOperation or
                 IArrayElementReferenceOperation
+        }
+
+        // Tells whether the call or indexer read on a receiver evaluates operands that can replace it.
+        private func ReceiverUseHasEffectfulOperands(
+            member Microsoft.CodeAnalysis.SyntaxNode,
+            access Microsoft.CodeAnalysis.SyntaxNode
+        ) bool {
+            let use Microsoft.CodeAnalysis.SyntaxNode? = if access.Parent is InvocationExpressionSyntax invocation &&
+                invocation.Expression == access {
+                invocation
+            } else if member is ElementAccessExpressionSyntax && !IsWriteTarget(member) {
+                member
+            } else {
+                default(Microsoft.CodeAnalysis.SyntaxNode?)
+            }
+            if use == nil {
+                return false
+            }
+            return switch this.context.SemanticModel.GetOperation(use) {
+                case call is IInvocationOperation: this.AnyArgumentHasEffect(call.Arguments)
+                case indexer is IPropertyReferenceOperation: this.AnyArgumentHasEffect(indexer.Arguments)
+                case implicitIndexer is IImplicitIndexerReferenceOperation:
+                !this.OperandEffectIsAtMostNullDereference(implicitIndexer.Argument)
+                default: false
+            }
+        }
+
+        private func AnyArgumentHasEffect(arguments ImmutableArray[IArgumentOperation]) bool -> arguments.Any(
+            (argument IArgumentOperation) ->
+            argument.ArgumentKind != ArgumentKind.DefaultValue &&
+                !this.OperandEffectIsAtMostNullDereference(argument.Value)
+        )
+
+        // The snapshot local takes the camel-case form of the member that it copies.
+        // Only its initializer shares the local's block. Thus only a use there can collide.
+        private func TryDeriveReceiverSnapshotName(
+            storage Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            out name string
+        ) bool {
+            name = ""
+            let symbol = this.context.GetSymbolInfo(storage).Symbol
+            if symbol == nil {
+                return false
+            }
+            let candidate = LowercaseFirstLetter(symbol.Name)
+            if GSharp
+                .Core
+                .CodeAnalysis
+                .Syntax
+                .SyntaxFacts
+                .IsReservedIdentifier(candidate, IdentifierNameContext.Local) ||
+                storage
+                    .DescendantTokens()
+                    .Any(
+                        (token Microsoft.CodeAnalysis.SyntaxToken) -> token.IsKind(
+                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.IdentifierToken
+                        ) &&
+                            this.nameAllocator.GetName(token.ValueText) == candidate
+                    ) {
+                return false
+            }
+            name = candidate
+            return true
         }
 
         private func ReceiverReadsOwnAutoPropertyValue(operation IOperation?, position int32) bool {
