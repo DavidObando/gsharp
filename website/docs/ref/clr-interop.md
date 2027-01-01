@@ -87,6 +87,8 @@ Later cs2gs adoption remains tracked by #5242 and #5218.
 
 Imported instance members use ordinary member syntax. Static members are accessed through the imported type. Properties and indexers bind as property/index expressions or assignments.
 
+An imported indexer's argument types use the nullability of the accessor parameters. When metadata omits a parameter annotation, the accessor's nullable context takes precedence over the declaring type's context.
+
 In a class with an imported base, a bare call that has no applicable overload can use an inherited method. Normal lookup runs first at each call site. In a nested class, an inherited static method can take precedence over a static method of an enclosing class.
 
 ```gsharp
@@ -401,6 +403,8 @@ Console.WriteLine(counter)
 ```
 
 `out` variables need not be definitely assigned before the call: passing `&result` at an `out` position is allowed even when `result` was never written, and after the call the variable is considered definitely assigned. Variables passed at a `ref` (not `out`) position must already be definitely assigned.
+
+A by-ref-like `out` result can borrow storage from a return-only input, including a temporary supplied to an `in` parameter. The result cannot outlive that storage. A return-only input can flow into a return value or an `out` result, but not into a value written through a `ref` parameter.
 
 At the CLR metadata level, `*T` maps to `ELEMENT_TYPE_BYREF` — a managed reference, the same encoding as C#'s `ref T` — and not to `ELEMENT_TYPE_PTR` (an unmanaged pointer). No unmanaged-pointer semantics (arithmetic, pinning, `fixed`) are implied.
 

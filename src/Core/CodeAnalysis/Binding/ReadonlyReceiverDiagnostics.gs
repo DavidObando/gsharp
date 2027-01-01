@@ -339,8 +339,9 @@ internal shared class ReadonlyReceiverDiagnostics {
         }
 
         private func ImportedEffect(method MethodInfo) ReceiverEffect {
-            if RefCapabilities.IsReadOnlyMethod(method) || // No member of a native slice assigns its own descriptor.
-            NativeSliceTypes.IsDefinition(method.DeclaringType, out _) ||
+            // No member of a native slice assigns its own descriptor.
+            if RefCapabilities.IsReadOnlyMethod(method) ||
+                NativeSliceTypes.IsDefinition(method.DeclaringType, out _) ||
                 (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) ||
                 (
                     method.Name == "GetType" &&
