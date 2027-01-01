@@ -828,7 +828,7 @@ internal shared class RefCapabilities {
             setterBody == nil ||
             setter.ImportedMember != nil ||
             setter.IsAbstract ||
-            setter.IsPInvoke ||
+            setter.IsExtern ||
             setter.HasUnscopedRef ||
             HasUnverifiedMethodImpl(setter.Attributes) ||
             HasUnverifiedMethodImpl(property.Attributes) ||
@@ -855,8 +855,8 @@ internal shared class RefCapabilities {
         let def = function.OriginalDefinition ?? function
         if function.ImportedMember != nil ||
             def.ImportedMember != nil ||
-            function.IsPInvoke ||
-            def.IsPInvoke ||
+            function.IsExtern ||
+            def.IsExtern ||
             function.IsAbstract ||
             def.IsAbstract ||
             HasUnverifiedMethodImpl(function.Attributes) ||
@@ -925,7 +925,7 @@ internal shared class RefCapabilities {
             getterBody != nil &&
             getter.ImportedMember == nil &&
             !getter.IsAbstract &&
-            !getter.IsPInvoke &&
+            !getter.IsExtern &&
             !HasUnverifiedMethodImpl(getter.Attributes) &&
             !HasUnverifiedMethodImpl(property.Attributes) &&
             !HasUnverifiedMethodImpl(def.Attributes)
@@ -948,7 +948,7 @@ internal shared class RefCapabilities {
             setterBody != nil &&
             setter.ImportedMember == nil &&
             !setter.IsAbstract &&
-            !setter.IsPInvoke &&
+            !setter.IsExtern &&
             !HasUnverifiedMethodImpl(setter.Attributes) &&
             !HasUnverifiedMethodImpl(property.Attributes) &&
             !HasUnverifiedMethodImpl(def.Attributes)
@@ -1051,8 +1051,8 @@ internal shared class RefCapabilities {
         let fnDef = fn.OriginalDefinition ?? fn
         if fn.ImportedMember != nil ||
             fnDef.ImportedMember != nil ||
-            fn.IsPInvoke ||
-            fnDef.IsPInvoke ||
+            fn.IsExtern ||
+            fnDef.IsExtern ||
             fn.IsAbstract ||
             fnDef.IsAbstract ||
             (rejectUnscopedRef && (fn.HasUnscopedRef || fnDef.HasUnscopedRef)) ||

@@ -2268,6 +2268,11 @@ internal partial class DeclarationBinder {
                     // binding annotations so the body-less form reports that
                     // one precise error instead of GS0388's misleading
                     // "abstract method must be open" below.
+                    let hasUnsafeAccessor = UnsafeAccessorBinder.TryMarkUnsafeAccessor(
+                        methodSymbol,
+                        methodSyntax,
+                        Diagnostics
+                    )
                     let isInstancePInvoke = PInvokeBinder.ReportPInvokeOnInstanceMethod(
                         methodSymbol,
                         methodSyntax,
@@ -2286,7 +2291,8 @@ internal partial class DeclarationBinder {
                         // implementation, not a missing `open`.
                         if (!methodSyntax.IsOpen || !structSymbol.IsOpen) &&
                             !methodSyntax.IsPartial &&
-                            !isInstancePInvoke {
+                            !isInstancePInvoke &&
+                            !hasUnsafeAccessor {
                             Diagnostics.ReportAbstractMethodRequiresOpenClass(
                                 methodSyntax.Identifier.Location,
                                 methodName,
@@ -3743,15 +3749,14 @@ internal partial class DeclarationBinder {
                     // static P/Invoke (`@DllImport ... func F(...) R;`). Resolve
                     // and attach the PInvokeMetadata so the body-binder skips the
                     // (absent) body and the emitter writes the ImplMap row. A
-                    // bodyless `shared` method that is NOT a P/Invoke is reported
-                    // with GS0325, mirroring the top-level free-function path.
+                    // bodyless `shared` method without a runtime implementation
+                    // attribute is reported with GS0325.
                     // ADR-0192 / issue #4301: `&& !methodSyntax.IsPartial` — a
                     // body-less `partial func` inside `shared { }` is the
                     // DECLARING part of a partial method, whose body legitimately
                     // lives in another part. If no implementing part was found,
                     // PartialMethodMerger has already reported GS0609/GS0610;
-                    // GS0325 ("only @DllImport functions may use a ';' body
-                    // marker") would be a misleading second error.
+                    // GS0325 would be a misleading second error.
                     let isStaticPInvoke = PInvokeBinder.TryAttachPInvokeMetadata(
                         methodSymbol,
                         methodSyntax,
@@ -3760,8 +3765,16 @@ internal partial class DeclarationBinder {
                     if isStaticPInvoke {
                         PInvokeBinder.ReportPInvokeInGenericType(methodSymbol, structSymbol, methodSyntax, Diagnostics)
                     }
-                    if !isStaticPInvoke && methodSyntax.HasSemicolonBody && !methodSyntax.IsPartial {
-                        Diagnostics.ReportSemicolonBodyRequiresDllImport(
+                    let hasUnsafeAccessor = UnsafeAccessorBinder.TryMarkUnsafeAccessor(
+                        methodSymbol,
+                        methodSyntax,
+                        Diagnostics
+                    )
+                    if !isStaticPInvoke &&
+                        !hasUnsafeAccessor &&
+                        methodSyntax.HasSemicolonBody &&
+                        !methodSyntax.IsPartial {
+                        Diagnostics.ReportSemicolonBodyRequiresImplementationAttribute(
                             methodSyntax.Identifier.Location,
                             methodSymbol.Name
                         )

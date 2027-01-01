@@ -9514,16 +9514,12 @@ partial class Binder {
                     )
                     continue
                 }
-                // ADR-0086 / issue #727: P/Invoke functions have no managed
-                // body — the binder skips body binding and the emitter writes
-                // a PinvokeImpl method with an ImplMap row instead. We still
-                // register the function in functionBodies (with an empty
-                // synthetic block) so the emitter's per-package method-row
-                // planner produces a MethodDef handle for it.
-                // Issue #6116: bodyless non-P/Invoke top-level functions also
-                // skip body binding because declaration binding already
-                // reported GS0325.
-                if function.IsPInvoke || function.Declaration?.Body == nil {
+                // Extern functions have no G# body to bind. We still register
+                // a function body entry with an empty synthetic block so the
+                // emitter's method-row planner produces a MethodDef handle.
+                // Issue #6116: invalid body-less declarations also skip body
+                // binding because declaration binding already reported GS0325.
+                if function.IsExtern || function.Declaration?.Body == nil {
                     functionBodies.Add(
                         function,
                         BoundBlockStatement(function.Declaration, ImmutableArray[BoundStatement].Empty)

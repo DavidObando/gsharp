@@ -308,7 +308,7 @@ internal partial class DeclarationBinder {
             }
             // Issue #6116: receiver-clause operators require a body; report GS0325 before the early-return branches.
             if syntax.HasSemicolonBody {
-                Diagnostics.ReportSemicolonBodyRequiresDllImport(syntax.Identifier.Location, methodName)
+                Diagnostics.ReportSemicolonBodyRequiresImplementationAttribute(syntax.Identifier.Location, methodName)
             }
             // Issue #2377: a receiver-clause binary/unary operator
             // (`func (a T) operator +(b T) T { … }`) is syntax sugar over
@@ -454,11 +454,12 @@ internal partial class DeclarationBinder {
         ValidateUnscopedRefPlacement(function)
         // ADR-0086 / issue #727: when @DllImport is present and well-formed,
         // attach the resolved PInvokeMetadata so the emitter wires the
-        // ImplMap row and the body-binder skips body binding. If the user
-        // wrote `;` but no @DllImport, surface GS0325.
+        // ImplMap row and the body-binder skips body binding. A body-less
+        // runtime extern must also carry a recognized implementation attribute.
         let isPInvoke = PInvokeBinder.TryAttachPInvokeMetadata(function, syntax, Diagnostics)
-        if !isPInvoke && syntax.HasSemicolonBody {
-            Diagnostics.ReportSemicolonBodyRequiresDllImport(syntax.Identifier.Location, function.Name)
+        let hasUnsafeAccessor = UnsafeAccessorBinder.TryMarkUnsafeAccessor(function, syntax, Diagnostics)
+        if !isPInvoke && !hasUnsafeAccessor && syntax.HasSemicolonBody {
+            Diagnostics.ReportSemicolonBodyRequiresImplementationAttribute(syntax.Identifier.Location, function.Name)
         }
         let functions = ImmutableArray.Create(function)
         if syntax.IsExtension {
@@ -1029,7 +1030,7 @@ internal partial class DeclarationBinder {
         let opName = if isExplicit { "op_Explicit" } else { "op_Implicit" }
         // Issue #6116: conversion operators require a body; report GS0325 before the early-return checks.
         if syntax.HasSemicolonBody {
-            Diagnostics.ReportSemicolonBodyRequiresDllImport(syntax.Identifier.Location, opName)
+            Diagnostics.ReportSemicolonBodyRequiresImplementationAttribute(syntax.Identifier.Location, opName)
         }
         // A conversion operator has exactly one parameter — the source operand.
         if parameters.Length != 1 {

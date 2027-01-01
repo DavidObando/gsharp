@@ -600,14 +600,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         functionName
     )
 
-    /// Reports GS0325 when a function uses a `;` body marker but is not
-    /// annotated with `@DllImport` (ADR-0086 §1 / issue #727). A
-    /// semicolon-only body is reserved for P/Invoke declarations.
+    /// Reports GS0325 when a function uses a `;` body marker without a
+    /// runtime-supplied implementation such as P/Invoke or `@UnsafeAccessor`.
     /// @param location The function-identifier location.
     /// @param functionName The declared function name.
-    func ReportSemicolonBodyRequiresDllImport(location TextLocation, functionName string) -> Report(
+    func ReportSemicolonBodyRequiresImplementationAttribute(location TextLocation, functionName string) -> Report(
         location,
-        DiagnosticDescriptors.SemicolonBodyRequiresDllImport,
+        DiagnosticDescriptors.SemicolonBodyRequiresImplementationAttribute,
         functionName
     )
 
@@ -624,6 +623,18 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         functionName string,
         reason string
     ) -> Report(location, DiagnosticDescriptors.DllImportInvalidFunctionShape, attributeName, functionName, reason)
+
+    /// Reports GS0326 when an `@UnsafeAccessor` declaration has an unsupported shape.
+    /// @param location The function-identifier location.
+    /// @param functionName The declared function name.
+    /// @param reason A short reason for the rejection.
+    func ReportUnsafeAccessorInvalidFunctionShape(location TextLocation, functionName string, reason string) -> Report(
+        location,
+        DiagnosticDescriptors.DllImportInvalidFunctionShape,
+        "UnsafeAccessor",
+        functionName,
+        reason
+    )
 
     /// Reports GS0327 when a `CharSet:` argument to `@DllImport` is
     /// not a valid (cref:System.Runtime.InteropServices.CharSet) member
