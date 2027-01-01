@@ -77,6 +77,13 @@ open class Box2[T Box2[T]] { }`
     @InlineData("Mapper", "T", "Mapper()", "Console.WriteLine(value.Map(x -> x))", "own")
     @InlineData("Mapper", "T?", "Mapper()", "Console.WriteLine(value?.Map(x -> x))", "own")
     @InlineData("Mapper?", "T", "Mapper()", "Console.WriteLine(value?.Map(x -> x))", "own")
+    @InlineData("Names", "T", "Names()", "Console.WriteLine(value.Contains(\"a\"))", "own")
+    @InlineData("Names?", "T", "Names()", "Console.WriteLine(value?.Contains(\"a\"))", "own")
+    @InlineData("Names?", "T", "Names()", "Console.WriteLine(value?.IndexOf(3))", "own 3")
+    @InlineData("Names", "T", "Names()", "Console.WriteLine(value.IndexOf(\"a\"))", "own a")
+    @InlineData("Names?", "T", "Names()", "Console.WriteLine(value?.IndexOf(\"a\"))", "own a")
+    @InlineData("Names", "T", "Names()", "Console.WriteLine(value.IndexOf(\"a\", 0))", "-1")
+    @InlineData("Names?", "T", "Names()", "Console.WriteLine(value?.IndexOf(\"a\", 0))", "-1")
     func EndToEnd_BaseClassConstraint_HasMembersOfTheImportedBase(
         bound string,
         type string,
@@ -108,6 +115,11 @@ open class Mapper : Exception {
     let Map ((int32) -> int32) -> string = (f (int32) -> int32) -> "own"
 }
 func (m Mapper) Map(f (string) -> string) string { return "extension" }
+open class Names : List[string] {
+    func Contains(s string) string -> "own"
+    func IndexOf(n int32) string -> "own " + n.ToString()
+    func IndexOf(s string) string -> "own " + s
+}
 `
         let use = "func Use[T ${bound}](value ${type}) {\n${statements}\n}\nfunc Main() { Use[${bound}](${argument}) }"
         Assert.Equal("${expected}\n", ProgramOutput.Text(CompileAndRun(declarations + use)))
