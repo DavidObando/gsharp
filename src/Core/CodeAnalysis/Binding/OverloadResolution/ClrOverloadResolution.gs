@@ -56,6 +56,7 @@ internal shared class ClrOverloadResolution {
         ArrayToSpan,
         ArrayToSpanBeforeSuspension,
         ExpressionTreeArrayReference,
+        ExplicitLambdaBodyApplicability,
         ContainerNullabilityConversionBase = 32
     }
 
@@ -1464,6 +1465,46 @@ internal shared class ClrOverloadResolution {
                 ) {
                 let pendingSpans = unmaterializedSpans
                 if pendingSpans == nil {
+                    if !releasedOnly &&
+                        !contextualProbe &&
+                        !requireUniqueApplicable &&
+                        candidateList.Count == 2 &&
+                        applicable.Count == 2 &&
+                        !released.IsExpanded &&
+                        expandedCandidates.Count == 0 &&
+                        argTypes.Count == 1 &&
+                        boundArgumentOffset == 0 &&
+                        argumentNames?.Any(name -> name != nil) != true &&
+                        symbolicArgTypes != nil &&
+                        symbolicArgTypes.Count == 1 &&
+                        symbolicArgTypes[0] is FunctionTypeSymbol source &&
+                        methodGroupArgumentCheck?(0) != true &&
+                        anonymousFunctionArgumentCheck?(0) != true &&
+                        (
+                            if boundArguments != nil {
+                                boundArguments.Count == 1 && boundArguments[0] is BoundVariableExpression
+                            } else {
+                                contextualCall != nil &&
+                                    contextualCall.Arguments.Count == 1 &&
+                                    contextualCall.Arguments[0] is NameExpressionSyntax
+                            }
+                        ) &&
+                        released.Best is MethodInfo objectMethod &&
+                        symbolicParameterType != nil {
+                        for form in applicable {
+                            if !form.IsExpanded &&
+                                form.Conversions[0] == ImplicitConversionKind.Reference &&
+                                form.Method is MethodInfo delegateMethod &&
+                                IsBetterStoredDelegateOverload(
+                                    source,
+                                    delegateMethod,
+                                    objectMethod,
+                                    symbolicParameterType
+                                ) {
+                                return Result[T].Single(form.Method)
+                            }
+                        }
+                    }
                     return released
                 }
                 // The old ranker could see a CLR span operator even when it could not
@@ -7502,6 +7543,10 @@ internal shared class ClrOverloadResolution {
     /// body boxing into an `object?` return) still binds the expression
     /// tree. A `void` return on either side, a parameter mismatch, or a
     /// non-convertible return yields `false`.
+    internal func HasOrdinaryLambdaConversion(target Type, source Type) bool ->
+    ClassifyImplicit(target, source) != ImplicitConversionKind.None ||
+        IsLambdaBodyConvertibleToDelegate(target, source, supplementaryInterfaceCheck: nil)
+
     private func IsLambdaBodyConvertibleToDelegate(
         targetDelegate Type,
         source Type,
@@ -7990,7 +8035,9 @@ internal shared class ClrOverloadResolution {
                     parameters[paramIndex],
                     resolvedTypeArgSymbols
                 )
+                let provenLambdaBody = symbolicOpinion == ImplicitConversionKind.ExplicitLambdaBodyApplicability
                 if symbolicOpinion is {} symbolicConversion &&
+                    !provenLambdaBody &&
                     symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability &&
                     symbolicConversion != ImplicitConversionKind.MixedNilLambdaApplicability {
                     if symbolicConversion == ImplicitConversionKind.None {
@@ -8044,11 +8091,12 @@ internal shared class ClrOverloadResolution {
                 // pay that walk for every argument of every candidate on every
                 // constructed generic class — `List[T].Add`, `Dictionary[K,
                 // V].TryGetValue` — on the hot path.
-                if conv is not(
-                    ImplicitConversionKind.None or
-                        ImplicitConversionKind.ArrayToSpan or
-                        ImplicitConversionKind.ArrayToSpanBeforeSuspension
-                ) &&
+                if !provenLambdaBody &&
+                    conv is not(
+                        ImplicitConversionKind.None or
+                            ImplicitConversionKind.ArrayToSpan or
+                            ImplicitConversionKind.ArrayToSpanBeforeSuspension
+                    ) &&
                     erasedArgumentMismatchCheck != nil &&
                     erasedArgumentMismatchCheck(i, paramTypes[i]) &&
                     (
@@ -8154,6 +8202,8 @@ internal shared class ClrOverloadResolution {
                     ) &&
                         IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine) {
                         conv = ImplicitConversionKind.DelegateReturnCovariance
+                    } else if provenLambdaBody {
+                        conv = ImplicitConversionKind.DelegateReturnCovariance
                     } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                         conv = ImplicitConversionKind.MixedNilLambdaApplicability
                     } else {
@@ -8169,7 +8219,8 @@ internal shared class ClrOverloadResolution {
                 }
                 if conv != ImplicitConversionKind.None {
                     let delegateFit = delegateArgumentCheck?(i, paramTypes[i])
-                    if delegateFit == ImplicitConversionKind.None &&
+                    if !provenLambdaBody &&
+                        delegateFit == ImplicitConversionKind.None &&
                         (
                             argTypes[i] is {} sourceDelegate &&
                                 IsDelegateReturnNumericWidening(paramTypes[i], sourceDelegate) ||
@@ -8633,7 +8684,9 @@ internal shared class ClrOverloadResolution {
                 parameters[slot],
                 resolvedTypeArgSymbols
             )
+            let provenLambdaBody = symbolicOpinion == ImplicitConversionKind.ExplicitLambdaBodyApplicability
             if symbolicOpinion is {} symbolicConversion &&
+                !provenLambdaBody &&
                 symbolicConversion != ImplicitConversionKind.ContextualLambdaApplicability &&
                 symbolicConversion != ImplicitConversionKind.MixedNilLambdaApplicability {
                 if symbolicConversion == ImplicitConversionKind.None {
@@ -8665,11 +8718,12 @@ internal shared class ClrOverloadResolution {
             // A `params object[]` slot is the common shape here, and it is a
             // genuine `object` element rather than an erased one, so the top-
             // level-`object` narrowing inside the callback keeps it applicable.
-            if conv is not(
-                ImplicitConversionKind.None or
-                    ImplicitConversionKind.ArrayToSpan or
-                    ImplicitConversionKind.ArrayToSpanBeforeSuspension
-            ) &&
+            if !provenLambdaBody &&
+                conv is not(
+                    ImplicitConversionKind.None or
+                        ImplicitConversionKind.ArrayToSpan or
+                        ImplicitConversionKind.ArrayToSpanBeforeSuspension
+                ) &&
                 erasedArgumentMismatchCheck != nil &&
                 erasedArgumentMismatchCheck(i, target) &&
                 !IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
@@ -8698,6 +8752,8 @@ internal shared class ClrOverloadResolution {
                 ) &&
                     IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
                     conv = ImplicitConversionKind.DelegateReturnCovariance
+                } else if provenLambdaBody {
+                    conv = ImplicitConversionKind.DelegateReturnCovariance
                 } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                     conv = ImplicitConversionKind.MixedNilLambdaApplicability
                 } else {
@@ -8712,7 +8768,8 @@ internal shared class ClrOverloadResolution {
             }
             if conv != ImplicitConversionKind.None {
                 let delegateFit = delegateArgumentCheck?(i, target)
-                if delegateFit == ImplicitConversionKind.None &&
+                if !provenLambdaBody &&
+                    delegateFit == ImplicitConversionKind.None &&
                     (
                         argTypes[i] is {} sourceDelegate &&
                             IsDelegateReturnNumericWidening(target, sourceDelegate) ||
@@ -10982,6 +11039,40 @@ internal shared class ClrOverloadResolution {
             }
         }
         return 0
+    }
+
+    private func IsBetterStoredDelegateOverload(
+        source FunctionTypeSymbol,
+        delegateMethod MethodInfo,
+        objectMethod MethodInfo,
+        symbolicParameterType(MethodBase, int32, bool) -> TypeSymbol
+    ) bool {
+        if object.ReferenceEquals(delegateMethod, objectMethod) ||
+            delegateMethod.IsGenericMethod ||
+            objectMethod.IsGenericMethod ||
+            delegateMethod.IsStatic != objectMethod.IsStatic ||
+            !ClrTypeUtilities.AreSame(delegateMethod.DeclaringType, objectMethod.DeclaringType) ||
+            MemberLookup.HasExtensionAttribute(delegateMethod) ||
+            MemberLookup.HasExtensionAttribute(objectMethod) {
+            return false
+        }
+        let objectParameters = objectMethod.GetParameters()
+        let delegateParameters = delegateMethod.GetParameters()
+        if objectParameters.Length != 1 ||
+            delegateParameters.Length != 1 ||
+            objectParameters[0].ParameterType.IsByRef ||
+            !IsSystemObject(ClrNullability.GetOpenParameterDefinition(objectParameters[0]).ParameterType) ||
+            !MetadataTypeSymbolQueries.IsObjectType(symbolicParameterType(objectMethod, 0, false)) ||
+            !ClrTypeUtilities.IsDelegateType(delegateParameters[0].ParameterType) {
+            return false
+        }
+        let target = symbolicParameterType(delegateMethod, 0, false).StripToBareShape()
+        // The stored value must already be a valid reference of the same
+        // natural Action/Func family, not a G# adapter to another delegate.
+        return !source.HasVariadic &&
+            MemberLookupHandleQueries.IsNaturalStructuralDelegateTarget(source, target) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(target, out var slot) &&
+            Conversion.ReusesFunctionValueDelegate(source, slot)
     }
 
     private func IsSystemObject(type Type) bool {
