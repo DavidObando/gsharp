@@ -411,7 +411,10 @@ internal partial class MethodBodyEmitter {
         // verifier accepts the subsequent `ldfld` against the constraint class —
         // the same shape the C# compiler emits for `t.field`.
         if fa.Receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol fieldReceiverTp {
-            this.EmitExpression(fa.Receiver!!)
+            // Issue #7379: a compound write shares this receiver, so evaluate it only once.
+            if !this.TryEmitCachedReceiver(fa.Receiver!!, needAddress: false) {
+                this.EmitExpression(fa.Receiver!!)
+            }
             this.il.OpCode(ILOpCode.Box)
             this.il.Token(this.ResolveElementTypeToken(fieldReceiverTp))
             this.il.OpCode(ILOpCode.Ldfld)
