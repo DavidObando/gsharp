@@ -1210,6 +1210,36 @@ internal shared class MissingAssemblyReferenceInspector {
         return callArgCount >= minRequired && callArgCount <= maxArgs
     }
 
+    /// Tells whether [`type`](paramref) is or derives from the class [`target`](paramref), or has a base class in an
+    /// assembly that was not supplied, so that this cannot be known. A missing type argument of a base class does not
+    /// hide the rest of the chain, which goes on from the generic definition. O(d) for d base classes.
+    internal func MayDeriveFrom(type Type, target Type, references ReferenceResolver?) bool {
+        var current Type? = type
+        while current is {} derived {
+            if ClrTypeUtilities.AreSame(derived, target) {
+                return true
+            }
+            try {
+                current = derived.BaseType
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                // Reflection fails for a missing type argument too, so the metadata decides.
+                if !TryResolveBaseDefinition(UnwrapDefinition(derived), references, out current) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func TryResolveBaseDefinition(definition Type, references ReferenceResolver?, out resolvedBase Type?) bool {
+        resolvedBase = nil
+        if !TryOpenTypeDefinition(definition, out var peReader, out var reader, out var typeDef) {
+            return false
+        }
+        using let owned = peReader
+        return TryResolveEntityHandleToType(reader, typeDef.BaseType, definition.Assembly, references, out resolvedBase)
+    }
+
     private func TryFindMissingHierarchyReferenceCore(
         type Type,
         references ReferenceResolver?,

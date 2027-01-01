@@ -1807,9 +1807,9 @@ Console.Write(Slots[A]().Result(typedResult) + "|")
 Console.Write(Copy[V](List[V]{V{X: 1}}).Tag + "|")
 Console.Write(Copy[K](List[K]{K.One}).Tag)`, "symbolic-delegate-overloads", executable: true, "/r:" + contract)
         IlVerifier.Verify(assembly, []string{contract})
-        // Keep the released selection for Wide; C# ranking is a follow-up.
+        // #7183: a stored delegate selects Action<List<T>> over object, as in C#.
         Assert.Equal(
-            Encoding.UTF8.GetBytes("Func:5|object|object-result|T-result|sequence|sequence"),
+            Encoding.UTF8.GetBytes("Func:5|List|object-result|T-result|sequence|sequence"),
             fixture.RunBytes(assembly)
         )
     }

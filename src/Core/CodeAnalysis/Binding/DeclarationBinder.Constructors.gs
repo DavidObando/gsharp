@@ -415,6 +415,19 @@ internal partial class DeclarationBinder {
                     return nil
                 }
                 default {
+                    if resolution.MissingArgumentHierarchyType != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                            resolution.MissingArgumentHierarchyType,
+                            $scope.References,
+                            out var missingArgumentBase
+                        ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            location,
+                            missingArgumentBase.TypeName,
+                            missingArgumentBase.AssemblyName
+                        )
+                        return nil
+                    }
                     if importedBaseType != nil {
                         // The erased candidate supplies a diagnostic target only.
                         let erased = ResolveBaseConstructor(false)
