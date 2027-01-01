@@ -6704,5 +6704,6 @@ partial class CSharpToGSharpTranslator {
         /// Identifies a non-fatal warning that a `#pragma warning disable GSA####`
         /// directive did not cover a whole declaration or statement range and was dropped.
         const PragmaSuppressionDroppedDiagnosticId string = "CS2GS-PRAGMA-DROPPED"
+        const FixedSelectorNullDiagnosticId string = "CS2GS-FIXED-SELECTOR-NULL"
     }
 }

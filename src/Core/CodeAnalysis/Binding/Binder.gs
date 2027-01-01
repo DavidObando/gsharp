@@ -659,11 +659,7 @@ partial class Binder {
             setCurrentFunction: (fn FunctionSymbol?) -> {
                 this.function = fn
             },
-            selectBestConstructor: (
-                candidates ImmutableArray[ConstructorSymbol],
-                constructedType StructSymbol,
-                arguments ImmutableArray[BoundExpression]
-            ) -> overloads.SelectBestConstructor(candidates, constructedType, arguments),
+            overloads: overloads,
             bindInterpolatedStringAsFormattable: (
                 syntax InterpolatedStringExpressionSyntax,
                 targetType TypeSymbol?

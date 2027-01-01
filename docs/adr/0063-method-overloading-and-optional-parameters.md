@@ -133,6 +133,8 @@ If no unique best candidate exists, the binder reports an ambiguity diagnostic.
 
 This specifically means that a user-defined overload family and an imported CLR overload family behave the same way from the caller's point of view.
 
+For the imported compatibility pass (#7183), a stored arrow-function value can prefer its natural `Action` or `Func` overload over `object` when the two ordinary one-parameter methods are declared on the same type. The current binder must prove the reference conversion without a delegate adapter, even when the CLR view erases the enclosing type arguments. This rule does not resolve a tie between delegate targets or change extension lookup.
+
 ### 7. Member lookup precedence
 
 This ADR does **not** change the existing precedence between real methods and extension functions.
