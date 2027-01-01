@@ -46,7 +46,8 @@ EXPECTED_PHYSICAL_TOKENS = 45829
 EXPECTED_CHECKS = 68039
 EXPECTED_SYNTHETIC_EXCLUDED = 602
 # The oracle counts the identifiers SemanticModel answers for; it grows when the
-# model answers more of them (#7312: assignment targets, for-in bodies, fields).
+# model answers more of them (#7312: assignment targets, function-literal bodies,
+# field names).
 EXPECTED_ORACLE_TARGETS = 11923
 EXPECTED_ORACLE_MATCHED = 11923
 EXPECTED_REVIEWED_FAILURES = 0
