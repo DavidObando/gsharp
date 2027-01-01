@@ -1324,15 +1324,23 @@ internal partial class DeclarationBinder {
             return nil
         }
         var mapping = default(ImmutableArray[int32])
-        if namedList != nil &&
-            !TryMapSourceBaseArguments(
+        if namedList != nil {
+            let reported = Diagnostics.Count
+            if !TryMapSourceBaseArguments(
                 namedList,
                 boundArguments.ToImmutable(),
                 baseParams,
                 baseClassSymbol.Name,
                 out mapping
             ) {
-            return nil
+                // The count check passes when a named argument fills an optional
+                // slot and leaves a required one empty. The mapping rejects that
+                // layout without a diagnostic.
+                if Diagnostics.Count == reported {
+                    Diagnostics.ReportNoMatchingBaseConstructor(location, baseClassSymbol.Name, boundArguments.Count)
+                }
+                return nil
+            }
         }
         let SourceIndexAt = (parameterIndex int32) -> if mapping.IsDefault {
             parameterIndex
