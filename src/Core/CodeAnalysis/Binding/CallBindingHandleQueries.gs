@@ -663,7 +663,24 @@ internal shared class CallBindingHandleQueries {
         if target.ReturnType != TypeSymbol.Void && !(lambda.IsAsync && IsNonGenericTaskReturnType(target.ReturnType)) {
             return true
         }
-        return IsVoidCompatibleLambdaBody(lambda.Body, GetExplicitLambdaReturnKinds(lambda.Body).HasValueReturn)
+        return !GetExplicitLambdaReturnKinds(lambda.Body).HasValueReturn && IsDiscardableLambdaResult(lambda.Body)
+    }
+
+    // A trailing `if` discards nothing when every branch ends in a statement expression.
+    private func IsDiscardableLambdaResult(body ExpressionSyntax?) bool {
+        if body == nil {
+            return true
+        }
+        if body is BlockExpressionSyntax block {
+            return IsDiscardableLambdaResult(block.Expression)
+        }
+        if body is IfExpressionSyntax branch {
+            return IsDiscardableLambdaResult(branch.ThenBlock) && IsDiscardableLambdaResult(branch.ElseExpression)
+        }
+        if body is IfLetExpressionSyntax binding {
+            return IsDiscardableLambdaResult(binding.ThenBlock) && IsDiscardableLambdaResult(binding.ElseExpression)
+        }
+        return IsLambdaStatementExpression(body)
     }
 
     internal func GetExplicitLambdaReturnKinds(body ExpressionSyntax)(HasVoidReturn bool, HasValueReturn bool) {

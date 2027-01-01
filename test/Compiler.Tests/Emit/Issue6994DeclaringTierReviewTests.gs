@@ -116,6 +116,8 @@ namespace TierReview {
         public string Pack(int x) => "int";
         public string Branch(Func<int> f) => "func";
         public string Typed(int x) => "int";
+        public string Both(Action<object> f) => "base object";
+        public string Other(object o) => "object";
         public string this[int x] => "int";
     }
     public class Derived : Base {
@@ -123,6 +125,8 @@ namespace TierReview {
         public string Pack(params Action[] f) => "params action";
         public string Branch(Action f) => "action";
         public string Typed(Action<int> f) => "typed action";
+        public string Both(Action<string> f) => "derived string";
+        public string Other(Action f) => "other action";
         public string this[Action f] => "index action";
     }
 }`, "TierReview")
@@ -137,10 +141,15 @@ Console.WriteLine(Derived().Sync(() -> { if flag { Count() } else { Count() } })
 Console.WriteLine(Derived().Sync(() -> { switch 1 { case 1 { Count() } default { Count() } } }))
 Console.WriteLine(Derived().Branch(() -> { if flag { Console.Write("") } else { Console.Write("") } }))
 Console.WriteLine(Derived().Typed(x -> x + 1))
+Console.WriteLine(Derived().Both(x -> 5))
+Console.WriteLine(Derived().Other(() -> { if flag { Console.Write("") } else { Console.Write("") } }))
+Console.WriteLine(Derived().Branch(() -> { if flag { Count() } else { Count() } }))
+Console.WriteLine(Derived().Branch(() -> { if flag { 1 } else { 2 } }))
 `, "TierOnlyViableLambda", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + producer).ToArray())
         IlVerifier.Verify(program, []string{producer})
         Assert.Equal(
-            "action\nparams action\nindex action\naction\naction\naction\ntyped action\n",
+            "action\nparams action\nindex action\naction\naction\naction\ntyped action\n" +
+                "base object\nother action\naction\nfunc\n",
             fixture.Run(program)
         )
     }

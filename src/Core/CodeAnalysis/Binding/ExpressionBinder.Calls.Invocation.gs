@@ -1527,7 +1527,9 @@ internal partial class ExpressionBinder {
                     $scope.References!!.MapClrTypeToReferences,
                     argumentNames: deferredArgumentNames,
                     symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
-                    contextualProbe: true
+                    boundArgumentOffset: offset,
+                    contextualProbe: true,
+                    contextualCall: ce
                 )
             }
             if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
@@ -1951,7 +1953,9 @@ internal partial class ExpressionBinder {
                 symbolicArgumentConversionClassifier: symbolicArgumentClassifier,
                 anonymousFunctionArgumentCheck: (index int32) -> index >= offset &&
                     deferredIndices.Contains(index - offset),
-                contextualProbe: true
+                boundArgumentOffset: offset,
+                contextualProbe: true,
+                contextualCall: ce
             )
         }
         let survivorShapes = List[MethodInfo]()
