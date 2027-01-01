@@ -2,12 +2,112 @@
 
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Symbols
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import System
 import System.IO
 import System.Linq
 import Xunit
 
 open class Issue7032BlockBorrowTests {
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func AnOutValueCannotRetainABlockBorrow(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let pack = ReferenceClosure.RefPackAssemblies().ToArray()
+        let library = Path.Combine(fixture.Directory, "OutputBorrows.dll")
+        let emitted = CSharpCompilation
+            .Create("OutputBorrows", []SyntaxTree{CSharpSyntaxTree.ParseText(`
+using System;
+namespace OutputBorrows;
+public static class Borrow {
+    public static void Out(in int x, out ReadOnlySpan<int> r) => r = new(in x);
+    public static void Default(out ReadOnlySpan<int> r, in int x = 12) => r = new(in x);
+    public static void Ref([System.Diagnostics.CodeAnalysis.UnscopedRef] in int x, ref ReadOnlySpan<int> r)
+        => r = new(in x);
+    public static void Safe(scoped in int x, out ReadOnlySpan<char> r) => r = "safe".AsSpan();
+    public static void FromArray(int[] data, out ReadOnlySpan<int> r) => r = data;
+}
+public class Constructor {
+    public Constructor(in int x, out ReadOnlySpan<int> r) => r = new(in x);
+}
+public static class Extensions {
+    public static void Borrow(this in int x, out ReadOnlySpan<int> r) => r = new(in x);
+}
+`)}, pack.Select(
+                (path string) -> MetadataReference.CreateFromFile(path)
+            ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .Emit(library)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
+        let refs = pack.Select(path -> "/r:" + path).Append("/r:" + library).ToArray()
+        for invocation in[]string{
+            "Borrow.Out(i + 5, out t)",
+            "Borrow.Out(in n, out t)",
+            "Borrow.Default(out t)",
+            "Borrow.Ref(i + 5, ref t)",
+            "let _ = Constructor(i + 5, out t)",
+            "n.Borrow(out t)",
+            "SourceOut(i + 5, out t)"
+        } {
+            let (code, log) = fixture.TryCompile(`import System
+import OutputBorrows
+func Probe() int32 {
+    var s = ReadOnlySpan[int32]()
+    for i in []int32{7, 8} {
+        var t = ReadOnlySpan[int32]()
+        var n = i + 5
+        let _ = n
+        ` + invocation + `
+        if i == 7 { s = t }
+    }
+    return s[0]
+}
+func SourceOut(in value int32, out result ReadOnlySpan[int32]) {
+    result = ReadOnlySpan[int32](in value)
+}
+`, "output-escape", false, refs)
+            Assert.NotEqual(0, code)
+            Assert.Contains("(10,25,10,26): error GS0219:", log)
+        }
+        let (_, escapeLog) = fixture.TryCompile(`import System
+import OutputBorrows
+func Probe(out destination ReadOnlySpan[int32]) {
+    Borrow.Out(1 + 2, out destination)
+}
+`, "direct-output-escape", false, refs)
+        Assert.Contains("GS0219: By-ref-like type 'System.ReadOnlySpan[int32]'", escapeLog)
+        let exe = fixture.Compile(`import System
+import OutputBorrows
+var r = ReadOnlySpan[char]()
+var a = ReadOnlySpan[int32]()
+{
+    Borrow.Safe(1 + 2, out r)
+    Borrow.FromArray([]int32{9}, out a)
+    var t = ReadOnlySpan[int32]()
+    Borrow.Out(5 + 7, out t)
+    Console.WriteLine(t[0])
+}
+Console.WriteLine(r.Length)
+Console.WriteLine(a[0])
+`, "output-safe", true, refs)
+        Assert.Equal("12\n4\n9\n", fixture.Run(exe))
+    }
+
+    @Theory
+    @InlineData("int32", "value", "(4,14,4,43): error GS0219:")
+    @InlineData("Carrier", "value.Value", "(4,14,4,49): error GS0219:")
+    func ASourceRefOutputCannotForwardAReturnOnlyInput(type string, value string, diagnostic string) {
+        Reject(`import System
+ref struct Carrier { var Value int32 }
+func Probe(in value TYPE, ref result ReadOnlySpan[int32]) {
+    result = ReadOnlySpan[int32](in VALUE)
+}
+`.Replace("TYPE", type).Replace("VALUE", value), diagnostic, "/target:library")
+    }
+
     @Theory
     @InlineData(`import System
 func Probe() int32 {
