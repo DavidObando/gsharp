@@ -158,7 +158,7 @@ class C {
     }
 
     @Fact
-    func GenericReadonlyConstructionAndNullableReceiversKeepTheirWrites() {
+    func GenericReadonlyConstructionAndNullableReferencesKeepTheirWrites() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let exe = fixture.Compile(`import System
 import System.Collections.Generic
@@ -169,10 +169,6 @@ interface IValue {
 class Cell : IValue {
     prop Value int32 { get; set; }
     prop this[i int32] int32 { get { return Value } set { Value = value } }
-}
-struct Slot {
-    var N int32
-    prop this[i int32] int32 { get { return N } set { N = value } }
 }
 func Write[T IValue](items List[T]) {
     items[0][0] = 5
@@ -185,14 +181,17 @@ func Main() {
     let a = []int32{1}
     ArraySegment[int32](a)[0] = 7
     Console.WriteLine(a[0])
-    var z Slot? = Slot{}
+    let segment = ArraySegment[int32](a)
+    segment[0]++
+    Console.WriteLine(a[0])
+    var z Cell? = Cell()
     if z != nil {
         z[0] = 5
-        Console.WriteLine(z.N)
+        Console.WriteLine(z.Value)
     }
 }
 `, "setter-receiver-controls", true, fixture.ReferencePackArguments(true))
-        Assert.Equal("5\n6\n7\n0\n", fixture.Run(exe))
+        Assert.Equal("5\n6\n7\n8\n5\n", fixture.Run(exe))
         let (_, log) = fixture.TryCompile(`import System
 func Make(a []int32) ArraySegment[int32] -> ArraySegment[int32](a)
 func Bad() {
@@ -200,6 +199,180 @@ func Bad() {
 }
 `, "readonly-call-result", false, fixture.ReferencePackArguments(true))
         Assert.Contains("error GS0499:", log)
+    }
+
+    @Fact
+    func ValueNullableUnwrapsAndStagedIndexerCopiesRejectSetters() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (_, log) = fixture.TryCompile(`interface ICounter {
+    prop P int32 { get; set; }
+    prop this[i int32] int32 { get; set; }
+}
+struct Counter : ICounter {
+    var Count int32
+    prop P int32 { get { return Count } set { Count = value } }
+    prop this[i int32] int32 { get { return Count } set { Count = value } }
+}
+class Box { let Item Counter? = Counter{} }
+func Checks(box Box) {
+    var z Counter? = Counter{}
+    if z != nil {
+        z[0] = 5
+        z[0]++
+    }
+    if let copy = z { copy[0] = 5 }
+    if box.Item != nil { box.Item[0] = 5 }
+}
+func Constrained[T ICounter struct](z T?) {
+    if z != nil {
+        z.P = 5
+        z.P++
+        z[0] = 5
+        z[0]++
+    }
+}
+`, "nullable-struct-setter", false, fixture.ReferencePackArguments(true))
+        Assert.Equal(8, Regex.Matches(log, "error GS0499:").Count)
+        for line in[]int32{14, 15, 17, 18, 22, 23, 24, 25} {
+            Assert.Matches("nullable-struct-setter.gs\\($line,\\d+,$line,\\d+\\): error GS0499:", log)
+        }
+        Assert.DoesNotContain("GS9998", log)
+    }
+
+    @Fact
+    func CompoundIndexerOnReadOnlyVariables_KeepsBehaviorAndNamesTheCopy() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, log) = fixture.TryCompile(`import System
+struct Heap {
+    var a []int32
+    prop this[i int32] int32 { get { return a[i] } set { a[i] = value } }
+}
+struct Field {
+    var n int32
+    prop this[i int32] int32 { get { return n } set { n = value } }
+}
+class Holder {
+    let F Field = Field{}
+    let G Heap = Heap{a: []int32{1}}
+    func Run() {
+        this.F[0] += 1
+        this.F[0] = 5
+        this.G[0] += 1
+        this.G[0]++
+        Console.WriteLine(F.n)
+        Console.WriteLine(G.a[0])
+    }
+}
+func Bump(w Heap) {
+    w[0] += 1
+    w[0]++
+}
+func Main() {
+    let w = Heap{a: []int32{1}}
+    w[0] += 1
+    w[0]++
+    Bump(w)
+    let invoke = () -> { w[0] += 1 }
+    invoke()
+    Console.WriteLine(w.a[0])
+    let boxed object = Heap{a: w.a}
+    if boxed is Heap m {
+        m[0] += 1
+    }
+    for x in []Heap{w} {
+        x[0]++
+    }
+    Console.WriteLine(w.a[0])
+    let l = Field{}
+    l[0] += 1
+    l[0]++
+    Console.WriteLine(l.n)
+    l[0] = 3
+    Console.WriteLine(l.n)
+    let other object = Field{}
+    if other is Field p {
+        p[0] += 1
+        Console.WriteLine(p.n)
+    }
+    for item in []Field{Field{}} {
+        item[0] += 1
+        Console.WriteLine(item.n)
+    }
+    Holder().Run()
+}
+`, "let-compound-indexer", true, fixture.ReferencePackArguments(true))
+        Assert.True(code == 0, log)
+        let dll = Path.Combine(fixture.Directory, "let-compound-indexer.dll")
+        IlVerifier.Verify(dll)
+        Assert.Equal("6\n8\n0\n3\n0\n1\n0\n3\n", fixture.Run(dll))
+        // Issue #7003: these writes reach a copy of the 'let' storage.
+        for line in[]int32{14, 15, 43, 44, 50} {
+            Assert.Matches("let-compound-indexer.gs\\($line,\\d+,$line,\\d+\\): warning GS0707: .*works on a copy", log)
+        }
+        Assert.Matches("let-compound-indexer.gs\\(46,\\d+,46,\\d+\\): warning GS0707: .*may update", log)
+        Assert.Equal(6, Regex.Matches(log, "warning GS0707:").Count)
+    }
+
+    @Fact
+    func SimpleIndexerSetterOnPatternBindingKeepsItsOwnStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let exe = fixture.Compile(`import System
+struct Counter {
+    var Count int32
+    prop this[i int32] int32 { get { return Count } set { Count = value } }
+}
+func Main() {
+    var z Counter? = Counter{}
+    if z is Counter selected {
+        selected[0] = 7
+        Console.WriteLine(selected.Count)
+    }
+    if z != nil { Console.WriteLine(z.Count) }
+}
+`, "pattern-struct-indexer", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(exe)
+        Assert.Equal("7\n0\n", fixture.Run(exe))
+    }
+
+    @Theory
+    @InlineData("mlc")
+    @InlineData("handles")
+    func NullableImportedStructAndConstraintSettersRejectTheUnwrappedCopy(mode string) {
+        using let metadata = MetadataModel.Override(MetadataModel.Parse(mode))
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let pack = ReferenceClosure.RefPackAssemblies().ToArray()
+        let library = Path.Combine(fixture.Directory, "ImportedNullableSetter.dll")
+        let producer = CSharpCompilation.Create("ImportedNullableSetter", []SyntaxTree{CSharpSyntaxTree.ParseText(`namespace Imported;
+public interface IStore { int P { get; set; } }
+public struct Slot : IStore {
+    public int N;
+    public int P { get => N; set => N = value; }
+    public int this[int i] { get => N; set => N = value; }
+}
+`)}, pack.Select(
+            (path string) -> MetadataReference.CreateFromFile(path)
+        ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+        let emitted = producer.Emit(library)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
+        let (_, log) = fixture.TryCompile(`import Imported
+func Direct(input Slot) {
+    var z Slot? = input
+    if z != nil {
+        z.N = 1
+        z.N++
+        z.P = 1
+        z.P++
+        z[0] = 1
+    }
+}
+func Constrained[T IStore struct](z T?) {
+    if z != nil { z.P = 1 }
+}
+`, "imported-nullable-setter", false, fixture.ReferencePackArguments(true).Append("/r:" + library).ToArray())
+        Assert.True(Regex.Matches(log, "error GS0499:").Count == 6, log)
+        for line in[]int32{5, 6, 7, 8, 9, 13} {
+            Assert.Matches("imported-nullable-setter.gs\\($line,\\d+,$line,\\d+\\): error GS0499:", log)
+        }
     }
 
     @Fact
