@@ -6366,7 +6366,7 @@ internal partial class ExpressionBinder {
                     )
                     if span && VariadicCarriers.GetImplicitArraySpanOperand(receiverType, target) != nil {
                         return ClassifyArrayToSpanCallArgument(
-                            function,
+                            conversions,
                             if boundIndices.IsDefault { ImmutableArray[BoundExpression].Empty } else { boundIndices },
                             -1
                         )

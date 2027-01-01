@@ -67,6 +67,8 @@ internal class ConversionClassifier {
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
     internal prop CurrentFunction FunctionSymbol? -> getCurrentFunction()
+    internal prop EntryPoint FunctionSymbol? -> binderCtx.RootScope.GetBindingServices().EntryPoint
+    internal prop IsInScopeBody bool -> binderCtx.ScopeFrames.Count > 0
 
     /// Issue #6625: a unique synthetic local name for a binder-produced temporary.
     /// @param prefix The name prefix.
@@ -3100,6 +3102,13 @@ internal class ConversionClassifier {
                         HasIncompatibleStoredDelegateSlots(argument, rejectionTargetType) {
                         Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
                         rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        !argument.Type.IsValueTypeNullable &&
+                        rejectionTargetType.TryGetValueNullableUnderlying(out var liftUnderlying) &&
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, liftUnderlying) {
+                        // The selected slot requires a different value representation.
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, rejectionTargetType) != nil &&
                         TryApplyUserDefinedImplicitArgumentConversion(
                             argument,
