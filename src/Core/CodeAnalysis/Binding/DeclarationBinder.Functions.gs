@@ -1062,8 +1062,9 @@ internal partial class DeclarationBinder {
         } else {
             declaringType.Definition ?? declaringType
         }
-        let sourceOwner StructSymbol? = TryGetSamePackageOwner(sourceType, $package)
-        let targetOwner = TryGetSamePackageOwner(targetType, $package)
+        // Issue #7282: as in C#, `S?` also names the struct `S` here. The signature keeps `S?`.
+        let sourceOwner StructSymbol? = TryGetSamePackageOwner(sourceType.UnwrapAnyNullability(), $package)
+        let targetOwner = TryGetSamePackageOwner(targetType.UnwrapAnyNullability(), $package)
         let owner StructSymbol? = if declaringDefinition != nil {
             (
                 if object.ReferenceEquals(sourceOwner, declaringDefinition) ||
