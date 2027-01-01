@@ -1574,6 +1574,9 @@ partial class CSharpToGSharpTranslator {
             }
             if unwrapped is PostfixUnaryExpressionSyntax suppression &&
                 suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+                if this.IsErasedSuppression(suppression) {
+                    return this.GSharpValueHasNonNullType(suppression.Operand, allowPlatform)
+                }
                 let (targetType, targetSymbol) = this.FindNullForgivingTarget(suppression)
                 // A nullable sink erases C#'s suppression. It does not emit the runtime check that could narrow G#.
                 return if this.NullForgivingTargetAcceptsNil(targetType, targetSymbol) ||
@@ -1701,6 +1704,9 @@ partial class CSharpToGSharpTranslator {
             }
             if unwrapped is PostfixUnaryExpressionSyntax suppression &&
                 suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+                if this.IsErasedSuppression(suppression) {
+                    return this.GSharpValueHasRuntimeNonNullProof(suppression.Operand)
+                }
                 let (targetType, targetSymbol) = this.FindNullForgivingTarget(suppression)
                 return if this.NullForgivingTargetAcceptsNil(targetType, targetSymbol) ||
                     this.GSharpExpressionIsStaticallyNonNull(suppression.Operand) {

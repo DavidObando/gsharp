@@ -457,7 +457,7 @@ A C# **collection initializer** now maps to the canonical G# **collection initia
 
 #### B.17 Explicit casts → checked conversions — ADR-0049, ADR-0167
 
-A C# numeric/value cast `(T)expr` maps to the G# conversion call `T(expr)`; a nullable value target maps to `T?(expr)`. A C# reference cast maps to the constructor-independent `cast[T](expr)` form (`cast[T?](expr)` for a nullable-annotated target), preventing an applicable `T(object)` or `T(Base)` constructor from constructing a new object instead of casting. Reference downcasts use CLR `castclass` semantics, preserving null and throwing `InvalidCastException` for an incompatible non-null value. C# `expr as T` remains G# `expr as T`, the nullable testing conversion from ADR-0160. Numeric narrowing is unchanged: the CLR truncates a `float64`→`int32` conversion toward zero exactly as C# `(int)` does, so `(int)Math.Floor(d*100.0 + 0.5)` remains bit-for-bit faithful.
+A C# numeric/value cast `(T)expr` maps to the G# conversion call `T(expr)`; a nullable value target maps to `T?(expr)`. A C# reference cast maps to the constructor-independent `cast[T](expr)` form (`cast[T?](expr)` for a nullable-annotated target), preventing an applicable `T(object)` or `T(Base)` constructor from constructing a new object instead of casting. Use the same intrinsic for user-defined conversions and unboxing to named types where the call could select a constructor. A literal `null` or `null!` uses a typed `default(T)` to keep overload resolution without a constructor call. Reference downcasts use CLR `castclass` semantics, preserving null and throwing `InvalidCastException` for an incompatible non-null value. C# `expr as T` remains G# `expr as T`, the nullable testing conversion from ADR-0160. Numeric narrowing is unchanged: the CLR truncates a `float64`→`int32` conversion toward zero exactly as C# `(int)` does, so `(int)Math.Floor(d*100.0 + 0.5)` remains bit-for-bit faithful.
 
 #### B.18 Sibling static-call qualification in non-entry static classes — ADR-0053
 
@@ -844,6 +844,9 @@ empirically (gsc **0.2.137+31ced6cfb7**) before adoption.
   the nullable annotation on the delegate type is dropped (a field-like event is
   nil-initialized). `EventHandler<T>` renders through the type mapper as its
   delegate signature (`event X (object?, T) -> void`).
+  An initialized field-like event uses a nullable backing field at its original
+  initialization position. Generated `add` and `remove` accessors use
+  `Interlocked.CompareExchange`, and raises read the field.
 - **UTF-8 string literal `"…"u8` → byte slice `[]uint8{ … }`.** A
   `Utf8StringLiteralExpression` maps to a G# byte-slice literal of the UTF-8
   bytes (`"AB"u8` → `[]uint8{ 0x41, 0x42 }`).

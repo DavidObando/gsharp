@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ASP.NET Request Delegate Generator end to end (#6605): gsgen projects the G#
-# MapGet call, the RDG intercepts it, and NativeAOT publish has no IL2026/IL3050.
+# ASP.NET Request Delegate Generator end to end (#6605, #7306): gsgen projects
+# G# MapGet calls, RDG optional and required parameters round-trip, and NativeAOT has no warnings.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,13 +42,44 @@ cat > Program.gs <<'SOURCE'
 import System
 import Microsoft.AspNetCore.Builder
 import Microsoft.AspNetCore.Http
+import Microsoft.AspNetCore.Http.Json
+import Microsoft.Extensions.DependencyInjection
+import System.Text.Json.Serialization
+import System.Threading.Tasks
+
+class Todo {
+    prop Title string? { get; set; }
+}
+
+class PassFilter : IEndpointFilter {
+    func InvokeAsync(context EndpointFilterInvocationContext, next EndpointFilterDelegate) ValueTask[object?] ->
+    next(context)
+}
+
+@JsonSerializable(typeof(Todo))
+partial class TodoContext : JsonSerializerContext {}
 
 func Main(args []string) {
-    let app = WebApplication.CreateSlimBuilder(args).Build()
+    let builder = WebApplication.CreateSlimBuilder(args)
+    let _ = builder.Services.ConfigureHttpJsonOptions(
+        (options JsonOptions) -> options.SerializerOptions.TypeInfoResolverChain.Insert(0, TodoContext.Default))
+    let app = builder.Build()
     let health Func[string] = () -> "ok"
     let _ = app.MapGet("/health", health)
     let echo Func[int32, string] = (id int32) -> "id=" + id.ToString()
     let _ = app.MapGet("/items/{id}", echo)
+    let optionalString Func[string?, string] = (filter string?) -> "filter=" + (filter ?? "<none>")
+    let _ = app.MapGet("/optional/string", optionalString)
+    let optionalInt Func[int32?, string] = (limit int32?) ->
+        "limit=" + (limit?.ToString() ?? "<none>")
+    let _ = app.MapGet("/optional/int", optionalInt)
+    // An endpoint filter selects the other generated request path.
+    let filtered = app.MapGet("/filtered/string", optionalString)
+    let _ = filtered.AddEndpointFilter(PassFilter())
+    let requiredString Func[string, string] = (name string) -> "name=" + name
+    let _ = app.MapGet("/required/string", requiredString)
+    let requiredBody Func[Todo, string] = (todo Todo) -> "title=" + (todo.Title ?? "<none>")
+    let _ = app.MapPost("/required/body", requiredBody)
     app.Run()
 }
 SOURCE
@@ -78,16 +109,47 @@ check_server() {
         kill -0 "$SERVER_PID" 2>/dev/null || fail "Server exited early:" "$(cat "$log")"
         sleep 0.2
     done
-    local item
+    local item missing_string present_string missing_int present_int
     item=$(curl -fsS "http://127.0.0.1:$port/items/42" 2>/dev/null || true)
+    missing_string=$(curl -fsS "http://127.0.0.1:$port/optional/string" 2>/dev/null || true)
+    present_string=$(curl -fsS "http://127.0.0.1:$port/optional/string?filter=x" 2>/dev/null || true)
+    missing_int=$(curl -fsS "http://127.0.0.1:$port/optional/int" 2>/dev/null || true)
+    present_int=$(curl -fsS "http://127.0.0.1:$port/optional/int?limit=3" 2>/dev/null || true)
+    local missing_required present_required body empty_body missing_filtered
+    missing_filtered=$(curl -fsS "http://127.0.0.1:$port/filtered/string" 2>/dev/null || true)
+    missing_required=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/required/string" || true)
+    present_required=$(curl -fsS "http://127.0.0.1:$port/required/string?name=x" 2>/dev/null || true)
+    body=$(curl -fsS -H 'Content-Type: application/json' -d '{"title":"t"}' "http://127.0.0.1:$port/required/body" 2>/dev/null || true)
+    empty_body=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "http://127.0.0.1:$port/required/body" || true)
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
     SERVER_PID=""
     [[ "$health" == ok ]] || fail "Expected /health to return ok, got: $health" "$(cat "$log")"
     [[ "$item" == id=42 ]] || fail "Expected /items/42 to return id=42, got: $item" "$(cat "$log")"
+    [[ "$missing_string" == "filter=<none>" ]] ||
+        fail "Expected omitted string query to return filter=<none>, got: $missing_string" "$(cat "$log")"
+    [[ "$present_string" == "filter=x" ]] ||
+        fail "Expected string query to return filter=x, got: $present_string" "$(cat "$log")"
+    [[ "$missing_int" == "limit=<none>" ]] ||
+        fail "Expected omitted integer query to return limit=<none>, got: $missing_int" "$(cat "$log")"
+    [[ "$present_int" == "limit=3" ]] ||
+        fail "Expected integer query to return limit=3, got: $present_int" "$(cat "$log")"
+    [[ "$missing_filtered" == "filter=<none>" ]] ||
+        fail "Expected filtered omitted query to return filter=<none>, got: $missing_filtered" "$(cat "$log")"
+    [[ "$missing_required" == 400 ]] ||
+        fail "Expected omitted required query to return 400, got: $missing_required" "$(cat "$log")"
+    [[ "$present_required" == "name=x" ]] ||
+        fail "Expected required query to return name=x, got: $present_required" "$(cat "$log")"
+    [[ "$body" == "title=t" ]] || fail "Expected JSON body to return title=t, got: $body" "$(cat "$log")"
+    [[ "$empty_body" == 400 ]] || fail "Expected empty body to return 400, got: $empty_body" "$(cat "$log")"
 }
 
 check_server dotnet bin/Release/net11.0/Rdg.dll
+
+if [[ "${GSHARP_E2E_JIT_ONLY:-}" == "1" ]]; then
+    printf '%s\n' 'Request Delegate Generator JIT server answered optional and required parameter cases.'
+    exit 0
+fi
 
 publish=$(dotnet publish Rdg.gsproj -c Release -r "$RID" -p:PublishAot=true -o "$SCRATCH/aot" 2>&1) || fail "$publish"
 for code in IL2026 IL3050; do
@@ -96,4 +158,4 @@ done
 [[ -x "$SCRATCH/aot/Rdg" ]] || fail "$publish" "NativeAOT executable missing."
 check_server "$SCRATCH/aot/Rdg"
 
-printf '%s\n' 'Request Delegate Generator intercepted G# MapGet calls; JIT and NativeAOT servers answered without IL2026/IL3050.'
+printf '%s\n' 'Request Delegate Generator intercepted G# MapGet calls; JIT and NativeAOT servers answered optional and required parameters without IL2026/IL3050.'
