@@ -4234,10 +4234,11 @@ internal partial class ExpressionBinder {
             valueSyntax,
             boundValueOverride: nil,
             diagnosticLocation,
+            out var receiver,
             receiverCapabilitySource: receiverCapabilitySource,
             capturedReceiverAddress: capturedReceiverAddress
         )
-        return CheckIndexedSetterReceiver(assignment, receiverCapabilitySource, diagnosticLocation)
+        return CheckIndexedSetterReceiver(assignment, receiver, diagnosticLocation)
     }
 
     private func BindIndexedAssignmentToVariableWithBoundValue(
@@ -4256,22 +4257,21 @@ internal partial class ExpressionBinder {
             valueSyntax: nil,
             boundValueOverride: boundValue,
             diagnosticLocation,
+            out var receiver,
             boundIndexOverride,
             receiverCapabilitySource,
             boundCountedOffsetOverride,
             capturedReceiverAddress
         )
-        return CheckIndexedSetterReceiver(assignment, receiverCapabilitySource, diagnosticLocation)
+        return CheckIndexedSetterReceiver(assignment, receiver, diagnosticLocation)
     }
 
     private func CheckIndexedSetterReceiver(
         operation BoundExpression,
-        receiver BoundExpression?,
+        receiver BoundExpression,
         location TextLocation
     ) BoundExpression {
-        return if receiver != nil &&
-            UsesIndexerSetter(operation) &&
-            ReportTemporaryStructSetter(receiver, location, "this[]") {
+        return if UsesIndexerSetter(operation) && ReportTemporaryStructSetter(receiver, location, "this[]") {
             BoundErrorExpression.WithFailedOperands(receiver, operation)
         } else {
             operation
@@ -4295,6 +4295,7 @@ internal partial class ExpressionBinder {
         valueSyntax ExpressionSyntax?,
         boundValueOverride BoundExpression?,
         diagnosticLocation TextLocation,
+        out checkedReceiver BoundExpression,
         boundIndexOverride BoundExpression? = nil,
         receiverCapabilitySource BoundExpression? = nil,
         boundCountedOffsetOverride BoundExpression? = nil,
@@ -4321,8 +4322,8 @@ internal partial class ExpressionBinder {
         if PrefixBindingContext.Current != nil {
             PrefixRetarget.NoteIndexTarget(indexSyntax.Parent ?? indexSyntax, targetType)
         }
-        let permissionReceiver = receiverCapabilitySource ?? target
-        let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(permissionReceiver)
+        checkedReceiver = receiverCapabilitySource ?? target
+        let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(checkedReceiver)
         let hasNarrowedTarget = target is not BoundVariableExpression targetVariable ||
             targetVariable.NarrowedType != nil
         if GetRectangularArrayTypeForBinding(targetType) is {} rectangularTarget {

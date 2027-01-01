@@ -2196,9 +2196,9 @@ internal shared class DiagnosticDescriptors {
     )
 
     // C# spells the same rule CS0155. G# and C# throw only exceptions, but IL can
-    // throw any object. C# assemblies wrap such an object in a
-    // RuntimeWrappedException (WrapNonExceptionThrows); G# assemblies do not, so
-    // no G# handler catches it.
+    // throw any object. By default, the handlers of C# and G# assemblies get such
+    // an object in a RuntimeWrappedException (WrapNonExceptionThrows), so only a
+    // clause of that type or of a base of it catches it.
     internal let CatchTypeNotException DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0706",
         DiagnosticSeverity.Error,
@@ -2773,7 +2773,7 @@ internal shared class DiagnosticDescriptors {
     internal let MutationOfLetReceiver DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0707",
         DiagnosticSeverity.Warning,
-        "Member '{0}' {1} its receiver. This call may update the 'let' storage today, but will work on a copy in a later version. Use 'var' to keep changes."
+        "Member '{0}' {1} its receiver. {2} Use 'var' to keep changes."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
