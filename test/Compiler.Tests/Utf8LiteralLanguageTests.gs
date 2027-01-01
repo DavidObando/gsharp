@@ -1777,6 +1777,15 @@ ref struct UnscopedView {
 func Bad(ref holder UnscopedView) ref readonly byte {
     return ref holder.View()[0]
 }`, "GS0254", 9)
+    @InlineData(`import System.Diagnostics.CodeAnalysis
+ref struct UnscopedView {
+    var Data readonly span[byte]
+    @UnscopedRef
+    func View() readonly span[byte] -> this.Data
+}
+func Bad(ref holder UnscopedView) {
+    let _ = holder.View()
+}`, "GS0219", 9)
     @InlineData(`import System
 import System.Diagnostics.CodeAnalysis
 ref struct UnscopedSetterHolder {

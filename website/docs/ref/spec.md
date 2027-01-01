@@ -337,6 +337,10 @@ An initializer-less `var` binds the named type's **zero value**: `0`/`false` for
 
 `let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`. Multi-target assignment is statement syntax over existing writable storage and inline `let` or `var` targets, which declare variables (`existing, let fresh = Pair()`), and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
 
+A property or indexer setter cannot write through a temporary known to be a struct (`GS0499`). This applies to simple and compound assignment. A constructor result of a CLR readonly struct is allowed. A store through a writable `ref` result is a write to the referenced storage, not a setter call.
+
+A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
+
 ### Discard
 
 Bare `_` is reserved and does not name a symbol. To spell an identifier whose
@@ -1165,6 +1169,8 @@ The binder picks a callee in three steps: (1) collect every name- and arity-comp
 Argument conversions use the parameter type after substituting the receiver and method type arguments. This applies even when the substituted type still refers to an enclosing type parameter. When the build supplies a reference pack, the compiler closes generic types in that pack's reflection context to check applicability and bind the selected call. Historical ranking may compare a released backing representation, but it does not determine whether an argument can convert.
 
 For overloads declared in G#, the compiler keeps the selection made by the 0.6.174 rules when they select one function and its arguments satisfy the current conversion rules. This check includes lambda result conversions and expression-tree targets. An inapplicable expression-tree overload does not prevent the released selection, and a quoted return conversion added after 0.6.174 does not make a historical choice valid. Otherwise the compiler uses the current applicability and ranking rules. This does not change how imported overloads are ranked.
+
+For two ordinary imported one-parameter overloads on the same type, an `(IEnumerable[T]) -> void` variable selects `Action[List[T]]` over `object` when the reference conversion keeps the existing delegate and `T` is a type parameter or a class or struct declared in G#. For `string`, `int32`, or `object` in place of `T`, G# still selects `object`; C# selects the delegate overload (see [#7183](https://github.com/DavidObando/gsharp/issues/7183)). This does not prefer a different named delegate, change extension-method selection, or settle a tie between delegate targets.
 
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
 
@@ -2860,6 +2866,8 @@ positions:
 The surrounding `??` / conditional takes the **sibling** operand's type
 (`s ?? throw e` has the type of `s`'s underlying type; `cond ? a : throw e` has
 the type of `a`). The thrown operand must be a `System.Exception` (or derived),
+or a value of a type parameter that declares such a type as its class constraint or
+bound (an override has to state it again, because an inherited one does not count),
 exactly as for the throw statement; otherwise `GS0155` ("cannot convert … to
 System.Exception") is reported. The emitter lowers a throw-expression to the
 operand followed by CIL `throw`; because that never returns, the code after it

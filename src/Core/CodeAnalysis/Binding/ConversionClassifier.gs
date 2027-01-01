@@ -186,6 +186,31 @@ internal class ConversionClassifier {
         }
     }
 
+    internal func HasConvertibleBoundLambdaReturns(
+        literal BoundFunctionLiteralExpression,
+        natural FunctionTypeSymbol,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool {
+        if FunctionTypeSymbol.IsVoidReturn(target.ReturnType) ||
+            target.ReturnType == TypeSymbol.Error ||
+            !natural.ParameterTypes.SequenceEqual(target.ParameterTypes) ||
+            HasDelegateParameterRefKindMismatch(parameterType, literal) ||
+            HasByRefDelegateReturn(parameterType) {
+            return false
+        }
+        // The inputs are unchanged. Test the already bound returns without
+        // rebinding the body or repeating nested overload resolution.
+        let returns = LambdaBinder.ReturnTypeCollector()
+        returns.Visit(literal.Body)
+        return returns.ReturnExpressions.Count > 0 &&
+            returns.ReturnTypes.Count == returns.ReturnExpressions.Count &&
+            returns.ReturnExpressions.All(
+                (value BoundExpression) -> this.ClassifyArgumentConversion(value, target.ReturnType).IsImplicit ||
+                    ExpressionBinder.IsImplicitConstantNarrowingArgument(value, target.ReturnType)
+            )
+    }
+
     internal func TryClassifyNilLambdaResult(
         lambda LambdaExpressionSyntax,
         literal BoundFunctionLiteralExpression,
