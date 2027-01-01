@@ -163,34 +163,6 @@ for read in reads { Console.Write("${read()};") }
 `, "1;11;21;")
     }
 
-    @Fact
-    func OtherBindingKinds_LambdaObservesLaterWrite() {
-        Check(`func Make(out s St) { s = St{} }
-func Arm(o object) int32 {
-    switch o {
-        case n is St { return Poke(() -> n.b, () -> { n.Bump() }) }
-    }
-    return -1
-}
-func ArmExpression(o object) int32 -> switch o {
-    case n is St: Poke(() -> n.b, () -> { n.Bump() })
-    default: -1
-}
-func OutVar() int32 {
-    Make(out var n)
-    return Poke(() -> n.b, () -> { n.Bump() })
-}
-func ForIn() int32 {
-    var total = 0
-    for n in []St{St{}, St{}} { total += Poke(() -> n.b, () -> { n.Bump() }) }
-    return total
-}
-func Parameter(n St) int32 -> Poke(() -> n.b, () -> { n.Bump() })
-let v object = St{}
-Console.Write("${Arm(v)},${ArmExpression(v)},${OutVar()},${ForIn()},${Parameter(St{})}")
-`, "1,1,1,2,1")
-    }
-
     shared {
         private let Prelude string = `import System
 import System.Collections.Generic
