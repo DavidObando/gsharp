@@ -7,6 +7,24 @@ package Cs2Gs.Tests
 import Xunit
 
 class Issue6938NullableDisabledTranslationTests {
+    @Fact
+    func GuardedNullableValueInWarningOnlyQuotedLetKeepsItsValueType() {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+#nullable enable warnings
+using System.Linq;
+public static class Demo {
+    public static string Run() {
+        var xs = new int?[] { null, 2 }.AsQueryable();
+        var q = from x in xs let k = x where k != null
+                select new { A = k + 1, V = k.Value, D = k ?? 7 };
+        var value = q.Single();
+        return $"{value.A}:{value.V}:{value.D}";
+    }
+}
+`, expectedOutput: "3:2:2", referenceQueryable: true)
+    }
+
     @Theory
     @InlineData("from x in xs join y in ys on x equals y select x + y", "Join:4")
     @InlineData("from x in xs join y in ys on x equals y where x == 2 select x + y", "Select:4")
@@ -46,6 +64,31 @@ public static class Demo {
     }
 }
 `, expectedOutput: expected, referenceQueryable: true)
+    }
+
+    @Fact
+    func GuardedQuotedLetFeedsMaterializersAndContinuations() {
+        let _ = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System.Linq;
+public static class Demo {
+    public static string Run() {
+        var xs = new[] { "ab", "missing", "cd" }.AsQueryable();
+        var plain = from x in xs let n = x == "missing" ? null : x
+                    where n != null let key = (n)
+                    select new { n = key, Length = key.Length };
+        var dictionary = plain.ToDictionary(x => x.n, x => x.Length);
+        var grouped = from x in xs let n = x == "missing" ? null : x
+                      where n != null group x by n into g
+                      select new { g.Key, Count = g.Count() };
+        var continued = from x in xs let n = x == "missing" ? null : x
+                        where n != null select n into k let length = k.Length
+                        select new { k, length };
+        return dictionary["ab"] + ":" + grouped.First().Key.Length + ":" +
+               continued.ToList().Sum(x => x.length);
+    }
+}
+`, expectedOutput: "2:2:4", referenceQueryable: true)
     }
 
     @Fact
