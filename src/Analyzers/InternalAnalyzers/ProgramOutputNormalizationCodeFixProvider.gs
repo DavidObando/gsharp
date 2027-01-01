@@ -6,6 +6,7 @@ package GSharp.InternalAnalyzers
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.CodeFixes
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Collections.Immutable
 import System.Linq
@@ -36,10 +37,14 @@ class ProgramOutputNormalizationCodeFixProvider : GSharpCodeFixProvider {
         if output == nil {
             return
         }
-        if context.SemanticModel.LookupSymbols(span.Start, "ProgramOutput", context.CancellationToken).IsEmpty {
+        let helperType = context.Compilation.GetTypeByMetadataName(
+            HelperPackage + "." + HelperName,
+            context.CancellationToken
+        )
+        if helperType == nil || !helperType.GetMembers().Any((m Symbol) -> m.Name == "Text") {
             return
         }
-        let helper = if SeesHelperPackage(context.Tree.Root) {
+        let helper = if SeesHelperPackage(context.Tree.Root) && ShortNameIsHelper(context, span.Start) {
             "ProgramOutput.Text"
         } else {
             HelperPackage + ".ProgramOutput.Text"
@@ -56,6 +61,20 @@ class ProgramOutputNormalizationCodeFixProvider : GSharpCodeFixProvider {
 
     shared {
         private const HelperPackage string = "GSharp.Tests"
+
+        private const HelperName string = "ProgramOutput"
+
+        /// Whether `ProgramOutput` at [`position`](paramref) is a type, not a local, a member or an alias of
+        /// another type, and no other package declares a type of that name. The qualified name is right in every other case.
+        private func ShortNameIsHelper(context CodeFixContext, position int32) bool {
+            let visible = context.SemanticModel.LookupSymbols(position, HelperName, context.CancellationToken)
+            let globals = context.Compilation.GlobalScope
+            return visible.All((s Symbol) -> s is TypeSymbol && s.ContainingType == nil && s.Name == HelperName) &&
+                globals.Structs.Count((s StructSymbol) -> s.Name == HelperName) == 1 &&
+                !globals.Interfaces.Any((s InterfaceSymbol) -> s.Name == HelperName) &&
+                !globals.Enums.Any((s EnumSymbol) -> s.Name == HelperName) &&
+                !globals.Delegates.Any((s DelegateTypeSymbol) -> s.Name == HelperName)
+        }
 
         /// Whether the file is in, or imports, `ProgramOutput`'s package.
         private func SeesHelperPackage(root CompilationUnitSyntax) bool {
