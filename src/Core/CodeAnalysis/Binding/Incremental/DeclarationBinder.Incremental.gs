@@ -452,7 +452,7 @@ partial class DeclarationBinder {
                 if methodSyntax.HasSemicolonBody {
                     if isStatic {
                         if !hasUnsafeAccessor {
-                            Diagnostics.ReportSemicolonBodyRequiresImplementationAttribute(
+                            Diagnostics.ReportSemicolonBodyRequiresDllImport(
                                 methodSyntax.Identifier.Location,
                                 methodSymbol.Name
                             )

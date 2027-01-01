@@ -3774,7 +3774,7 @@ internal partial class DeclarationBinder {
                         !hasUnsafeAccessor &&
                         methodSyntax.HasSemicolonBody &&
                         !methodSyntax.IsPartial {
-                        Diagnostics.ReportSemicolonBodyRequiresImplementationAttribute(
+                        Diagnostics.ReportSemicolonBodyRequiresDllImport(
                             methodSyntax.Identifier.Location,
                             methodSymbol.Name
                         )

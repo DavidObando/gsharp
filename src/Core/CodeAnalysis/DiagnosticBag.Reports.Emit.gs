@@ -604,9 +604,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// runtime-supplied implementation such as P/Invoke or `@UnsafeAccessor`.
     /// @param location The function-identifier location.
     /// @param functionName The declared function name.
-    func ReportSemicolonBodyRequiresImplementationAttribute(location TextLocation, functionName string) -> Report(
+    func ReportSemicolonBodyRequiresDllImport(location TextLocation, functionName string) -> Report(
         location,
-        DiagnosticDescriptors.SemicolonBodyRequiresImplementationAttribute,
+        DiagnosticDescriptors.SemicolonBodyRequiresDllImport,
         functionName
     )
 
@@ -623,18 +623,6 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         functionName string,
         reason string
     ) -> Report(location, DiagnosticDescriptors.DllImportInvalidFunctionShape, attributeName, functionName, reason)
-
-    /// Reports GS0326 when an `@UnsafeAccessor` declaration has an unsupported shape.
-    /// @param location The function-identifier location.
-    /// @param functionName The declared function name.
-    /// @param reason A short reason for the rejection.
-    func ReportUnsafeAccessorInvalidFunctionShape(location TextLocation, functionName string, reason string) -> Report(
-        location,
-        DiagnosticDescriptors.DllImportInvalidFunctionShape,
-        "UnsafeAccessor",
-        functionName,
-        reason
-    )
 
     /// Reports GS0327 when a `CharSet:` argument to `@DllImport` is
     /// not a valid (cref:System.Runtime.InteropServices.CharSet) member

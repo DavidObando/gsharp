@@ -771,7 +771,10 @@ class FunctionSymbol : Symbol {
     /// Gets or sets a value indicating whether this function is a body-less
     /// `@UnsafeAccessor` declaration (ADR-0248). The runtime supplies the body,
     /// so the emitter writes a method with no IL body.
-    prop IsUnsafeAccessor bool
+    prop IsUnsafeAccessor bool {
+        get;
+        internal set;
+    }
 
     /// Gets a value indicating whether this function has no G# body to bind,
     /// analyze, or emit: a P/Invoke stub or an `@UnsafeAccessor` declaration.

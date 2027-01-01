@@ -26,28 +26,40 @@ internal shared class UnsafeAccessorBinder {
         var isValid = true
         let location = syntax.Identifier.Location
         if syntax.Body != nil {
-            diagnostics.ReportUnsafeAccessorInvalidFunctionShape(location, function.Name, "must not have a body")
+            diagnostics.ReportDllImportInvalidFunctionShape(
+                location,
+                "UnsafeAccessor",
+                function.Name,
+                "must not have a body"
+            )
             isValid = false
         }
         if !syntax.HasSemicolonBody {
-            diagnostics.ReportUnsafeAccessorInvalidFunctionShape(location, function.Name, "must use a ';' body marker")
+            diagnostics.ReportDllImportInvalidFunctionShape(
+                location,
+                "UnsafeAccessor",
+                function.Name,
+                "must use a ';' body marker"
+            )
             isValid = false
         }
         if function.IsInstanceMethod && !isInterfaceMember {
-            diagnostics.ReportUnsafeAccessorInvalidFunctionShape(location, function.Name, "must be static")
+            diagnostics.ReportDllImportInvalidFunctionShape(location, "UnsafeAccessor", function.Name, "must be static")
             isValid = false
         }
         if function.IsAsyncOrSuspending {
-            diagnostics.ReportUnsafeAccessorInvalidFunctionShape(
+            diagnostics.ReportDllImportInvalidFunctionShape(
                 location,
+                "UnsafeAccessor",
                 function.Name,
                 "must not be async or suspending"
             )
             isValid = false
         }
         if isInterfaceMember {
-            diagnostics.ReportUnsafeAccessorInvalidFunctionShape(
+            diagnostics.ReportDllImportInvalidFunctionShape(
                 location,
+                "UnsafeAccessor",
                 function.Name,
                 "is not supported on interface members"
             )
@@ -55,8 +67,9 @@ internal shared class UnsafeAccessorBinder {
         }
         if KnownAttributes.FindDllImport(function.Attributes) != nil ||
             KnownAttributes.FindLibraryImport(function.Attributes) != nil {
-            diagnostics.ReportUnsafeAccessorInvalidFunctionShape(
+            diagnostics.ReportDllImportInvalidFunctionShape(
                 location,
+                "UnsafeAccessor",
                 function.Name,
                 "cannot be combined with '@DllImport' or '@LibraryImport'"
             )

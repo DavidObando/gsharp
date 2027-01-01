@@ -1224,7 +1224,7 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "P/Invoke function '{0}' must not have a body; replace the '{{ ... }}' block with ';'."
     )
-    internal let SemicolonBodyRequiresImplementationAttribute DiagnosticDescriptor = DiagnosticDescriptor(
+    internal let SemicolonBodyRequiresDllImport DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0325",
         DiagnosticSeverity.Error,
         "Function '{0}' has no body; only functions annotated with '@DllImport', '@LibraryImport', or '@UnsafeAccessor' may use a ';' body marker."
