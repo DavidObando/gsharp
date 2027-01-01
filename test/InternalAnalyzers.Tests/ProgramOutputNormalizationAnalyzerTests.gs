@@ -309,6 +309,104 @@ func T(process Process, reader StreamReader, built string) {
 }
 `)
 
+    /// GSA0012: expected text is written in `\n`. It is reported in each form that holds
+    /// `Environment.NewLine`, whatever the actual text is.
+    @Fact
+    func ReportsThePlatformNewline_InExpectedText() Task -> AnalyzerTestHelper.AssertDiagnosticsAsync(
+        ProgramOutputNormalizationAnalyzer(),
+        Stubs + `package GSharp.Tests.Sample
+
+import GSharp.Tests
+import System
+import Xunit
+
+class Holder {
+    private let Lines string = "a" + Environment.NewLine
+
+    func T(output string) {
+        Assert.Equal([|Lines|], output)
+    }
+}
+
+func T(output string) {
+    Assert.Equal([|"42" + Environment.NewLine|], ProgramOutput.Text(output))
+    Assert.Equal([|"42${Environment.NewLine}"|], output)
+    Assert.StartsWith([|Environment.NewLine|], output)
+    Assert.Contains([|string.Join(Environment.NewLine, "a", "b")|], output)
+    Assert.Equal([|string.Join("", []string{"a", Environment.NewLine})|], output)
+    Assert.Equal([|string.Concat([]string{"a", Environment.NewLine})|], output)
+    Assert.Equal([|"a\n".ReplaceLineEndings()|], output)
+    let expected = "x" + Environment.NewLine + "y"
+    Assert.Equal([|expected|], output)
+}
+`,
+        "GSA0012",
+        "GSA0012",
+        "GSA0012",
+        "GSA0012",
+        "GSA0012",
+        "GSA0012",
+        "GSA0012",
+        "GSA0012",
+        "GSA0012"
+    )
+
+    /// GSA0012 reports a conversion to the platform newline where it stands, and only once when it
+    /// is the expected argument.
+    @Fact
+    func ReportsConversionsToThePlatformNewline_Once() Task -> AnalyzerTestHelper.AssertDiagnosticsAsync(
+        ProgramOutputNormalizationAnalyzer(),
+        Stubs + `package GSharp.Tests.Sample
+
+import GSharp.Tests
+import System
+import Xunit
+
+func Run(output string) string -> [|output.ReplaceLineEndings(Environment.NewLine)|]
+
+func T(output string) {
+    Assert.Equal([|"a\n".ReplaceLineEndings(Environment.NewLine)|], output)
+    Assert.Equal([|"a\n".Replace("\n", Environment.NewLine)|], output)
+}
+`,
+        "GSA0012",
+        "GSA0012",
+        "GSA0012"
+    )
+
+    /// Text in `\n`, a conversion to `\n`, a failure message, a number, a local with another source and a
+    /// program that holds the name are not reported.
+    @Fact
+    func IgnoresLineFeedText_Messages_AndPrograms() Task -> AnalyzerTestHelper.AssertDiagnosticsAsync(
+        ProgramOutputNormalizationAnalyzer(),
+        Stubs + `package GSharp.Tests.Sample
+
+import GSharp.Tests
+import System
+import Xunit
+
+func Fail(message string) { }
+
+class Holder {
+    private let Width int32 = Environment.NewLine.Length
+
+    func T() {
+        Assert.Equal(Width, 2)
+    }
+}
+
+func T(output string, other string) {
+    Assert.Equal("42\n", ProgramOutput.Text(output))
+    Assert.Equal("a", output.Replace(Environment.NewLine, "\n"))
+    Assert.Equal("Console.Write(Environment.NewLine)", output)
+    Fail(string.Join(Environment.NewLine, "a", output))
+    var mixed = "a" + Environment.NewLine
+    mixed = other
+    Assert.Equal(mixed, output)
+}
+`
+    )
+
     @Fact
     func Fix_WrapsTheOutputInProgramOutputText_WhenTheHelperIsInScope() {
         let fixedText = ApplyFix(`package GSharp.Tests.Sample
@@ -329,7 +427,7 @@ func T() {
     }
 
     @Fact
-    func Fix_AppendsReplaceLineEndings_WhenTheHelperIsNotInScope() {
+    func Fix_QualifiesProgramOutputText_WhenItsPackageIsNotImported() {
         let fixedText = ApplyFix(`package Other
 
 import System.Diagnostics
@@ -346,10 +444,37 @@ import System.Diagnostics
 import Xunit
 
 async func T(process Process) {
-    Assert.Equal("5\n", process.StandardOutput.ReadToEnd().ReplaceLineEndings("\n"))
-    Assert.Equal("6\n", (await process.StandardOutput.ReadToEndAsync()).ReplaceLineEndings("\n"))
+    Assert.Equal("5\n", GSharp.Tests.ProgramOutput.Text(process.StandardOutput.ReadToEnd()))
+    Assert.Equal("6\n", GSharp.Tests.ProgramOutput.Text(await process.StandardOutput.ReadToEndAsync()))
 }
 `, fixedText)
+    }
+
+    /// A project that does not link `ProgramOutput` gets the report without a fix.
+    @Fact
+    func Fix_IsNotOffered_WhenTheProjectDoesNotHaveTheHelper() {
+        let compilation = Compilation(
+            SyntaxTree.Parse(SourceText.From(Stubs.Split(GSharpAnalyzerVerifier.UnitSeparator)[0], "xunit.gs")),
+            SyntaxTree.Parse(SourceText.From(`package Other
+
+import System.Diagnostics
+import Xunit
+
+func T(process Process) {
+    Assert.Equal("5\n", process.StandardOutput.ReadToEnd())
+}
+`, "sample.gs"))
+        )
+        let reported = Assert.Single(
+            GSharpAnalyzerDriver.Run(
+                compilation,
+                ImmutableArray.Create[GSharpDiagnosticAnalyzer](ProgramOutputNormalizationAnalyzer())
+            )
+        )
+        Assert.Equal("GSA0011", reported.Id)
+        let registry = CodeFixRegistry()
+        registry.Add(ProgramOutputNormalizationCodeFixProvider())
+        Assert.Empty(CodeFixService(registry).GetFixes(compilation, reported))
     }
 
     /// Applies every GSA0011 fix to the last unit and returns its new text, which must give no GSA0011.

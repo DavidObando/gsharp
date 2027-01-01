@@ -59,7 +59,7 @@ Console.WriteLine(pairs[1]!!.Value)
 Console.WriteLine(pairs[2]!!.Value)
 `, "ObliviousValueLifts", true, refs)
         IlVerifier.Verify(program, []string{producer})
-        Assert.Equal("7\ntask\n7\npair\npair\n".ReplaceLineEndings(Environment.NewLine), fixture.Run(program))
+        Assert.Equal("7\ntask\n7\npair\npair\n", fixture.Run(program))
     }
 
     @Theory
@@ -90,7 +90,7 @@ let stored ValueTask[It?]? = source
 Console.WriteLine(direct != nil && stored != nil && Pass() != nil)
 `, "ImportedNullableValueLift", true, refs)
         IlVerifier.Verify(program, []string{producer})
-        Assert.Equal("True" + Environment.NewLine, fixture.Run(program))
+        Assert.Equal("True\n", fixture.Run(program))
 
         let (code, diagnostics) = fixture.TryCompile(
             imports + "let wrong ValueTask[It]? = Api.Fetch()",

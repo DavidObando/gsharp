@@ -11,8 +11,9 @@ import System.Collections.Immutable
 import System.Linq
 
 /// Fixes GSA0011: wraps the program output in `ProgramOutput.Text(...)`
-/// where the file is in or imports `GSharp.Tests` and the compilation has
-/// that helper, and appends `.ReplaceLineEndings("\n")` otherwise.
+/// where the file is in or imports `GSharp.Tests`, and in the qualified
+/// `GSharp.Tests.ProgramOutput.Text(...)` otherwise. A compilation without
+/// that helper gets no fix: its project has to link the helper first.
 @GSharpCodeFixProvider
 class ProgramOutputNormalizationCodeFixProvider : GSharpCodeFixProvider {
     const EquivalenceKey string = "GSA0011.NormalizeProgramOutput"
@@ -35,21 +36,20 @@ class ProgramOutputNormalizationCodeFixProvider : GSharpCodeFixProvider {
         if output == nil {
             return
         }
-        let helperInScope = SeesHelperPackage(context.Tree.Root) &&
-            !context.SemanticModel.LookupSymbols(span.Start, "ProgramOutput", context.CancellationToken).IsEmpty
+        if context.SemanticModel.LookupSymbols(span.Start, "ProgramOutput", context.CancellationToken).IsEmpty {
+            return
+        }
+        let helper = if SeesHelperPackage(context.Tree.Root) {
+            "ProgramOutput.Text"
+        } else {
+            HelperPackage + ".ProgramOutput.Text"
+        }
         context.RegisterFix(
-            if helperInScope { "Wrap in ProgramOutput.Text(...)" } else { "Append .ReplaceLineEndings(\"\\n\")" },
+            "Wrap in $helper(...)",
             EquivalenceKey,
             Applicability.MachineApplicable,
             func(editor SyntaxEditor) {
-                let text = editor.OriginalText(output)
-                if helperInScope {
-                    editor.ReplaceNode(output, "ProgramOutput.Text($text)")
-                } else if output is NameExpressionSyntax || output is AccessorExpressionSyntax {
-                    editor.ReplaceNode(output, text + ".ReplaceLineEndings(\"\\n\")")
-                } else {
-                    editor.ReplaceNode(output, "($text).ReplaceLineEndings(\"\\n\")")
-                }
+                editor.ReplaceNode(output, "$helper(${editor.OriginalText(output)})")
             }
         )
     }

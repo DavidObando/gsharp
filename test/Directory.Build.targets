@@ -14,6 +14,14 @@
   <PropertyGroup Condition="'$(IsTestProject)' == 'true' And '$(MSBuildProjectName)' != 'InternalAnalyzers.Tests'">
     <NoWarn>$(NoWarn);GSA0004;GSA0005;GSA0006;GSA0007;GSA0008;GSA0009;GSA0010</NoWarn>
   </PropertyGroup>
+  <!-- GSA0012: newlines in the text of tests are '\n'. The older tests of the compiler still break the rule, so it does
+       not fail their build yet; the other test projects do not follow it. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Core.Tests' Or '$(MSBuildProjectName)' == 'Compiler.Tests'">
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);GSA0012</WarningsNotAsErrors>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(IsTestProject)' == 'true' And '$(MSBuildProjectName)' != 'Core.Tests' And '$(MSBuildProjectName)' != 'Compiler.Tests'">
+    <NoWarn>$(NoWarn);GSA0012</NoWarn>
+  </PropertyGroup>
   <ItemGroup Condition="'$(IsTestProject)' == 'true' And '$(MSBuildProjectName)' != 'InternalAnalyzers.Tests'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Analyzers/InternalAnalyzers/InternalAnalyzers.gsproj" OutputItemType="GsharpCodeAnalyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>

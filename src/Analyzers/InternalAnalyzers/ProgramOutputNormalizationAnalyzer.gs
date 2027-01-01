@@ -37,13 +37,21 @@ import System.Collections.Immutable
 /// normalize at their return (see `ProgramOutput`) or carry
 /// `@RawProgramOutput`. The attribute is read from same-compilation members
 /// only; imported members do not expose their CLR attributes here.
+///
+/// GSA0012 enforces the style that this comparison needs: tests write
+/// expected text in `\n` on every platform. It reports the expected argument
+/// of the same assertions when it holds `Environment.NewLine`, also where the
+/// actual text holds it too, and every conversion of a text to
+/// `Environment.NewLine`. An expectation that a helper takes as a parameter
+/// or returns is not seen.
 @GSharpDiagnosticAnalyzer
 class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
     private var _supportedDiagnostics ImmutableArray[DiagnosticDescriptor] = ImmutableArray.Create(
-        DiagnosticDescriptors.ProgramOutputNotNormalized
+        DiagnosticDescriptors.ProgramOutputNotNormalized,
+        DiagnosticDescriptors.PlatformNewlineInTestText
     )
 
     override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> _supportedDiagnostics
@@ -65,11 +73,29 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
             var sources Dictionary[Symbol, List[BoundExpression]]? = nil
             for block in context.Bodies {
                 for node in block.DescendantsAndSelf() {
-                    if node is not BoundCallOperationExpression call || !IsStringAssertion(call) {
+                    if node is not BoundCallOperationExpression call {
+                        continue
+                    }
+                    let isAssertion = IsStringAssertion(call)
+                    if !isAssertion && !IsStringReplacement(call) {
+                        continue
+                    }
+                    sources = sources ?? CollectSources(context)
+                    let platformText = if isAssertion { ArgumentSyntax(call, 0) } else { call.Syntax }
+                    let holdsPlatformNewline = if isAssertion {
+                        HoldsPlatformNewline(call.Arguments[0], sources)
+                    } else {
+                        ConvertsToPlatformNewline(call, sources)
+                    }
+                    if platformText != nil && holdsPlatformNewline {
+                        context.ReportDiagnostic(
+                            Diagnostic.Create(DiagnosticDescriptors.PlatformNewlineInTestText, platformText.Location)
+                        )
+                    }
+                    if !isAssertion {
                         continue
                     }
                     let actual = call.Arguments[1]
-                    sources = sources ?? CollectSources(context)
                     if !HoldsLineFeed(call.Arguments[0], sources, HashSet[Symbol](SymbolEqualityComparer.Default)) {
                         continue
                     }
@@ -97,6 +123,108 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
                     return false
                 }
             }
+        }
+
+        /// Whether [`call`](paramref) is `string.ReplaceLineEndings` or `string.Replace`.
+        private func IsStringReplacement(call BoundCallOperationExpression) bool -> (
+            call.CalledFunction.Name == "ReplaceLineEndings" || call.CalledFunction.Name == "Replace"
+        ) &&
+            IsType(call.CalledFunction.ContainingType, "System", "String")
+
+        /// Whether a string replacement turns newlines into `Environment.NewLine`, which its last
+        /// text argument then holds. `ReplaceLineEndings()` does so too, but tests of raw bytes may
+        /// use it, so only `HoldsPlatformNewline` counts it.
+        private func ConvertsToPlatformNewline(
+            call BoundCallOperationExpression,
+            sources Dictionary[Symbol, List[BoundExpression]]
+        ) bool {
+            let index = if call.CalledFunction.Name == "Replace" { 1 } else { 0 }
+            return call.Arguments.Length > index && HoldsPlatformNewline(call.Arguments[index], sources)
+        }
+
+        private func HoldsPlatformNewline(
+            text BoundExpression,
+            sources Dictionary[Symbol, List[BoundExpression]]
+        ) bool -> HoldsPlatformNewline(text, sources, HashSet[Symbol](SymbolEqualityComparer.Default))
+
+        /// Whether [`text`](paramref) is built with `Environment.NewLine`. A conversion that names it
+        /// does not count, because it is reported itself. O(n) time in the expression and its locals.
+        private func HoldsPlatformNewline(
+            text BoundExpression,
+            sources Dictionary[Symbol, List[BoundExpression]],
+            visited HashSet[Symbol]
+        ) bool {
+            let value = Unwrap(text)
+            if value is BoundPropertyReferenceOperationExpression property {
+                let referenced = property.ReferencedProperty
+                return referenced != nil &&
+                    referenced.Name == "NewLine" &&
+                    IsType(referenced.ContainingType, "System", "Environment")
+            }
+            if value is BoundBinaryOperationExpression binary {
+                return HoldsPlatformNewline(binary.Left, sources, visited) ||
+                    HoldsPlatformNewline(binary.Right, sources, visited)
+            }
+            if value is BoundInterpolatedStringExpression interpolated {
+                for part in interpolated.Parts {
+                    let hole = part.Value
+                    if hole != nil && HoldsPlatformNewline(hole, sources, visited) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if value is BoundVariableExpression variable {
+                return AllSources(
+                    variable.Variable,
+                    sources,
+                    visited,
+                    (source BoundExpression) -> HoldsPlatformNewline(source, sources, visited)
+                )
+            }
+            if value is BoundFieldAccessExpression field {
+                return NamesPlatformNewline(field.Field)
+            }
+            if value is BoundCallOperationExpression call {
+                switch call.CalledFunction.Name {
+                    case "ReplaceLineEndings" {
+                        return call.Arguments.IsEmpty
+                    }
+                    case "Join", "Concat", "GetBytes" {
+                        return AnyHoldsPlatformNewline(call.Arguments, sources, visited)
+                    }
+                }
+            }
+            return value is BoundArrayCreationExpression array &&
+                AnyHoldsPlatformNewline(array.Elements, sources, visited)
+        }
+
+        private func AnyHoldsPlatformNewline(
+            texts ImmutableArray[BoundExpression],
+            sources Dictionary[Symbol, List[BoundExpression]],
+            visited HashSet[Symbol]
+        ) bool {
+            for text in texts {
+                if HoldsPlatformNewline(text, sources, visited) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /// Whether [`field`](paramref) is a string whose initializer names `NewLine`. The initializer is a body of
+        /// its own, so only its syntax can be read here.
+        private func NamesPlatformNewline(field FieldSymbol) bool {
+            let initializer = (field.Declaration as FieldDeclarationSyntax)?.Initializer
+            if initializer == nil || field.Type != TypeSymbol.String {
+                return false
+            }
+            for node in initializer.DescendantNodesAndSelf() {
+                if node is NameExpressionSyntax name && name.IdentifierToken.Text == "NewLine" {
+                    return true
+                }
+            }
+            return false
         }
 
         /// Whether [`expected`](paramref) is a constant string that holds `\n`: a literal, a
