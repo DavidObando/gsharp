@@ -650,12 +650,15 @@ class Conversion {
         /// @param to The target type.
         /// @param allowStructuralProjection Whether structural projection is eligible.
         /// @param allowExplicitReference Whether checked reference downcasts are eligible.
+        /// @param areReferences Whether the caller knows that both are reference types. None is an enum then, and the bases
+        /// of a class are not asked for it, because one of them can be in a missing assembly.
         /// @returns The classified conversion.
         internal func ClassifyCore(
             from TypeSymbol?,
             to TypeSymbol?,
             allowStructuralProjection bool,
-            allowExplicitReference bool = true
+            allowExplicitReference bool = true,
+            areReferences bool = false
         ) Conversion {
             var from = ConversionMetadataHelpers.StripModifiers(from)
             var to = ConversionMetadataHelpers.StripModifiers(to)
@@ -1653,7 +1656,7 @@ class Conversion {
             // another. Mirrors C# §10.2.4: every enum⇄numeric direction is an
             // explicit conversion (even enum→its own underlying), since enum
             // identity is intentionally distinct from the integral identity.
-            if TryClassifyEnumConversion(from, to, out var enumConversion) {
+            if !areReferences && TryClassifyEnumConversion(from, to, out var enumConversion) {
                 return enumConversion
             }
             // ADR-0044 numeric lattice. Both operands must be CLR primitives in
@@ -2720,7 +2723,7 @@ class Conversion {
                 !IsReferenceLikeTarget(referenceTo) {
                 return false
             }
-            let conversion = ClassifyNonStructural(from, to)
+            let conversion = ClassifyCore(from, to, allowStructuralProjection: false, areReferences: true)
             return conversion.Exists &&
                 conversion.IsImplicit &&
                 !conversion.IsStructuralProjection &&
@@ -2734,7 +2737,8 @@ class Conversion {
         }
 
         internal func IsRepresentationPreservingImplicit(source TypeSymbol, target TypeSymbol) bool {
-            let conversion = Classify(source, target)
+            let areReferences = IsReferenceLikeTarget(source) && IsReferenceLikeTarget(target)
+            let conversion = ClassifyCore(source, target, allowStructuralProjection: true, areReferences: areReferences)
             if conversion.IsIdentity {
                 return true
             }
@@ -2742,8 +2746,7 @@ class Conversion {
                 !conversion.IsImplicit ||
                 conversion.IsStructuralProjection ||
                 conversion.RequiresPlatformNilCheck ||
-                !IsReferenceLikeTarget(source) ||
-                !IsReferenceLikeTarget(target) {
+                !areReferences {
                 return false
             }
             return ProvesNominalReference(source, target)
@@ -7309,7 +7312,8 @@ class Conversion {
                 source,
                 target,
                 allowStructuralProjection: true,
-                allowExplicitReference: false
+                allowExplicitReference: false,
+                areReferences: true
             )
             return conversion.Exists &&
                 conversion.IsImplicit &&
@@ -8908,7 +8912,7 @@ class Conversion {
             if !IsReferenceLikeTarget(fromReturn) || !IsReferenceLikeTarget(toReturn) {
                 return false
             }
-            let conversion = ClassifyNonStructural(fromReturn, toReturn)
+            let conversion = ClassifyCore(fromReturn, toReturn, allowStructuralProjection: false, areReferences: true)
             return conversion.Exists && conversion.IsImplicit
         }
 
