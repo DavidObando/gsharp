@@ -2762,6 +2762,14 @@ do the same for a single expression. Both `checked` and `unchecked` are
 forms when immediately followed by `{` or `(` respectively; a bare identifier
 named `checked` used as an ordinary value is unaffected.
 
+Checked arithmetic keeps the operator's usual result type. For example, adding
+two `uint8` operands produces a `uint8` and throws `OverflowException` if the
+result cannot fit. This also applies when a lifted operator has non-nil operands
+or a compound arithmetic assignment writes back to its target. Shift operators,
+and shift assignments to `int8`, `uint8`, `int16`, and `uint16` targets, still
+truncate. A checked `char <<= n` throws if the result does not fit in `char`. An inner `unchecked` context restores
+unchecked arithmetic within an enclosing `checked` context.
+
 ```ebnf
 CheckedStmt       ::= ('checked' | 'unchecked') Block
 CheckedExpression ::= ('checked' | 'unchecked') '(' Expression ')'
