@@ -2610,7 +2610,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} &&
@@ -2916,7 +2917,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = FinishUserCompoundIncrement(
@@ -3011,7 +3013,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = if syntax.IsIncrementDecrement {
@@ -3321,7 +3324,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return if syntax.IsIncrementDecrement {
@@ -3616,7 +3620,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 return FinishUserCompoundIncrement(
@@ -3673,7 +3678,8 @@ internal partial class ExpressionBinder {
                     syntax.OperatorToken.Kind,
                     compoundTarget,
                     boundRhs,
-                    syntax.Value.Location
+                    syntax.Value.Location,
+                    syntax.IsIncrementDecrement
                 )
                 if userPropCompound != nil {
                     return if syntax.IsIncrementDecrement {
@@ -3917,7 +3923,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return FinishUserCompoundIncrement(syntax, compoundTarget, userCompound, previousDeclaration, previousValue)
