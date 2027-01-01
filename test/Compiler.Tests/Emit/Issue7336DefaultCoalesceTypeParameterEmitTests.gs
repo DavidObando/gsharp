@@ -6,9 +6,13 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Diagnostics
 import System.IO
+import System.Linq
 import Xunit
 
 /// Issue #7336: in `(c ? default : v) ?? w` with `v` of a type parameter, an argument typed `default`
@@ -78,6 +82,23 @@ func Main() {
     H[int32]().Run(true, 2, 9)
 }`
         Assert.Equal("0;0;0;", CompileAndRun(source))
+    }
+
+    /// The second binding must not report the warnings of the first again, at a site that has no
+    /// argument snapshot either.
+    @Fact
+    func SecondBinding_ReportsAWarningOnce() {
+        let source = `package P7336Warning
+class H[T] {
+    func Run(v T, w T) {
+        var s = "a"
+        let t (object, int32) = ((s!! == "a" ? default : v) ?? w, 1)
+    }
+}
+`
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source)))
+        let diagnostics = compilation.GlobalScope.Diagnostics.Concat(compilation.BoundProgram.Diagnostics)
+        Assert.Equal(1, diagnostics.Count((d) -> d.Id == "GS0536"))
     }
 
     shared {

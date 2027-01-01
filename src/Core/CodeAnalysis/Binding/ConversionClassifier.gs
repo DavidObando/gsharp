@@ -5124,6 +5124,7 @@ internal class ConversionClassifier {
             targetType == TypeSymbol.Void ||
             TypeSymbol.ContainsTypeParameter(targetType) ||
             value is BoundErrorExpression ||
+            value.Type == targetType ||
             !(value.Syntax is ExpressionSyntax syntax) ||
             !(FindSiblingTypedDefaultCoalesce(syntax) is {} coalesce) ||
             !Conversion.Classify(value.Type, targetType).IsImplicit {
@@ -5133,11 +5134,15 @@ internal class ConversionClassifier {
         binderCtx.SiblingTypedDefaultCoalesces.Remove(coalesce)
         try {
             let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntax, targetType)
-            rebound = if rebindDeferredArgumentWithSnapshot != nil {
-                rebindDeferredArgumentWithSnapshot(syntax, rebind)
-            } else {
-                rebind()
-            }
+            // Where no argument snapshot exists, the first binding's warnings are still there.
+            rebound = Diagnostics.SuppressDuplicateDiagnosticsIn(
+                syntax.Location,
+                () -> if rebindDeferredArgumentWithSnapshot != nil {
+                    rebindDeferredArgumentWithSnapshot(syntax, rebind)
+                } else {
+                    rebind()
+                }
+            )
         } finally {
             binderCtx.SiblingTypedDefaultCoalesces.Add(coalesce)
         }
