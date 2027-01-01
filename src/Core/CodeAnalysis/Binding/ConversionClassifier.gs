@@ -1196,6 +1196,22 @@ internal class ConversionClassifier {
                 rebind()
             }
         }
+        if (
+            expression is BoundBinaryExpression ||
+                expression is BoundConditionalExpression ||
+                expression is BoundBlockExpression ||
+                expression is BoundSwitchExpression
+        ) &&
+            type != nil &&
+            type != TypeSymbol.Error &&
+            type != TypeSymbol.Void &&
+            !TypeSymbol.ContainsTypeParameter(type) &&
+            expression.Type != TypeSymbol.Error &&
+            expression.Type != type &&
+            Conversion.Classify(expression.Type, type).IsImplicit &&
+            RetargetSiblingDefault(expression, type) is {} retargeted {
+            return retargeted
+        }
         // Issue #1018: a throw-expression has the bottom (`never`) type and is
         // implicitly convertible to any target. Return it unwrapped — there is
         // no value to convert, and wrapping it in a BoundConversionExpression
@@ -5132,6 +5148,114 @@ internal class ConversionClassifier {
             return true
         }
         return false
+    }
+
+    /// Issue #7336: `(c ? default : v) ?? w` without a target types `default` from `v`. When `v`
+    /// has a type parameter type, that is a zero for a value type argument, but a target such as
+    /// `object` makes it nil. This pushes such a target into the bound `??`, as if its operands were
+    /// bound with the target: they convert before the nil test, and their bare `default` is nil. The tree is rewritten, not bound again: the names,
+    /// narrowings and diagnostics of the first binding stay as they are.
+    /// @param value The bound value to convert.
+    /// @param target The type that the value converts to.
+    /// @param inCoalesce Whether [`value`](paramref) is an operand of a `??`. A `default` outside a
+    /// `??` keeps the type of its sibling.
+    /// @returns The value with the type of the target, or `nil` when no such `??` supplies the value.
+    private func RetargetSiblingDefault(
+        value BoundExpression,
+        target TypeSymbol,
+        inCoalesce bool = false
+    ) BoundExpression? {
+        switch value {
+            case bare is BoundDefaultExpression when inCoalesce &&
+                bare.Syntax is DefaultExpressionSyntax{TypeClause: nil} &&
+                bare.Type.UnwrapAnyNullability() is TypeParameterSymbol {
+                return bare.WithType(target)
+            }
+            case coalesce is BoundBinaryExpression when coalesce.Op.Kind == BoundBinaryOperatorKind.NullCoalesce {
+                let nilable = MakeNilable(target)
+                let newLeft = RetargetSiblingDefault(coalesce.Left, nilable, true)
+                let newRight = RetargetSiblingDefault(coalesce.Right, target, true)
+                if newLeft == nil && newRight == nil {
+                    return nil
+                }
+                let left = newLeft ?? ConvertOperand(coalesce.Left, nilable)
+                let right = newRight ?? ConvertOperand(coalesce.Right, target)
+                return BoundBinaryExpression(
+                    coalesce.Syntax,
+                    left,
+                    BoundBinaryOperator.MakeNullCoalesce(left.Type, right.Type, target),
+                    right,
+                    coalesce.IsChecked
+                )
+            }
+            case conditional is BoundConditionalExpression {
+                let whenTrue = RetargetSiblingDefault(conditional.WhenTrue, target, inCoalesce)
+                let whenFalse = RetargetSiblingDefault(conditional.WhenFalse, target, inCoalesce)
+                if whenTrue == nil && whenFalse == nil {
+                    return nil
+                }
+                return BoundConditionalExpression(
+                    conditional.Syntax,
+                    conditional.Condition,
+                    whenTrue ?? ConvertOperand(conditional.WhenTrue, target),
+                    whenFalse ?? ConvertOperand(conditional.WhenFalse, target),
+                    target
+                )
+            }
+            case block is BoundBlockExpression when !block.IsSyntheticCapture {
+                let tail = RetargetSiblingDefault(block.Expression, target, inCoalesce)
+                return if tail == nil { nil } else { RetargetBlock(block, tail) }
+            }
+            case switchExpression is BoundSwitchExpression {
+                let results = switchExpression
+                    .Arms
+                    .Select((arm BoundSwitchExpressionArm) -> RetargetSiblingDefault(arm.Result, target, inCoalesce))
+                    .ToArray()
+                if results.All((result BoundExpression?) -> result == nil) {
+                    return nil
+                }
+                let arms = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](results.Length)
+                for var i = 0; i < results.Length; i++ {
+                    let arm = switchExpression.Arms[i]
+                    arms.Add(
+                        BoundSwitchExpressionArm(
+                            arm.Syntax,
+                            arm.Pattern,
+                            arm.Guard,
+                            results[i] ?? ConvertOperand(arm.Result, target)
+                        )
+                    )
+                }
+                return BoundSwitchExpression(
+                    switchExpression.Syntax,
+                    switchExpression.Discriminant,
+                    arms.MoveToImmutable(),
+                    target
+                )
+            }
+            default {
+                return nil
+            }
+        }
+    }
+
+    private func RetargetBlock(block BoundBlockExpression, tail BoundExpression) BoundExpression ->
+    BoundBlockExpression(block.Syntax, block.Statements, tail){
+        CapturedIndexExpression = block.CapturedIndexExpression,
+        ParamsAddCarrierElements = block.ParamsAddCarrierElements
+    }
+
+    private func MakeNilable(type TypeSymbol) TypeSymbol -> if type.AdmitsNil {
+        type
+    } else {
+        cast[TypeSymbol](NullableTypeSymbol.Get(type))
+    }
+
+    private func ConvertOperand(value BoundExpression, target TypeSymbol) BoundExpression ->
+    if value.Type == target || value.Type == TypeSymbol.Never {
+        value
+    } else {
+        BindConversion(value.Syntax?.Location ?? default(TextLocation), value, target, trackNarrowing: false)
     }
 
     /// Issue #4400 (ADR-0060 amendment): binds an argument written WITHOUT a
