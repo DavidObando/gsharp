@@ -9105,6 +9105,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     // An identity or widening reference conversion cannot make a non-null value nil.
+    // Quoted code is excluded: a cast would replace the TypeAs node of the tree.
     internal func IsNonNullReferenceAsConversion(expression BinaryExpressionSyntax, model SemanticModel) bool {
         let operand = Unwrap(expression.Left, unwrapSuppressions: true)
         let source = TranslationContext.GetRawCSharpExpressionType(model, operand, RawRoslynTypeReason.PrePassAnalysis)
@@ -9119,7 +9120,35 @@ internal shared class ObliviousNullabilityAnalyzer {
         let conversion = model.Compilation.ClassifyConversion(source, target)
         return conversion.IsImplicit &&
             (conversion.IsReference || conversion.IsIdentity) &&
-            (operand is BaseObjectCreationExpressionSyntax || TranslationContext.IsFlowNonNull(model, operand))
+            (operand is BaseObjectCreationExpressionSyntax || TranslationContext.IsFlowNonNull(model, operand)) &&
+            !IsQuotedCode(expression, model)
+    }
+
+    private func IsQuotedCode(node SyntaxNode, model SemanticModel) bool {
+        var inQuery = false
+        for ancestor in node.Ancestors() {
+            if ancestor is AnonymousFunctionExpressionSyntax lambda &&
+                CSharpTypeMapper.IsExpressionTreeType(
+                    TranslationContext.GetRawCSharpConvertedType(model, lambda, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
+                return true
+            }
+            inQuery = inQuery || ancestor is QueryExpressionSyntax
+        }
+        if !inQuery {
+            return false
+        }
+        // Roslyn represents quoted query selectors as implicit anonymous functions.
+        for var operation = model.GetOperation(node); operation != nil; operation = operation?.Parent {
+            if operation is IAnonymousFunctionOperation &&
+                operation.Parent is IConversionOperation conversion &&
+                CSharpTypeMapper.IsExpressionTreeType(
+                    TranslationContext.GetRawCSharpOpType(conversion, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
+                return true
+            }
+        }
+        return false
     }
 
     // Syntactic prefilter for a forwarding edge: a bare identifier that names a
