@@ -429,6 +429,10 @@ partial class Adr0186PlatformTypeBindingTests {
     @InlineData("    Ob.NilNest().Prop = \"x\"", "a property-write receiver")
     @InlineData("    let alias List[string?] = Ob.NilStrings()", "a container whose OUTER type is platform-wrapped")
     @InlineData("    throw Ob.NilException()", "a 'throw' operand")
+    @InlineData(
+        "    let text string? = nil\n    Console.WriteLine(text ?? throw Ob.NilException())",
+        "the operand of a 'throw' expression"
+    )
     @InlineData(`    lock Ob.NilLockTarget() {
         Console.WriteLine(1)
     }`, "a 'lock' subject")

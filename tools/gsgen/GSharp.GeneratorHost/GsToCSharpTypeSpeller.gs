@@ -36,6 +36,11 @@ class GsToCSharpTypeSpeller {
     /// @returns A parseable C# type spelling.
     func Spell(type TypeSymbol?) string -> SpellCore(type, eraseReferenceNullability: false, recordFallback: true)
 
+    internal func SpellTypeOfOperand(type TypeSymbol) string -> Spell(type.StripTopLevelReferenceNullability())
+
+    internal func SpellRuntimeTypeOfOperand(type Type) string ->
+    ImportedSymbolQueries.SpellLegacyClrType(type, FallbackType, Fallback, typeOfOperand: true)
+
     private func SpellCore(type TypeSymbol?, eraseReferenceNullability bool, recordFallback bool) string {
         switch type {
             case nil {

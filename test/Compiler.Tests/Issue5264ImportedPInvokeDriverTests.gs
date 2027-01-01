@@ -16,6 +16,44 @@ import System.Text.RegularExpressions
 import Xunit
 
 class Issue5264ImportedPInvokeDriverTests {
+    @Fact
+    func ExplicitCustomMarshallerPassesObjectToNative() {
+        using let fixture = CSharpFixture(`
+using System;
+using System.Runtime.InteropServices;
+namespace Probe;
+public sealed class TextMarshaller : ICustomMarshaler
+{
+    public static ICustomMarshaler GetInstance(string cookie) => new TextMarshaller();
+    public IntPtr MarshalManagedToNative(object value) => Marshal.StringToCoTaskMemUTF8((string)value);
+    public void CleanUpNativeData(IntPtr value) => Marshal.FreeCoTaskMem(value);
+    public object MarshalNativeToManaged(IntPtr value) => throw new NotSupportedException();
+    public void CleanUpManagedData(object value) { }
+    public int GetNativeDataSize() => -1;
+}
+`, assemblyName: "ProbeMarshalling")
+        let nativeLibrary = if RuntimeInformation.IsOSPlatform(OSPlatform.Windows) { "msvcrt" } else { "libc" }
+        let source = `package Consumer
+import System
+import System.Runtime.InteropServices
+import Probe
+@DllImport("LIBRARY", EntryPoint: "strlen", CallingConvention: CallingConvention.Cdecl)
+func Length(@MarshalAs(UnmanagedType.CustomMarshaler, MarshalTypeRef: typeof(TextMarshaller)) value Object) nuint;
+`.Replace("LIBRARY", nativeLibrary)
+        let output = Compile(fixture.DirectoryPath, "ObjectConsumer", source, fixture.AssemblyPath)
+        Assert.True(output.ExitCode == 0, output.Diagnostics)
+        IlVerifier.Verify(output.OutputPath, additionalReferences: []string{fixture.AssemblyPath})
+        let assembly = EmittedFixture.Load(output.OutputPath)
+        let method = assembly
+            .GetTypes()
+            .SelectMany(
+                (type Type) ->
+                type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            )
+            .Single((method MethodInfo) -> method.Name == "Length")
+        Assert.Equal(nuint(6), method.Invoke(nil, []object? {"native"}))
+    }
+
     @Theory
     @InlineData("DllImport")
     @InlineData("LibraryImport")

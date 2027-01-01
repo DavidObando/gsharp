@@ -100,7 +100,7 @@ internal shared class VariadicCarriers {
                 )
         )
 
-    internal func CanUseClrParamsArrayView(source TypeSymbol, target TypeSymbol) bool {
+    internal func CanUseClrParamsArrayView(source TypeSymbol, target TypeSymbol, parameter ParameterInfo? = nil) bool {
         if target.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
             source.ReferenceNullability != ReferenceNullabilityKind.NotNull ||
             Conversion.OneDimensionalArrayElement(source.StripTopLevelReferenceNullability()) is not{} sourceElement ||
@@ -109,7 +109,7 @@ internal shared class VariadicCarriers {
         }
         let elementConversion = Conversion.Classify(sourceElement, targetElement)
         // A normal-form CLR params argument can use the covariant array view.
-        return elementConversion.IsImplicit &&
+        if elementConversion.IsImplicit &&
             !elementConversion.RequiresPlatformNilCheck &&
             (
                 IsExactArraySpanAlternative(source, target) ||
@@ -122,7 +122,16 @@ internal shared class VariadicCarriers {
                             Conversion.IsReferenceLikeTarget(targetElement.StripToBareShape()) &&
                             Conversion.HasClrArgumentRuntimeRelation(sourceElement, targetElement)
                     )
-            )
+            ) {
+            return true
+        }
+        // An oblivious nested array can have the same CLI signature without an element conversion.
+        return parameter != nil &&
+            !ClrNullability.GetOpenParameterDefinition(parameter).ParameterType.ContainsGenericParameters &&
+            Conversion.ContainsPlatformTypeInStructure(target) &&
+            !Conversion.IsRejectedFixedArrayShapeMismatch(source, target) &&
+            !ConversionClassifier.IsContainerNullabilityRejection(source, target) &&
+            ConversionMetadataHelpers.SymbolMatchesReflectionType(source, parameter.ParameterType)
     }
 
     internal func CompareImplicitArraySpanTargets(left TypeSymbol, right TypeSymbol) int32 {

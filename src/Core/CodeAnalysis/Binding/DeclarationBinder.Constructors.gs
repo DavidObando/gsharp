@@ -277,7 +277,8 @@ internal partial class DeclarationBinder {
                         importedBaseType,
                         boundArguments,
                         location,
-                        argumentSyntax
+                        argumentSyntax,
+                        argumentList: baseArguments
                     )
                 } else {
                     gsharpInit = ResolveGSharpBaseConstructor(
@@ -290,7 +291,8 @@ internal partial class DeclarationBinder {
                         ),
                         boundArguments,
                         location,
-                        argumentSyntax
+                        argumentSyntax,
+                        argumentList: baseArguments
                     )
                 }
                 ReportInitializerDiagnostics(clrInit ?? gsharpInit)
@@ -320,8 +322,13 @@ internal partial class DeclarationBinder {
         boundArguments ImmutableArray[BoundExpression].Builder,
         location TextLocation,
         argSyntax((int32) -> ExpressionSyntax)? = nil,
-        substituteCallerInfo bool = true
+        substituteCallerInfo bool = true,
+        argumentList SeparatedSyntaxList[ExpressionSyntax]? = nil
     ) BaseConstructorInitializer? {
+        var argumentNames = default(ImmutableArray[string])
+        if argumentList != nil && !overloads.TryAnalyzeCallArgumentLayout(argumentList, out _, out argumentNames) {
+            return nil
+        }
         let visibleConstructors = List[ConstructorInfo]()
         let includeInternal = binderCtx.CanAccessInternalMembers(clrBase.Assembly)
         for constructor in ClrTypeUtilities.SafeGetConstructors(
@@ -336,10 +343,12 @@ internal partial class DeclarationBinder {
         let refCompatibleCtors = visibleConstructors
             .Where((ctor ConstructorInfo) -> IsCompatibleClrBaseRefArguments(ctor, boundArguments))
             .ToArray()
-        if refCompatibleCtors.Length > 0 {
+        if argumentNames.IsDefault && refCompatibleCtors.Length > 0 {
             ctors = refCompatibleCtors
         }
-        RebindDeferredArgumentsWithCommonClrTargets(ctors, boundArguments, importedBaseType)
+        if argumentNames.IsDefault {
+            RebindDeferredArgumentsWithCommonClrTargets(ctors, boundArguments, importedBaseType)
+        }
         let argTypes = [boundArguments.Count]Type?
         var argsAllTyped = true
         for var i = 0; i < boundArguments.Count; i++ {
@@ -370,14 +379,13 @@ internal partial class DeclarationBinder {
             // Issue #1812: a `: base($"...")` argument to an imported CLR base
             // constructor is convertible to an IFormattable/FormattableString
             // (or interpolated-string-handler) parameter just like any other
-            // CLR call site, so mark which positional arguments are
-            // interpolated-string literals (base-ctor arguments are always
-            // positional, never named).
+            // CLR call site, so mark which source arguments are interpolated-string literals.
             let interpolatedStringArgs = ComputeInterpolatedStringArgFlags(argSyntax, boundArguments.Count)
             let ResolveBaseConstructor = (requireSubstitution bool) -> ClrOverloadResolution.Resolve[ConstructorInfo](
                 ctors,
                 argTypes,
                 interpolatedStringArgs: interpolatedStringArgs,
+                argumentNames: if argumentNames.IsDefault { nil } else { argumentNames },
                 constantNarrowingArgumentCheck: ExpressionBinder.MakeConstantNarrowingArgumentCheck(boundArguments),
                 structuralProjectionArgumentCheck: ExpressionBinder.MakeStructuralProjectionArgumentCheck(
                     boundArguments,
@@ -415,6 +423,19 @@ internal partial class DeclarationBinder {
                     return nil
                 }
                 default {
+                    if resolution.MissingArgumentHierarchyType != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                            resolution.MissingArgumentHierarchyType,
+                            $scope.References,
+                            out var missingArgumentBase
+                        ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            location,
+                            missingArgumentBase.TypeName,
+                            missingArgumentBase.AssemblyName
+                        )
+                        return nil
+                    }
                     if importedBaseType != nil {
                         // The erased candidate supplies a diagnostic target only.
                         let erased = ResolveBaseConstructor(false)
@@ -425,6 +446,10 @@ internal partial class DeclarationBinder {
             }
         }
         if bestCtor == nil {
+            if !argumentNames.IsDefault {
+                Diagnostics.ReportNoMatchingBaseConstructor(location, clrBase.Name, boundArguments.Count)
+                return nil
+            }
             if boundArguments.Count == 1 && TypeSymbol.ContainsNullLiteralType(boundArguments[0].Type) {
                 let matching = ctors.Where((ctor ConstructorInfo) -> AcceptsArgumentCount(ctor, 1)).Take(2).ToArray()
                 if matching.Length == 1 &&
@@ -580,6 +605,42 @@ internal partial class DeclarationBinder {
             }
             return nil
         }
+        let ctorParams = bestCtor.GetParameters()
+        var sourceToParameter = default(ImmutableArray[int32])
+        if !argumentNames.IsDefault {
+            if !ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                bestCtor,
+                boundArguments.Count,
+                argumentNames,
+                isExpanded,
+                out var mapping
+            ) {
+                Diagnostics.ReportNoMatchingBaseConstructor(location, clrBase.Name, boundArguments.Count)
+                return nil
+            }
+            if isExpanded {
+                for var i = 0; i < mapping.Length; i++ {
+                    if mapping[i] == ctorParams.Length - 1 && argumentNames[i] != nil {
+                        Diagnostics.ReportNoMatchingBaseConstructor(argLocation(i), clrBase.Name, boundArguments.Count)
+                        return nil
+                    }
+                }
+            }
+            sourceToParameter = ImmutableArray.Create(mapping)
+        }
+        let SourceIndexAt = (parameterIndex int32) -> if sourceToParameter.IsDefault {
+            if parameterIndex < boundArguments.Count {
+                parameterIndex
+            } else {
+                -1
+            }
+        } else {
+            sourceToParameter.IndexOf(parameterIndex)
+        }
+        let ParameterSyntaxAt = (parameterIndex int32) -> {
+            let sourceIndex = SourceIndexAt(parameterIndex)
+            return if sourceIndex >= 0 { argSyntax?(sourceIndex) } else { default(ExpressionSyntax?) }
+        }
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
             bestCtor,
             out var unsupportedBaseCtor,
@@ -596,33 +657,30 @@ internal partial class DeclarationBinder {
         // resolution has selected `bestCtor`, re-lower each interpolated-string
         // `: base(...)` argument whose chosen parameter is
         // IFormattable/FormattableString-shaped to
-        // FormattableStringFactory.Create(...). Base-ctor arguments are always
-        // positional (no named-argument mapping), so parameter index == argument
-        // index. A no-op (and safe) when the caller has no
+        // FormattableStringFactory.Create(...). A no-op (and safe) when the caller has no
         // bindInterpolatedStringAsFormattable delegate wired or no argSyntax was
         // supplied.
         if argSyntax != nil && bindInterpolatedStringAsFormattable != nil {
-            let bestCtorParams = bestCtor.GetParameters()
-            let limit = if isExpanded {
-                boundArguments.Count
-            } else {
-                Math.Min(boundArguments.Count, bestCtorParams.Length)
-            }
-            for var i = 0; i < limit; i++ {
-                let target = if isExpanded && i >= bestCtorParams.Length - 1 {
-                    ClrOverloadResolution.GetParamsElementClrType(
-                        bestCtorParams[bestCtorParams.Length - 1].ParameterType
-                    )
+            for var i = 0; i < boundArguments.Count; i++ {
+                let slot = if sourceToParameter.IsDefault {
+                    Math.Min(i, ctorParams.Length - 1)
                 } else {
-                    bestCtorParams[i].ParameterType
+                    sourceToParameter[i]
                 }
-                if argSyntax(i) is InterpolatedStringExpressionSyntax interpolated &&
+                let target = if isExpanded && slot == ctorParams.Length - 1 {
+                    ClrOverloadResolution.GetParamsElementClrType(ctorParams[slot].ParameterType)
+                } else {
+                    ctorParams[slot].ParameterType
+                }
+                if OverloadResolver.UnwrapNamedArgumentValue(
+                    argSyntax(i)
+                ) is InterpolatedStringExpressionSyntax interpolated &&
                     target != nil &&
                     ClrOverloadResolution.IsFormattableStringTarget(target) {
                     let rebound = bindInterpolatedStringAsFormattable!!(interpolated, nil)
                     if isExpanded &&
-                        i >= bestCtorParams.Length - 1 &&
-                        VariadicCarriers.IsAddCollection(bestCtorParams[^1].ParameterType) {
+                        slot == ctorParams.Length - 1 &&
+                        VariadicCarriers.IsAddCollection(ctorParams[^1].ParameterType) {
                         rebound.ImplicitConversionOperand = boundArguments[i]
                     }
                     boundArguments[i] = rebound
@@ -646,7 +704,6 @@ internal partial class DeclarationBinder {
         // Issue #306 (item 2): honor `ref`/`out`/`in` base-constructor parameters.
         // For a by-ref parameter the bound argument must already be an address-of
         // expression (`&x`); the emitter forwards the address rather than a value.
-        let ctorParams = bestCtor.GetParameters()
         let baseCtorCandidates = List[MethodBase](ctors.Length)
         for baseCtor in ctors {
             baseCtorCandidates.Add(baseCtor)
@@ -667,7 +724,17 @@ internal partial class DeclarationBinder {
         // positional arguments into a synthesised slice/array first. The fixed
         // leading parameters and the synthesised array slot then go through the
         // same per-parameter ref/conversion loop as the normal-form path.
-        let suppliedArgumentCount = boundArguments.Count
+        let baseCtorCallerInfoForLoop = if substituteCallerInfo {
+            CallerInfo.ForPositionalClrCall(
+                location,
+                getCurrentFunction(),
+                ctorParams,
+                ParameterSyntaxAt,
+                ctorParams.Length
+            )
+        } else {
+            default(CallerInfoContext)
+        }
         var orderedArgs ImmutableArray[BoundExpression]
         if isExpanded {
             let paramsIndex = ctorParams.Length - 1
@@ -715,26 +782,16 @@ internal partial class DeclarationBinder {
                 packed.Add(VariadicCarriers.KeepOriginalAddElement(paramArrayType, boundArguments[srcIndex], element))
             }
             let arrayExpr = BoundArrayCreationExpression(syntax: nil, sliceType, packed.MoveToImmutable())
-            let baseCtorCallerInfo = if substituteCallerInfo {
-                CallerInfo.ForPositionalClrCall(
-                    location,
-                    getCurrentFunction(),
-                    ctorParams,
-                    argSyntax,
-                    boundArguments.Count
-                )
-            } else {
-                default(CallerInfoContext)
-            }
             let expandedBuilder = ImmutableArray.CreateBuilder[BoundExpression](ctorParams.Length)
             for var i = 0; i < paramsIndex; i++ {
+                let sourceIndex = SourceIndexAt(i)
                 expandedBuilder.Add(
-                    if i < boundArguments.Count {
-                        boundArguments[i]
+                    if sourceIndex >= 0 {
+                        boundArguments[sourceIndex]
                     } else {
                         ConversionClassifier.CreateOptionalDefaultArgument(
                             ctorParams[i],
-                            callerInfo: baseCtorCallerInfo
+                            callerInfo: baseCtorCallerInfoForLoop
                         )
                     }
                 )
@@ -752,7 +809,7 @@ internal partial class DeclarationBinder {
                 )
             )
             orderedArgs = expandedBuilder.MoveToImmutable()
-        } else {
+        } else if sourceToParameter.IsDefault {
             // Issue #3984 (review): a constructor selected with OMITTED optional
             // parameters supplies fewer arguments than it has parameters, and
             // the per-parameter loop below walks the parameters. Materialize the
@@ -764,42 +821,38 @@ internal partial class DeclarationBinder {
             orderedArgs = ConversionClassifier.AppendOmittedOptionalArguments(
                 boundArguments.ToImmutable(),
                 ctorParams,
-                callerInfo: if substituteCallerInfo {
-                    CallerInfo.ForPositionalClrCall(
-                        location,
-                        getCurrentFunction(),
-                        ctorParams,
-                        argSyntax,
-                        boundArguments.Count
-                    )
-                } else {
-                    default(CallerInfoContext)
-                }
-            )
-        }
-        let baseCtorCallerInfoForLoop = if substituteCallerInfo {
-            CallerInfo.ForPositionalClrCall(
-                location,
-                getCurrentFunction(),
-                ctorParams,
-                argSyntax,
-                suppliedArgumentCount
+                callerInfo: baseCtorCallerInfoForLoop
             )
         } else {
-            default(CallerInfoContext)
+            let namedBuilder = ImmutableArray.CreateBuilder[BoundExpression](ctorParams.Length)
+            for var i = 0; i < ctorParams.Length; i++ {
+                let sourceIndex = SourceIndexAt(i)
+                namedBuilder.Add(
+                    if sourceIndex >= 0 {
+                        boundArguments[sourceIndex]
+                    } else {
+                        ConversionClassifier.CreateOptionalDefaultArgument(
+                            ctorParams[i],
+                            callerInfo: baseCtorCallerInfoForLoop
+                        )
+                    }
+                )
+            }
+            orderedArgs = namedBuilder.MoveToImmutable()
         }
         let refKindsBuilder = ImmutableArray.CreateBuilder[RefKind](ctorParams.Length)
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](ctorParams.Length)
         for var i = 0; i < ctorParams.Length; i++ {
             // Synthesized defaults and params arrays have no source argument.
-            let argLoc = if (isExpanded && i == ctorParams.Length - 1) || i >= suppliedArgumentCount {
+            let sourceIndex = SourceIndexAt(i)
+            let argLoc = if (isExpanded && i == ctorParams.Length - 1) || sourceIndex < 0 {
                 location
             } else {
-                argLocation(i)
+                argLocation(sourceIndex)
             }
             let clrParamType = ctorParams[i].ParameterType
             if clrParamType.IsByRef {
-                if i >= boundArguments.Count &&
+                if sourceIndex < 0 &&
                     ConversionClassifier.IsImplicitInClrParameter(ctorParams[i]) &&
                     TryProjectSymbolicBaseInPointeeType(
                         openBaseCtorParams,
@@ -859,6 +912,11 @@ internal partial class DeclarationBinder {
                             }
                         )
                     )
+                    continue
+                }
+                if ConversionClassifier.IsPlainValueArgument(orderedArgs[i]) {
+                    Diagnostics.ReportArgumentMustBePassedByRef(argLoc, i + 1, clrBase.Name)
+                    convertedArgs.Add(BoundErrorExpression(orderedArgs[i].Syntax))
                     continue
                 }
                 if !IsCompatibleExplicitByRefBaseArgument(orderedArgs[i], refKind, out var explicitClrRefKind) {
@@ -973,7 +1031,7 @@ internal partial class DeclarationBinder {
             // the same recovery #1471 applies to an explicit `default`
             // argument, and the reason it matters is identical: `default(T)`
             // must reify over the real slot rather than lower to `ldnull`.
-            if symbolicTarget != nil && i >= suppliedArgumentCount {
+            if symbolicTarget != nil && sourceIndex < 0 {
                 orderedArg = ConversionClassifier.CreateOptionalDefaultArgument(
                     ctorParams[i],
                     parameterType: symbolicTarget,
@@ -981,8 +1039,22 @@ internal partial class DeclarationBinder {
                 )
             }
             if ClrOverloadResolution.IsParamsArrayParameter(ctorParams[i]) &&
-                VariadicCarriers.CanUseClrParamsArrayView(orderedArg.Type, targetType) {
+                VariadicCarriers.CanUseClrParamsArrayView(
+                    orderedArg.Type,
+                    targetType,
+                    if symbolicTarget == nil { ctorParams[i] } else { nil }
+                ) {
                 convertedArgs.Add(orderedArg)
+                continue
+            }
+            if orderedArg.Type != targetType &&
+                !conversions.ClassifyArgumentConversion(orderedArg, targetType).IsImplicit &&
+                conversions.TryApplyUserDefinedImplicitArgumentConversion(
+                    orderedArg,
+                    targetType,
+                    out var implicitArgument
+                ) {
+                convertedArgs.Add(implicitArgument)
                 continue
             }
             if conversions.TryRejectClrPlatformContainerArgument(
@@ -1004,10 +1076,23 @@ internal partial class DeclarationBinder {
                 convertedArgs.Add(conversions.BindConversion(argLoc, orderedArg, targetType))
             }
         }
-        return BaseConstructorInitializer(convertedArgs.ToImmutable(), bestCtor, refKindsBuilder.ToImmutable())
+        var finalArgs = convertedArgs.MoveToImmutable()
+        if !sourceToParameter.IsDefault &&
+            !TryPreserveBaseArgumentOrder(
+                finalArgs,
+                sourceToParameter,
+                location,
+                clrBase.Name,
+                out finalArgs,
+                isExpanded
+            ) {
+            return nil
+        }
+        return BaseConstructorInitializer(finalArgs, bestCtor, refKindsBuilder.ToImmutable())
     }
 
     private func BindConstructorInitializerArgument(syntax ExpressionSyntax) BoundExpression {
+        let syntax = OverloadResolver.UnwrapNamedArgumentValue(syntax)
         if ExpressionBinder.IsTargetDependentBlockArgumentSyntax(syntax) {
             return BoundErrorExpression(syntax)
         }
@@ -1021,6 +1106,58 @@ internal partial class DeclarationBinder {
         } finally {
             this.binderCtx.DeferTargetlessConditional = previous
         }
+    }
+
+    private func TryPreserveBaseArgumentOrder(
+        arguments ImmutableArray[BoundExpression],
+        mapping ImmutableArray[int32],
+        location TextLocation,
+        baseName string,
+        out ordered ImmutableArray[BoundExpression],
+        isExpanded bool = false
+    ) bool {
+        ordered = if isExpanded {
+            OverloadResolver.PreserveExpandedArgumentEvaluationOrder(arguments, mapping)
+        } else {
+            OverloadResolver.PreserveMappedArgumentEvaluationOrder(arguments, mapping)
+        }
+        if ordered.Equals(arguments) {
+            for var i = 1; i < mapping.Length; i++ {
+                if mapping[i - 1] > mapping[i] {
+                    Diagnostics.ReportNoMatchingBaseConstructor(location, baseName, mapping.Length)
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private func TryMapSourceBaseArguments(
+        argumentList SeparatedSyntaxList[ExpressionSyntax],
+        arguments ImmutableArray[BoundExpression],
+        parameters ImmutableArray[ParameterSymbol],
+        baseName string,
+        out mapping ImmutableArray[int32]
+    ) bool {
+        mapping = default(ImmutableArray[int32])
+        if !overloads.TryReorderUserCallArguments(
+            argumentList,
+            arguments,
+            parameters.Length,
+            (i int32) -> parameters[i].CallSiteName,
+            (i int32) -> parameters[i].HasExplicitDefaultValue,
+            baseName,
+            out var parameterSyntax,
+            out _
+        ) {
+            return false
+        }
+        let builder = ImmutableArray.CreateBuilder[int32](argumentList.Count)
+        for var i = 0; i < argumentList.Count; i++ {
+            builder.Add(Array.IndexOf(parameterSyntax, argumentList[i]))
+        }
+        mapping = builder.MoveToImmutable()
+        return true
     }
 
     /// Issue #4453: a `: base(...)` argument is code of the
@@ -1156,12 +1293,18 @@ internal partial class DeclarationBinder {
         boundArguments ImmutableArray[BoundExpression].Builder,
         location TextLocation,
         argSyntax((int32) -> ExpressionSyntax?)? = nil,
-        substituteCallerInfo bool = true
+        substituteCallerInfo bool = true,
+        argumentList SeparatedSyntaxList[ExpressionSyntax]? = nil
     ) BaseConstructorInitializer? {
         if baseClassSymbol == nil {
             Diagnostics.ReportNoMatchingBaseConstructor(location, derivedNameForDiag, boundArguments.Count)
             return nil
         }
+        var names = default(ImmutableArray[string])
+        if argumentList != nil && !overloads.TryAnalyzeCallArgumentLayout(argumentList, out _, out names) {
+            return nil
+        }
+        let namedList = if names.IsDefault { default(SeparatedSyntaxList[ExpressionSyntax]?) } else { argumentList }
         // Issue #1060: when the base class declares explicit `init(...)`
         // constructors, the `: base(args)` initializer must resolve against the
         // full overload set — every explicit init plus (when present) the
@@ -1179,7 +1322,9 @@ internal partial class DeclarationBinder {
                 boundArguments,
                 location,
                 argSyntax,
-                substituteCallerInfo
+                substituteCallerInfo,
+                namedList,
+                names
             )
         }
         let baseParams = baseClassSymbol.PrimaryConstructorParameters
@@ -1191,20 +1336,44 @@ internal partial class DeclarationBinder {
             Diagnostics.ReportNoMatchingBaseConstructor(location, baseClassSymbol.Name, boundArguments.Count)
             return nil
         }
+        var mapping = default(ImmutableArray[int32])
+        if namedList != nil {
+            let reported = Diagnostics.Count
+            if !TryMapSourceBaseArguments(
+                namedList,
+                boundArguments.ToImmutable(),
+                baseParams,
+                baseClassSymbol.Name,
+                out mapping
+            ) {
+                // The count check passes when a named argument fills an optional
+                // slot and leaves a required one empty. The mapping rejects that
+                // layout without a diagnostic.
+                if Diagnostics.Count == reported {
+                    Diagnostics.ReportNoMatchingBaseConstructor(location, baseClassSymbol.Name, boundArguments.Count)
+                }
+                return nil
+            }
+        }
+        let SourceIndexAt = (parameterIndex int32) -> if mapping.IsDefault {
+            parameterIndex
+        } else {
+            mapping.IndexOf(parameterIndex)
+        }
         let primaryBaseCallerInfo = if substituteCallerInfo {
             CallerInfo.ForPositionalUserCall(
                 location,
                 getCurrentFunction(),
                 baseParams,
-                (k int32) -> argSyntax?(k) ??
-                    (
-                        if k < boundArguments.Count {
-                            boundArguments[k].Syntax as ExpressionSyntax
-                        } else {
-                            default(ExpressionSyntax?)
-                        }
-                    ),
-                boundArguments.Count
+                (k int32) -> {
+                    let sourceIndex = SourceIndexAt(k)
+                    return if sourceIndex >= 0 && sourceIndex < boundArguments.Count {
+                        argSyntax?(sourceIndex) ?? (boundArguments[sourceIndex].Syntax as ExpressionSyntax)
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
+                },
+                baseParams.Length
             )
         } else {
             default(CallerInfoContext)
@@ -1212,16 +1381,17 @@ internal partial class DeclarationBinder {
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](baseParams.Length)
         for var i = 0; i < baseParams.Length; i++ {
             let parameter = baseParams[i]
-            if i >= boundArguments.Count {
+            let sourceIndex = SourceIndexAt(i)
+            if sourceIndex < 0 || sourceIndex >= boundArguments.Count {
                 convertedArgs.Add(
                     OverloadResolver.CreateOptionalUserDefaultArgument(parameter, parameter.Type, primaryBaseCallerInfo)
                 )
                 continue
             }
-            var argument = boundArguments[i]
+            var argument = boundArguments[sourceIndex]
             if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) {
-                argument = conversions.BindConversion(argLocation(i), argument, parameter.Type)
-                boundArguments[i] = argument
+                argument = conversions.BindConversion(argLocation(sourceIndex), argument, parameter.Type)
+                boundArguments[sourceIndex] = argument
             }
             if parameter.RefKind != RefKind.None && !IsImplicitInArgument(parameter, argument) {
                 if !IsCompatibleExplicitByRefBaseArgument(argument, parameter.RefKind, out _) ||
@@ -1234,7 +1404,7 @@ internal partial class DeclarationBinder {
                     return nil
                 }
                 let _ = conversions.CheckByRefArgumentStorage(
-                    argLocation(i),
+                    argLocation(sourceIndex),
                     parameter,
                     addressedType,
                     parameter.Type,
@@ -1265,13 +1435,18 @@ internal partial class DeclarationBinder {
             }
             convertedArgs.Add(
                 if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
-                    conversions.BindImplicitInArgument(argLocation(i), argument, parameter.Type, parameter)
+                    conversions.BindImplicitInArgument(argLocation(sourceIndex), argument, parameter.Type, parameter)
                 } else {
-                    conversions.BindConversion(argLocation(i), argument, parameter.Type)
+                    conversions.BindConversion(argLocation(sourceIndex), argument, parameter.Type)
                 }
             )
         }
-        return BaseConstructorInitializer(convertedArgs.ToImmutable(), baseClassSymbol)
+        var finalArgs = convertedArgs.MoveToImmutable()
+        if !mapping.IsDefault &&
+            !TryPreserveBaseArgumentOrder(finalArgs, mapping, location, baseClassSymbol.Name, out finalArgs) {
+            return nil
+        }
+        return BaseConstructorInitializer(finalArgs, baseClassSymbol)
     }
 
     /// Issue #1060: resolves a `: base(args)` initializer against the explicit
@@ -1285,9 +1460,13 @@ internal partial class DeclarationBinder {
         boundArguments ImmutableArray[BoundExpression].Builder,
         location TextLocation,
         argSyntax((int32) -> ExpressionSyntax?)? = nil,
-        substituteCallerInfo bool = true
+        substituteCallerInfo bool = true,
+        namedList SeparatedSyntaxList[ExpressionSyntax]? = nil,
+        argumentNames ImmutableArray[string] = default(ImmutableArray[string])
     ) BaseConstructorInitializer? {
         let candidates = ImmutableArray.CreateBuilder[ConstructorSymbol]()
+        let candidateMappings = Dictionary[ConstructorSymbol, ImmutableArray[int32]]()
+        let sourceArguments = boundArguments.ToImmutable()
         var anyArgIsError = false
         for arg in boundArguments {
             if arg.Type == TypeSymbol.Error {
@@ -1308,11 +1487,25 @@ internal partial class DeclarationBinder {
             if boundArguments.Count < requiredCount || boundArguments.Count > paramTypes.Length {
                 continue
             }
+            var mapping = default(ImmutableArray[int32])
+            if namedList != nil {
+                using let _ = Diagnostics.BeginTransaction()
+                if !TryMapSourceBaseArguments(
+                    namedList,
+                    sourceArguments,
+                    candidate.Parameters,
+                    baseClassSymbol.Name,
+                    out mapping
+                ) {
+                    continue
+                }
+            }
             var applicable = true
             for var i = 0; i < boundArguments.Count; i++ {
                 let argType = boundArguments[i].Type
-                let paramType = paramTypes[i]
-                let parameter = candidate.Parameters[i]
+                let slot = if mapping.IsDefault { i } else { mapping[i] }
+                let paramType = paramTypes[slot]
+                let parameter = candidate.Parameters[slot]
                 // Issue #4400: a plain argument at an `in` parameter is
                 // applicable like a by-value one (it is passed by implicit
                 // readonly reference after the ordinary conversion).
@@ -1368,8 +1561,16 @@ internal partial class DeclarationBinder {
                 continue
             }
             candidates.Add(candidate)
+            if !mapping.IsDefault {
+                candidateMappings.Add(candidate, mapping)
+            }
         }
-        let best = selectBestConstructor(candidates.ToImmutable(), baseClassSymbol, boundArguments.ToImmutable())
+        let best = overloads.SelectBestConstructor(
+            candidates.ToImmutable(),
+            baseClassSymbol,
+            sourceArguments,
+            argumentNames
+        )
         if best == nil {
             // Suppress the GS0214 cascade when an argument already failed to
             // bind (an error type was produced upstream).
@@ -1379,27 +1580,34 @@ internal partial class DeclarationBinder {
             return nil
         }
         let bestParamTypes = baseClassSymbol.GetConstructorParameterTypesForConstruction(best)
+        _ = candidateMappings.TryGetValue(best, out var selectedMapping)
+        let SourceIndexAt = (parameterIndex int32) -> if selectedMapping.IsDefault {
+            parameterIndex
+        } else {
+            selectedMapping.IndexOf(parameterIndex)
+        }
         let explicitBaseCallerInfo = if substituteCallerInfo {
             CallerInfo.ForPositionalUserCall(
                 location,
                 getCurrentFunction(),
                 best.Parameters,
-                (k int32) -> argSyntax?(k) ??
-                    (
-                        if k < boundArguments.Count {
-                            boundArguments[k].Syntax as ExpressionSyntax
-                        } else {
-                            default(ExpressionSyntax?)
-                        }
-                    ),
-                boundArguments.Count
+                (k int32) -> {
+                    let sourceIndex = SourceIndexAt(k)
+                    return if sourceIndex >= 0 && sourceIndex < boundArguments.Count {
+                        argSyntax?(sourceIndex) ?? (boundArguments[sourceIndex].Syntax as ExpressionSyntax)
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
+                },
+                best.Parameters.Length
             )
         } else {
             default(CallerInfoContext)
         }
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](best.Parameters.Length)
         for var i = 0; i < best.Parameters.Length; i++ {
-            if i >= boundArguments.Count {
+            let sourceIndex = SourceIndexAt(i)
+            if sourceIndex < 0 || sourceIndex >= boundArguments.Count {
                 convertedArgs.Add(
                     OverloadResolver.CreateOptionalUserDefaultArgument(
                         best.Parameters[i],
@@ -1409,33 +1617,39 @@ internal partial class DeclarationBinder {
                 )
                 continue
             }
-            if IsImplicitInArgument(best.Parameters[i], boundArguments[i]) {
+            let argument = boundArguments[sourceIndex]
+            if IsImplicitInArgument(best.Parameters[i], argument) {
                 convertedArgs.Add(
                     conversions.BindImplicitInArgument(
-                        argLocation(i),
-                        boundArguments[i],
+                        argLocation(sourceIndex),
+                        argument,
                         bestParamTypes[i],
                         best.Parameters[i]
                     )
                 )
             } else if best.Parameters[i].RefKind != RefKind.None {
-                if TryGetAddressedArgumentType(boundArguments[i], out var selectedAddressedType) &&
+                if TryGetAddressedArgumentType(argument, out var selectedAddressedType) &&
                     selectedAddressedType != TypeSymbol.Error &&
                     bestParamTypes[i] != TypeSymbol.Error {
                     let _ = conversions.CheckByRefArgumentStorage(
-                        argLocation(i),
+                        argLocation(sourceIndex),
                         best.Parameters[i],
                         selectedAddressedType,
                         bestParamTypes[i],
-                        boundArguments[i]
+                        argument
                     )
                 }
-                convertedArgs.Add(boundArguments[i])
+                convertedArgs.Add(argument)
             } else {
-                convertedArgs.Add(conversions.BindConversion(argLocation(i), boundArguments[i], bestParamTypes[i]))
+                convertedArgs.Add(conversions.BindConversion(argLocation(sourceIndex), argument, bestParamTypes[i]))
             }
         }
-        return BaseConstructorInitializer(convertedArgs.ToImmutable(), baseClassSymbol, best)
+        var finalArgs = convertedArgs.MoveToImmutable()
+        if !selectedMapping.IsDefault &&
+            !TryPreserveBaseArgumentOrder(finalArgs, selectedMapping, location, baseClassSymbol.Name, out finalArgs) {
+            return nil
+        }
+        return BaseConstructorInitializer(finalArgs, baseClassSymbol, best)
     }
 
     /// Issue #306 / #2766: binds standalone user-defined constructors (`init(...)`)
@@ -1863,7 +2077,8 @@ internal partial class DeclarationBinder {
                         boundArguments,
                         location,
                         argumentSyntax,
-                        substituteCallerInfo: hasExplicitBaseInitializer
+                        substituteCallerInfo: hasExplicitBaseInitializer,
+                        argumentList: if hasExplicitBaseInitializer { ctorSyntax.BaseArguments } else { nil }
                     )
                 } else {
                     let argumentLocation(int32) -> TextLocation = (i int32) -> if hasExplicitBaseInitializer {
@@ -1887,7 +2102,8 @@ internal partial class DeclarationBinder {
                         boundArguments,
                         location,
                         argumentSyntax,
-                        substituteCallerInfo: hasExplicitBaseInitializer
+                        substituteCallerInfo: hasExplicitBaseInitializer,
+                        argumentList: if hasExplicitBaseInitializer { ctorSyntax.BaseArguments } else { nil }
                     )
                 }
                 ReportInitializerDiagnostics(init)
@@ -2051,16 +2267,7 @@ internal partial class DeclarationBinder {
             return if mapped != TypeSymbol.Error && keepsSymbolicShape { mapped } else { default(TypeSymbol?) }
         }
 
-        /// Issue #1812 (ADR-0055 Tier 4 / #369 companion): produces the per-argument
-        /// flags marking which positional `: base(...)` arguments are
-        /// interpolated-string literals, so overload resolution can treat them as
-        /// convertible to IFormattable/FormattableString/handler parameters — the
-        /// same treatment every other CLR-call Resolve site gives interpolated
-        /// string arguments. Base-constructor arguments are always positional
-        /// (there is no named-argument base-ctor syntax), so no unwrap step is
-        /// needed here (contrast with the named-argument-aware helpers used for
-        /// ordinary calls). Returns `null` when no argument
-        /// qualifies or [`argSyntax`](paramref) is unavailable.
+        /// Marks interpolated strings in source order for CLR overload resolution.
         private func ComputeInterpolatedStringArgFlags(
             argSyntax((int32) -> ExpressionSyntax)?,
             count int32
@@ -2070,7 +2277,7 @@ internal partial class DeclarationBinder {
             }
             var flags []?bool = nil
             for var i = 0; i < count; i++ {
-                if argSyntax(i) is InterpolatedStringExpressionSyntax {
+                if OverloadResolver.UnwrapNamedArgumentValue(argSyntax(i)) is InterpolatedStringExpressionSyntax {
                     flags ??= [count]bool
                     flags[i] = true
                 }

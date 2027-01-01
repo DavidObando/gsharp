@@ -67,6 +67,8 @@ internal class ConversionClassifier {
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
     internal prop CurrentFunction FunctionSymbol? -> getCurrentFunction()
+    internal prop EntryPoint FunctionSymbol? -> binderCtx.RootScope.GetBindingServices().EntryPoint
+    internal prop IsInScopeBody bool -> binderCtx.ScopeFrames.Count > 0
 
     /// Issue #6625: a unique synthetic local name for a binder-produced temporary.
     /// @param prefix The name prefix.
@@ -182,6 +184,31 @@ internal class ConversionClassifier {
         } finally {
             Diagnostics.TruncateTo(diagnosticMark)
         }
+    }
+
+    internal func HasConvertibleBoundLambdaReturns(
+        literal BoundFunctionLiteralExpression,
+        natural FunctionTypeSymbol,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool {
+        if FunctionTypeSymbol.IsVoidReturn(target.ReturnType) ||
+            target.ReturnType == TypeSymbol.Error ||
+            !natural.ParameterTypes.SequenceEqual(target.ParameterTypes) ||
+            HasDelegateParameterRefKindMismatch(parameterType, literal) ||
+            HasByRefDelegateReturn(parameterType) {
+            return false
+        }
+        // The inputs are unchanged. Test the already bound returns without
+        // rebinding the body or repeating nested overload resolution.
+        let returns = LambdaBinder.ReturnTypeCollector()
+        returns.Visit(literal.Body)
+        return returns.ReturnExpressions.Count > 0 &&
+            returns.ReturnTypes.Count == returns.ReturnExpressions.Count &&
+            returns.ReturnExpressions.All(
+                (value BoundExpression) -> this.ClassifyArgumentConversion(value, target.ReturnType).IsImplicit ||
+                    ExpressionBinder.IsImplicitConstantNarrowingArgument(value, target.ReturnType)
+            )
     }
 
     internal func TryClassifyNilLambdaResult(
@@ -3100,6 +3127,13 @@ internal class ConversionClassifier {
                         HasIncompatibleStoredDelegateSlots(argument, rejectionTargetType) {
                         Diagnostics.ReportCannotConvert(rejectionLocation, argument.Type, rejectionTargetType)
                         rebound = BoundErrorExpression.WithFailedOperands(argument)
+                    } else if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        !argument.Type.IsValueTypeNullable &&
+                        rejectionTargetType.TryGetValueNullableUnderlying(out var liftUnderlying) &&
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(argument.Type, liftUnderlying) {
+                        // The selected slot requires a different value representation.
+                        rebound = BindConversion(rejectionLocation, argument, rejectionTargetType)
                     } else if VariadicCarriers.GetImplicitArraySpanOperand(argument.Type, rejectionTargetType) != nil &&
                         TryApplyUserDefinedImplicitArgumentConversion(
                             argument,
@@ -3198,7 +3232,11 @@ internal class ConversionClassifier {
                         rebound = implicitArg
                     } else if paramIndex != expandedParamsIndex &&
                         ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
-                        VariadicCarriers.CanUseClrParamsArrayView(argument.Type, rejectionTargetType) {
+                        VariadicCarriers.CanUseClrParamsArrayView(
+                            argument.Type,
+                            rejectionTargetType,
+                            if substituted == nil { parameters[paramIndex] } else { nil }
+                        ) {
                         rebound = argument
                     } else if paramIndex != expandedParamsIndex &&
                         TryRejectClrPlatformContainerArgument(

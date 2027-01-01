@@ -18,7 +18,7 @@ class RectangularArrayTypeSymbol : TypeSymbol {
         isBuiltInOnly bool = false
     ) : base(
         "[${String(',', rank - 1)}]${elementType.Name}",
-        elementType.ClrType?.MakeArrayType(rank),
+        NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType(rank),
         ownerImageSet,
         isBuiltInOnly,
         false

@@ -924,17 +924,15 @@ internal partial class ExpressionBinder {
     /// be a `System.Exception` (or derived), mirroring the throw-statement's
     /// existing rule ((cref:StatementBinder)).
     private func BindThrowExpression(syntax ThrowExpressionSyntax) BoundExpression {
-        let expression = BindExpression(syntax.Expression)
+        var expression = BindExpression(syntax.Expression)
         if expression is BoundErrorExpression || ReportUnresolvedTargetlessValues(expression) {
             return BoundErrorExpression(nil)
         }
+        // ADR-0186 §4 names the operand of `throw`, so it is checked here as in the statement.
+        expression = binderCtx.InsertPlatformCheck(expression, syntax.Expression.Location, "a 'throw' operand")
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            if !CallBindingHandleQueries.IsAssignableToExceptionType(
-                expression.Type,
-                exceptionType,
-                $scope.References
-            ) {
+            if !StatementBinderHandleQueries.IsExceptionType(expression.Type, exceptionType, $scope.References) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,
@@ -5278,6 +5276,9 @@ internal partial class ExpressionBinder {
                 if requireSubstitutedParameter && nativeTarget == TypeSymbol.Error {
                     return ClrOverloadResolution.ImplicitConversionKind.None
                 }
+                if sourceType == TypeSymbol.Null && TypeSymbol.IsByRefLike(nativeTarget) {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                }
                 if allowExpressionTreeValueDiscard &&
                     !clrParameterType.IsByRef &&
                     boundArguments[argIndex] is BoundFunctionLiteralExpression{
@@ -5452,7 +5453,7 @@ internal partial class ExpressionBinder {
                 if !clrParameterType.IsByRef &&
                     !isExpandedParams &&
                     ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
-                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget) {
+                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget, parameter) {
                     return if VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) {
                         ClrOverloadResolution.ImplicitConversionKind.Identity
                     } else {
@@ -5468,7 +5469,7 @@ internal partial class ExpressionBinder {
                 let bareNativeTarget = nativeTarget.StripReferenceNullability(deep: false)
                 if !clrParameterType.IsByRef &&
                     VariadicCarriers.GetImplicitArraySpanOperand(sourceType, nativeTarget) != nil {
-                    return ClassifyArrayToSpanCallArgument(nativeConversions?.CurrentFunction, boundArguments, argIndex)
+                    return ClassifyArrayToSpanCallArgument(nativeConversions, boundArguments, argIndex)
                 }
                 let targetIsArray = ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                 let sourceIsArray = ConversionMetadataHelpers.IsAnyArrayType(sourceType.StripToBareShape())
@@ -5547,6 +5548,36 @@ internal partial class ExpressionBinder {
                             nativeConversions
                         )
                     }
+                }
+                // A fixed delegate result can contextually convert the literal body, even when
+                // the natural delegate signature has no CLR conversion (e.g. int32 to uint8).
+                if !explicitMethodTypeArguments.IsDefaultOrEmpty &&
+                    !clrParameterType.IsByRef &&
+                    nativeConversions != nil &&
+                    boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        Syntax: LambdaExpressionSyntax
+                    } literal &&
+                    !literal.Function.IsAsync &&
+                    sourceType is FunctionTypeSymbol naturalSignature &&
+                    !FunctionTypeSymbol.IsVoidReturn(naturalSignature.ReturnType) &&
+                    naturalSignature.ReturnType != TypeSymbol.Never &&
+                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        naturalSignature.ReturnType,
+                        fixedSignature.ReturnType
+                    ) &&
+                    (
+                        !MemberLookupHandleQueries.TryGetLegacyClrType(naturalSignature, out var naturalClr) ||
+                            Conversion.NeedsSymbolicNominalProof(naturalSignature) ||
+                            !ClrOverloadResolution.HasOrdinaryLambdaConversion(clrParameterType, naturalClr)
+                    ) &&
+                    nativeConversions.HasConvertibleBoundLambdaReturns(
+                        literal,
+                        naturalSignature,
+                        fixedSignature,
+                        nativeTarget
+                    ) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ExplicitLambdaBodyApplicability
                 }
                 if (
                     requireSubstitutedParameter ||
@@ -5734,11 +5765,12 @@ internal partial class ExpressionBinder {
         }
 
         private func ClassifyArrayToSpanCallArgument(
-            function FunctionSymbol?,
+            nativeConversions ConversionClassifier?,
             arguments IReadOnlyList[BoundExpression],
             sourceIndex int32
         ) ClrOverloadResolution
             .ImplicitConversionKind {
+            let function = nativeConversions?.CurrentFunction
             if function?.IsExpressionTreeBody == true {
                 return ClrOverloadResolution.ImplicitConversionKind.None
             }
@@ -5750,7 +5782,12 @@ internal partial class ExpressionBinder {
                         canSuspend &&
                             function is {} owner &&
                             !owner.IsAsyncOrSuspending &&
-                            SuspensionInference.DirectArgumentInfersSuspension(owner, argument)
+                            SuspensionInference.DirectArgumentInfersSuspension(
+                                owner,
+                                argument,
+                                nativeConversions?.EntryPoint,
+                                nativeConversions?.IsInScopeBody == true
+                            )
                     ) {
                     return ClrOverloadResolution.ImplicitConversionKind.ArrayToSpanBeforeSuspension
                 }

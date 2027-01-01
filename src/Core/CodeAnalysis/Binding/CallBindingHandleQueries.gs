@@ -1706,34 +1706,6 @@ internal shared class CallBindingHandleQueries {
         return false
     }
 
-    /// Checks whether [`expressionType`](paramref) (including a source class inheriting a handle-backed
-    /// or legacy `Exception` base) is assignable to [`exceptionType`](paramref).
-    internal func IsAssignableToExceptionType(
-        expressionType TypeSymbol?,
-        exceptionType TypeSymbol,
-        references ReferenceResolver?
-    ) bool {
-        if expressionType == nil {
-            return false
-        }
-        var candidate TypeSymbol? = expressionType
-        if candidate is StructSymbol throwStruct && !MetadataTypeSymbolQueries.IsImportedAggregate(throwStruct) {
-            candidate = DeclarationBinderHandleQueries.GetNearestImportedBase(throwStruct)
-        }
-        if candidate == nil {
-            return false
-        }
-        if ConversionMetadataHelpers.IsHandleBackedType(candidate) ||
-            ConversionMetadataHelpers.IsHandleBackedType(exceptionType) {
-            return ConversionMetadataHelpers.IsMetadataAssignableTo(candidate, exceptionType)
-        }
-        if MemberLookupHandleQueries.TryGetReflectionType(exceptionType, references, out var exClr) &&
-            MemberLookupHandleQueries.TryGetReflectionType(candidate, references, out var argClr) {
-            return ClrTypeUtilities.IsAssignableByName(exClr, argClr)
-        }
-        return false
-    }
-
     /// Returns a cycle-detection key for a symbol in `ClrOverloadResolution`'s projected constraint walk
     /// (works for both handle-backed metadata definitions and legacy reflection types).
     internal func TryGetProjectionCycleKey(symbol TypeSymbol?) string? {
@@ -1768,8 +1740,14 @@ internal shared class CallBindingHandleQueries {
         return nil
     }
 
-    private func FormatReflectionTypeKey(clr Type) string ->
-    "${clr.Assembly.FullName ?? ""}::${clr.FullName ?? clr.Name}#${clr.MetadataToken}"
+    private func FormatReflectionTypeKey(clr Type) string? {
+        // Array, byref, and pointer shapes are not nominal declarations.
+        return if clr.HasElementType {
+            nil
+        } else {
+            "${clr.Assembly.FullName ?? ""}::${clr.FullName ?? clr.Name}#${clr.MetadataToken}"
+        }
+    }
 
     /// Checks whether [`candidate`](paramref)'s open generic definition matches [`openTargetDef`](paramref)
     /// across handle-backed and legacy representations.

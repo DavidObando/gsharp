@@ -133,6 +133,23 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         receiverType TypeSymbol
     ) -> Report(location, DiagnosticDescriptors.FieldAssignmentThroughStructTemporary, fieldName, receiverType)
 
+    internal func ReportMutationOfLetReceiver(
+        location TextLocation,
+        member string,
+        knownWrite bool,
+        writesCopy bool
+    ) -> Report(
+        location,
+        DiagnosticDescriptors.MutationOfLetReceiver,
+        member,
+        if knownWrite { "changes" } else { "may change" },
+        if writesCopy {
+            "This write works on a copy of the 'let' storage, so a change to the receiver is lost."
+        } else {
+            "This call may update the 'let' storage today, but will work on a copy in a later version."
+        }
+    )
+
     /// Issue #2834: reports a user-defined compound-assignment operator whose
     /// shape does not match the C# 14 contract (instance, one parameter, no
     /// return value).
