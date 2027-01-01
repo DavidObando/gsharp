@@ -155,6 +155,10 @@ false edge, so a terminating guard makes it available afterward.
   parameters, and seeds the box on the condition edge that assigns the binding.
   A member write can change a value in place, so a copy can become stale
   ([#7342](https://github.com/DavidObando/gsharp/issues/7342)).
+- `DefiniteAssignmentAnalyzer` tracks conditional-goto edges separately
+  (`ClassifyConditionAssignments`): an `out` argument in the right operand of
+  `&&` is definitely assigned on the true edge only, and dually for `||`, so
+  the native `x is T t && t.TryGet(out v)` shape reports no spurious GS0238.
 
 ### cs2gs
 
