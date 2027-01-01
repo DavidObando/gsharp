@@ -20,6 +20,13 @@ import System.Globalization
 import System.Linq
 
 partial class CSharpToGSharpTranslator {
+    shared {
+        /// Issue #7020: id for a nested delegate argument of a quoted
+        /// expression that G# emits as a delegate constant. The warning form
+        /// is forwarded by the pipeline's Translate stage.
+        const QuotedDelegateDiagnosticId string = "CS2GS-QUOTED-DELEGATE"
+    }
+
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         private var patternSuppressionDeclarations List[GStatement]?
 
@@ -137,7 +144,7 @@ partial class CSharpToGSharpTranslator {
                     this.context.ReportUnsupported(
                         lambda,
                         "G# cannot quote a nested delegate that captures a parameter of the enclosing expression tree.",
-                        diagnosticId: "CS2GS-QUOTED-DELEGATE"
+                        diagnosticId: QuotedDelegateDiagnosticId
                     )
                 } else {
                     this.context.Report(
@@ -146,7 +153,7 @@ partial class CSharpToGSharpTranslator {
                             "G# emits this nested delegate argument as a delegate constant instead of a lambda node.",
                             lambda.GetLocation(),
                             TranslationSeverity.Warning
-                        ){DiagnosticId = "CS2GS-QUOTED-DELEGATE"}
+                        ){DiagnosticId = QuotedDelegateDiagnosticId}
                     )
                 }
             }
