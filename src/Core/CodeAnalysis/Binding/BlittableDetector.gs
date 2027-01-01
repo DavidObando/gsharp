@@ -85,6 +85,9 @@ internal class BlittableDetector {
                 "ref, in, and out parameters are not permitted"
             }
         }
+        if InteropLayout.FindExcludedFrameworkLayout(type) is {} excluded {
+            return "'${excluded.Name}' does not have a supported unmanaged callback layout"
+        }
         if (!isReturn || type != TypeSymbol.Void) && !IsUnmanagedCallbackValue(type) {
             return if isReturn {
                 "the return type '${type.Name}' is not an unmanaged callback value"

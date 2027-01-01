@@ -77,7 +77,7 @@ public sealed class It { }
 public static class Api {
     public static ValueTask<It?> Fetch() => default;
 }
-`, "ImportedTasks")
+`, "ImportedTasks", explicitReferences: explicitReferences)
         let refs = fixture.ReferencePackArguments(explicitReferences).Append("/r:" + producer).ToArray()
         let imports = `import System
 import System.Threading.Tasks

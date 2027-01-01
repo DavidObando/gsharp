@@ -44,6 +44,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Warning,
         "An argument to a 'ref readonly' parameter should be passed with 'in' or 'ref'."
     )
+    internal let IncompatibleCoreLibrary DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0658",
+        DiagnosticSeverity.Error,
+        "Library '{0}' was compiled against '{1}', which is not supplied by the compilation's references. Compile the library against the reference pack or pass the implementation assemblies."
+    )
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0649",
         DiagnosticSeverity.Error,
@@ -1342,7 +1347,12 @@ internal shared class DiagnosticDescriptors {
     internal let PInvokeNonBlittableType DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0349",
         DiagnosticSeverity.Error,
-        "Type '{0}' is not blittable and cannot appear in a P/Invoke signature in v1; declare it with '@StructLayout(LayoutKind.Sequential)' (or 'Explicit') and ensure every field has a blittable type."
+        "Type '{0}' does not have a supported P/Invoke layout: {1}."
+    )
+    internal let PInvokeIgnoredFieldMarshalAs DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0710",
+        DiagnosticSeverity.Warning,
+        "DisableRuntimeMarshalling ignores the MarshalAs descriptor on field '{1}' of '{0}'."
     )
     internal let FieldOffsetInvalidValue DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0350",

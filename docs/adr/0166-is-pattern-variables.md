@@ -150,9 +150,11 @@ false edge, so a terminating guard makes it available afterward.
   path now boxes a bare type-parameter source before `isinst` (and before the
   property pattern's nil check), the rule the simple type test already
   applied, so `value is IDisposable d` over `T` verifies.
-- Closure lowering does not box a `PatternVariableSymbol`: it is written once
-  before any region that can create a capturing lambda, so by-value capture is
-  already correct.
+- Closure lowering captures a `PatternVariableSymbol` of a known reference type
+  by value. It boxes all other captured bindings, including unconstrained type
+  parameters, and seeds the box on the condition edge that assigns the binding.
+  A member write can change a value in place, so a copy can become stale
+  ([#7342](https://github.com/DavidObando/gsharp/issues/7342)).
 - `DefiniteAssignmentAnalyzer` tracks conditional-goto edges separately
   (`ClassifyConditionAssignments`): an `out` argument in the right operand of
   `&&` is definitely assigned on the true edge only, and dually for `||`, so
@@ -203,7 +205,6 @@ Negative:
   the migration produces and mirror the existing smart-cast design. The ADR
   does not foreclose upgrading later.
 - **Boxing seeds for captured pattern variables at every region entry** —
-  rejected in favour of by-value capture, which is sound for a single-
-  assignment local that is only visible after its assignment.
+  rejected. One seed at the match covers every region.
 - **Reuse `name is Type` in boolean position** — rejected (ADR-0162
   rationale stands); the designation spelling is unambiguous and matches C#.

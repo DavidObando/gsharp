@@ -83,13 +83,16 @@ storage; a reference-type receiver keeps the object selected before the update.
 Numeric increments and decrements also capture unstable generic receivers once.
 Narrow C# enum arithmetic also converts back through the C# underlying type;
 G# enum declarations themselves are still `int32`-backed.
-Lifted enum increments and decrements keep an absent value absent. Calling
-`ToString()` on an absent nullable enum produces the empty string.
-Lifted updates of `uint`, `long`, or `ulong` enums report
+Lifted enum compound assignments preserve a missing value and evaluate the
+right operand once. Lifted updates of `uint`, `long`, or `ulong` enums report
 `CS2GS-WIDE-ENUM-UPDATE` when the result can exceed G#'s enum storage.
 Numeric casts from `uint`-backed enums reinterpret the stored bits before
 converting. Enum constants without a bit-preserving `int32` representation block
 migration with `CS2GS-WIDE-ENUM-VALUE`.
+Lifted increments and decrements keep an absent value absent.
+Calling `ToString()` on an absent nullable enum produces
+the empty string. A nullable enum `ToString` method group boxes the current
+value when it creates the delegate, including C#'s nil-receiver check.
 
 Generic local recursion graphs use original declaration identity; constructed
 type arguments remain on calls. Generic/ref/variadic/ref-kind exclusions keep
