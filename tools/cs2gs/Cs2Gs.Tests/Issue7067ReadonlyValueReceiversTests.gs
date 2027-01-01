@@ -90,6 +90,7 @@ public static class Demo {
 `, expectedOutput: "ABCSDEFIIXI:Changed", nullableContext: Microsoft.CodeAnalysis.NullableContextOptions.Disable)
         Assert.Contains("Interlocked.CompareExchange", printed)
         Assert.DoesNotContain("__", printed)
+        Assert.DoesNotContain("EmptyHandlers", printed)
     }
 
     @Fact
