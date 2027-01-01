@@ -3149,7 +3149,7 @@ internal class ConversionClassifier {
                             spanCall.ImplicitConversionOperand = argument
                         }
                         rebound = spanArgument
-                    } else if checkConstrainedNullableArguments &&
+                    } else if (checkConstrainedNullableArguments || IsDelegateInvoke(method)) &&
                         (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
                         !Conversion.Classify(argument.Type, unifiedBranchyTarget).IsImplicit {
                         rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
@@ -5081,6 +5081,12 @@ internal class ConversionClassifier {
         }
         Diagnostics.ReportWrongArgumentType(location, parameterName, parameterType, storageType)
     }
+
+    // A delegate parameter states its nullability through the delegate's type arguments.
+    // Thus a call through a delegate value rejects a nilable argument, as a direct call does (#7354).
+    private func IsDelegateInvoke(method MethodInfo?) bool -> method != nil &&
+        method.Name == "Invoke" &&
+        ClrTypeUtilities.IsDelegateType(method.DeclaringType)
 
     private func IsAddressOperandProvenNonNull(operand BoundExpression?) bool {
         var current = operand
