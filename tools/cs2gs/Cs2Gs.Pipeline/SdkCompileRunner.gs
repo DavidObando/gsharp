@@ -903,10 +903,8 @@ class SdkCompileRunner {
 
         internal func BuildWorkingDirectory(repositoryRoot string?, projectDirectory string) string {
             // Issue #6029: generated projects sit outside the repo, so use its global.json SDK pin.
-            if !string.IsNullOrEmpty(repositoryRoot) {
-                return repositoryRoot
-            }
-            return projectDirectory
+            let pinRoot = GsharpTestProjectRunner.SdkPinRoot(repositoryRoot)
+            return if string.IsNullOrEmpty(pinRoot) { projectDirectory } else { pinRoot }
         }
 
         internal func MirroredTestEnvironment(artifactRoot string, sourceRoot string?) IReadOnlyDictionary[
