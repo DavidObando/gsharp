@@ -1638,6 +1638,7 @@ shared class SpillSequenceSpiller {
             ){
                 StaticGenericOwnerType = call.StaticGenericOwnerType,
                 StaticGenericInterfaceOwnerType = call.StaticGenericInterfaceOwnerType,
+                IsUserConversion = call.IsUserConversion,
                 MethodTypeArguments = call.MethodTypeArguments
             }
             return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
