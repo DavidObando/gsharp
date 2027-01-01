@@ -90,6 +90,21 @@ class UnknownBaseClassTests {
         )
     }
 
+    /// The known member is compared with the type arguments of the class around its class, too.
+    @Theory
+    @InlineData("override func Name(item int32) int32 { return 1 }", "GS0113,GS0185")
+    @InlineData("override func Name(item string) string { return item }", "GS0113")
+    func OverrideInAClassNestedInAGenericClass_ComparesWithItsTypeArguments(overriding string, ids string) {
+        Assert.Equal(
+            ids.Split(','),
+            ErrorsOf(
+                "open class Lost { }\nclass Outer[E] {\nopen class Box : Missing {\n" +
+                    "open func Name(item E) string { return \"\" }\n}\n}",
+                "class Named : Outer[int32].Box { ${overriding} }"
+            )
+        )
+    }
+
     /// The base clause of a struct names only interfaces, so no correction of it makes the struct an exception.
     @Theory
     @InlineData("struct Value : Missing { }", "func Run() { throw Value{} }", "GS0155")

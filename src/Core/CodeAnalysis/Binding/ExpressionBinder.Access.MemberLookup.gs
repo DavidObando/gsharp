@@ -7709,9 +7709,16 @@ internal partial class ExpressionBinder {
         return if forReceiverCall {
             RefCapabilities.IsReadOnlyCallReceiverStorage(receiver)
         } else {
-            RefCapabilities.IsReadOnlyStorage(receiver)
+            !IsByValueParameter(receiver) && RefCapabilities.IsReadOnlyStorage(receiver)
         }
     }
+
+    // A by-value parameter has a readonly name, but its own storage.
+    // A simple indexed write changes that storage, so a compound write must change it too.
+    private func IsByValueParameter(receiver BoundExpression) bool ->
+    receiver is BoundVariableExpression variable &&
+        variable.NarrowedType == nil &&
+        variable.Variable is ParameterSymbol{RefKind: RefKind.None}
 
     /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
     /// snapshots reference receivers, uses runtime reference/value capture for unconstrained/interface
