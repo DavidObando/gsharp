@@ -136,6 +136,9 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 return BuildClrPropertyAccessExpression(clrProperty, parameterMap)
             }
             case index is BoundIndexExpression {
+                if index.Target.Type is MapTypeSymbol mapType {
+                    return this.BuildMapIndexExpression(index, mapType.KeyType, mapType.ValueType, parameterMap)
+                }
                 if index.Target.Type == TypeSymbol.String {
                     return BuildImportedInstanceCallExpression(
                         BoundImportedInstanceCallExpression(
@@ -392,6 +395,79 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             receiver.TypeArguments
         }
         return StructSymbol.ConstructNestedGeneric(receiver, enclosing, arguments, this.mapClrType) ?? receiver
+    }
+
+    private func BuildMapIndexExpression(
+        index BoundIndexExpression,
+        keyType TypeSymbol,
+        valueType TypeSymbol,
+        parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
+    ) BoundExpression {
+        let value = LocalVariableSymbol("<>exprMap${this.counter++}", isReadOnly: true, ParameterExpressionTypeSymbol)
+        let localRead = BoundVariableExpression(index.Syntax, value)
+        let declaration = BoundVariableDeclaration(
+            index.Syntax,
+            value,
+            BoundClrStaticCallExpression(
+                index.Syntax,
+                ExpressionParameterMethod,
+                ParameterExpressionTypeSymbol,
+                ImmutableArray.Create[BoundExpression](
+                    CreateTypeOf(valueType),
+                    BoundLiteralExpression(nil, value.Name, TypeSymbol.String)
+                )
+            )
+        )
+        // Dictionary.Item would throw on a miss. Match the native map's TryGetValue read.
+        let lookup = BoundClrStaticCallExpression(
+            index.Syntax,
+            ExpressionCallByNameMethod,
+            TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
+            ImmutableArray.Create[BoundExpression](
+                UpcastToExpression(this.TranslateExpression(index.Target, parameterMap)),
+                BoundLiteralExpression(nil, "TryGetValue", TypeSymbol.String),
+                BoundLiteralExpression(nil, nil, TypeSymbol.Null),
+                BuildExpressionArray(
+                    ImmutableArray.Create[BoundExpression](
+                        this.TranslateArgument(index.Index, keyType, parameterMap),
+                        localRead
+                    )
+                )
+            )
+        )
+        let body = if valueType == TypeSymbol.String {
+            ImmutableArray.Create[BoundExpression](
+                BoundClrStaticCallExpression(
+                    index.Syntax,
+                    ExpressionConditionMethod,
+                    ExpressionTypeSymbol,
+                    ImmutableArray.Create[BoundExpression](
+                        UpcastToExpression(lookup),
+                        UpcastToExpression(localRead),
+                        UpcastToExpression(
+                            BuildLiteralExpressionNode(
+                                BoundLiteralExpression(index.Syntax, string.Empty, TypeSymbol.String)
+                            )
+                        )
+                    )
+                )
+            )
+        } else {
+            ImmutableArray.Create[BoundExpression](lookup, localRead)
+        }
+        return BoundBlockExpression(
+            index.Syntax,
+            ImmutableArray.Create[BoundStatement](declaration),
+            BoundClrStaticCallExpression(
+                index.Syntax,
+                ExpressionBlockMethod,
+                ExpressionTypeSymbol,
+                ImmutableArray.Create[BoundExpression](
+                    BuildParameterArray(ImmutableArray.Create(value)),
+                    BuildExpressionArray(body)
+                )
+            )
+        )
     }
 
     private func BuildFieldAccessExpression(
@@ -2197,6 +2273,14 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof([]Expression)
         )
         private let StringCharsGetter MethodInfo = GetRequiredMethod(typeof(string), "get_Chars", typeof(int32))
+        private let ExpressionCallByNameMethod MethodInfo = GetRequiredMethod(
+            typeof(Expression),
+            "Call",
+            typeof(Expression),
+            typeof(string),
+            typeof([]Type),
+            typeof([]Expression)
+        )
 
         private let ExpressionCallInstanceMethodInfoMethod MethodInfo = GetRequiredMethod(
             typeof(Expression),

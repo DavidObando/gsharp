@@ -1219,6 +1219,14 @@ ADR-0092, and the class-by-reference policy.
 
 ## P/Invoke `ref` / `out` / `in` parameter diagnostic (GS0352)
 
+With assembly-level `@assembly: DisableRuntimeMarshalling`, P/Invoke cannot
+use any `ref`, `out`, or `in` parameter (GS0352), even with a blittable
+pointee. The compiler also rejects signatures that require managed
+marshalling (GS0323), options such as `SetLastError: true` (GS0326), and
+parameter or return `@MarshalAs` conversions (GS0360). For `@LibraryImport`,
+the existing UTF-8 and UTF-16 wrappers pass native pointers, so their
+string parameters and returns do not require CLR runtime marshalling.
+
 ADR-0094 / issue #760 lifts the v1 blanket rejection of `ref`/`out`/`in`
 parameters on a P/Invoke declaration (the old GS0326 path) and routes
 unsupported pointee types through the tailored GS0352 diagnostic. The
@@ -1619,7 +1627,8 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
 | GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
 | GS0704 | Error | An imported struct has a collection field that needs a compiler-generated zero constructor. | Use `var x = T{}` when `T` has no `init()` of its own, or initialize the value explicitly. If the library was built with an older compiler, rebuild it. |
-| GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage.  | |
+| GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage. This includes a setter on an unwrapped nullable struct. | Copy the value to a `var`, change it, and assign it back. |
+| GS0707 | Warning | A member may change a struct stored in a `let` receiver. The change is lost in a copy today, or a later version will run the member on a copy. | Use `var` to keep changes. |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |
 
