@@ -416,8 +416,7 @@ internal partial class MethodBodyEmitter {
                 this.EmitTryStatement(tryStmt)
             }
             case throwStmt is BoundThrowStatement {
-                this.EmitExpression(throwStmt.Expression)
-                this.il.OpCode(ILOpCode.Throw)
+                this.EmitThrow(throwStmt.Expression)
             }
             case BoundRethrowStatement {
                 // ADR-0176 (#3897): `rethrow` re-raises the exception the
@@ -469,6 +468,17 @@ internal partial class MethodBodyEmitter {
                 statement is BoundGotoStatement ||
                 ControlFlowGraph.HasNeverValue(statement)
         }
+    }
+
+    /// Emits `operand` and CIL `throw`, for the statement and the expression. The verifier wants an object
+    /// reference, so a value of a type parameter is boxed, which does nothing for a reference type.
+    private func EmitThrow(operand BoundExpression) {
+        this.EmitExpression(operand)
+        if operand.Type.StripToBareShape() is TypeParameterSymbol parameter {
+            this.il.OpCode(ILOpCode.Box)
+            this.il.Token(this.ResolveElementTypeToken(parameter))
+        }
+        this.il.OpCode(ILOpCode.Throw)
     }
 
     // Phase 4 (ADR-0027 §7.7a): record a sequence point for the current

@@ -201,6 +201,90 @@ static class Program {
     }
 
     @Fact
+    func DisabledFile_ChecksInferredReceiversAtDereference() {
+        let printed = Render(`#nullable disable
+using System;
+static class Program {
+    static object Mark() {
+        Console.WriteLine("arg");
+        return new object();
+    }
+    static void Main() {
+        var property = typeof(string).GetProperty("Length");
+        Console.WriteLine(property.Name);
+        var missing = typeof(string).GetProperty("Missing");
+        Console.WriteLine(missing?.Name ?? "nil");
+        try {
+            Console.WriteLine(missing.GetValue(Mark()));
+        } catch (NullReferenceException) {
+            Console.WriteLine("threw");
+        }
+        var guarded = typeof(string).GetProperty("Length");
+        if (guarded is not null) Console.WriteLine(guarded.Name);
+    }
+}
+`, NullableContextOptions.Enable)
+        Assert.Contains("property!!.Name", printed)
+        Assert.DoesNotContain("GetProperty(\"Missing\")!!", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "",
+            "Length\nnil\narg\nthrew\nLength",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Fact
+    func DisabledFile_TreatsExtensionReceiverAsAnArgument() {
+        let printed = Render(`#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+sealed class Model {
+    public int Value => 7;
+    public static Model? Get() => null;
+}
+static class Api {
+    public static string? Missing() => null;
+    public static List<int>? MissingItems() => null;
+    public static string? Present() => "ok";
+}
+#nullable disable
+static class Extensions {
+    public static T Same<T>(this T value) => value;
+    public static int LengthOf(this string value) => value.Length;
+}
+static class Program {
+    static void Main() {
+        var maybe = Api.Missing();
+        Console.WriteLine(maybe.Same() == null);
+        var items = Api.MissingItems();
+        try {
+            Console.WriteLine(items.Count());
+        } catch (ArgumentNullException) {
+            Console.WriteLine("argument");
+        }
+        var present = Api.Present();
+        Console.WriteLine(present.LengthOf());
+        var replacement = Model.Get();
+        replacement = new Model();
+        Console.WriteLine(replacement.Value);
+    }
+}
+`, NullableContextOptions.Enable)
+        Assert.DoesNotContain("maybe!!", printed)
+        Assert.DoesNotContain("items!!", printed)
+        Assert.DoesNotContain("replacement!!", printed)
+        Assert.Contains("present!!.LengthOf()", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "",
+            "True\nargument\n2\n7",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Fact
     func InferredSelectors_PassNullResultsThrough() {
         let printed = Render(`
 using System;
@@ -222,6 +306,99 @@ static class Program {
 }
 `)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "2 2 True")
+    }
+
+    @Theory
+    @InlineData("Pick(s)", "var a = new[] { q.ToList() }; Console.WriteLine(a[0][0] == null);")
+    @InlineData("Pick(s)", "Func<List<string>> f = () => q.ToList(); Console.WriteLine(f()[0] == null);")
+    @InlineData("(string)null", "var a = new[] { q.ToList() }; Console.WriteLine(a[0][0] == null);")
+    @InlineData(
+        "{ return Pick(s) ?? default(string); }",
+        "Func<List<string>> f = () => q.ToList(); Console.WriteLine(f()[0] == null);"
+    )
+    func LocalListResultKeepsNullableElements(selector string, use string) {
+        let printed = Render(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+static class Program {
+    static string Pick(string x) => x == "missing" ? null : x;
+    static void Main() {
+        var q = new[] { "missing" }.Select(s => SELECTOR);
+        USE
+    }
+}
+`.Replace("SELECTOR", selector).Replace("USE", use))
+        Assert.Contains("List[string?]", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "True")
+    }
+
+    @Theory
+    @InlineData("Enumerable.ToList(new[] { \"known\" }.Select(s => Pick(s)))")
+    @InlineData("(DateTime.Now.Year > 1 ? new[] { \"known\" }.Select(s => Pick(s)) : new string[0]).ToList()")
+    func UnsupportedListProducerKeepsTheOriginalContract(producer string) {
+        let printed = Render(`
+using System;
+using System.Linq;
+static class Program {
+    static string Pick(string x) => x == "missing" ? null : x;
+    static void Main() {
+        var a = new[] { PRODUCER };
+        Console.WriteLine(a[0][0] == null);
+    }
+}
+`.Replace("PRODUCER", producer))
+        Assert.Contains("Pick(s)!!", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "False")
+    }
+
+    @Fact
+    func GenericLocalListKeepsItsExistingElementType() {
+        let printed = Render(`
+using System;
+using System.Linq;
+static class Program {
+    static void Main() {
+        void F<T>(T value) where T : class {
+            var q = new[] { value }.Select(x => (T)null);
+            var a = new[] { q.ToList() };
+            Console.WriteLine(a[0][0] == null);
+        }
+        F("x");
+    }
+}
+`)
+        Assert.DoesNotContain("List[T?]", printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "", "True")
+    }
+
+    @Fact
+    func FixedLocalListResultWarnsAtTheCheckedSelector() {
+        const source = `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+static class Program {
+    static string Pick(string x) => x == "missing" ? null : x;
+    public static bool Run() {
+        var q = new[] { "missing" }.Select(s => Pick(s));
+        List<string>[] a = new[] { q.ToList() };
+        return a[0][0] == null;
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let warning = Assert.Single(
+            context.Diagnostics,
+            (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-FIXED-SELECTOR-NULL"
+        )
+        Assert.Equal(TranslationSeverity.Warning, warning.Severity)
+        Assert.Equal(source.IndexOf("Pick(s)"), warning.Location?.SourceSpan.Start ?? -1)
+        Assert.Contains("Pick(s)!!", printed)
     }
 
     shared {
