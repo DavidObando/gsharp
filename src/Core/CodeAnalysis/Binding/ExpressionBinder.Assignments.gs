@@ -2610,7 +2610,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} &&
@@ -2916,7 +2917,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = FinishUserCompoundIncrement(
@@ -3011,7 +3013,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = if syntax.IsIncrementDecrement {
@@ -3321,7 +3324,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return if syntax.IsIncrementDecrement {
@@ -3616,7 +3620,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 return FinishUserCompoundIncrement(
@@ -3673,7 +3678,8 @@ internal partial class ExpressionBinder {
                     syntax.OperatorToken.Kind,
                     compoundTarget,
                     boundRhs,
-                    syntax.Value.Location
+                    syntax.Value.Location,
+                    syntax.IsIncrementDecrement
                 )
                 if userPropCompound != nil {
                     return if syntax.IsIncrementDecrement {
@@ -3917,7 +3923,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return FinishUserCompoundIncrement(syntax, compoundTarget, userCompound, previousDeclaration, previousValue)
@@ -4373,6 +4380,14 @@ internal partial class ExpressionBinder {
     ) bool {
         result = nil
         if read.Type is not StructSymbol memberType {
+            return false
+        }
+        // Issue #7364: a base property of a struct type gives a copy, as any
+        // by-value property does. The binary operator and the setter apply.
+        if !memberType.IsClass && !syntax.IsIncrementDecrement &&
+            read is not BoundFieldAccessExpression &&
+            read is not BoundClrPropertyAccessExpression &&
+            read is not BoundDereferenceExpression {
             return false
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()

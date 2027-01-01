@@ -1102,7 +1102,10 @@ Functions use `func`. Receiver clauses always declare extension functions — fo
 instance member, takes exactly one by-value operand, returns no value, and
 mutates its receiver in place. It may be written inside the type or with a
 receiver clause. At a compound-assignment expression it takes precedence over
-falling back to the related binary operator. The emitted CLR member is the
+falling back to the related binary operator. A by-value property of a struct
+type is not a target for the instance operator, because the operator would change
+a copy. Then `P += x` uses the binary operator and the setter, as in C#, and is
+an error (`GS0129`) if no binary operator applies. The emitted CLR member is the
 matching public instance `op_*Assignment` special-name method.
 
 **User-defined conversion operators.** A package may declare implicit and explicit conversions on its own struct types using the spelling `func operator implicit (x T) U { … }` and `func operator explicit (x T) U { … }`. The contextual keywords `implicit` and `explicit` are recognized **only** immediately after `operator` (neither is a reserved keyword elsewhere). A conversion operator is implicitly **static**, takes **exactly one** by-value parameter (the source operand type `T`) and declares the target type `U` as its return type; it uses no receiver clause. At least one of `T` or `U` must be a struct owned by the current package, and `T` and `U` must differ. The declaration is emitted as a CLR `public static hidebysig specialname` method named `op_Implicit` or `op_Explicit` with signature `U (T)`, matching C#. Implicit conversions are applied automatically at assignment, at argument passing, and wherever a target type is expected; explicit conversions are applied at the type-call cast form `U(x)`. When a user conversion is applied the compiler emits a `call` to the operator. Conversions defined on imported/referenced CLR types (BCL `op_Implicit`/`op_Explicit`) are likewise recognized and applied. Malformed declarations are diagnosed: more or fewer than one parameter is `GS0393`; neither the source nor the target being an owned struct (or `T` equal to `U`) is `GS0394`; declaring two conversions with the same source/target pair (whether implicit or explicit) is `GS0395`.

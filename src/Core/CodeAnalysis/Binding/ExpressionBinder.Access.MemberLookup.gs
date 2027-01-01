@@ -1925,7 +1925,7 @@ internal partial class ExpressionBinder {
         if propertyType is not StructSymbol targetStruct {
             return false
         }
-        if compoundSyntax.IsIncrementDecrement && !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
+        if !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
             return false
         }
         let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(compoundSyntax.OperatorToken.Kind)
