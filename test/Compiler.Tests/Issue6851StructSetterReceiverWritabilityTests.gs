@@ -304,13 +304,107 @@ func Main() {
         Assert.True(code == 0, log)
         let dll = Path.Combine(fixture.Directory, "let-compound-indexer.dll")
         IlVerifier.Verify(dll)
-        Assert.Equal("6\n8\n0\n3\n0\n1\n0\n3\n", fixture.Run(dll))
+        Assert.Equal("6\n8\n0\n3\n1\n1\n0\n3\n", fixture.Run(dll))
         // Issue #7003: these writes reach a copy of the 'let' storage.
-        for line in[]int32{14, 15, 43, 44, 50} {
+        for line in[]int32{14, 15, 43, 44} {
             Assert.Matches("let-compound-indexer.gs\\($line,\\d+,$line,\\d+\\): warning GS0707: .*works on a copy", log)
         }
-        Assert.Matches("let-compound-indexer.gs\\(46,\\d+,46,\\d+\\): warning GS0707: .*may update", log)
+        for line in[]int32{46, 50} {
+            Assert.Matches("let-compound-indexer.gs\\($line,\\d+,$line,\\d+\\): warning GS0707: .*may update", log)
+        }
         Assert.Equal(6, Regex.Matches(log, "warning GS0707:").Count)
+    }
+
+    @Fact
+    func CompoundIndexerWritesThroughParametersAndPatternVariablesPersist() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, log) = fixture.TryCompile(`import System
+import System.Collections.Generic
+import System.Threading.Tasks
+struct St {
+    var b int32
+    prop this[i int32] int32 { get { return b } set { b = value } }
+    prop this[i int32, j int32] int32 { get { return b } set { b = value } }
+}
+struct Outer { var Inner St }
+interface IStore { prop this[i int32] int32 { get; set; } }
+struct Store : IStore {
+    var b int32
+    prop this[i int32] int32 { get { return b } set { b = value } }
+}
+func Compound(s St) {
+    s[0] = 5
+    s[0] += 1
+    s[0]++
+    s[0, 0] += 1
+    Console.WriteLine(s.b)
+}
+func Nested(o Outer) {
+    o.Inner[0] = 5
+    o.Inner[0] += 1
+    Console.WriteLine(o.Inner.b)
+}
+func Generic[T IStore](s T) {
+    s[0] += 3
+    Console.WriteLine(s[0])
+}
+func Lambda(s St) {
+    let add = () -> { s[0] += 4 }
+    add()
+    add()
+    Console.WriteLine(s.b)
+}
+func Iterate(s St) IEnumerable[int32] {
+    s[0] += 2
+    yield s.b
+    s[0] += 2
+    yield s.b
+}
+func One() Task[int32] -> Task.FromResult(1)
+async func Async(s St) {
+    s[0] += await One()
+    await Task.Yield()
+    s[0] += await One()
+    Console.WriteLine(s.b)
+}
+func (s St) Extension() {
+    s[0] += 7
+    Console.WriteLine(s.b)
+}
+func Patterns(value object) {
+    if value is St m {
+        m[0] += 1
+        m[0]++
+        Console.WriteLine(m.b)
+    }
+    switch value {
+        case s is St {
+            s[0] += 1
+            Console.WriteLine(s.b)
+        }
+        default { }
+    }
+}
+func Main() {
+    var caller = St{}
+    Compound(caller)
+    Nested(Outer{})
+    Generic(Store{})
+    Lambda(caller)
+    for item in Iterate(caller) { Console.WriteLine(item) }
+    Async(caller).Wait()
+    caller.Extension()
+    Console.WriteLine(caller.b)
+    let boxed object = St{}
+    Patterns(boxed)
+    if boxed is St unchanged { Console.WriteLine(unchanged.b) }
+}
+`, "compound-indexer-variables", true, fixture.ReferencePackArguments(true))
+        Assert.True(code == 0, log)
+        let dll = Path.Combine(fixture.Directory, "compound-indexer-variables.dll")
+        IlVerifier.Verify(dll)
+        Assert.Equal("8\n6\n3\n8\n2\n4\n2\n7\n0\n2\n1\n0\n", fixture.Run(dll))
+        Assert.DoesNotContain("works on a copy", log)
     }
 
     @Fact

@@ -198,6 +198,18 @@ internal shared class ReadonlyReceiverDiagnostics {
         }
 
         protected func OriginalReceiver(expression BoundExpression) BoundExpression {
+            var current = FollowTemporaries(expression)
+            while PatternStorageBehind(current) is {} pattern {
+                current = FollowTemporaries(pattern)
+            }
+            return current
+        }
+
+        // True when the write reaches a pattern variable through its address.
+        protected func WritesPatternStorage(expression BoundExpression) bool ->
+        PatternStorageBehind(FollowTemporaries(expression)) != nil
+
+        private func FollowTemporaries(expression BoundExpression) BoundExpression {
             var current = expression
             while current is BoundVariableExpression variable &&
                 temporaries.TryGetValue(variable.Variable, out var original) &&
@@ -205,6 +217,16 @@ internal shared class ReadonlyReceiverDiagnostics {
                 current = original
             }
             return current
+        }
+
+        private func PatternStorageBehind(expression BoundExpression) BoundExpression? {
+            if expression is BoundDereferenceExpression{Operand: BoundVariableExpression pointer} &&
+                temporaries.TryGetValue(pointer.Variable, out var address) &&
+                address is BoundAddressOfExpression{Operand: BoundVariableExpression storage} &&
+                storage.Variable is LocalVariableSymbol{IsPatternBinding: true} {
+                return storage
+            }
+            return nil
         }
     }
 
@@ -331,6 +353,7 @@ internal shared class ReadonlyReceiverDiagnostics {
             if effect != ReceiverEffect.None && location.Text != nil && locations.Add((location, member)) {
                 // An indexed write through a temporary value cannot reach the 'let' storage.
                 let writesCopy = !object.ReferenceEquals(original, receiver) &&
+                    !WritesPatternStorage(receiver) &&
                     syntax is IndexAssignmentExpressionSyntax or
                     MemberIndexAssignmentExpressionSyntax or
                     CompoundIndexAssignmentExpressionSyntax
