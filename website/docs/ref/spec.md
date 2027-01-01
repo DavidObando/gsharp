@@ -1413,8 +1413,8 @@ a generic field: reading or writing `box.Value` where `box : Box[int32]` binds
 as `int32`. The accessor call on a constructed receiver is emitted
 against the constructed type so the substitution holds at run time.
 
-A read of a property whose type is a struct gives a copy of the value, inside the
-declaring type as outside it. A method call such as `Position.Move()` changes that
+A read of a by-value property whose type is a struct gives a copy of the value,
+inside the declaring type as outside it. A `ref` property gives its storage. A method call such as `Position.Move()` changes that
 copy, not the property. To keep the change, copy the value to a `var`, call the
 method, and assign the property.
 
