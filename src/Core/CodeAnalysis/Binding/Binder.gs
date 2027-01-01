@@ -119,6 +119,54 @@ partial class Binder {
 
     private var function FunctionSymbol?
 
+    private func ProbeLoopCaptureBody(syntax StatementSyntax, facts StatementBinder.LoopNilCaptures) BoundStatement? {
+        // Reuse declarations, not the live binder's scopes, caches or diagnostic bag.
+        let parent = $scope.CreateBodyPassBoundaryScope()
+        parent.SetCurrentReferencingSyntaxTree(syntax.SyntaxTree)
+        parent.SetCurrentDeclaringPackage($scope.GetCurrentDeclaringPackageName())
+        let services = binderCtx.Services
+        let probeServices = parent.GetBindingServices()
+        probeServices.AttributeUseSiteOptions = services.AttributeUseSiteOptions
+        probeServices.AttributeUseSiteInterceptors = services.AttributeUseSiteInterceptors
+        probeServices.InterceptorIndex = services.InterceptorIndex
+        probeServices.InterceptorsInitialized = services.InterceptorsInitialized
+        probeServices.AttributeUseSiteContexts = services.AttributeUseSiteContexts
+        probeServices.AttributeUseSiteAssemblyAttributes = services.AttributeUseSiteAssemblyAttributes
+        probeServices.AttributeUseSiteModuleAttributes = services.AttributeUseSiteModuleAttributes
+        probeServices.SpeculativeBodies = services.SpeculativeBodies
+        using let recording = CallCandidateRecorder.Enter(false)
+        let probe = Binder(parent, function: nil)
+        probe.function = function
+        probe.statements.ProbeLoopCaptures = nil
+        probe.statements.SetLoopCaptureFacts(facts)
+        probe.binderCtx.CurrentTypeParameters = binderCtx.CurrentTypeParameters
+        probe.binderCtx.EnclosingMemberDeclaration = binderCtx.EnclosingMemberDeclaration
+        probe.binderCtx.EnclosingMemberInUnsafeType = binderCtx.EnclosingMemberInUnsafeType
+        probe.binderCtx.FunctionContainsUserGotoOrLabel = binderCtx.FunctionContainsUserGotoOrLabel
+        probe.binderCtx.UnsafeDepth = binderCtx.UnsafeDepth
+        using let arithmetic = probe.binderCtx.PushCheckedContextState(
+            binderCtx.IsCheckedContext,
+            binderCtx.IsUncheckedContext
+        )
+        let snapshot = statements.CaptureNarrowingBindSnapshot()
+        probe.statements.RestoreNarrowingBindSnapshot(
+            StatementBinder.NarrowingBindSnapshot(nil, snapshot.Aliases, nil, NonNullByRef: snapshot.NonNullByRef)
+        )
+        // A frame snapshot can only roll back the frame that made it.
+        if snapshot.Frames is {} frames {
+            for frame in frames {
+                probe.binderCtx.PushNarrowingFrame(
+                    if frame == nil {
+                        Dictionary[AccessPath, TypeSymbol]()
+                    } else {
+                        Dictionary[AccessPath, TypeSymbol](frame.GetMap())
+                    }
+                )
+            }
+        }
+        return probe.statements.BindStatement(syntax)
+    }
+
     /// Initializes a new instance of the (cref:Binder) class.
     /// @param parent The parent scope.
     /// @param function The function to bind.
@@ -773,6 +821,7 @@ partial class Binder {
         )
         statements.Overloads = overloads
         statements.Expressions = expressions
+        statements.ProbeLoopCaptures = ProbeLoopCaptureBody
         this.function = function
         if function != nil {
             // Pre-compute parameter names once so both instance-member and
@@ -8929,6 +8978,24 @@ partial class Binder {
             // must override every inherited abstract method.
             binder.declarations.VerifyAbstractMethodImplementations()
             binder.declarations.ReportDeferredPartialMemberDiagnostics()
+            // Interop declarations use the resolved assembly attribute, not its spelling.
+            let otherFileAnnotations = FriendAssemblyDeclarations.CollectOtherAnnotations(
+                syntaxTrees,
+                binder.$scope.ConditionalCompilation
+            )
+            let boundFileAttributes = binder.declarations.BindAttributes(
+                otherFileAnnotations,
+                AttributeTargetKind.Assembly,
+                FileDeclarationAllowedTargets,
+                "file-level declaration",
+                AttributeTargets.Assembly
+            )
+            let boundAssemblyAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
+                .ToImmutableArray()
+            let boundModuleAttributes = boundFileAttributes
+                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
+                .ToImmutableArray()
             // Layouts, backing storage, and inferred constant types are final here.
             // Validate interop once, never against a partially populated type shell.
             binder.declarations.ValidateComImportMembers(
@@ -8938,7 +9005,8 @@ partial class Binder {
             binder.declarations.ValidateInteropDeclarations(
                 binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
                 binder.$scope.GetDeclaredStructs(),
-                binder.$scope.GetDeclaredInterfaces()
+                binder.$scope.GetDeclaredInterfaces(),
+                KnownAttributes.HasDisableRuntimeMarshalling(boundAssemblyAttributes)
             )
             // ADR-0066 §2 (deferred decision D7): sort the contributing syntax
             // trees by source path before concatenating top-level statements
@@ -9162,34 +9230,6 @@ partial class Binder {
                 )
             }
             entryPoint = FilterEntryPointForCell(binder.$scope, entryPoint, synthesizedEntryPoint)
-            // Issue #2237/#2815: bind every file-level annotation EXCEPT
-            // InternalsVisibleTo (which keeps its own early, syntactic
-            // fast path below via FriendAssemblyDeclarations.Collect) through
-            // the SAME general attribute binder used for every other
-            // declaration position, so any attribute type the compiler can
-            // resolve (AssemblyVersionAttribute, AssemblyMetadataAttribute, a
-            // same-compilation user attribute, ...) becomes a real
-            // assembly-level CustomAttribute row — full parity with C#'s
-            // `[assembly: ...]`. Must run before the diagnostics snapshot below
-            // so any reported diagnostics (e.g. "attribute type not found") are
-            // captured.
-            let otherFileAnnotations = FriendAssemblyDeclarations.CollectOtherAnnotations(
-                syntaxTrees,
-                binder.$scope.ConditionalCompilation
-            )
-            let boundFileAttributes = binder.declarations.BindAttributes(
-                otherFileAnnotations,
-                AttributeTargetKind.Assembly,
-                FileDeclarationAllowedTargets,
-                "file-level declaration",
-                AttributeTargets.Assembly
-            )
-            let boundAssemblyAttributes = boundFileAttributes
-                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Assembly)
-                .ToImmutableArray()
-            let boundModuleAttributes = boundFileAttributes
-                .Where((attribute BoundAttribute) -> attribute.Target == AttributeTargetKind.Module)
-                .ToImmutableArray()
             // Issue #4065: top-level statements do not pass through
             // AnalyzeFunctionBody, so reject any unresolved method group retained
             // by inference/conditional binding before the global diagnostic
@@ -10408,6 +10448,7 @@ partial class Binder {
                 // `func Main()` keeps its own body and the (empty) statement block.
                 statement = inferredEntryBody
             }
+            ReadonlyReceiverDiagnostics.Analyze(functionBodies, statement, diagnostics)
             let refStructPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
                 ReferenceEqualityComparer.Instance
             )
@@ -10888,7 +10929,12 @@ partial class Binder {
                 }
                 // #6269: bodies with anonymous objects, ref-kind function types, or `adapt[I](...)`
                 // register synthesized types and bodies on the pass scope, so they must bind again.
-                let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax)
+                // The body key does not include the base initializer that can assign out parameters.
+                let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax) &&
+                    !(
+                        convenienceConstructor?.Declaration?.HasBaseInitializer == true &&
+                            member.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind == RefKind.Out)
+                    )
                 // Direct read-only reuse from an immutable base BoundProgram avoids SHA-256 hashing (#6269).
                 // When member-group recording is enabled on the fork, only reuse base bodies that were
                 // also bound with recording enabled so GetMemberGroup retains full overload/failed-call data.
@@ -11092,7 +11138,14 @@ partial class Binder {
                     binder.Diagnostics.ReportAllPathsMustReturn(allPathsReturnLocation)
                     binder.Diagnostics.PopPremiseIf(pushed)
                 }
-                AnalyzeFunctionBody(body, lowered, member, binder.Diagnostics, binder.binderCtx.References)
+                AnalyzeFunctionBody(
+                    body,
+                    lowered,
+                    member,
+                    binder.Diagnostics,
+                    binder.binderCtx.References,
+                    convenienceConstructor?.BaseInitializer
+                )
                 return BodyBindResult(lowered, binder.Diagnostics.ToImmutableArray())
             } finally {
                 services.CurrentCallEffectConsumer = previousConsumer
@@ -11472,7 +11525,8 @@ partial class Binder {
             lowered BoundBlockStatement,
             function FunctionSymbol,
             diagnostics DiagnosticBag,
-            references ReferenceResolver
+            references ReferenceResolver,
+            baseInitializer BaseConstructorInitializer? = nil
         ) {
             // Issue #4453: the protected-receiver rule reads the bound body, where
             // every receiver still has the static type the source gave it.
@@ -11482,7 +11536,28 @@ partial class Binder {
             let body = lowered.PreEmitAnalysisBody ?? lowered
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
             LambdaBinder.ReportUnmaterializedNilLambdas(bound, diagnostics)
-            DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
+            let assignmentBody = if baseInitializer is BaseConstructorInitializer{
+                ClrConstructor: {} ctor
+            } initializer &&
+                ctor.DeclaringType is {} owner &&
+                !initializer.Arguments.IsDefaultOrEmpty &&
+                function.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind == RefKind.Out) {
+                let syntax = initializer.Arguments[0].Syntax
+                let call = BoundClrConstructorCallExpression(
+                    syntax,
+                    owner,
+                    ctor,
+                    initializer.Arguments,
+                    TypeSymbol.Void,
+                    initializer.ArgumentRefKinds
+                )
+                let loweredCall = Lowerer.Lower(BoundExpressionStatement(syntax, call), references)
+                let prelude = loweredCall.PreEmitAnalysisBody ?? loweredCall
+                BoundBlockStatement(body.Syntax, prelude.Statements.AddRange(body.Statements))
+            } else {
+                body
+            }
+            DefiniteAssignmentAnalyzer.Analyze(assignmentBody, function, diagnostics)
             RefStructAsyncLivenessAnalyzer.Analyze(
                 body,
                 function,
@@ -14942,6 +15017,7 @@ partial class Binder {
                 parent.SetConsumerAssemblyName(globalScope.ConsumerAssemblyName)
             }
             parent.GetBindingServices().SourceNullableAnnotationErrors = globalScope.SourceNullableAnnotationErrors
+            parent.GetBindingServices().EntryPoint = globalScope.EntryPoint
             CopyPriorCellImports(globalScope, parent)
             let scope_ = BoundScope(parent)
             for package_ in globalScope.Packages {

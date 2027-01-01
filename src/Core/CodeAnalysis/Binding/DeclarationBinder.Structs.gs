@@ -2464,6 +2464,7 @@ internal partial class DeclarationBinder {
                             binderCtx.RootScope.ConsumerAssemblyName,
                             binderCtx.RootScope.HasExplicitConsumerAssemblyName
                         ) {
+                        this.BindPropertyMetadataObliviousness(nil, parameterSyntax.Annotations)
                         if inheritedProperty is {} resolvedInheritedProperty {
                             if !TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(
                                 resolvedInheritedProperty.Type,
@@ -2498,6 +2499,10 @@ internal partial class DeclarationBinder {
                         parameter.Type,
                         if structSymbol.IsClass { Accessibility.Private } else { Accessibility.Internal },
                         isReadOnly: false
+                    )
+                    this.BindPropertyMetadataObliviousness(
+                        if hasExplicitReplacement { nil } else { property },
+                        parameterSyntax.Annotations
                     )
                     let propertyAttributes = BindDataPositionalPropertyAttributes(parameterSyntax)
                     if !propertyAttributes.IsDefaultOrEmpty {
@@ -3003,16 +3008,7 @@ internal partial class DeclarationBinder {
                 }
                 // Bind annotations
                 if !propSyntax.Annotations.IsDefaultOrEmpty {
-                    let propertyAttributes = BindAttributes(
-                        propSyntax.Annotations,
-                        AttributeTargetKind.Property,
-                        Binder.PropertyDeclarationAllowedTargets,
-                        "a property declaration",
-                        AttributeTargets.Property
-                    )
-                    propertySymbol.SetAttributes(propertyAttributes)
-                    this.AddMethodTargetAttributes(propertyAttributes, propertySymbol.GetterSymbol)
-                    this.AddMethodTargetAttributes(propertyAttributes, propertySymbol.SetterSymbol)
+                    this.BindAndAttachPropertyAttributes(propertySymbol, propSyntax)
                 }
                 // ADR-0184: runs AFTER the accessor symbols are built above,
                 // which is what lets it push @UnscopedRef down onto them and
@@ -4063,16 +4059,7 @@ internal partial class DeclarationBinder {
                     }
                 }
                 if !propSyntax.Annotations.IsDefaultOrEmpty {
-                    let propertyAttributes = BindAttributes(
-                        propSyntax.Annotations,
-                        AttributeTargetKind.Property,
-                        Binder.PropertyDeclarationAllowedTargets,
-                        "a property declaration",
-                        AttributeTargets.Property
-                    )
-                    propertySymbol.SetAttributes(propertyAttributes)
-                    this.AddMethodTargetAttributes(propertyAttributes, propertySymbol.GetterSymbol)
-                    this.AddMethodTargetAttributes(propertyAttributes, propertySymbol.SetterSymbol)
+                    this.BindAndAttachPropertyAttributes(propertySymbol, propSyntax)
                     ValidateUnscopedRefPlacement(propertySymbol, structSymbol)
                 }
                 Binder.AttachDocumentation(propertySymbol, propSyntax)

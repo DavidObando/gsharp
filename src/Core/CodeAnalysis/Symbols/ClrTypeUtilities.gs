@@ -468,6 +468,10 @@ shared class ClrTypeUtilities {
         }
     }
 
+    /// Reads (cref:Type.IsClass), which loads the base type to rule out a value type. A type whose base type lives in an
+    /// unreferenced assembly is a class: a value type derives from `System.ValueType` or `System.Enum`, both in the core library.
+    internal func SafeIsClass(type Type?) bool -> type != nil && !type.IsInterface && !SafeIsValueType(type)
+
     /// Reads (cref:Type.GetGenericParameterConstraints), returning an empty array when a constraint assembly is unreferenced (#6425).
     internal func SafeGetGenericParameterConstraints(type Type?) []Type {
         if type == nil || !type.IsGenericParameter {

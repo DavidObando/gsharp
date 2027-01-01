@@ -53,7 +53,7 @@ open class Issue5144StatementBinderHandleBackedTests {
             ScanFileForClrType(file, offenders)
         }
 
-        Assert.Equal(10, scannedFiles)
+        Assert.Equal(11, scannedFiles)
         if offenders.Count > 0 {
             let sb = StringBuilder()
             sb.AppendLine(

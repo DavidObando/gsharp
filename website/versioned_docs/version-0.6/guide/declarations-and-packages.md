@@ -53,8 +53,9 @@ var count int32
 var total = 0
 ```
 
-Deconstruction is available in `let` forms. Multi-target assignment accepts
-writable storage targets and either one value per target or one matching tuple.
+Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`.
+Multi-target assignment accepts writable storage and inline `let` or `var`
+targets, and either one value per target or one matching tuple.
 
 ```gsharp
 // hide-start
@@ -108,6 +109,8 @@ func (value int32) Abs() int32 {
     return value
 }
 ```
+
+An extension declared on a value type `T` does not apply to a `T?` receiver; use `v?.M()` or `v!!.M()`.
 
 Generic functions use bracketed type parameters and bracketed type arguments.
 

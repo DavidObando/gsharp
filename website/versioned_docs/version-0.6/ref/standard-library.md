@@ -57,7 +57,7 @@ Channel operations are recognized specially by the binder; they are language syn
 | close | `ch.Close()` | `chan[T]` or `out chan[T]` | member call; closing twice throws, `Dispose()` is idempotent |
 | `select` | `select { case … }` | channel operations | chooses uniformly at random among ready arms |
 
-The Go-style built-in functions `len`, `cap`, `append`, `delete`, `close(ch)`, and `make(chan T)` are **retired**. A call reports `GS0566` naming the member replacement for the site — `xs.Length`, `m.Count`, `m.Remove(k)`, `ch.Length()`, `ch.Capacity`, `ch.Close()`, `chan[T](n)` — and a user-defined function of the same name is an ordinary call. See [Go-style built-ins (retired)](../extensions/go-builtins.md) for the full table.
+The Go-style built-in functions `len`, `cap`, `append`, `delete`, `close(ch)`, and `make(chan T)` are **retired**. A call reports `GS0566` naming the member replacement for the site — `xs.Length`, `m.Count`, `m.Remove(k)`, `ch.Length()`, `ch.Capacity`, `ch.Close()`, `chan[T](n)` — and a user-defined function of the same name is an ordinary call.
 
 ```gsharp
 let ch = chan[int32](3)

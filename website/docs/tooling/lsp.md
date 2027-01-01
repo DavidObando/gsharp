@@ -72,6 +72,7 @@ This exchange shows the pull model for a client that supports it:
 
 ```mermaid
 sequenceDiagram
+    accTitle: Pull diagnostics between an editor and the language server
     participant Editor
     participant Server as Language server
     Editor->>Server: didOpen, didChange, or didSave

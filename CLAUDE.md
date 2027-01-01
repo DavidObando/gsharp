@@ -28,23 +28,15 @@ Keep its `#if NETFRAMEWORK` directives.
 
 ## PR review
 
-Copilot examines each push automatically.
-Do not start a Copilot review manually.
-Do not use GitHub mention syntax for Copilot.
-The GitHub mention starts an agent that can push changes.
+Review each PR locally before you send it.
+Use a reviewer that did not write the change.
+Give the reviewer the diff and the issue, not your conclusion.
+Correct each finding that identifies an error.
+Do not request automatic reviews on GitHub.
 
-After each push, do these steps:
-
-1. Make sure that the new review uses the head commit.
-2. Read all review threads and the summary sections named "Open" and "Previously missed".
-3. Correct each finding that identifies an error.
-4. Reply to each thread with the correction and commit ID.
-5. If a finding is incorrect, give the reason in your reply.
-6. Resolve each thread after the reply.
-
-Before a merge, make sure that necessary checks pass.
-Examine all pages of review threads for unresolved findings.
-`mergeStateStatus: CLEAN` does not include unresolved threads.
+Merge a PR when the local review has no open errors and CI is green.
+Make sure that the review and the checks apply to the head commit.
+If other people add review comments, answer and resolve them before the merge.
 
 If reviews find the same error again and again, correct the shared decision logic.
 Do not add different corrections for each input shape.
@@ -159,7 +151,7 @@ Keep coordination records on disk.
 Give each agent the issue, applicable ADR decisions, completion requirements, and repository instructions.
 Include the N-1 rule.
 Keep the same agent for a PR through review revisions.
-Send exact thread IDs, file locations, and applicable requirements with review findings.
+Send file locations and applicable requirements with review findings.
 
 The coordinator controls the merge.
-Before a merge, make sure that CI results, review threads, and review coverage agree with the head commit.
+Before a merge, make sure that CI results and review coverage agree with the head commit.

@@ -520,6 +520,58 @@ internal partial class DeclarationBinder {
         }
     }
 
+    private func BindAndAttachPropertyAttributes(property PropertySymbol, syntax PropertyDeclarationSyntax) {
+        this.BindPropertyMetadataObliviousness(property, syntax.Annotations)
+        let attributes = BindAttributes(
+            syntax.Annotations,
+            AttributeTargetKind.Property,
+            Binder.PropertyDeclarationAllowedTargets,
+            "a property declaration",
+            AttributeTargets.Property
+        )
+        property.SetAttributes(attributes)
+        this.AddMethodTargetAttributes(attributes, property.GetterSymbol)
+        this.AddMethodTargetAttributes(attributes, property.SetterSymbol)
+    }
+
+    private func BindPropertyMetadataObliviousness(
+        property PropertySymbol?,
+        annotations ImmutableArray[AnnotationSyntax]
+    ) {
+        if annotations.IsDefaultOrEmpty {
+            return
+        }
+        var seen = false
+        for annotation in annotations {
+            if !ObliviousScope.IsMetadataAnnotation(annotation) {
+                continue
+            }
+            let problem string? = if seen {
+                "cannot be repeated"
+            } else if property == nil {
+                "requires a new property; annotate the property declaration instead"
+            } else if annotation.Target != nil || annotation.HasArgumentList {
+                "takes neither arguments nor a target specifier"
+            } else if annotations.Any(ObliviousScope.IsOblivious) {
+                "cannot be combined with @Oblivious on the same declaration"
+            } else if property.ReturnRefKind != RefKind.None ||
+                property.Type is ByRefTypeSymbol ||
+                property.Type.ReferenceNullability != ReferenceNullabilityKind.NotNull ||
+                NullabilityImportRule.ClassifyArgument(property.Type) != TypeArgumentKind.Reference ||
+                (property.Type is TypeParameterSymbol parameter && !parameter.ProvesNotNullConstraint) {
+                "requires a by-value, statically non-null reference property type"
+            } else {
+                nil
+            }
+            seen = true
+            if problem != nil {
+                Diagnostics.ReportObliviousMetadataAnnotationInvalid(annotation.AtToken.Location, problem)
+            } else if property != nil {
+                property.EmitsObliviousMetadata = true
+            }
+        }
+    }
+
     /// Resolves a list of (cref:AnnotationSyntax) nodes against the
     /// declaring scope and returns the bound attribute list per ADR-0047.
     /// @param annotations Annotations from the declaration's syntax node.
@@ -550,6 +602,7 @@ internal partial class DeclarationBinder {
             if ConditionalCompilationMap.IsIntrinsic(annotation) {
                 continue
             }
+
             // Phase 4 of #141 / ADR-0047 §5: the `@Attribute` marker on a
             // class declaration is sugar — it does NOT participate in the
             // emitted CustomAttribute table. The struct binder consumes it
@@ -566,6 +619,15 @@ internal partial class DeclarationBinder {
             // "both on one declaration" check needs the siblings.
             if ObliviousScope.IsScopeAnnotation(annotation) {
                 ObliviousScope.Validate(annotation, annotations, Diagnostics)
+                continue
+            }
+            if ObliviousScope.IsMetadataAnnotation(annotation) {
+                if defaultTarget != AttributeTargetKind.Property {
+                    Diagnostics.ReportObliviousMetadataAnnotationInvalid(
+                        annotation.AtToken.Location,
+                        "is only valid on properties and indexers"
+                    )
+                }
                 continue
             }
             // Issue #3336: merged partial annotations retain the declaring part's tree.
@@ -2156,12 +2218,8 @@ internal partial class DeclarationBinder {
         /// CLR (cref:Type) is the type-ERASED surrogate rather than the type
         /// the author named, so the custom-attribute blob must be written from the
         /// SYMBOL instead.
-        /// @remarks The condition is exactly "a same-compilation type appears
-        /// somewhere in this type" — at the top level (where `ClrType` is
-        /// already `null` and the symbolic path was always taken) or
-        /// at any structural position inside a constructed generic, a slice, an
-        /// array or a nilable, where the surrogate hides behind a perfectly real
-        /// closed `ClrType`.
+        /// @remarks Nullable value types and same-compilation types can be
+        /// missing from the CLR backing, including inside arrays and generics.
         ///
         /// Deliberately NOT `RequiresSymbolicProjection`, which also
         /// answers `true` for a reference-nullable annotation
@@ -2171,10 +2229,22 @@ internal partial class DeclarationBinder {
         /// correct blob for no gain.
         /// @param type The bound `typeof` operand.
         /// @returns `true` when the CLR projection is a surrogate.
-        private func AttributeTypeArgumentIsErased(type TypeSymbol) bool -> !MetadataTypeSymbolQueries.HasLegacyClrType(
-            type
-        ) ||
-            TypeSymbol.ContainsSameCompilationUserType(type)
+        private func AttributeTypeArgumentIsErased(type TypeSymbol) bool ->
+        !MetadataTypeSymbolQueries.HasLegacyClrType(type) ||
+            TypeSymbol.ContainsSameCompilationUserType(type) ||
+            ContainsAttributeNullableValueType(type)
+
+        private func ContainsAttributeNullableValueType(type TypeSymbol) bool {
+            if type.TryGetValueNullableUnderlying(out _) {
+                return true
+            }
+            for inner in TypeSymbol.GetWrappedTypes(type) {
+                if ContainsAttributeNullableValueType(inner) {
+                    return true
+                }
+            }
+            return false
+        }
 
         /// Issue #4095: returns `true` when a `typeof` operand
         /// names a type the custom-attribute blob can describe, so an operand whose

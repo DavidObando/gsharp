@@ -1666,8 +1666,14 @@ internal shared class CallBindingHandleQueries {
         return nil
     }
 
-    private func FormatReflectionTypeKey(clr Type) string ->
-    "${clr.Assembly.FullName ?? ""}::${clr.FullName ?? clr.Name}#${clr.MetadataToken}"
+    private func FormatReflectionTypeKey(clr Type) string? {
+        // Array, byref, and pointer shapes are not nominal declarations.
+        return if clr.HasElementType {
+            nil
+        } else {
+            "${clr.Assembly.FullName ?? ""}::${clr.FullName ?? clr.Name}#${clr.MetadataToken}"
+        }
+    }
 
     /// Checks whether [`candidate`](paramref)'s open generic definition matches [`openTargetDef`](paramref)
     /// across handle-backed and legacy representations.

@@ -103,7 +103,7 @@ func describe(point Point?) string {
 }
 
 let origin = Point{X: 0, Y: 0}
-let moved = origin with{X = 3}
+let moved = origin with { X = 3 }
 Console.WriteLine(describe(moved))
 Console.WriteLine(describe(nil))
 Console.WriteLine(origin == Point{X: 0, Y: 0})

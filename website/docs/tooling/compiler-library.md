@@ -58,6 +58,7 @@ Each `SyntaxTree` is parsed from one `SourceText`. A `Compilation` holds one or 
 
 ```mermaid
 classDiagram
+    accTitle: Main types of the compiler library and how they relate
     direction LR
     class SourceText {
         +From(text, fileName)$ SourceText

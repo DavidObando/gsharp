@@ -8,6 +8,49 @@ import System.Text
 import Xunit
 
 class Issue6074ConstructorInitializerTests {
+    @Fact
+    func ImportedBaseRequiresAnAddressForRefArgument() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(
+            "namespace RefBases; public class BRef { protected BRef(ref int v) { v += 5; } }",
+            "RefBase7146"
+        )
+        let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + api}).ToArray()
+        let source = `import RefBases
+import System
+class T : BRef { init(ref s int32) : base(s) { } }
+var x = 7
+let t = T(&x)
+Console.WriteLine(x)
+`
+        let (code, output) = fixture.TryCompile(source, "PlainBaseArgument", true, references)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(3,43,3,44): error GS9002:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+        let program = fixture.Compile(source.Replace("base(s)", "base(&s)"), "RefBaseArgument", true, references)
+        IlVerifier.Verify(program, []string{api})
+        Assert.Equal("12\n", fixture.Run(program))
+    }
+
+    @Fact
+    func ImportedBasePassesObliviousParamsArrayWithoutExpanding() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+namespace RefBases;
+public class ParamsBase {
+    protected ParamsBase(string prefix, params object[] data) { Result = prefix + data.Length; }
+    public string Result { get; }
+}`, "ParamsBase7146")
+        let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + api}).ToArray()
+        let program = fixture.Compile(`import RefBases
+import System
+class T : ParamsBase { init(a []object) : base("f", a) { } }
+Console.WriteLine(T([]object{1, 2}).Result)
+`, "ParamsBaseArgument", true, references)
+        IlVerifier.Verify(program, []string{api})
+        Assert.Equal("f2\n", fixture.Run(program))
+    }
+
     @Theory
     @InlineData("source", "this", "")
     @InlineData("source", "banana", "")

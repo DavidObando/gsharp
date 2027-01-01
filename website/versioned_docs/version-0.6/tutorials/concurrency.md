@@ -12,7 +12,7 @@ surface: `scope` for structured concurrency, `async func` and `await`
 for task-based asynchrony, and `async sequence[T]` for asynchronous
 streams.
 
-`go`, channels, and `select` are also part of the language, without an opt-in import. This tutorial starts with scoped child work, then introduces .NET async APIs. See [Go-flavored concurrency](../extensions/go-concurrency.md) for channel ownership and [Trail](trail.md) for a complete worker-pool application.
+`go`, channels, and `select` are also part of the language, without an opt-in import. This tutorial starts with scoped child work, then introduces .NET async APIs. See [Concurrency](../guide/concurrency.md) for channel ownership and [Trail](trail.md) for a complete worker-pool application.
 
 ## Prerequisites
 
@@ -208,7 +208,7 @@ total: 3
 - `await` is a prefix expression for allowed async or suspending contexts; see the [concurrency guide](../guide/concurrency.md) for inference and restrictions.
 - Awaits compose with loops, nested loops, and ordinary control flow
   with no special handling required.
-- `go`, channels, and `select` are language features, not opt-in imports. See [Go-flavored concurrency](../extensions/go-concurrency.md).
+- `go`, channels, and `select` are language features, not opt-in imports. See [Concurrency](../guide/concurrency.md).
 
 ## Next steps
 
