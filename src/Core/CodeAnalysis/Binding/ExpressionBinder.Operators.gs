@@ -6272,7 +6272,7 @@ internal partial class ExpressionBinder {
             // Issue #7353: a source enum projects to `int32` for lookup. A parameter that `System.Enum`
             // does not convert to matched that projection. Applicability keeps such a candidate, and
             // ranks it after the candidates that need no projection.
-            if sourceType.UnwrapAnyNullability() is EnumSymbol{ClrType: nil} {
+            if sourceType.UnwrapAnyNullability() is EnumSymbol {
                 let slotType Type? = if clrParameterType.IsByRef {
                     clrParameterType.GetElementType()
                 } else {
