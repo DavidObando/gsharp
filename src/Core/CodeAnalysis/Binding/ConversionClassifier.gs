@@ -3232,7 +3232,11 @@ internal class ConversionClassifier {
                         rebound = implicitArg
                     } else if paramIndex != expandedParamsIndex &&
                         ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
-                        VariadicCarriers.CanUseClrParamsArrayView(argument.Type, rejectionTargetType) {
+                        VariadicCarriers.CanUseClrParamsArrayView(
+                            argument.Type,
+                            rejectionTargetType,
+                            if substituted == nil { parameters[paramIndex] } else { nil }
+                        ) {
                         rebound = argument
                     } else if paramIndex != expandedParamsIndex &&
                         TryRejectClrPlatformContainerArgument(

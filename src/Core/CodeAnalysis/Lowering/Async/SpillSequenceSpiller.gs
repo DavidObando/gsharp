@@ -1522,6 +1522,9 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillNullCoalesce(binary BoundBinaryExpression) BoundSpillSequenceExpression {
+            if binary.Left is BoundLiteralExpression{Type: var leftType} && leftType == TypeSymbol.Null {
+                return SpillExpression(binary.Right)
+            }
             let locals = ImmutableArray.CreateBuilder[LocalVariableSymbol]()
             let sideEffects = ImmutableArray.CreateBuilder[BoundStatement]()
             let spilledLeft = SpillExpression(binary.Left)
