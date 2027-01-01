@@ -62,8 +62,7 @@ func Main() {
     Run(true)
     Run(false)
 }`
-        let expected = "9;9;2;9;9;9;9;True;9;9;9;9;9;9;90;9;\n" +
-            "2;2;9;2;2;2;2;False;2;2;2;2;2;2;20;2;\n"
+        let expected = "9;9;2;9;9;9;9;True;9;9;9;9;9;9;90;9;\n" + "2;2;9;2;2;2;2;False;2;2;2;2;2;2;20;2;\n"
         Assert.Equal(expected.ReplaceLineEndings(Environment.NewLine), CompileAndRun(source))
     }
 
