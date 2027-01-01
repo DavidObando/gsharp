@@ -351,7 +351,7 @@ run()
     }
 
     @Fact
-    func CheckedSmallStores_TrapBeforeWritingAndLeaveShiftsUnchecked() {
+    func CheckedSmallStores_TrapBeforeWriting() {
         const Source = `package CheckedSmallStores
 import System
 
@@ -386,8 +386,8 @@ func run() {
     Console.WriteLine(a[0])
     var c = char(65535)
     Console.WriteLine(traps(() -> { checked { c++ } }))
+    Console.WriteLine(traps(() -> { checked { c <<= 1 } }))
     checked {
-        c <<= 1
         a[0] <<= 1
     }
     Console.WriteLine(int32(c))
@@ -397,7 +397,7 @@ func run() {
 run()
 `
         let output = CompileAndRun(Source, "CheckedSmallStores").Replace("\r\n", "\n")
-        Assert.Equal("True\nTrue\nTrue\nTrue\nTrue\n-128\n255\n255\nTrue\n65534\n254\n", output)
+        Assert.Equal("True\nTrue\nTrue\nTrue\nTrue\n-128\n255\n255\nTrue\nTrue\n65535\n254\n", output)
     }
 
     @Fact
