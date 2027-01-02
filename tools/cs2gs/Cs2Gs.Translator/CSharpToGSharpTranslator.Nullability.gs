@@ -3672,7 +3672,8 @@ partial class CSharpToGSharpTranslator {
                 this.AwaitedReturnIsTainted(targetType, returning) {
                 return false
             }
-            if this.InferredMethodAcceptsDeclaredNullableValue(targetSymbol, writtenValue) {
+            if this.InferredMethodAcceptsDeclaredNullableValue(targetSymbol, writtenValue) ||
+                this.InferredTypeParameterTakesPromotedStorage(writtenValue, targetSymbol) {
                 return false
             }
             // Issue #5537: a parameter or element typed by a type argument of oblivious
@@ -3936,6 +3937,63 @@ partial class CSharpToGSharpTranslator {
                     declared,
                     this.GetEffectiveMethodTypeArgument(method, typeParameter.Ordinal)
                 )
+        }
+
+        // Issue #7434: cs2gs declares this storage `T?` because it can hold nil. C# passes that nil to a
+        // bare method type parameter, and G# can infer a nullable type argument, so the call needs no `!!`.
+        // The type argument must not reach a used result, a constraint or a constructed parameter.
+        // Each other argument for the type parameter must also be nil-capable storage.
+        private func InferredTypeParameterTakesPromotedStorage(value ExpressionSyntax?, target ISymbol?) bool {
+            if value == nil ||
+                target is not IParameterSymbol{RefKind: RefKind.None} parameter ||
+                parameter.ContainingSymbol is not IMethodSymbol{ReducedFrom: nil} method ||
+                TranslationContext.GetRawCSharpParameterType(
+                    parameter.OriginalDefinition,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is not ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method} typeParameter ||
+                NullableTypeArgumentViolatesTranslatedConstraints(typeParameter) ||
+                !this.IsNilCapableStorage(value) {
+                return false
+            }
+            if OutermostTransparentNode(value, stopAtAssignment: true)?.Parent is not ArgumentSyntax argument ||
+                argument.Parent?.Parent is not InvocationExpressionSyntax invocation ||
+                this.InvocationEmitsTypeArguments(invocation, method) ||
+                invocation.Parent is not ExpressionStatementSyntax &&
+                CallResultMentionsTypeParameter(method, typeParameter) ||
+                this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation call {
+                return false
+            }
+            for other in call.Arguments {
+                if other.Parameter?.OriginalDefinition is not{} definition {
+                    return false
+                }
+                let type = TranslationContext.GetRawCSharpParameterType(definition, RawRoslynTypeReason.PrePassAnalysis)
+                if SymbolEqualityComparer.Default.Equals(type, typeParameter) {
+                    if other.Syntax is not ArgumentSyntax passed || !this.IsNilCapableStorage(passed.Expression) {
+                        return false
+                    }
+                } else if type == nil || MentionsTypeParameter(type, typeParameter) {
+                    return false
+                }
+            }
+            return !method
+                .OriginalDefinition
+                .TypeParameters
+                .Any(
+                    (other ITypeParameterSymbol) -> other.ConstraintTypes.Any(
+                        (constraint ITypeSymbol) -> MentionsTypeParameter(constraint, typeParameter)
+                    )
+                )
+        }
+
+        // An initialized event keeps nullable storage. Other storage is nil-capable when cs2gs declares it `T?`.
+        private func IsNilCapableStorage(value ExpressionSyntax) bool {
+            let stored ISymbol? = this.context.GetSymbolInfo(Unparenthesize(value)).Symbol
+            if stored is IEventSymbol event_ {
+                return this.InitializedEventBackingName(event_) != nil
+            }
+            return (stored is IFieldSymbol or IPropertySymbol or ILocalSymbol) &&
+                this.ShouldPromoteToNullableReference(stored)
         }
 
         private func CoalesceAssignmentTargetIsNonNullInGSharp(assignment AssignmentExpressionSyntax) bool {

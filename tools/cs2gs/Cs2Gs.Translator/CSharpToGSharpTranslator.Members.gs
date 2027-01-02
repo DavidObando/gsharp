@@ -940,7 +940,8 @@ partial class CSharpToGSharpTranslator {
                                     passed.Expression,
                                     RawRoslynTypeReason.SyntaxDispatch
                                 )
-                            )
+                            ) ||
+                            this.InferredTypeParameterTakesPromotedStorage(passed.Expression, argument.Parameter)
                     ) {
                     return true
                 }
