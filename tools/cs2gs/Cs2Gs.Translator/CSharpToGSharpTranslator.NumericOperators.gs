@@ -894,13 +894,16 @@ partial class CSharpToGSharpTranslator {
             // Issue #7381: a `uint` enum is stored as int32. A checked conversion must test
             // the C# uint range first, and then keep the bits.
             if EnumUnderlying(to) is {SpecialType: SpecialType.System_UInt32} unsignedTarget &&
-                this.IsInCheckedContext(source) &&
                 (TryGetNumericKind(from, out _) || UnwrapNullable(from)?.TypeKind == TypeKind.Enum) &&
                 CanLeaveInt32Range(from) &&
                 EnumUnderlying(from)?.SpecialType != SpecialType.System_UInt32 &&
                 !this.IsInt32RangeConstant(source.Expression) &&
+                this.IsLexicallyChecked(source) &&
                 this.context.SemanticModel.GetOperation(source) is IConversionOperation{OperatorMethod: nil} {
-                let width = if SymbolEqualityComparer.Default.Equals(to, UnwrapNullable(to)) {
+                // Only a nullable source needs a nullable intermediate. Its lifting is a
+                // block, which an expression tree cannot contain.
+                let width = if SymbolEqualityComparer.Default.Equals(from, UnwrapNullable(from)) ||
+                    SymbolEqualityComparer.Default.Equals(to, UnwrapNullable(to)) {
                     unsignedTarget
                 } else {
                     this.NullableOperatorType(unsignedTarget)
@@ -978,6 +981,22 @@ partial class CSharpToGSharpTranslator {
 
         private func IsInCheckedContext(source ExpressionSyntax) bool ->
         AuthoredCheckedContext(source) ?? this.context.Compilation.Options.CheckOverflow
+
+        // The C# overflow context. Unlike (cref:AuthoredCheckedContext), it reaches
+        // into lambdas and local functions, as C# does (issue #7381).
+        private func IsLexicallyChecked(source ExpressionSyntax) bool {
+            for node in source.Ancestors() {
+                switch node {
+                    case expression is CheckedExpressionSyntax {
+                        return expression.IsKind(SyntaxKind.CheckedExpression)
+                    }
+                    case statement is CheckedStatementSyntax {
+                        return statement.IsKind(SyntaxKind.CheckedStatement)
+                    }
+                }
+            }
+            return this.context.Compilation.Options.CheckOverflow
+        }
 
         private func HasImplicitCheckedContext(source ExpressionSyntax) bool ->
         this.context.Compilation.Options.CheckOverflow && AuthoredCheckedContext(source) == nil
