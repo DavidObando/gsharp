@@ -120,9 +120,11 @@ internal class BindingServices {
         EnsureInterceptorDiscovery()
         return InterceptorIndex is {} index && InvocationInterception.Key(syntax) is {} key && index.ContainsKey(key)
     }
-    internal var AttributeUseSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
-        ReferenceEqualityComparer.Instance
-    )
+    // A body-only delta pass seldom reads this table, and its size grows with the program (#7446).
+    internal var AttributeUseSiteContextTable Lazy[Dictionary[SyntaxNode, Symbol]] = Lazy[
+        Dictionary[SyntaxNode, Symbol]
+    ](() -> Dictionary[SyntaxNode, Symbol](ReferenceEqualityComparer.Instance))
+    internal prop AttributeUseSiteContexts Dictionary[SyntaxNode, Symbol] -> AttributeUseSiteContextTable.Value
     internal var AttributeUseSiteAssemblyAttributes ImmutableArray[BoundAttribute]
     internal var AttributeUseSiteModuleAttributes ImmutableArray[BoundAttribute]
     internal let AttributeUseSiteCache Dictionary[

@@ -2,6 +2,7 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Diagnostics
 import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
@@ -13,31 +14,133 @@ import System.Linq
 import System.Reflection
 
 internal shared class ReadonlyReceiverDiagnostics {
+    /// Reports the receiver warnings of a whole program.
+    /// @param perBody Receives the warnings of each body that has one, for (cref:AnalyzeDelta).
     internal func Analyze(
         bodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement],
         entry BoundBlockStatement,
-        diagnostics ImmutableArray[Diagnostic].Builder
+        diagnostics ImmutableArray[Diagnostic].Builder,
+        perBody Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]? = nil
     ) {
-        let bag = DiagnosticBag()
-        let effects = ReceiverEffects(bodies, false)
-        let copyEffects = ReceiverEffects(bodies, true)
-        let locations = HashSet[(TextLocation, string)]()
+        let analysis = ProgramAnalysis(bodies)
+        let found = List[Diagnostic]()
         for (fn, body) in bodies {
-            CallWalker(effects, bag, locations, fn).VisitStatement(body.PreEmitAnalysisBody ?? body)
-            if fn.ThisParameter is {} receiver &&
-                RefCapabilities.IsImplicitThisParameter(receiver) &&
-                receiver.Type is StructSymbol{IsClass: false} {
-                ClosureFinder(receiver, copyEffects, bag, locations).VisitStatement(body.PreEmitAnalysisBody ?? body)
+            let bodyDiagnostics = analysis.Analyze(fn, body)
+            if !bodyDiagnostics.IsEmpty {
+                found.AddRange(bodyDiagnostics)
+                if perBody != nil {
+                    perBody[fn] = bodyDiagnostics
+                }
             }
         }
-        CallWalker(effects, bag, locations, nil).VisitStatement(entry.PreEmitAnalysisBody ?? entry)
+        found.AddRange(analysis.Analyze(nil, entry))
+        Publish(found, diagnostics)
+    }
+
+    /// Reports the same warnings as (cref:Analyze) after a body-only edit (#7446).
+    /// A body reads other bodies only through their receiver effects.
+    /// If no rebound body changes its effects, only the rebound bodies need a new walk.
+    /// @returns The warnings of each body that has one.
+    internal func AnalyzeDelta(
+        previousBodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement],
+        bodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement],
+        rebound IEnumerable[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
+        entry BoundBlockStatement,
+        previousPerBody ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
+        diagnostics ImmutableArray[Diagnostic].Builder
+    ) ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]] {
+        for (fn, body) in rebound {
+            if !previousBodies.TryGetValue(fn, out var previous) || !HasSameEffects(fn, previous, body) {
+                let perBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](ReferenceEqualityComparer.Instance)
+                Analyze(bodies, entry, diagnostics, perBody)
+                return perBody.ToImmutableDictionary(ReferenceEqualityComparer.Instance)
+            }
+        }
+        let analysis = ProgramAnalysis(bodies)
+        let builder = previousPerBody.ToBuilder()
+        for (fn, body) in rebound {
+            let bodyDiagnostics = analysis.Analyze(fn, body)
+            if bodyDiagnostics.IsEmpty {
+                builder.Remove(fn)
+            } else {
+                builder[fn] = bodyDiagnostics
+            }
+        }
+        let updated = builder.ToImmutable()
+        let found = List[Diagnostic]()
+        for (_, bodyDiagnostics) in updated {
+            found.AddRange(bodyDiagnostics)
+        }
+        found.AddRange(analysis.Analyze(nil, entry))
+        Publish(found, diagnostics)
+        return updated
+    }
+
+    // Two bodies can report the same warning, for example through a shared field initializer.
+    private func Publish(found List[Diagnostic], diagnostics ImmutableArray[Diagnostic].Builder) {
         diagnostics.AddRange(
-            bag
-                .ToImmutableArray()
+            found
+                .DistinctBy(diagnostic -> (diagnostic.Location, diagnostic.Message))
                 .OrderBy(diagnostic -> diagnostic.Location.Text?.FileName, StringComparer.Ordinal)
                 .ThenBy(diagnostic -> diagnostic.Location.Span.Start)
                 .ThenBy(diagnostic -> diagnostic.Message, StringComparer.Ordinal)
         )
+    }
+
+    // These are all the facts that (cref:ReceiverEffects) reads from a body.
+    private func HasSameEffects(fn FunctionSymbol, previous BoundBlockStatement, current BoundBlockStatement) bool {
+        // (cref:ReceiverEffects) reads this fact also for a function without a receiver.
+        if IteratorDetection.ContainsYield(previous) != IteratorDetection.ContainsYield(current) {
+            return false
+        }
+        // No effect query or own-storage call reaches a method with a reference receiver.
+        if fn.ThisParameter is not{} receiver || Binder.IsReferenceTypeForConstraint(receiver.Type) {
+            return true
+        }
+        return HasSameSummary(receiver, false, previous, current) && HasSameSummary(receiver, true, previous, current)
+    }
+
+    private func HasSameSummary(
+        receiver ParameterSymbol,
+        onCopy bool,
+        previous BoundBlockStatement,
+        current BoundBlockStatement
+    ) bool {
+        let before = EffectWalker(receiver, onCopy)
+        before.VisitStatement(previous.PreEmitAnalysisBody ?? previous)
+        let after = EffectWalker(receiver, onCopy)
+        after.VisitStatement(current.PreEmitAnalysisBody ?? current)
+        return before.Writes == after.Writes &&
+            before.Unknown == after.Unknown &&
+            before
+                .Callees
+                .Select((f FunctionSymbol) -> f.OriginalDefinition ?? f)
+                .SequenceEqual(after.Callees.Select((f FunctionSymbol) -> f.OriginalDefinition ?? f))
+    }
+
+    private class ProgramAnalysis(bodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement]) {
+        private let effects ReceiverEffects = ReceiverEffects(bodies, false)
+        private let copyEffects ReceiverEffects = ReceiverEffects(bodies, true)
+        // A bag is costly, and most bodies report nothing. A bag is replaced only after a report.
+        private var bag DiagnosticBag = DiagnosticBag()
+        private let locations HashSet[(TextLocation, string)] = HashSet[(TextLocation, string)]()
+
+        internal func Analyze(fn FunctionSymbol?, body BoundBlockStatement) ImmutableArray[Diagnostic] {
+            CompilationMeasurements.Count("bodies.receiver-analyses")
+            CallWalker(effects, bag, locations, fn).VisitStatement(body.PreEmitAnalysisBody ?? body)
+            if fn?.ThisParameter is {} receiver &&
+                RefCapabilities.IsImplicitThisParameter(receiver) &&
+                receiver.Type is StructSymbol{IsClass: false} {
+                ClosureFinder(receiver, copyEffects, bag, locations).VisitStatement(body.PreEmitAnalysisBody ?? body)
+            }
+            if bag.Count == 0 {
+                return ImmutableArray[Diagnostic].Empty
+            }
+            let reported = bag.ToImmutableArray()
+            bag = DiagnosticBag()
+            locations.Clear()
+            return reported
+        }
     }
 
     private enum ReceiverEffect {
