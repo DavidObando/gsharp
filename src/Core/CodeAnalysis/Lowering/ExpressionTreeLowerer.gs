@@ -1399,15 +1399,24 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         if ConstantExpressionEvaluator.TryFoldFloatingConstantConversionToLiteral(conversion, out var folded) {
             return this.TranslateExpression(folded, parameterMap)
         }
-        return BoundClrStaticCallExpression(
-            conversion.Syntax,
-            ExpressionConvertMethod,
-            TypeSymbol.FromClrTypeWithoutNullability(typeof(UnaryExpression), NullabilityFreeReason.TypeLiteral),
-            ImmutableArray.Create[BoundExpression](
-                UpcastToExpression(this.TranslateExpression(conversion.Expression, parameterMap)),
-                CreateTypeOf(conversion.Type)
-            )
-        )
+        var operand = this.TranslateExpression(conversion.Expression, parameterMap)
+        if TryGetDecimalNativeCarrier(conversion.Expression.Type, conversion.Type, out var carrier) {
+            operand = BuildTreeNumericConversion(conversion.Syntax, operand, carrier)
+        }
+        return BuildTreeNumericConversion(conversion.Syntax, operand, conversion.Type)
+    }
+
+    // Issue #7287: `Expression.Convert` finds no operator between a native integer and `decimal`. As C# does,
+    // convert through the 64-bit integer of the same signedness.
+    private func TryGetDecimalNativeCarrier(source TypeSymbol, target TypeSymbol, out carrier TypeSymbol) bool {
+        let isLifted = source.TryGetStatedNullableUnderlying(out var sourceUnderlying)
+        let from = sourceUnderlying ?? source
+        target.TryGetStatedNullableUnderlying(out var targetUnderlying)
+        let to = targetUnderlying ?? target
+        let native = if to == TypeSymbol.Decimal { from } else if from == TypeSymbol.Decimal { to } else { nil }
+        let wide = if native == TypeSymbol.NUInt { TypeSymbol.UInt64 } else { TypeSymbol.Int64 }
+        carrier = if isLifted { NullableLifting.WrapValueTypeNullable(wide) } else { wide }
+        return native == TypeSymbol.NInt || native == TypeSymbol.NUInt
     }
 
     private func BuildUserDefinedConversionExpression(
