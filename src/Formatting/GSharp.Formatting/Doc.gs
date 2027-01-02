@@ -18,7 +18,7 @@ internal abstract class Doc {
 
     private data struct RenderItem(Indentation int32, Mode RenderMode, Document Doc) : IEquatable[RenderItem] { }
 
-    private class TextDoc : Doc {
+    private open class TextDoc : Doc {
         init(text string) {
             Value = text
         }
@@ -28,7 +28,12 @@ internal abstract class Doc {
         }
     }
 
-    private class LineDoc : Doc {
+    // The text of a line comment, or the blank before it, that does not count in Fits.
+    private class CommentDoc : TextDoc {
+        init(text string) : base(text) { }
+    }
+
+    private open class LineDoc : Doc {
         init(flatText string) {
             FlatText = flatText
         }
@@ -36,6 +41,11 @@ internal abstract class Doc {
         prop FlatText string {
             get;
         }
+    }
+
+    // A line at which the check of a group before it does not end, so that group breaks first.
+    private class LateLineDoc : LineDoc {
+        init(flatText string) : base(flatText) { }
     }
 
     private class HardLineDoc : Doc { }
@@ -137,7 +147,7 @@ internal abstract class Doc {
         }
     }
 
-    private class GroupDoc : Doc {
+    private open class GroupDoc : Doc {
         init(document Doc, measuredThrough Doc?) {
             Document = document
             MeasuredThrough = measuredThrough
@@ -151,6 +161,11 @@ internal abstract class Doc {
         prop MeasuredThrough Doc? {
             get;
         }
+    }
+
+    // A group that stays flat when the group around it is flat.
+    private class InnerGroupDoc : GroupDoc {
+        init(document Doc, measuredThrough Doc?) : base(document, measuredThrough) { }
     }
 
     shared {
@@ -188,6 +203,10 @@ internal abstract class Doc {
 
         func Text(text string) Doc -> if string.IsNullOrEmpty(text) { Empty } else { cast[Doc](TextDoc(text)) }
 
+        // Comment is text of a line comment that does not count when a group is measured: breaking the
+        // code before the comment cannot make it shorter.
+        func Comment(text string) Doc -> CommentDoc(text)
+
         func Concat(documents IEnumerable[Doc]) Doc {
             var result = Empty
             for document in documents {
@@ -210,7 +229,13 @@ internal abstract class Doc {
             cast[Doc](NestDoc(indentation, document))
         }
 
-        func Group(document Doc) Doc -> GroupDoc(document, nil)
+        // Group is laid out on one line when it fits. The check ends at the first newline in a text, but not before
+        // measuredThrough, a break of the group: the line after such a text has to fit too.
+        func Group(document Doc, measuredThrough Doc? = nil) Doc -> GroupDoc(document, measuredThrough)
+
+        // InnerGroup is a part of a group that breaks on its own, but only when the group around it breaks. A Group
+        // is measured again there, and can break behind a text with newlines that ended the check of the outer one.
+        func InnerGroup(document Doc, measuredThrough Doc? = nil) Doc -> InnerGroupDoc(document, measuredThrough)
 
         // LastLinkBreak nests document, the break before the last dot of a chain, for GroupLinks.
         func LastLinkBreak(indentation int32, document Doc) Doc -> LastLinkBreakDoc(indentation, document)
@@ -226,6 +251,9 @@ internal abstract class Doc {
         // OwnLine is a line with the layout of Line or SoftLine that NestIfBroken can follow: Line
         // and SoftLine are shared by every place that uses them.
         func OwnLine(flatText string) Doc -> LineDoc(flatText)
+
+        // LateLine is an OwnLine that is used only when breaking the groups before it on its line is not enough.
+        func LateLine(flatText string) Doc -> LateLineDoc(flatText)
 
         // NestIfBroken nests document when group, a group or an OwnLine rendered before it, breaks;
         // flat otherwise.
@@ -343,7 +371,8 @@ internal abstract class Doc {
                     }
                     case group is GroupDoc {
                         let flat = RenderItem(item.Indentation, RenderMode.Flat, group.Document)
-                        if Fits(width - column, width, flat, group.MeasuredThrough, pending) {
+                        if item.Mode == RenderMode.Flat && group is InnerGroupDoc ||
+                            Fits(width - column, width, flat, group.MeasuredThrough, pending) {
                             pending.Push(flat)
                         } else {
                             brokenGroups.Add(group)
@@ -358,8 +387,9 @@ internal abstract class Doc {
             return builder.ToString()
         }
 
-        // Fits reports whether first and what follows it on its line fit. After a newline in a text before
-        // measuredThrough, the check goes on with the next line, which starts at column 0 of width columns.
+        // Fits reports whether first and what follows it on its line fit. A text with newlines is measured up to its
+        // first one. After a newline in a text before measuredThrough, the check goes on with the next line, which
+        // starts at column 0 of width columns.
         // O(n) time and space in the documents measured.
         private func Fits(
             remaining int32,
@@ -370,6 +400,8 @@ internal abstract class Doc {
         ) bool {
             var remaining = remaining
             var endsAtNewline = measuredThrough == nil
+            var canBreak = false
+            var isAfterFirst = false
             let pending = Stack[RenderItem]()
             var remainingItems = rest.GetEnumerator()
             pending.Push(first)
@@ -379,29 +411,45 @@ internal abstract class Doc {
                         return true
                     }
                     pending.Push(remainingItems.Current)
+                    isAfterFirst = true
                 }
                 let item = pending.Pop()
                 endsAtNewline = endsAtNewline || object.ReferenceEquals(item.Document, measuredThrough)
                 switch item.Document {
+                    case CommentDoc { }
                     case text is TextDoc {
-                        let newline = text.Value.LastIndexOf('\n')
+                        let newline = text.Value.IndexOf('\n')
                         if newline >= 0 {
+                            // The text before its first newline stands on the measured line. When it does not fit,
+                            // only a line break before it helps.
+                            let firstLineWidth = if newline > 0 && text.Value[newline - 1] == '\r' {
+                                newline - 1
+                            } else {
+                                newline
+                            }
+                            if firstLineWidth > remaining && canBreak {
+                                return false
+                            }
                             if endsAtNewline {
                                 return true
                             }
                             remaining = width
+                            canBreak = false
                         }
-                        remaining -= text.Value.Length - newline - 1
+                        remaining -= text.Value.Length - text.Value.LastIndexOf('\n') - 1
                     }
                     case line is LineDoc {
-                        if item.Mode == RenderMode.Flat {
+                        if item.Mode == RenderMode.Flat || line is LateLineDoc {
                             remaining -= line.FlatText.Length
+                            canBreak = true
                         } else {
                             return true
                         }
                     }
                     case HardLineDoc {
-                        return item.Mode != RenderMode.Flat
+                        // No layout of first holds a newline on one line. After first, the newline ends the line, also in
+                        // a flat list: a text with newlines ends the check of the list before the block of an `if`.
+                        return isAfterFirst
                     }
                     case concat is ConcatDoc {
                         pending.Push(RenderItem(item.Indentation, item.Mode, concat.Right))
