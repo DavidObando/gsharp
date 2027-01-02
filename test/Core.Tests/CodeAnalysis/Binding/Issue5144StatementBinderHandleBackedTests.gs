@@ -1666,7 +1666,7 @@ open class Issue5144StatementBinderHandleBackedTests {
                 if ms.Method.Kind == HandleKind.MemberReference {
                     let mr = mdReader.GetMemberReference(cast[MemberReferenceHandle](ms.Method))
                     if mdReader.GetString(mr.Name) == "Deconstruct" {
-                        let sigReader = mdReader.GetBlobReader(ms.Signature)
+                        var sigReader = mdReader.GetBlobReader(ms.Signature)
                         let callingConv = sigReader.ReadByte()
                         let genArity = sigReader.ReadCompressedInteger()
                         let elemType = sigReader.ReadByte()

@@ -71,6 +71,12 @@ to `0.7.0.0`, and `WebsiteReleaseContracts.gs` now references the bundled
 `Gsharp.Extensions` `0.6.385.0` instead of `0.6.174.0`. All other table
 digests, including `MethodBodies`, are unchanged.
 
+The SDK `0.7.78` bootstrap update changes only the
+`samples/WebsiteReleaseContracts.gs` hash and its `AssemblyRef` digest.
+The bundled `Gsharp.Extensions` reference changes from `0.6.385.0` to
+`0.7.78.0`. All other reference rows and table digests, including complete
+method bodies, are unchanged.
+
 This directory holds `refactoring-baseline.json`, the committed SHA-256 digest
 for every fixture compiled by
 `test/Core.Tests/CodeAnalysis/Emit/RefactoringBaselineTests.gs`.

@@ -70,7 +70,7 @@ class RelativePathTests {
     @InlineData(StringComparison.Ordinal, false)
     @InlineData(StringComparison.OrdinalIgnoreCase, true)
     func IsUnder_FollowsTheComparison(comparison StringComparison, expected bool) {
-        let path = RelativePath("src/App/Nested/A.cs", comparison)
+        var path = RelativePath("src/App/Nested/A.cs", comparison)
         Assert.Equal(expected, path.IsUnder(RelativePath("SRC/app", comparison)))
     }
 

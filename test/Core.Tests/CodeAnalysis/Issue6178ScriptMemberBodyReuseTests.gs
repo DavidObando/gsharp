@@ -328,7 +328,7 @@ func After(y int32) int32 {
         Assert.All(oldGlobal.DeclaringSyntaxNodes, (n SyntaxNode) -> Assert.Same(baseTree, n.SyntaxTree))
 
         // Emit parity: HasStaleTreeBodiesForEmit detects stale top-level statements and emits identical PDB + PE.
-        using let forkOverlay = fork.EnterSymbolOverlay()
+        using var forkOverlay = fork.EnterSymbolOverlay()
         Assert.True(
             Binder.HasStaleTreeBodiesForEmit(fork.PublishedGlobalScope, fork.PublishedBoundProgram!!, fork.SyntaxTrees)
         )
@@ -1099,7 +1099,7 @@ defer Cleanup()
         let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
         Assert.Equal(1, report.ReboundBodyCount)
-        using let forkOverlay = fork.EnterSymbolOverlay()
+        using var forkOverlay = fork.EnterSymbolOverlay()
         Assert.True(
             Binder.HasStaleTreeBodiesForEmit(fork.PublishedGlobalScope, fork.PublishedBoundProgram!!, fork.SyntaxTrees)
         )

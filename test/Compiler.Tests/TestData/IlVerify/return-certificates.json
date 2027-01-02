@@ -69,6 +69,18 @@
           "scope": "Retain the existing proofs. Add only this exact proof for the same complete two AsSpan diagnostics at 0x10/0x17. Raw ILVerify exits 2 with the known errors, not strict-clean success."
         },
         "closure_comparison": "Only AssemblyDef.Version changes in the proof. Patching the new image's assembly version back to 0.6.0.0 reproduces the approved proof 32B70666480751B90358D44197E7F9280B0BBE8566893534EE71263784CF2489. No method or diagnostic is added."
+      },
+      {
+        "certificate_sha256": "3C21BF2A2C447EE0662536044990921C087836E081C39634076D8A09A383913D",
+        "owner": "Gsharp.Runtime.Values, Version=0.7.0.0, Culture=neutral, PublicKeyToken=null",
+        "compiler": "published Gsharp.NET.Sdk 0.7.78",
+        "independently_built_image_sha256": "22127f83106cf036bcf0c9c8e746e597559603a26c1cc0cabca9843289308a3c",
+        "approval": {
+          "date": "pending",
+          "response": "PENDING: needs maintainer approval before merge.",
+          "scope": "Retain the existing proofs. Add only this exact proof for the same complete two AsSpan diagnostics at 0x10/0x17. Raw ILVerify exits 2 with the known errors, not strict-clean success."
+        },
+        "closure_comparison": "Compared with the 0.6.385-built image (proof DD6B5795834246BBBA9FAB29478F418CCDA16B620C28911F55397281864CA12A), the 0.7.78-built image adds one assembly-level RuntimeCompatibilityAttribute: TypeRef 85 to 86, MemberRef 276 to 277, CustomAttribute 341 to 342. The new TypeRef row shifts the DebuggingModes coded index in the DebuggableAttribute constructor signature. AssemblyRef (5), TypeDef (32), FieldDef (65), MethodDef (263), TypeSpec (73), MethodSpec (21), the three closure methods' signatures, IL bytes, resolved targets, maxStack (8), initLocals (false), exception regions (0) and empty locals are identical. Raw ILVerify reports the same two errors at 0x10/0x17; no method or diagnostic is added."
       }
     ],
     "renewal": "#5244, after the #5327 renewal (556C811C... to A5AB56A0...): the bootstrap pin moves from 0.5.212 to 0.5.460-g21e3f30fa3 (#5625). The new compiler drops an unused trailing Slice<T> local from ReadOnlySlice`1::AsSpan, so its tiny header changes max stack, init-locals and the local signature. Its token-resolved IL instructions, signature, offsets and targets are unchanged. Slice`1::AsSpan and Slice`1::get_Owner are unchanged. Duplicate MemberRef, TypeSpec and MethodSpec rows are removed; the distinct resolved rows are identical. ILVerify reports the same two ReturnPtrToStack errors at the same offsets. No new method or diagnostic is admitted.",

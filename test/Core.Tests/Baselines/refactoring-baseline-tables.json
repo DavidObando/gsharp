@@ -5991,7 +5991,7 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "Gsharp.Runtime.Values, 0.7.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Extensions, 0.6.385.0, , flags=0, culture=, hash="
+      "Gsharp.Extensions, 0.7.78.0, , flags=0, culture=, hash="
     ],
     "ClassLayout": [
       "rows=0 sha256=E3B0C44298FC1C14"
