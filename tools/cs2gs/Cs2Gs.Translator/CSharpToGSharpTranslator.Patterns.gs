@@ -5166,7 +5166,6 @@ partial class CSharpToGSharpTranslator {
 
             // Constants have no evaluation order. One other argument can move without a local.
             let ordered = bound.Where((a IArgumentOperation) -> !a.Value.ConstantValue.HasValue).Count() > 1
-            let names = List[string]()
             if ordered {
                 if this.state.PendingSpillPrologue == nil {
                     this.ReportNamedIndexArgument(named!!, "this position cannot declare the locals that keep C# order")

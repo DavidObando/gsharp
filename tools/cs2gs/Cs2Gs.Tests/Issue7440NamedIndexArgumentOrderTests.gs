@@ -135,6 +135,28 @@ public static class Demo {
     }
 
     @Fact
+    func ConstructorInitializerArgumentsKeepOrder() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public class Grid {
+    public int this[int a, int b] => a * 10 + b;
+}
+public class Base {
+    public int Value;
+    public Base(int value) { Value = value; }
+}
+public class Derived : Base {
+    public static string Log = "";
+    static int F(string name, int value) { Log += name; return value; }
+    public Derived(Grid grid) : base(grid[b: F("b", 2), a: F("a", 1)]) { }
+}
+public static class Demo {
+    public static string Run() => $"{new Derived(new Grid()).Value}:{Derived.Log}";
+}
+`, expectedOutput: "12:ba", strictIl: true)
+        Assert.DoesNotContain("__", translated)
+    }
+
+    @Fact
     func ReorderedByReferenceIndexArgumentsAreReported() {
         AssertReported(`
 public class Grid {
