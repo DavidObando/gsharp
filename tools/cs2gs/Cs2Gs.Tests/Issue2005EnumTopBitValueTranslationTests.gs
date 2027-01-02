@@ -152,6 +152,11 @@ namespace Demo
             Show(() => checked((U)tooLarge));
             Show(() => checked((U)negative));
             Show(() => checked((U)signed));
+            object boxed = U.High;
+            Show(() => checked((U)boxed));
+            System.Linq.Expressions.Expression<Func<int, U>> tree = x => checked((U)x);
+            Show(() => tree.Compile()(1));
+            Show(() => tree.Compile()(-1));
             checked
             {
                 U? lifted = (U?)some;
@@ -168,7 +173,7 @@ namespace Demo
         let stdout = CompileAndRun(printed, "C.Run()")
         Assert.Equal(
             "4000000000\n4000000000\n4000000000\n4000000000\n4000000000\n4000000000\n1\n1\n" +
-                "overflow\noverflow\noverflow\n4000000000\nFalse\n4000000000",
+                "overflow\noverflow\noverflow\n4000000000\n1\noverflow\n4000000000\nFalse\n4000000000",
             stdout.Replace("\r\n", "\n").Trim()
         )
     }

@@ -895,6 +895,7 @@ partial class CSharpToGSharpTranslator {
             // the C# uint range first, and then keep the bits.
             if EnumUnderlying(to) is {SpecialType: SpecialType.System_UInt32} unsignedTarget &&
                 this.IsInCheckedContext(source) &&
+                (TryGetNumericKind(from, out _) || UnwrapNullable(from)?.TypeKind == TypeKind.Enum) &&
                 CanLeaveInt32Range(from) &&
                 EnumUnderlying(from)?.SpecialType != SpecialType.System_UInt32 &&
                 !this.IsInt32RangeConstant(source.Expression) &&
