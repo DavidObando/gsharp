@@ -373,6 +373,16 @@ let value = System.` + call + "(true, true, true)" + postfix).Select((diagnostic
         "package A\nclass Foo { shared { func Bar(s string) string { return s } } }\n-\npackage A.Foo\nclass Bar(X int32) { }",
         "package P\nimport System\nConsole.WriteLine(A.Foo.Bar(\"own\"))"
     )
+    @InlineData(
+        "TypeAndEnumPackage",
+        "package A\nclass Foo { shared { func Bar(s string?) string { return s ?? \"own\" } } }\n-\npackage A.Foo\nenum Bar { Zero, One }",
+        "package P\nimport System\nConsole.WriteLine(A.Foo.Bar(default))"
+    )
+    @InlineData(
+        "InheritedAndEnumPackage",
+        "package A\nopen class Base { shared { func Bar(s string?) string { return s ?? \"own\" } } }\nclass Foo : Base { }\n-\npackage A.Foo\nenum Bar { Zero, One }",
+        "package P\nimport System\nConsole.WriteLine(A.Foo.Bar(default))"
+    )
     func RejectedConstructorOfAReference_LeavesTheCall(name string, libraries string, program string) {
         let references = libraries
             .Split("\n-\n")

@@ -325,6 +325,26 @@ public shared class P {
         }
     }
 
+    /// The type has a constructor whose parameter type is in an assembly that was not supplied. So a bare `default` is
+    /// an argument, and not a conversion to the zero value of the type, also when the constructor takes two arguments.
+    /// @param call The name in the call.
+    /// @param id The only diagnostic.
+    @Theory
+    @InlineData("StructWithMissingCtor", "GS0647")
+    @InlineData("DirectRef.StructWithMissingCtor", "GS0647")
+    @InlineData("DirectRef.StructWithMissingPairCtor", "GS0267")
+    func BareDefault_ForAnUnloadableConstructor_HasOneError(call string, id string) {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = "package Probe\nimport DirectRef\nfunc Make() object -> ${call}(default)\n"
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Default.gs"))){
+            IsLibrary = true
+        }
+        let diagnostic = Assert.Single(compilation.GetDiagnostics())
+        Assert.Equal(id, diagnostic.Id)
+        Assert.Equal(2, diagnostic.Location.StartLine)
+    }
+
     @Fact
     func FriendAssemblyInternalUnloadableShadow_BlocksBaseForFriend_AndNotForNonFriend() {
         let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
@@ -1584,6 +1604,9 @@ namespace DirectRef {
     }
     public struct StructWithMissingCtor {
         public StructWithMissingCtor(SyntaxToken token) { }
+    }
+    public struct StructWithMissingPairCtor {
+        public StructWithMissingPairCtor(SyntaxToken token, int count) { }
     }
     public sealed class GenericWithMissingConstraint<T> where T : IBaseContract { }
     public sealed class Holder {

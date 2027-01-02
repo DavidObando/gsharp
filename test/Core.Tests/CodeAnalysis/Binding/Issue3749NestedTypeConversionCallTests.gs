@@ -4,6 +4,7 @@
 
 package GSharp.Core.Tests.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import Xunit
 
@@ -85,6 +86,71 @@ let flags = DebuggableAttribute.DebuggingModes("not-a-number")
 flags
 `)
         Assert.NotEmpty(result.Diagnostics)
+    }
+
+    /// A `default` without a type converts to a type that no constructor makes from an argument, by the qualified
+    /// and the nested name as by the simple one.
+    /// @param call The conversion call.
+    /// @param expected The text of its value.
+    @Theory
+    @InlineData("System.DayOfWeek(default)", "Sunday")
+    @InlineData("System.DayOfWeek((default))", "Sunday")
+    @InlineData("System.Int32(default)", "0")
+    @InlineData("System.Double(default)", "0")
+    @InlineData("Environment.SpecialFolder(default)", "Desktop")
+    @InlineData("(System.Object(default) == nil)", "True")
+    func BareDefault_ConversionCall_Binds(call string, expected string) {
+        let result = EmittedOracle.Evaluate("import System\nlet value = ${call}\nvalue.ToString()\n")
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(expected, result.Value)
+    }
+
+    /// A type with a constructor for two arguments is not converted to, so too few arguments stay an error.
+    @Fact
+    func BareDefault_ForConstructorWithTwoParameters_HasOneError() {
+        let result = EmittedOracle.Evaluate("let value = System.Range(default)\n")
+        let diagnostic = Assert.Single(result.Diagnostics)
+        let text = Assert.IsType[SourceText](diagnostic.Location.Text)
+        Assert.Equal("GS0267 Range", diagnostic.Id + " " + text.ToString(diagnostic.Location.Span))
+    }
+
+    /// `System.Void` has no values, so a bare `default` does not convert to it. The call ended in GS9998.
+    @Fact
+    func BareDefault_ForVoid_HasOneError() {
+        let diagnostic = Assert.Single(EmittedOracle.Evaluate("System.Void(default)\n").Diagnostics)
+        let text = Assert.IsType[SourceText](diagnostic.Location.Text)
+        Assert.Equal("GS0267 Void", diagnostic.Id + " " + text.ToString(diagnostic.Location.Span))
+    }
+
+    /// A nested source type goes before the imported type with the same dotted name.
+    @Fact
+    func BareDefault_ForNestedSourceEnum_KeepsTheSourceType() {
+        let result = EmittedOracle.Evaluate(`
+import System
+
+class Environment {
+    enum SpecialFolder { First, Second }
+}
+
+Environment.SpecialFolder(default) == Environment.SpecialFolder.First
+`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(true, result.Value)
+    }
+
+    /// A function of a source type goes before the imported type `System.IO.FileMode`, which `import System` also lets
+    /// the call name.
+    /// @param argument The argument of the call.
+    @Theory
+    @InlineData("default")
+    @InlineData("\"x\"")
+    func SourceFunction_WithTheDottedNameOfAnImportedEnum_IsCalled(argument string) {
+        let result = EmittedOracle.Evaluate(
+            "import System\nclass IO { shared { func FileMode(name string?) string -> \"function\" } }\n" +
+                "IO.FileMode(${argument})\n"
+        )
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("function", result.Value)
     }
 
     /// Anti-regression for the path the fix touches: a dotted CONSTRUCTOR call
