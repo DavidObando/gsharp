@@ -59,6 +59,8 @@ from the emitted expression. In nullable-disabled code, a `Queryable.Where`
 null comparison can narrow a `let` member in later clauses of the same query
 body. Query continuations keep their existing type handling. Operators that
 take delegates keep the tuple lowering even inside an expression tree.
+An inferred selector that returns a nullable anonymous member declares a
+nullable result.
 A nested lambda passed to a delegate parameter inside a quoted expression
 produces a `CS2GS-QUOTED-DELEGATE` warning when G# emits a delegate constant.
 Compiled trees and in-memory queries can invoke that delegate. Providers that

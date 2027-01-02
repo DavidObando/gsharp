@@ -709,12 +709,7 @@ partial class CSharpToGSharpTranslator {
                                 lambda,
                                 RawRoslynTypeReason.CSharpConversionClassification
                             )
-                            let argument = lambda.Parent as ArgumentSyntax
-                            let inferred = argument?.Parent?.Parent is InvocationExpressionSyntax call &&
-                                this
-                                    .GetArgumentParameter(argument)
-                                    ?.ContainingSymbol is IMethodSymbol{IsGenericMethod: true} method &&
-                                !this.InvocationEmitsTypeArguments(call, method)
+                            let inferred = this.LambdaBindsInferredTypeArguments(lambda)
                             if !inferred && IsExpressionTreeType(converted) {
                                 let returnType = TranslationContext.GetRawCSharpReturnType(
                                     invoke,

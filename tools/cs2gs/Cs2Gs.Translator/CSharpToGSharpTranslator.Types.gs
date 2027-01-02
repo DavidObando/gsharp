@@ -251,6 +251,16 @@ partial class CSharpToGSharpTranslator {
                     isAsync
                 )
             }
+            if exactTargetInvoke != nil &&
+                exactReturnType != nil &&
+                !isAsync &&
+                this.InferredSelectorResultIsProjectedNullable(lambda, exactTargetInvoke) {
+                exactReturnType = PromoteLogicalLambdaReturnToNullable(
+                    exactReturnType,
+                    TranslationContext.GetRawCSharpReturnType(exactTargetInvoke, RawRoslynTypeReason.SyntaxDispatch),
+                    isAsync
+                )
+            }
             // Explicit ValueTask envelopes must preserve the nullable result
             // already accepted by the generic selector flow proof.
             if isAsync &&
@@ -758,6 +768,48 @@ partial class CSharpToGSharpTranslator {
             }
             return this.PromoteReturnIfTainted(mapped, symbol)
         }
+
+        // #7267: an inferred result type follows the selector's projected result.
+        // A non-null return contract rejects a nullable anonymous member.
+        private func InferredSelectorResultIsProjectedNullable(
+            lambda AnonymousFunctionExpressionSyntax,
+            invoke IMethodSymbol
+        ) bool {
+            if lambda.Parent is not ArgumentSyntax argument ||
+                !this.LambdaBindsInferredTypeArguments(lambda) ||
+                this.GetArgumentParameter(argument) is not{} parameter {
+                return false
+            }
+            var declared = TranslationContext.GetRawCSharpParameterType(
+                parameter.OriginalDefinition,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
+            if IsExpressionTreeType(declared) && declared is INamedTypeSymbol{TypeArguments: {Length: 1}} tree {
+                declared = tree.TypeArguments[0]
+            }
+            // Only a method type parameter takes its type from the selector.
+            if GetDelegateInvokeMethod(declared) is not{} signature ||
+                TranslationContext.GetRawCSharpReturnType(
+                    signature,
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is not ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method} ||
+                !TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.SyntaxDispatch).IsReferenceType {
+                return false
+            }
+            return GetLambdaResultExpressions(lambda).Any(
+                (result ExpressionSyntax) -> NullabilityImportAdapter.IsDeclaredNullable(
+                    this.effectiveTypes.GetExpressionType(result).StructuralProjectedRoslynType
+                )
+            )
+        }
+
+        // Whether gsc infers the type arguments of the call that receives this lambda.
+        private func LambdaBindsInferredTypeArguments(
+            lambda AnonymousFunctionExpressionSyntax
+        ) bool -> lambda.Parent is ArgumentSyntax argument &&
+            argument.Parent?.Parent is InvocationExpressionSyntax call &&
+            this.GetArgumentParameter(argument)?.ContainingSymbol is IMethodSymbol{IsGenericMethod: true} method &&
+            !this.InvocationEmitsTypeArguments(call, method)
 
         private func PromoteLogicalLambdaReturnToNullable(
             mappedReturn GTypeReference,
