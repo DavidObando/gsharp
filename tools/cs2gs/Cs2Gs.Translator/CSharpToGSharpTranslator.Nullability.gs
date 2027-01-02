@@ -3952,6 +3952,7 @@ partial class CSharpToGSharpTranslator {
                     RawRoslynTypeReason.PrePassAnalysis
                 ) is not ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Method} typeParameter ||
                 NullableTypeArgumentViolatesTranslatedConstraints(typeParameter) ||
+                typeParameter.ConstraintTypes.Any((constraint ITypeSymbol) -> constraint is ITypeParameterSymbol) ||
                 !this.IsNilCapableStorage(value) {
                 return false
             }

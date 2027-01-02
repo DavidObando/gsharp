@@ -98,4 +98,28 @@ public static class Demo {
 }
 `, expectedOutput: "gg", strictIl: false)
     }
+
+    /// Guard: `T : U` cannot take a nullable `T`, so the argument keeps its assertion.
+    @Fact
+    func ATypeParameterConstraintKeepsTheAssertion() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable warnings
+using System;
+public sealed class Source {
+    Action f = null;
+    string s = null;
+    static void Dep<T, U>(T t, U u) where T : U { }
+    public string Run() {
+        f = () => { };
+        s = "s";
+        Dep(f, new object());
+        Dep(s, "a");
+        return "ok";
+    }
+}
+public static class Demo {
+    public static string Run() => new Source().Run();
+}
+`, expectedOutput: "ok", strictIl: false)
+    }
 }
