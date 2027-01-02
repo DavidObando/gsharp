@@ -47,13 +47,17 @@ using System;
 
 namespace Demo
 {
-    public enum Flags32 : uint { High = 1u << 31 }
+    public enum Flags32 : uint { Small = 1, High = 1u << 31 }
 
     public static class C
     {
         public static void Run()
         {
-            Console.WriteLine(unchecked((int)(uint)Flags32.High).ToString());
+            var value = Flags32.High;
+            Console.WriteLine(unchecked((int)(uint)value).ToString());
+            Console.WriteLine(checked((long)value));
+            Console.WriteLine(checked((ulong)value));
+            Console.WriteLine(checked((long)Flags32.Small));
         }
     }
 }
@@ -61,8 +65,86 @@ namespace Demo
         let printed = TranslateAndValidate(Source)
         Assert.Contains("High = -2147483648", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("dropped", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("uint32(Flags32.Small)", printed, StringComparison.Ordinal)
         let stdout = CompileAndRun(printed, "C.Run()")
-        Assert.Equal("-2147483648", stdout.Trim())
+        Assert.Equal("-2147483648\n2147483648\n2147483648\n1", stdout.Replace("\r\n", "\n").Trim())
+    }
+
+    @Fact
+    func UintEnumCasts_OnMembersAndNullables_KeepTheCSharpValue() {
+        const Source = `
+using System;
+
+namespace Demo
+{
+    public enum U : uint { High = 4000000000U }
+
+    public static class C
+    {
+        private const long Stored = (long)U.High;
+
+        private static long Default(long value = (long)U.High) => value;
+
+        public static void Run()
+        {
+            U? some = U.High;
+            U? none = null;
+            Console.WriteLine((long)U.High);
+            Console.WriteLine(Stored);
+            Console.WriteLine(Default());
+            Console.WriteLine((long?)some);
+            Console.WriteLine(((long?)none).HasValue);
+            Console.WriteLine((double)U.High);
+            Console.WriteLine(unchecked((int)U.High));
+        }
+    }
+}
+`
+        let printed = TranslateAndValidate(Source)
+        let stdout = CompileAndRun(printed, "C.Run()")
+        Assert.Equal(
+            "4000000000\n4000000000\n4000000000\n4000000000\nFalse\n4000000000\n-294967296",
+            stdout.Replace("\r\n", "\n").Trim()
+        )
+    }
+
+    @Fact
+    func NullableUintEnumCast_ToNonNullable_WorksInExpressionTreesAndAfterNullTests() {
+        const Source = `
+using System;
+using System.Linq.Expressions;
+
+namespace Demo
+{
+    public enum U : uint { High = 4000000000U }
+
+    public static class C
+    {
+        private static long Narrowed(U? value)
+        {
+            if (value != null)
+            {
+                return (long)value;
+            }
+
+            return 0;
+        }
+
+        public static void Run()
+        {
+            Expression<Func<U?, long>> lifted = x => (long)x;
+            Expression<Func<U, long>> direct = x => (long)x;
+            Console.WriteLine(lifted.Compile()(U.High));
+            Console.WriteLine(direct.Compile()(U.High));
+            Console.WriteLine(Narrowed(U.High));
+        }
+    }
+}
+`
+        let printed = TranslateAndValidate(Source)
+        Assert.DoesNotContain("__spill", printed, StringComparison.Ordinal)
+        let stdout = CompileAndRun(printed, "C.Run()")
+        Assert.Equal("4000000000\n4000000000\n4000000000", stdout.Replace("\r\n", "\n").Trim())
     }
 
     @Fact
@@ -143,21 +225,19 @@ namespace Demo
         Assert.Equal("-2147483648", stdout.Trim())
     }
 
-    @Fact
-    func UlongValueWithNoInt32Spelling_IsDroppedWithDiagnostic() {
-        // A genuinely non-representable 64-bit value: high 32 bits (0x1) are
-        // NOT the sign-extension of the low 32 bits (0x0), so no int32 bit
-        // pattern can stand in for it — the Info diagnostic + drop-to-ordinal
-        // fallback must still fire here.
-        const Source = `
+    @Theory
+    @InlineData("long", "5000000000L")
+    @InlineData("ulong", "0x8000000000000000UL")
+    func WideValueWithNoInt32Spelling_BlocksMigration(width string, value string) {
+        let source = `
 using System;
 
 namespace Demo
 {
-    public enum Flags64 : ulong { Unrepresentable = 0x1_0000_0000UL }
+    public enum Flags64 : WIDTH { Unrepresentable = VALUE }
 }
-`
-        let project = CSharpProjectLoader.LoadInMemory([](string, Source string){("Snippet.cs", Source)})
+`.Replace("WIDTH", width).Replace("VALUE", value)
+        let project = CSharpProjectLoader.LoadInMemory([](string, Source string){("Snippet.cs", source)})
         Assert.True(
             project.BoundWithoutErrors,
             "Snippet should bind with no C# errors: " + string.Join(Environment.NewLine, project.ErrorDiagnostics)
@@ -165,11 +245,12 @@ namespace Demo
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         CSharpToGSharpTranslator().TranslateDocument(document, context)
-        Assert.Contains(
+        let diagnostic = Assert.Single(
             context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info &&
-                d.Message!!.Contains("outside the int32 range", StringComparison.Ordinal)
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-WIDE-ENUM-VALUE"
         )
+        Assert.Equal(TranslationSeverity.Unsupported, diagnostic.Severity)
+        Assert.Equal(source.IndexOf("Unrepresentable"), diagnostic.Location?.SourceSpan.Start ?? -1)
     }
 
     shared {
@@ -185,11 +266,6 @@ namespace Demo
             Assert.DoesNotContain(
                 context.Diagnostics,
                 (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
-            )
-            Assert.DoesNotContain(
-                context.Diagnostics,
-                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Info &&
-                    d.Message!!.Contains("outside the int32 range", StringComparison.Ordinal)
             )
             let printed = GSharpPrinter.Print(unit)
             let result RoundTripResult? = TranslationTestValidation.AssertBinds(printed)

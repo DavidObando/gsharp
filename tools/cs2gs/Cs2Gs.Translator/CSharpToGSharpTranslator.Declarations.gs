@@ -86,18 +86,10 @@ partial class CSharpToGSharpTranslator {
                         underlyingType == SpecialType.System_UInt64
                     let fitsInt32 = !is64BitWidth || unchecked(uint64(int64(candidate))) == bits
                     if !fitsInt32 {
-                        // G# enums are always int32-backed (issue #1912 doesn't
-                        // extend to non-default underlying types); a value outside
-                        // int32 range has no faithful G# spelling, so fall back to
-                        // the (already-wrong, but non-crashing) auto-numbered
-                        // ordinal and flag it visibly rather than silently.
-                        this.context.Report(
-                            TranslationDiagnostic(
-                                "EnumMemberDeclaration",
-                                "enum case '${member.Identifier.Text}' has a constant value outside the int32 range G# enums support; the value is dropped.",
-                                member.GetLocation(),
-                                TranslationSeverity.Info
-                            )
+                        this.context.ReportUnsupported(
+                            member,
+                            "Enum case '${member.Identifier.Text}' has no bit-preserving representation in G#'s int32 enum storage.",
+                            "CS2GS-WIDE-ENUM-VALUE"
                         )
                         nextOrdinal++
                         cases.Add(
