@@ -924,17 +924,15 @@ internal partial class ExpressionBinder {
     /// be a `System.Exception` (or derived), mirroring the throw-statement's
     /// existing rule ((cref:StatementBinder)).
     private func BindThrowExpression(syntax ThrowExpressionSyntax) BoundExpression {
-        let expression = BindExpression(syntax.Expression)
+        var expression = BindExpression(syntax.Expression)
         if expression is BoundErrorExpression || ReportUnresolvedTargetlessValues(expression) {
             return BoundErrorExpression(nil)
         }
+        // ADR-0186 §4 names the operand of `throw`, so it is checked here as in the statement.
+        expression = binderCtx.InsertPlatformCheck(expression, syntax.Expression.Location, "a 'throw' operand")
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            if !CallBindingHandleQueries.IsAssignableToExceptionType(
-                expression.Type,
-                exceptionType,
-                $scope.References
-            ) {
+            if !StatementBinderHandleQueries.IsExceptionType(expression.Type, exceptionType, $scope.References) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,
@@ -2098,6 +2096,9 @@ internal partial class ExpressionBinder {
         }
     }
 
+    /// The lambda body that takes the result type of its target. See (cref:BindLambdaWithTargetTypedBody).
+    private var targetTypedLambdaBody ExpressionSyntax? = nil
+
     /// ADR-0074 / issue #714: binds the body of an arrow lambda
     /// `(p T) -> body`. The body is either a single expression
     /// (returned as the lambda's value) or a brace-delimited block
@@ -2125,10 +2126,27 @@ internal partial class ExpressionBinder {
                 }
             )
         }
-        return if targetType == nil || !IsNestedLambdaExpression(bodySyntax) {
-            BindExpression(bodySyntax, canBeVoid: true)
-        } else {
+        return if targetType != nil &&
+            (IsNestedLambdaExpression(bodySyntax) || object.ReferenceEquals(bodySyntax, targetTypedLambdaBody)) {
             BindExpression(bodySyntax, targetType)
+        } else {
+            BindExpression(bodySyntax, canBeVoid: true)
+        }
+    }
+
+    /// Binds a lambda with a `switch` body so that each arm takes the result of the target.
+    /// A `return` value does this already. Only the call that has chosen its target asks for it: an overload must not
+    /// become applicable by it.
+    private func BindLambdaWithTargetTypedBody(
+        lambda LambdaExpressionSyntax,
+        target FunctionTypeSymbol?
+    ) BoundExpression {
+        let previous = targetTypedLambdaBody
+        targetTypedLambdaBody = lambda.Body
+        try {
+            return lambdas.BindLambdaExpression(lambda, target)
+        } finally {
+            targetTypedLambdaBody = previous
         }
     }
 
@@ -2573,10 +2591,15 @@ internal partial class ExpressionBinder {
                 leftUtf8.Slice
             )
         }
+        // Issue #6934: a bare `default` on the left of `??` takes the nullable form of the
+        // expression's target, as in `let r int32 = (c ? default : 2) ?? 9`. An argument has no
+        // target yet, so `?:` typed it from its sibling. When that leaves a value type that
+        // cannot be nil, the whole `??` waits for the parameter instead of being rejected.
         if deferTargetlessCoalesce &&
             (
                 IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) ||
-                    IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
+                    IsDeferredBranchyArgumentPlaceholder(boundRight, out _) ||
+                    (IsTargetDependentExpressionSyntax(syntax.Left) && CannotBeNilCoalesceLeft(boundLeft.Type))
             ) &&
             (boundLeft is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundLeft, out _)) &&
             (boundRight is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundRight, out _)) {
@@ -2841,8 +2864,7 @@ internal partial class ExpressionBinder {
             if boundLeft is BoundUnaryExpression{IsNarrowingUnwrap: true} narrowedLeft {
                 boundLeft = narrowedLeft.Operand
             }
-            if boundLeft.Type is TupleTypeSymbol ||
-                Binder.IsNonNullableValueTypeForConstraint(boundLeft.Type) ||
+            if CannotBeNilCoalesceLeft(boundLeft.Type) ||
                 (boundLeft.Type == TypeSymbol.Null && Binder.IsNonNullableValueTypeForConstraint(boundRight.Type)) {
                 Diagnostics.ReportUndefinedBinaryOperator(
                     operatorLocation,
@@ -3172,6 +3194,9 @@ internal partial class ExpressionBinder {
         return BoundBinaryExpression(nil, boundLeft, boundOperator, boundRight, binderCtx.IsCheckedContext)
     }
 
+    private func CannotBeNilCoalesceLeft(type TypeSymbol) bool -> type is TupleTypeSymbol ||
+        Binder.IsNonNullableValueTypeForConstraint(type)
+
     private func NeedsBoundCoalesceLeftConversion(left TypeSymbol, result TypeSymbol) bool {
         if left == TypeSymbol.Null ||
             left == TypeSymbol.Error ||
@@ -3319,12 +3344,14 @@ internal partial class ExpressionBinder {
     /// @param target The bound left-hand operand (the mutated receiver).
     /// @param value The bound right-hand operand.
     /// @param valueLocation The source location of the right-hand operand.
+    /// @param isIncrementDecrement `true` for `++`/`--`, which a property target writes back through its setter.
     /// @returns The bound in-place operator call, or `null` when none applies.
     private func TryBindUserCompoundAssignmentOperator(
         compoundOperatorKind SyntaxKind,
         target BoundExpression,
         value BoundExpression?,
-        valueLocation TextLocation
+        valueLocation TextLocation,
+        isIncrementDecrement bool = false
     ) BoundExpression? {
         let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(compoundOperatorKind)
         if operatorName == nil || target?.Type == nil || value == nil {
@@ -3340,6 +3367,12 @@ internal partial class ExpressionBinder {
             op.IsStatic {
             return nil
         }
+        // Issue #7364: a by-value property of a struct type is not storage. Without
+        // this, the operator changes a copy and the assignment is lost. As in C#,
+        // the caller then uses the binary operator and the setter, or reports.
+        if !targetStruct.IsClass && !isIncrementDecrement && IsByValuePropertyValue(target) {
+            return nil
+        }
         // A receiver-clause declaration (`func (b Bag) operator +=(n int32)`)
         // carries its receiver in Parameters[0]; the in-body form does not.
         let parameterOffset = if op.ExplicitReceiverParameter == nil { 0 } else { 1 }
@@ -3353,6 +3386,18 @@ internal partial class ExpressionBinder {
         }
         let convertedValue = conversions.BindConversion(valueLocation, value, parameterType)
         return BoundUserInstanceCallExpression(nil, target, op, ImmutableArray.Create(convertedValue), TypeSymbol.Void)
+    }
+
+    /// Tells whether [`target`](paramref) is the value that a property getter returns, and not storage.
+    private func IsByValuePropertyValue(target BoundExpression) bool -> switch target {
+        case narrowed is BoundUnaryExpression{IsNarrowingUnwrap: true}: IsByValuePropertyValue(narrowed.Operand)
+        case property is BoundPropertyAccessExpression: property.Property.ReturnRefKind == RefKind.None
+        case BoundClrPropertyAccessExpression{Member: PropertyInfo member}: !member.PropertyType.IsByRef
+        case BoundVariableExpression{Variable: ImplicitPropertyVariableSymbol implicit}:
+        implicit.Property.ReturnRefKind == RefKind.None
+        case BoundVariableExpression{Variable: ImplicitStaticPropertyVariableSymbol shared}:
+        shared.Property.ReturnRefKind == RefKind.None
+        default: false
     }
 
     /// Issue #1554: shared fallback that resolves a binary operator via the
@@ -4133,11 +4178,19 @@ internal partial class ExpressionBinder {
     )
 
     shared {
+        /// Whether the body of a lambda is a single `switch` expression, also in parentheses or `checked`/`unchecked`.
+        /// An `if` body is not one: it keeps the overload that its natural type selects.
+        internal func HasSwitchBody(body ExpressionSyntax) bool -> UnwrapValueWrappers(body) is SwitchExpressionSyntax
+
         /// Issue #5635: gets a value indicating whether [`syntax`](paramref) is a block value, also in parentheses or
         /// `checked`/`unchecked`. These wrappers bind their operand as the value.
         /// @param syntax The value syntax.
         /// @returns `true` when the value is a block.
-        internal func IsBlockValueSyntax(syntax ExpressionSyntax) bool {
+        internal func IsBlockValueSyntax(syntax ExpressionSyntax) bool ->
+        UnwrapValueWrappers(syntax) is BlockExpressionSyntax
+
+        /// The operand inside the wrappers that bind their operand as the value: parentheses and `checked`/`unchecked`.
+        private func UnwrapValueWrappers(syntax ExpressionSyntax) ExpressionSyntax {
             var valueSyntax = syntax
             while valueSyntax is ParenthesizedExpressionSyntax || valueSyntax is CheckedExpressionSyntax {
                 valueSyntax = if valueSyntax is ParenthesizedExpressionSyntax parenthesized {
@@ -4146,7 +4199,7 @@ internal partial class ExpressionBinder {
                     cast[CheckedExpressionSyntax](valueSyntax).Expression
                 }
             }
-            return valueSyntax is BlockExpressionSyntax
+            return valueSyntax
         }
 
         private func IsPointerOffsetType(type TypeSymbol) bool -> type == TypeSymbol.Int8 ||
@@ -5455,7 +5508,7 @@ internal partial class ExpressionBinder {
                 if !clrParameterType.IsByRef &&
                     !isExpandedParams &&
                     ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
-                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget) {
+                    VariadicCarriers.CanUseClrParamsArrayView(sourceType, nativeTarget, parameter) {
                     return if VariadicCarriers.IsExactArraySpanAlternative(sourceType, nativeTarget) {
                         ClrOverloadResolution.ImplicitConversionKind.Identity
                     } else {
@@ -5550,6 +5603,36 @@ internal partial class ExpressionBinder {
                             nativeConversions
                         )
                     }
+                }
+                // A fixed delegate result can contextually convert the literal body, even when
+                // the natural delegate signature has no CLR conversion (e.g. int32 to uint8).
+                if !explicitMethodTypeArguments.IsDefaultOrEmpty &&
+                    !clrParameterType.IsByRef &&
+                    nativeConversions != nil &&
+                    boundArguments[argIndex] is BoundFunctionLiteralExpression{
+                        Syntax: LambdaExpressionSyntax
+                    } literal &&
+                    !literal.Function.IsAsync &&
+                    sourceType is FunctionTypeSymbol naturalSignature &&
+                    !FunctionTypeSymbol.IsVoidReturn(naturalSignature.ReturnType) &&
+                    naturalSignature.ReturnType != TypeSymbol.Never &&
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        naturalSignature.ReturnType,
+                        fixedSignature.ReturnType
+                    ) &&
+                    (
+                        !MemberLookupHandleQueries.TryGetLegacyClrType(naturalSignature, out var naturalClr) ||
+                            Conversion.NeedsSymbolicNominalProof(naturalSignature) ||
+                            !ClrOverloadResolution.HasOrdinaryLambdaConversion(clrParameterType, naturalClr)
+                    ) &&
+                    nativeConversions.HasConvertibleBoundLambdaReturns(
+                        literal,
+                        naturalSignature,
+                        fixedSignature,
+                        nativeTarget
+                    ) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ExplicitLambdaBodyApplicability
                 }
                 if (
                     requireSubstitutedParameter ||
@@ -6240,6 +6323,17 @@ internal partial class ExpressionBinder {
                 clrParameterType.IsPointer ||
                 clrParameterType.ContainsGenericParameters {
                 return false
+            }
+            // Issue #7353: a source enum projects to `int32` for lookup. A parameter that `System.Enum`
+            // does not convert to matched that projection. Applicability keeps such a candidate, and
+            // ranks it after the candidates that need no projection.
+            if sourceType.UnwrapAnyNullability() is EnumSymbol {
+                let slotType Type? = if clrParameterType.IsByRef {
+                    clrParameterType.GetElementType()
+                } else {
+                    clrParameterType
+                }
+                return !ClrTypeUtilities.IsAssignableByName(slotType, typeof(Enum))
             }
             // Only an argument that HAS an erasure can have matched through one.
             if !TypeSymbol.ContainsTypeParameter(sourceType) &&

@@ -81,6 +81,10 @@ class TranslationContext {
         .GetOrCreateValue(this.Compilation)
         .Declarations
 
+    internal prop PackageSplitAnonymousTypes AnonymousTypeRegistry -> SourceOwnershipByCompilation
+        .GetOrCreateValue(this.Compilation)
+        .AnonymousTypes
+
     // Special supplied models cannot share facts derived from normal binding.
     internal prop CatalogIdentity object -> this.specialModelDomain ??
         this.sharedCatalogIdentity ??
@@ -462,6 +466,7 @@ class TranslationContext {
     }
 
     private class SourceOwnershipPublication {
+        let AnonymousTypes AnonymousTypeRegistry = AnonymousTypeRegistry()
         let Declarations object = System.Object()
         var Index SourceOwnershipIndex?
         var Snapshot SourceCatalogSnapshot?

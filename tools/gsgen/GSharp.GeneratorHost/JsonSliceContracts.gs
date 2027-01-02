@@ -3,11 +3,13 @@ package GSharp.GeneratorHost
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
+import Microsoft.CodeAnalysis.Operations
 import System.Collections.Generic
 import System.Linq
 
-// System.Text.Json uses one CLR contract for arrays that differ only in reference nullability (#7169).
-// Use the member's element type in metadata. Give the serializer a read-only view of the array.
+// System.Text.Json uses one CLR contract for types that differ only in reference nullability (#7169, #7305).
+// For arrays, use the member's element type in metadata. Give the serializer a read-only view of the array.
+// For other types, cast through object where a member meets the contract. Do not replace types in other places.
 internal class JsonSliceContracts {
     private let edits Dictionary[SyntaxNode, SyntaxNode] = Dictionary[SyntaxNode, SyntaxNode]()
     private let models Dictionary[SyntaxTree, SemanticModel] = Dictionary[SyntaxTree, SemanticModel]()
@@ -32,6 +34,9 @@ internal class JsonSliceContracts {
                         this.AdaptSerialization(model, stub, call, method)
                     }
                 }
+            }
+            for node in source.SyntaxTree.GetRoot().DescendantNodes() {
+                this.Bridge(model, stub, node)
             }
         }
     }
@@ -158,7 +163,95 @@ internal class JsonSliceContracts {
         }
     }
 
+    // One node reads or writes a stub member. Cast the value if the nested nullability differs.
+    private func Bridge(model SemanticModel, stub SyntaxTree, node SyntaxNode) {
+        var value ExpressionSyntax? = nil
+        var target ITypeSymbol? = nil
+        var targetSymbol ISymbol? = nil
+        var nullableResult = false
+        if node is LambdaExpressionSyntax lambda &&
+            lambda.ExpressionBody is {} body &&
+            body is not AssignmentExpressionSyntax &&
+            model.GetTypeInfo(lambda).ConvertedType is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} {
+            value = body
+            target = invoke.ReturnType
+            nullableResult = true
+        } else if node is ArgumentSyntax argument &&
+            argument.RefKindKeyword.RawKind == 0 &&
+            model.GetOperation(argument) is IArgumentOperation{Parameter: {} parameter} {
+            value = argument.Expression
+            target = parameter.Type
+            targetSymbol = parameter
+        } else if node is AssignmentExpressionSyntax assignment {
+            value = assignment.Right
+            target = model.GetTypeInfo(assignment.Left).Type
+            targetSymbol = model.GetSymbolInfo(assignment.Left).Symbol
+        }
+        if value == nil || target == nil {
+            return
+        }
+        let symbol = model.GetSymbolInfo(value).Symbol
+        let type = if symbol is IPropertySymbol property {
+            property.Type
+        } else if symbol is IFieldSymbol field {
+            field.Type
+        } else {
+            model.GetTypeInfo(value).Type
+        }
+        if type == nil ||
+            !(IsDeclaredIn(symbol, stub) || IsDeclaredIn(targetSymbol, stub)) ||
+            !SymbolEqualityComparer.Default.Equals(type, target) ||
+            !NeedsCast(value, type, target) {
+            return
+        }
+        var typeName = target.ToDisplayString(typeFormat)
+        if nullableResult && target.IsReferenceType && !typeName.EndsWith("?") {
+            typeName += "?"
+        }
+        edits[value] = SyntaxFactory.ParseExpression("((${typeName})(object?)(${value}))")
+    }
+
     shared {
+        private func IsDeclaredIn(symbol ISymbol?, stub SyntaxTree) bool ->
+        symbol != nil && symbol.Locations.Any((location Location) -> location.SourceTree == stub)
+
+        // NullableElementSlice adapts these array pairs where a stub member is read. A cast is not such a read.
+        // The parameterized object creator casts `args[i]` to the contract type (#7360).
+        private func NeedsCast(value ExpressionSyntax, type ITypeSymbol, target ITypeSymbol) bool ->
+        if IsSlicePair(type, target) {
+            value is CastExpressionSyntax
+        } else {
+            HasNestedNullabilityDifference(type, target)
+        }
+
+        private func IsSlicePair(left ITypeSymbol, right ITypeSymbol) bool ->
+        left is IArrayTypeSymbol{IsSZArray: true, ElementType: {IsReferenceType: true} element} &&
+            right is IArrayTypeSymbol rightArray &&
+            element is not IArrayTypeSymbol &&
+            element.NullableAnnotation != rightArray.ElementType.NullableAnnotation &&
+            !HasNestedNullabilityDifference(element, rightArray.ElementType)
+
+        // The two types are the same CLR type.
+        private func HasNestedNullabilityDifference(left ITypeSymbol, right ITypeSymbol) bool {
+            if left is IArrayTypeSymbol leftArray && right is IArrayTypeSymbol rightArray {
+                return HasNullabilityDifference(leftArray.ElementType, rightArray.ElementType)
+            }
+            if left is INamedTypeSymbol leftNamed && right is INamedTypeSymbol rightNamed {
+                var i int32 = 0
+                while i < leftNamed.TypeArguments.Length {
+                    if HasNullabilityDifference(leftNamed.TypeArguments[i], rightNamed.TypeArguments[i]) {
+                        return true
+                    }
+                    i++
+                }
+            }
+            return false
+        }
+
+        private func HasNullabilityDifference(left ITypeSymbol, right ITypeSymbol) bool ->
+        !left.IsValueType && (left.NullableAnnotation == NullableAnnotation.Annotated) !=
+        (right.NullableAnnotation == NullableAnnotation.Annotated) || HasNestedNullabilityDifference(left, right)
+
         private func NullableElementSlice(
             model SemanticModel,
             stub SyntaxTree,

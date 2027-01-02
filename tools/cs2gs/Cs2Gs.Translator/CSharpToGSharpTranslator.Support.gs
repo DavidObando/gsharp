@@ -29,9 +29,7 @@ partial class CSharpToGSharpTranslator {
                 PrimaryParameters = List[Parameter]()
                 FieldsAsPrimaryParameters = HashSet[string]()
                 PropertiesAsPrimaryParameters = HashSet[IPropertySymbol](SymbolEqualityComparer.Default)
-                PropertiesAsBodyFields = HashSet[IPropertySymbol](SymbolEqualityComparer.Default)
                 FieldInitializers = Dictionary[string, GExpression]()
-                BodyFieldInitializers = Dictionary[IPropertySymbol, GExpression](SymbolEqualityComparer.Default)
                 ResidualInitStatements = List[GStatement]()
                 InstanceSynthHelpers = List[MethodDeclaration]()
                 StaticSynthHelpers = List[MethodDeclaration]()
@@ -65,29 +63,7 @@ partial class CSharpToGSharpTranslator {
                 init;
             }
 
-            /// Gets the auto-properties whose inline initializer is NOT a
-            /// compile-time constant (issue #2281) and so cannot become a
-            /// primary-constructor parameter default (G# optional-parameter
-            /// defaults must be constants, GS0265). Such a property is
-            /// instead lifted to a plain body `let` field carrying the
-            /// initializer verbatim — the field initializer runs from the
-            /// data class's always-emitted parameterless constructor
-            /// (mirroring the C# record's own per-instance initializer
-            /// semantics), while the primary constructor's parameter list
-            /// stays limited to constant-default/required members.
-            prop PropertiesAsBodyFields HashSet[IPropertySymbol] {
-                get;
-                init;
-            }
-
             prop FieldInitializers Dictionary[string, GExpression] {
-                get;
-                init;
-            }
-
-            /// Gets the initializer expressions for (cref:PropertiesAsBodyFields)
-            /// (issue #2281), keyed by exact property symbol.
-            prop BodyFieldInitializers Dictionary[IPropertySymbol, GExpression] {
                 get;
                 init;
             }

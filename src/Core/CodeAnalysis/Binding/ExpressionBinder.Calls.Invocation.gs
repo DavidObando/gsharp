@@ -1443,7 +1443,9 @@ internal partial class ExpressionBinder {
                 ) is {} lambda &&
                     lambda.Parameters.Any(parameter -> parameter.Type == nil)
             )
-            let releasedProbe = if !hasUntypedInput ||
+            let releasedProbe = if methods.Count == 1 &&
+                HasNestedUntypedCallLambda(ce) ||
+                !hasUntypedInput ||
                 receiverType != nil &&
                 Conversion.NeedsSymbolicNominalProof(receiverType) ||
                 ce.Arguments.Count == deferredIndices.Count &&
@@ -1953,6 +1955,11 @@ internal partial class ExpressionBinder {
             )
         }
         let survivorShapes = List[MethodInfo]()
+        // Issue #7311: a body probe consumes synthetic lambda numbers, and candidate order differs between reference
+        // closures. So every candidate is shaped before any body binds, and every candidate is then probed before
+        // this path is abandoned.
+        let eligibleShapes = List[MethodInfo]()
+        let eligibleTargets = List[Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]]()
         for method in candidates {
             // A generic candidate takes part once the other arguments (or explicit type arguments) close it. One
             // whose type arguments depend on the literal keeps the whole call on the inference path: leaving it out
@@ -1969,7 +1976,6 @@ internal partial class ExpressionBinder {
             }
             let parameters = shape.GetParameters()
             let targets = Dictionary[int32, (FunctionType FunctionTypeSymbol, DelegateType TypeSymbol)]()
-            var applicable = true
             for idx in deferredIndices {
                 let paramIndex = MapSourceArgumentToParameter(parameters, ce, idx, offset)
                 let lambda = OverloadResolver.GetLambdaArgumentSyntax(
@@ -1979,7 +1985,10 @@ internal partial class ExpressionBinder {
                     paramIndex < 0 ||
                     paramIndex >= parameters.Length ||
                     parameters[paramIndex].ParameterType.IsByRef {
-                    return false
+                    if targets.Count == 0 {
+                        return false
+                    }
+                    break
                 }
                 var parameterType = if receiverType != nil {
                     MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, shape, paramIndex)
@@ -2016,18 +2025,41 @@ internal partial class ExpressionBinder {
                     TypeSymbol.ContainsTypeParameter(delegateType) ||
                     !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(delegateType, out var target) ||
                     target == nil {
-                    return false
-                }
-                if !conversions.IsLambdaApplicableToTarget(lambda, target, delegateType) {
-                    applicable = false
+                    if targets.Count == 0 {
+                        return false
+                    }
                     break
                 }
                 targets[idx] = (target, delegateType)
             }
-            if applicable {
-                survivors.Add(targets)
-                survivorShapes.Add(shape)
+            eligibleShapes.Add(shape)
+            eligibleTargets.Add(targets)
+        }
+        // A candidate with a literal that has no target abandons the path only if its earlier literals all apply.
+        var abandon = false
+        for var c = 0; c < eligibleShapes.Count; c++ {
+            let targets = eligibleTargets[c]
+            if deferredIndices
+                .Take(targets.Count)
+                .All(
+                    (idx int32) -> conversions.IsLambdaApplicableToTarget(
+                        OverloadResolver.GetLambdaArgumentSyntax(
+                            OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                        )!!,
+                        targets[idx].FunctionType,
+                        targets[idx].DelegateType
+                    )
+                ) {
+                if targets.Count < deferredIndices.Count {
+                    abandon = true
+                } else {
+                    survivors.Add(targets)
+                    survivorShapes.Add(eligibleShapes[c])
+                }
             }
+        }
+        if abandon {
+            return false
         }
         if survivors.Count == 0 {
             return false
@@ -3335,6 +3367,10 @@ internal partial class ExpressionBinder {
         receiverStart int32? = nil
     ) BoundExpression {
         let frame = CallCandidateRecorder.Begin(ce, receiver?.Type ?? classSymbol?.SymbolicReceiver)
+        // Only nested untyped arguments can multiply released-stage probe work.
+        let startedLiteralCache = binderCtx.RetriedFunctionLiterals == nil &&
+            HasNestedUntypedCallLambda(ce) &&
+            binderCtx.BeginRetriedBindingCaches()
         binderCtx.ExpectCallArguments(ce.Arguments)
         // ADR-0225 D6.5: the overload and argument reports of this call depend on its candidate set.
         let callDiagnostics = Diagnostics
@@ -3356,9 +3392,35 @@ internal partial class ExpressionBinder {
             PrefixRetarget.NoteCall(ce, PrefixCallKind.Member, bound, receiver?.Type ?? classSymbol?.SymbolicReceiver)
             return bound
         } finally {
+            binderCtx.EndRetriedBindingCaches(startedLiteralCache)
             CallCandidateRecorder.End(frame)
             callDiagnostics.PopCallFrame(callFramePushed)
         }
+    }
+
+    private func HasNestedUntypedCallLambda(call CallExpressionSyntax) bool {
+        for argument in call.Arguments {
+            if OverloadResolver.GetLambdaArgumentSyntax(
+                OverloadResolver.UnwrapNamedArgumentValue(argument)
+            ) is {} lambda &&
+                lambda.Parameters.Any(parameter -> parameter.Type == nil) &&
+                lambda
+                    .Body
+                    .DescendantNodesAndSelf()
+                    .Any(
+                        node -> node is CallExpressionSyntax nested &&
+                            nested.Arguments.Any(
+                                arg ->
+                                OverloadResolver.GetLambdaArgumentSyntax(
+                                    OverloadResolver.UnwrapNamedArgumentValue(arg)
+                                ) is {} inner &&
+                                    inner.Parameters.Any(parameter -> parameter.Type == nil)
+                            )
+                    ) {
+                return true
+            }
+        }
+        return false
     }
 
     private func BindAccessorCallWithReceiver(
@@ -4679,6 +4741,10 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(ce)
         }
         if classSymbol != nil {
+            if binderCtx.ReportIncompatibleCoreUse?(receiverSyntax?.Location ?? ce.Identifier.Location, classSymbol) ==
+            true {
+                return BoundErrorExpression(ce)
+            }
             var staticMissingAssemblyRef MissingAssemblyReferenceInfo? = nil
             var staticMissingArgHierarchyType Type? = nil
             var staticMissingConstraintMethod MethodInfo? = nil
@@ -4746,6 +4812,9 @@ internal partial class ExpressionBinder {
                     },
                     nativeConversions: conversions
                 ) {
+                if binderCtx.ReportIncompatibleCoreUse?(ce.Identifier.Location, staticFn.Method) == true {
+                    return BoundErrorExpression(ce)
+                }
                 if TryReportMissingAssemblyReferenceForMember(
                     ce.Location,
                     classSymbol.ClassType,
@@ -6751,6 +6820,9 @@ internal partial class ExpressionBinder {
                             ) ??
                             MemberLookup.GetClrReceiverProjectedReturnTypeSymbol(effectiveReceiverType, method) ??
                             MapClrMethodReturnType(method)
+                        if binderCtx.ReportIncompatibleCoreUse?(ce.Identifier.Location, method) == true {
+                            return BoundErrorExpression(ce)
+                        }
                         let instParameters = method.GetParameters()
                         let instMapping = resolution.ParameterMapping
                         let instDownstreamMapping = if resolution.IsExpanded {

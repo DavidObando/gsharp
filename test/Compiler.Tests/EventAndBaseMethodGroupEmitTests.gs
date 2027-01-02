@@ -38,6 +38,63 @@ import Xunit.Sdk
 /// the access matrix must still run.
 open class EventAndBaseMethodGroupEmitTests {
     @Fact
+    func Issue7268_ImplicitAccessorEventInAClosureCapturesItsReceiver() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        const source = `import System
+class Owner {
+    var prior Action?
+    event Changed Action {
+        add { prior = value }
+        remove { prior = nil }
+    }
+    func Subscribe() {
+        let handler Action = () -> Console.WriteLine("handler")
+        let addLocal = () -> { Changed += handler }
+        addLocal()
+        let p = prior
+        if p != nil { p() }
+        let removeLocal = () -> { Changed -= handler }
+        removeLocal()
+        Console.WriteLine(prior == nil)
+        let shadow = () -> {
+            var Changed Action = () -> Console.WriteLine("local")
+            Changed += () -> Console.WriteLine("shadow")
+            Changed()
+        }
+        shadow()
+        Console.WriteLine(prior == nil)
+    }
+}
+Owner().Subscribe()
+`
+        let app = fixture.Compile(source, "closure-accessor-event", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(app)
+        Assert.Equal("handler\nTrue\nlocal\nshadow\nTrue\n", fixture.Run(app))
+    }
+
+    @Fact
+    func Issue7269_TypedInvocationListIterationCastsTheDelegateInstance() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        const source = `import System
+let callback Action = () -> Console.WriteLine("handler")
+for handler () -> void in callback.GetInvocationList() {
+    handler()
+}
+let incompatible Action[int32] = value -> Console.WriteLine(value)
+try {
+    for handler () -> void in incompatible.GetInvocationList() {
+        handler()
+    }
+} catch (e InvalidCastException) {
+    Console.WriteLine("checked")
+}
+`
+        let app = fixture.Compile(source, "typed-invocation-list", true, fixture.ReferencePackArguments(true))
+        IlVerifier.Verify(app)
+        Assert.Equal("handler\nchecked\n", fixture.Run(app))
+    }
+
+    @Fact
     func Issue5270_ExactOverrideForwardingRepro_UsesNonvirtualBaseAccessors() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         const source = `import System

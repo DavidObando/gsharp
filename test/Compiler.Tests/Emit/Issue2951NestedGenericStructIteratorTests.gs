@@ -376,7 +376,7 @@ var outer = Outer[int32]()
 for value in outer.vals() {
     Console.WriteLine(value)
 }`
-        AssertLoadsAndRuns(Source, "NestedEnumIteratorRemainsValid", "0\n")
+        AssertLoadsAndRuns(Source, "NestedEnumIteratorRemainsValid", "A\n")
     }
 
     @Fact

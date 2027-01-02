@@ -39,7 +39,9 @@ env:
 jobs:
   macos:
     runs-on: macos-latest
-    timeout-minutes: 90
+    # Issue #7272: build and suite times vary by a factor of two between hosted
+    # runners, and the suites have grown. Keep report's --timeout-minutes equal.
+    timeout-minutes: 150
 
     steps:
       - uses: actions/checkout@v5
@@ -172,4 +174,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RESULT: ${{ needs.macos.result }}
-        run: python3 build/cs2gs-apps-gate-issues.py platform-nightly --job macos --result "$RESULT" --timeout-minutes 90
+        run: python3 build/cs2gs-apps-gate-issues.py platform-nightly --job macos --result "$RESULT" --timeout-minutes 150

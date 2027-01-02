@@ -155,13 +155,16 @@ open class Issue4612StoreBridgeInventoryTests {
             expected.Remove("ForgiveInitializerElementValueCore")
             expected.Remove("RewriteRecordDeconstruction")
             expected.Remove("TranslateConversionCapturingAndPatternTest")
+            expected.Remove("TranslateInitializedEventRead")
             expected.Remove("TranslateLambda")
+            expected.Remove("TryTranslateNullableEnumMethodGroup")
             expected.Remove("TranslateStaticExtensionReceiver")
             expected.Remove("TryBridgeTupleValue")
             expected.Remove("TryGetSharedRecordPatternTypeGuard")
             expected["BuildPatternNarrowingReplacement"] = 4
             expected["TranslateConditionalAccessWithLocalAssignmentSeam"] = 1
             expected["TranslateExpression"] = 1
+            expected["TranslateIdentifierName"] = 1
             expected["TranslateReceiverWithNullForgiveness"] = 2
             expected["TranslateRecursivePatternTest"] = 3
             expected["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = 1
@@ -235,7 +238,8 @@ open class Issue4612StoreBridgeInventoryTests {
                 2,
                 "cached and local intermediate receivers after extended-property pattern guards"
             ),
-            ["TranslateIdentifierName"] = (1, "recursive local function reference"),
+            ["TranslateIdentifierName"] = (2, "recursive local function reference and a guarded quoted query binding"),
+            ["TranslateInitializedEventRead"] = (1, "unconditional dereference of an event delegate"),
             ["TranslateInvocationCore"] = (2, "call receiver"),
             ["TranslateLambda"] = (
                 1,
@@ -259,7 +263,8 @@ open class Issue4612StoreBridgeInventoryTests {
                 "guarded pattern-temp capture and two receiver reads after the shared record type guard"
             ),
             ["TryTranslateAnalyzerMemberAccess"] = (1, "analyzer-API member-access receiver"),
-            ["TryTranslateAnalyzerTypeNameSwitch"] = (1, "analyzer-API switch subject")
+            ["TryTranslateAnalyzerTypeNameSwitch"] = (1, "analyzer-API switch subject"),
+            ["TryTranslateNullableEnumMethodGroup"] = (1, "nil receiver check at delegate creation")
         }
 
         private func IsAssertionConstruction(node SyntaxNode) bool -> switch node {

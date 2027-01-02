@@ -660,7 +660,6 @@ internal partial class ExpressionBinder {
                     BoundConstructorCallExpression &&
                     RefCapabilities.IsReadOnlyType(receiver.Type)
             ) ||
-            (receiver is BoundUnaryExpression{IsNarrowingUnwrap: true, Operand: var operand} && IsLvalue(operand)) ||
             RefCapabilities.ClassifyMemberReceiver(receiver) != MemberReceiverStorage.Temporary {
             return false
         }
@@ -1611,6 +1610,9 @@ internal partial class ExpressionBinder {
                 syntax.FieldIdentifier.Location,
                 instanceMember
             )
+            if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, fieldName) {
+                return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(instTargetSymbol))
+            }
             let instConverted = conversions.BindConversion(
                 syntax.Value.Location,
                 BindValue(instTargetSymbol),
@@ -1801,7 +1803,10 @@ internal partial class ExpressionBinder {
                         BindValue(tpField.Type),
                         tpField.Type
                     )
-                    if assignmentReceiver is BoundUnaryExpression or BoundConversionExpression {
+                    // A bare member name has no local slot. Thus the store uses the bound member read (#7351).
+                    if implicitFieldReceiverExpr != nil ||
+                        assignmentReceiver is BoundUnaryExpression or
+                        BoundConversionExpression {
                         return BoundFieldAssignmentExpression.WithExpressionReceiver(
                             nil,
                             assignmentReceiver,
@@ -1890,6 +1895,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let tpIfacePropType = effectiveInterface.SubstituteMemberType(tpIfaceProp.Type)
+                if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, tpIfaceProp.Name) {
+                    return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(tpIfacePropType))
+                }
                 let tpIfaceConverted = conversions.BindConversion(
                     syntax.Value.Location,
                     BindValue(tpIfacePropType),
@@ -1929,6 +1937,9 @@ internal partial class ExpressionBinder {
                         return BoundErrorExpression(nil)
                     }
                     let propertyType = MemberLookup.GetClrPropertyTypeSymbol(tpImportedConstraint, clrProperty)
+                    if ReportTemporaryStructSetter(assignmentReceiver, syntax.EqualsToken.Location, clrProperty.Name) {
+                        return BoundErrorExpression.WithFailedOperands(assignmentReceiver, BindValue(propertyType))
+                    }
                     let declaringConstraint = MemberLookup.GetClrMemberDeclaringTypeSymbol(
                         tpImportedConstraint,
                         clrProperty
@@ -2391,15 +2402,23 @@ internal partial class ExpressionBinder {
         // through `D : GB[string]`) takes an `EventHandler[string]` handler
         // (issue #4391) and a private base event is reported rather than
         // subscribed to (issue #4394).
-        if isEventOperator &&
-            function?.ThisParameter != nil &&
-            function!!.ReceiverType is StructSymbol receiverStruct &&
+        // Issue #7345: a local or a parameter shadows an event of the same name.
+        let shadowsEvent = $scope.TryLookupSymbol(name) is LocalVariableSymbol
+        let ownThis = function?.ThisParameter
+        let eventReceiver = if !isEventOperator || shadowsEvent {
+            default(ParameterSymbol?)
+        } else if ownThis != nil {
+            ownThis
+        } else {
+            GetEffectiveThisParameter()
+        }
+        if eventReceiver?.Type is StructSymbol receiverStruct &&
             !SourceValueMemberPrecedesInheritedEvent(receiverStruct, name) &&
             TypeMemberModel.TryGetEvent(receiverStruct, name, out var ev, out var eventOwner) {
             if ReportInaccessibleSourceEvent(ev, eventOwner, bareName, syntax.Value) {
                 return BoundErrorExpression(nil)
             }
-            let receiver = BoundVariableExpression(nil, function!!.ThisParameter!!)
+            let receiver = BoundVariableExpression(nil, eventReceiver)
             let eventType = eventOwner.SubstituteMemberType(ev.Type) ?? ev.Type
             let handler = BindEventSubscriptionHandler(syntax.Value, eventType)
             return BoundEventSubscriptionExpression(nil, receiver, eventOwner, ev, handler, isAdd, eventType)
@@ -2420,7 +2439,7 @@ internal partial class ExpressionBinder {
         // instance and `Type.Event += handler` paths use, which is what keeps
         // issue #3775's nil-tolerance (`e += nil` is a silent no-op in C#, not
         // a conversion error) identical on the static path.
-        if isEventOperator {
+        if isEventOperator && !shadowsEvent {
             let staticOwner StructSymbol? = switch $scope.TryLookupSymbol(name) {
                 case eventField is ImplicitStaticFieldVariableSymbol when eventField.Field.IsEventBackingField:
                 eventField.StructType
@@ -2594,7 +2613,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} &&
@@ -2900,7 +2920,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = FinishUserCompoundIncrement(
@@ -2995,7 +3016,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = if syntax.IsIncrementDecrement {
@@ -3202,6 +3224,9 @@ internal partial class ExpressionBinder {
                 out var importedReceiverType
             )
             if importedProperty != nil {
+                if ReportTemporaryStructSetter(receiver, syntax.OperatorToken.Location, memberName) {
+                    return BoundErrorExpression.WithFailedOperands(receiver, BindExpression(syntax.Value))
+                }
                 EnforceImportedInitOnlyAssignment(importedProperty, receiver, syntax.OperatorToken.Location)
                 let importedReceiver = conversions.BindConversion(
                     memberNameSyntax.Location,
@@ -3234,6 +3259,9 @@ internal partial class ExpressionBinder {
                 )
             }
             return BindRefGetterCompoundAssignment(syntax)
+        }
+        if property.HasSetter && ReportTemporaryStructSetter(receiver, syntax.OperatorToken.Location, memberName) {
+            return BoundErrorExpression.WithFailedOperands(receiver, BindExpression(syntax.Value))
         }
         if TrySaveNativeElementReceiver(receiver, out var savedReceiver, out var prefix) {
             let assignment BoundExpression? = TryBindInterfaceCompoundAssignment(
@@ -3299,7 +3327,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return if syntax.IsIncrementDecrement {
@@ -3594,7 +3623,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 return FinishUserCompoundIncrement(
@@ -3651,7 +3681,8 @@ internal partial class ExpressionBinder {
                     syntax.OperatorToken.Kind,
                     compoundTarget,
                     boundRhs,
-                    syntax.Value.Location
+                    syntax.Value.Location,
+                    syntax.IsIncrementDecrement
                 )
                 if userPropCompound != nil {
                     return if syntax.IsIncrementDecrement {
@@ -3895,7 +3926,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return FinishUserCompoundIncrement(syntax, compoundTarget, userCompound, previousDeclaration, previousValue)
@@ -4069,8 +4101,7 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(syntax)
         }
-        if instanceMember is PropertyInfo &&
-            ReportTemporaryStructSetter(boundReceiver, syntax.OperatorToken.Location, memberName) {
+        if ReportTemporaryStructSetter(boundReceiver, syntax.OperatorToken.Location, memberName) {
             return BoundErrorExpression.WithFailedOperands(boundReceiver, BindExpression(syntax.Value))
         }
         var leftRead BoundExpression = BoundClrPropertyAccessExpression(
@@ -5878,6 +5909,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 let propertyType = effectiveInterface.SubstituteMemberType(tpIfaceProp.Type)
+                if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, tpIfaceProp.Name) {
+                    return BoundErrorExpression.WithFailedOperands(receiver, BindValue(propertyType))
+                }
                 let tpIfaceConverted = conversions.BindConversion(
                     syntax.Value.Location,
                     BindValue(propertyType),
@@ -5917,6 +5951,9 @@ internal partial class ExpressionBinder {
                         return BoundErrorExpression(nil)
                     }
                     let propertyType = MemberLookup.GetClrPropertyTypeSymbol(tpImportedConstraint, clrProperty)
+                    if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, clrProperty.Name) {
+                        return BoundErrorExpression.WithFailedOperands(receiver, BindValue(propertyType))
+                    }
                     let declaringConstraint = MemberLookup.GetClrMemberDeclaringTypeSymbol(
                         tpImportedConstraint,
                         clrProperty
@@ -6036,8 +6073,7 @@ internal partial class ExpressionBinder {
                 instanceMember,
                 syntax.Receiver.Location
             )
-            if instanceMember is PropertyInfo &&
-                ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, fieldName) {
+            if ReportTemporaryStructSetter(receiver, syntax.EqualsToken.Location, fieldName) {
                 return BoundErrorExpression.WithFailedOperands(receiver, BindValue(instTargetSymbol))
             }
             // ADR-0156 Phase 2 (issue #3185): a chained write through a
@@ -6866,7 +6902,12 @@ internal partial class ExpressionBinder {
             return false
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        if Binder.IsReferenceTypeForConstraint(receiver.Type) {
+        // Issue #7379: a type-parameter value that is not in storage is also saved, so `++` reads it once.
+        if Binder.IsReferenceTypeForConstraint(receiver.Type) ||
+            (
+                receiver.Type is TypeParameterSymbol{HasValueTypeConstraint: false} &&
+                    !GSharp.Core.CodeAnalysis.Lowering.SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver)
+            ) {
             let saved = DeclareRangeTemp("receiver", receiver.Type, receiver, statements)
             savedReceiver = BoundVariableExpression(receiver.Syntax, saved)
         } else {

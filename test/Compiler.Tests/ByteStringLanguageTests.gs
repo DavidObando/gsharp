@@ -17,6 +17,41 @@ import Xunit
 
 class ByteStringLanguageTests {
     @Fact
+    func ImmutableByteStringMembersDoNotWarnOnReadonlyReceivers() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, log) = fixture.TryCompile(`package Readonly7408
+import System
+import Gsharp.Values
+struct Holder {
+    var Bytes bytestring
+    func Read() int32 -> Bytes.ToArray().Length + Bytes.Length + int32(Bytes[0]) +
+        Bytes.Subslice(0, 1).Length
+}
+func Main() {
+    let value = b"AB"
+    Console.WriteLine(value.ToArray().Length)
+    Console.WriteLine(value.Subslice(0, 1).Length + value.Concat(value).Length)
+    Console.WriteLine(value.IndexOf(value) + value.Detach().Length)
+    Console.WriteLine(value.DecodeUtf8(Utf8Decoding.Strict))
+    Console.WriteLine(value.DecodeCodePoints(Utf8Decoding.Strict).Length)
+    let scalars = value.DecodeUtf8Scalars(Utf8Decoding.Strict)
+    var first = scalars.GetEnumerator()
+    Console.WriteLine(first.MoveNext())
+    let holder = Holder{Bytes: value}
+    Console.WriteLine(holder.Read())
+    let cursor = scalars.GetEnumerator()
+    Console.WriteLine(cursor.MoveNext())
+}
+`, "bytestring-readonly", true, fixture.ReferencePackArguments(true))
+        Assert.True(code == 0, log)
+        Assert.Contains("warning GS0707: Member 'MoveNext'", log)
+        Assert.Equal(1, log.Split("warning GS0707:", StringSplitOptions.None).Length - 1)
+        let dll = Path.Combine(fixture.Directory, "bytestring-readonly.dll")
+        IlVerifier.Verify(dll)
+        Assert.Equal("2\n5\n2\nAB\n2\nTrue\n70\nTrue\n", fixture.Run(dll))
+    }
+
+    @Fact
     func CodePointCollectionsBindVerifyAndRunWithIndependentCSharpContracts() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let reference = fixture.CompileCSharp(`using System;

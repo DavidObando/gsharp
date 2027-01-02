@@ -339,6 +339,13 @@ class FunctionSymbol : Symbol {
         private set;
     }
 
+    /// Gets a value indicating whether this symbol is the `Invoke` method of a source-declared delegate (issue #7283).
+    /// Such a symbol has no declaration. The emitter takes its token from the receiver's delegate type.
+    internal prop IsSourceDelegateInvoke bool {
+        get;
+        init;
+    }
+
     /// Gets a value indicating whether this function is an instance method on a user-defined class.
     prop IsInstanceMethod bool -> ReceiverType != nil
 

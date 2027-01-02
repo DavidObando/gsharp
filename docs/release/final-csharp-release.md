@@ -78,7 +78,7 @@ Seven jobs, one per destination (ADR-0218). The only retry tool is "Re-run faile
 | `publish-nuget-compiler` | Pushes the five `Gsharp.NET.Sdk.Compiler.<rid>` packages with `--skip-duplicate`, then waits up to 30 minutes for them on the flat container. |
 | `publish-nuget-sdk` | Needs the previous job. Checks the five RID packages are on the feed, pushes `Gsharp.NET.Sdk` and the remaining packages, each `.nupkg` (with `--no-symbols`) then its `.snupkg`, so each symbol package is pushed once, then checks the SDK is on the feed. |
 | `publish-vscode-marketplace` | Needs `publish-nuget-sdk`. Skips when the version is already published; otherwise pinned `vsce@4.1.1 publish --packagePath … --skip-duplicate --oidc`, then asks the marketplace again. The pre-release marker comes from the VSIX. |
-| `publish-visual-studio-marketplace` | Needs `publish-nuget-sdk`. Skipped on any prerelease tag. Skips when the version is published; otherwise pinned `VsixPublisher.exe publish -oidc`, then asks again. |
+| `publish-visual-studio-marketplace` | Needs `publish-nuget-sdk`. Skipped on any prerelease tag. Skips when the version is published; otherwise `build/get-marketplace-credential.ps1` and pinned `VsixPublisher.exe publish -personalAccessToken`, then asks again. |
 | `publish-finalize` | Runs after a failure too. When every destination has the version it writes the "Publication notes" section of the release body (unverified platforms; no Visual Studio publication for a prerelease) and un-drafts the release. Otherwise it fails and names what is missing. |
 
 The NuGet packages, all built from projects with `IsPackable=true`:

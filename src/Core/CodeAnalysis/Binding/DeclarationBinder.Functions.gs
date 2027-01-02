@@ -1063,19 +1063,23 @@ internal partial class DeclarationBinder {
         } else {
             declaringType.Definition ?? declaringType
         }
+        // Issue #7282: as in C#, `S?` also names the struct `S` here. The signature keeps `S?`.
         let sourceOwner StructSymbol? = TryGetSamePackageOwner(sourceType, $package)
         let targetOwner = TryGetSamePackageOwner(targetType, $package)
+        let liftedSourceOwner = TryGetSamePackageOwner(sourceType.UnwrapAnyNullability(), $package)
+        let liftedTargetOwner = TryGetSamePackageOwner(targetType.UnwrapAnyNullability(), $package)
         let owner StructSymbol? = if declaringDefinition != nil {
             (
-                if object.ReferenceEquals(sourceOwner, declaringDefinition) ||
-                    object.ReferenceEquals(targetOwner, declaringDefinition) {
+                if object.ReferenceEquals(liftedSourceOwner, declaringDefinition) ||
+                    object.ReferenceEquals(liftedTargetOwner, declaringDefinition) {
                     declaringDefinition
                 } else {
                     default(StructSymbol?)
                 }
             )
         } else {
-            sourceOwner ?? targetOwner
+            // A free operator keeps its declaring type in metadata: `S?` counts only when no plain type does.
+            sourceOwner ?? targetOwner ?? liftedSourceOwner ?? liftedTargetOwner
         }
         if owner == nil {
             Diagnostics.ReportConversionOperatorMustInvolveEnclosingType(syntax.Identifier.Location)
@@ -1166,6 +1170,7 @@ internal partial class DeclarationBinder {
                 symbol.HasDefaultConstructorConstraint = false
                 symbol.HasUnmanagedConstraint = false
                 symbol.HasInvalidConstraint = false
+                symbol.HasUnknownInheritedBound = false
                 symbol.InheritedBound = nil
             }
             return existingSymbols
@@ -2329,40 +2334,86 @@ internal partial class DeclarationBinder {
             return true
         }
 
-        /// Issue #1931: extends [`baseTypeArgSubst`](paramref) (the enclosing
-        /// class's base-type-argument substitution) with a positional mapping from
-        /// a generic base/candidate method's OWN type parameters onto the new
-        /// override's own type parameters, when both declare the same arity. A
-        /// generic method's `T` is a distinct (cref:TypeParameterSymbol)
-        /// instance per declaration, so without this mapping (cref:SignaturesMatch(FunctionSymbol,
-        /// ImmutableArray{ParameterSymbol}, TypeSymbol, RefKind, IReadOnlyDictionary{TypeParameterSymbol,
-        /// TypeSymbol}))
-        /// never sees the base and override `T`s as equal — cascading into
-        /// GS0185 (override mismatch), then GS0387/GS0386 (abstract member treated
-        /// as unimplemented). Returns [`baseTypeArgSubst`](paramref) unchanged
-        /// when the arities do not match (mirrors (cref:TryBuildMethodTypeParameterMap),
-        /// which instead returns `null`/no-match there because that caller is
-        /// selecting the correct overload rather than only enriching an existing map).
-        private func WithMethodTypeParameterSubstitution(
-            baseTypeArgSubst IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]?,
-            candidate FunctionSymbol,
-            overrideTypeParameters ImmutableArray[TypeParameterSymbol]
-        ) IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]? {
-            let baseTps = candidate.TypeParameters
-            let baseArity = if baseTps.IsDefaultOrEmpty { 0 } else { baseTps.Length }
-            let overrideArity = if overrideTypeParameters.IsDefaultOrEmpty { 0 } else { overrideTypeParameters.Length }
-            if baseArity == 0 || baseArity != overrideArity {
-                return baseTypeArgSubst
+        /// Reports whether a method declared in [`derived`](paramref) has the signature that
+        /// [`baseMethod`](paramref) has there, with the type arguments of the class that declares it and of the
+        /// classes around that class. Only the signature of the base method is substituted: when both classes are
+        /// nested in one generic class, the new method can name the same type parameter with another meaning.
+        /// The type parameters of the two methods correspond by position (issue #1931).
+        /// O(d + p) for d ancestors and p parameters.
+        private func MatchesBaseMethod(
+            derived StructSymbol,
+            baseMethod FunctionSymbol,
+            typeParameters ImmutableArray[TypeParameterSymbol],
+            parameters ImmutableArray[ParameterSymbol],
+            returnType TypeSymbol,
+            returnRefKind RefKind,
+            isAsync bool,
+            isAsyncVoid bool
+        ) bool {
+            return TryBuildMethodTypeParameterMap(baseMethod.TypeParameters, typeParameters) is {} typeParameterMap &&
+                SignaturesMatch(
+                    InheritedMethod(derived, baseMethod),
+                    parameters,
+                    returnType,
+                    returnRefKind,
+                    typeParameterMap,
+                    isAsync,
+                    isAsyncVoid
+                )
+        }
+
+        /// Whether a base method is the same overload as a new method of its name (ADR-0063 §1): the number of type
+        /// parameters, and the types and ref-kinds of the parameters, but not the return type.
+        /// O(d + p) for d ancestors and p parameters.
+        /// @param derived The class that declares the new method.
+        /// @param baseMethod The base method.
+        /// @param typeParameters The type parameters of the new method.
+        /// @param parameters The parameters of the new method.
+        /// @returns `true` when the new method cannot be an overload beside the base method.
+        private func IsSameOverload(
+            derived StructSymbol,
+            baseMethod FunctionSymbol,
+            typeParameters ImmutableArray[TypeParameterSymbol],
+            parameters ImmutableArray[ParameterSymbol]
+        ) bool {
+            let baseArity = if baseMethod.TypeParameters.IsDefault { 0 } else { baseMethod.TypeParameters.Length }
+            let arity = if typeParameters.IsDefault { 0 } else { typeParameters.Length }
+            // Indexers are overloaded by the same rule for their parameters.
+            return baseArity == arity &&
+                HaveSameIndexerSignature(
+                    GetCallableParameters(InheritedMethod(derived, baseMethod)),
+                    parameters,
+                    TryBuildMethodTypeParameterMap(baseMethod.TypeParameters, typeParameters)
+                )
+        }
+
+        /// The base method as [`derived`](paramref) inherits it: with the type arguments of the class that declares
+        /// it and of the classes around that class. O(d) for d ancestors.
+        private func InheritedMethod(derived StructSymbol, baseMethod FunctionSymbol) FunctionSymbol {
+            if DeclaringBase(derived, baseMethod) is {} declaring {
+                return SubstituteInstanceMethodForOwner(declaring, baseMethod)
             }
-            let map_ = if baseTypeArgSubst == nil {
-                Dictionary[TypeParameterSymbol, TypeSymbol]()
-            } else {
-                Dictionary[TypeParameterSymbol, TypeSymbol](baseTypeArgSubst)
-            }
-            for var i = 0; i < baseArity; i++ {
-                map_[baseTps[i]] = overrideTypeParameters[i]
-            }
-            return map_
+            return baseMethod
+        }
+
+        /// Whether a base method is the same overload as a new method of its name (ADR-0063 §1): the number of type
+        /// parameters, and the types and ref-kinds of the parameters, but not the return type. O(p) for p parameters.
+        /// @param baseMethod The base method.
+        /// @param typeParameters The type parameters of the new method.
+        /// @param parameters The parameters of the new method.
+        /// @param substitution The type arguments to read the base method with, if any.
+        /// @returns `true` when the new method cannot be an overload beside the base method.
+        private func IsSameOverload(
+            baseMethod FunctionSymbol,
+            typeParameters ImmutableArray[TypeParameterSymbol],
+            parameters ImmutableArray[ParameterSymbol],
+            substitution IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]?
+        ) bool {
+            let baseArity = if baseMethod.TypeParameters.IsDefault { 0 } else { baseMethod.TypeParameters.Length }
+            let arity = if typeParameters.IsDefault { 0 } else { typeParameters.Length }
+            // Indexers are overloaded by the same rule for their parameters.
+            return baseArity == arity &&
+                HaveSameIndexerSignature(GetCallableParameters(baseMethod), parameters, substitution)
         }
 
         /// Gives each type parameter of an override the bound of the type parameter at the same place of the overridden
@@ -2387,8 +2438,9 @@ internal partial class DeclarationBinder {
             for var i = 0; i < overridden.Length; i++ {
                 var bound TypeSymbol? = overridden[i]
                 while MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(bound) is TypeParameterSymbol parameter &&
-                    overridden.Contains(parameter) {
-                    overriding[i].HasInvalidConstraint |= parameter.HasInvalidConstraint
+                    substitution.ContainsKey(parameter) {
+                    overriding[i].HasUnknownInheritedBound |= parameter.HasInvalidConstraint ||
+                        parameter.HasUnknownInheritedBound
                     bound = parameter.Bound
                 }
                 overriding[i].InheritedBound = if bound is {} end {
@@ -2429,7 +2481,7 @@ internal partial class DeclarationBinder {
 
         private func MarkBoundsUnknown(typeParameters ImmutableArray[TypeParameterSymbol]) {
             for parameter in typeParameters {
-                parameter.HasInvalidConstraint = true
+                parameter.HasUnknownInheritedBound = true
             }
         }
 
@@ -2650,9 +2702,15 @@ internal partial class DeclarationBinder {
         internal func TryBuildMethodTypeParameterMap(
             baseMethod FunctionSymbol,
             candidate FunctionSymbol
+        ) IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]? -> TryBuildMethodTypeParameterMap(
+            baseMethod.TypeParameters,
+            candidate.TypeParameters
+        )
+
+        private func TryBuildMethodTypeParameterMap(
+            baseTps ImmutableArray[TypeParameterSymbol],
+            candTps ImmutableArray[TypeParameterSymbol]
         ) IReadOnlyDictionary[TypeParameterSymbol, TypeSymbol]? {
-            let baseTps = baseMethod.TypeParameters
-            let candTps = candidate.TypeParameters
             let baseArity = if baseTps.IsDefaultOrEmpty { 0 } else { baseTps.Length }
             let candArity = if candTps.IsDefaultOrEmpty { 0 } else { candTps.Length }
             if baseArity != candArity {

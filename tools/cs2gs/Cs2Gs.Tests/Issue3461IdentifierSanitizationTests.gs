@@ -636,7 +636,7 @@ public static class Holder
     }
 
     @Fact
-    func ConsumerBeforeRecord_UsesPrecomputedPrimaryParameterName() {
+    func ConsumerBeforeRecord_AgreesOnBodyPropertyName() {
         let rendered = RenderFiles(("Consumer.cs", `public static class Holder
 {
     public static int Read(R value) => value.@params;
@@ -644,8 +644,8 @@ public static class Holder
 {
     public int @params { get; set; } = 7;
 }`))
-        Assert.Contains(".$$params", rendered["Consumer.cs"], StringComparison.Ordinal)
-        Assert.Contains("data class R($$params", rendered["Record.cs"], StringComparison.Ordinal)
+        Assert.Contains("value.params", rendered["Consumer.cs"], StringComparison.Ordinal)
+        Assert.Contains("prop params int32", rendered["Record.cs"], StringComparison.Ordinal)
         TranslationTestValidation.AssertBinds(rendered.Values.ToArray())
     }
 
