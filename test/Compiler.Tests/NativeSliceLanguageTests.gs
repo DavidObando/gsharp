@@ -153,6 +153,47 @@ Console.WriteLine(readString.Compile()(map[string, string]{}) == "")
         }
     }
 
+    // Issue #7392: the element type names a source type, so its erasure has host types.
+    @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func LinqOverCollectionsOfNativeTypesWithSourceElementsBindsWithTheReferencePack(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let dll = fixture.Compile(`
+package P
+import System
+import System.Collections.Generic
+import System.Linq
+
+class Entry {
+    public var Number int32
+}
+
+let maps = List[map[string, Entry]]{map[string, Entry]{"a": Entry{Number: 1}, "b": Entry{Number: 2}}}
+Console.WriteLine(maps.Select((x) -> x.Count).Sum())
+Console.WriteLine(maps.Where((x map[string, Entry]) -> x.ContainsKey("b")).Select((x) -> x["b"].Number).Sum())
+let slices = List[map[string, []Entry]]{map[string, []Entry]{"k": []Entry{Entry{Number: 3}}}}
+Console.WriteLine(slices.Select((x) -> x["k"][0].Number).Sum())
+let keyed = HashSet[map[Entry, Entry]]{map[Entry, Entry]{Entry{Number: 4}: Entry{Number: 5}}}
+Console.WriteLine(keyed.SelectMany((x) -> x).Select((kv) -> kv.Key.Number * 10 + kv.Value.Number).Single())
+let channel = chan[Entry](1)
+channel <- Entry{Number: 6}
+let channels = List[chan[Entry]]{channel}
+Console.WriteLine(channels.Select((x) -> (<-x).Number).Sum())
+let funcs = Queue[(int32) -> Entry]()
+funcs.Enqueue((n int32) -> Entry{Number: n + 1})
+Console.WriteLine(funcs.Select((f) -> f(6).Number).Sum())
+`, "NativeElementLinq", true, fixture.ReferencePackArguments(true))
+            IlVerifier.Verify(dll)
+            Assert.Equal("2\n2\n3\n45\n6\n7\n", fixture.Run(dll))
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
     @Theory
     @MemberData("Programs")
     func NativeProgramsVerifyAndExecute(source string, expected string) {

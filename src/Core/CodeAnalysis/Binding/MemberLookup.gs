@@ -8802,10 +8802,10 @@ internal class MemberLookup {
                     projectedArgument == nil {
                     return false
                 }
-                projectedArguments[i] = projectedArgument
-                if projectedArgument.IsSameAs(typeof(object)) {
-                    projectedArguments[i] = contextObject
-                }
+                // Issue #7392: an erased map, slice or channel can name host types.
+                // The target definition accepts only types from its own context.
+                projectedArguments[i] = ClrTypeUtilities.RemapHostCoreTypeToContext(projectedArgument, contextObject) ??
+                    projectedArgument
             }
             if ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(targetOpenDefinition, projectedArguments) {
                 return false
