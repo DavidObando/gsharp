@@ -176,6 +176,10 @@ internal shared class ReadonlyReceiverDiagnostics {
     private func CannotAssignReceiver(method MethodInfo) bool -> RefCapabilities.IsReadOnlyMethod(method) ||
         ByteStringTypes.IsImmutableReceiver(method.DeclaringType)
 
+    // No member of a native slice assigns its own descriptor.
+    private func CannotWriteImportedReceiver(method MethodInfo) bool -> CannotAssignReceiver(method) ||
+        NativeSliceTypes.IsDefinition(method.DeclaringType, out _)
+
     // These are warning exceptions, not evidence that an implementation leaves its receiver unchanged.
     private func IsExemptInterface(type Type) bool {
         let definition = if type.IsGenericType { type.GetGenericTypeDefinition() } else { type }
@@ -326,7 +330,7 @@ internal shared class ReadonlyReceiverDiagnostics {
         internal var Unknown bool
         internal let Callees List[FunctionSymbol] = List[FunctionSymbol]()
 
-        private func IsOwnStorage(value BoundExpression?) bool {
+        protected func IsOwnStorage(value BoundExpression?) bool {
             if value == nil || (value.Type is not ArrayTypeSymbol && Binder.IsReferenceTypeForConstraint(value.Type)) {
                 return false
             }
@@ -423,7 +427,7 @@ internal shared class ReadonlyReceiverDiagnostics {
         protected open func Classified(node BoundExpression?) { }
     }
 
-    // Issue #7344: a closure over a struct method's `this` holds a copy, so its writes are lost.
+    // Issue #7344: a closure or method group over a struct method's `this` holds a copy, so its writes are lost.
     private class ClosureFinder(
         receiver ParameterSymbol,
         effects ReceiverEffects,
@@ -434,6 +438,10 @@ internal shared class ReadonlyReceiverDiagnostics {
             if node is BoundFunctionLiteralExpression literal {
                 CopyWriteWalker(receiver, effects, diagnostics, locations).VisitStatement(literal.Body)
                 return
+            }
+            // A method group boxes a copy of the receiver, also outside a closure.
+            if node is BoundMethodGroupExpression group {
+                CopyWriteWalker(receiver, effects, diagnostics, locations).ReportMethodGroup(group)
             }
             base.VisitExpression(node)
         }
@@ -454,31 +462,78 @@ internal shared class ReadonlyReceiverDiagnostics {
         diagnostics DiagnosticBag,
         locations HashSet[(TextLocation, string)]
     ) : EffectWalker(receiver, true) {
+        // A lowered setter call has no syntax, so the report goes to the nearest node that has one.
+        private var enclosing SyntaxNode?
+
+        override func VisitStatement(node BoundStatement) {
+            let outer = enclosing
+            enclosing = node.Syntax ?? outer
+            base.VisitStatement(node)
+            enclosing = outer
+        }
+
         override func VisitExpression(node BoundExpression?) {
             if node is BoundFunctionLiteralExpression literal {
                 VisitStatement(literal.Body)
                 return
             }
+            if node is BoundMethodGroupExpression group {
+                ReportMethodGroup(group)
+            }
+            let outer = enclosing
+            enclosing = node?.Syntax ?? outer
             base.VisitExpression(node)
+            enclosing = outer
         }
 
         protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
             VisitStatement(node.Literal.Body)
         }
 
+        /// Reports a delegate over a copy of the receiver whose method writes that copy.
+        internal func ReportMethodGroup(group BoundMethodGroupExpression) {
+            if group.Function is {} method &&
+                IsOwnStorage(group.Receiver) &&
+                effects.Get(method) == ReceiverEffect.Writes {
+                Report(group.Syntax ?? enclosing)
+            }
+        }
+
         protected override func Classified(node BoundExpression?) {
-            // A field of an imported struct is a certain write, unlike its other members.
-            var writes = Writes || (Unknown && node is BoundClrPropertyAssignmentExpression{Member: FieldInfo})
+            // A field or setter of an imported struct is a certain write. An imported method call is not.
+            var writes = Writes || (Unknown && WritesImportedMember(node))
             for callee in Callees {
                 writes = writes || effects.Get(callee) == ReceiverEffect.Writes
             }
             Writes = false
             Unknown = false
             Callees.Clear()
-            if writes &&
-                node?.Syntax is {} syntax &&
-                syntax.Location.Text != nil &&
-                locations.Add((syntax.Location, "GS9012")) {
+            if !writes {
+                return
+            }
+            var syntax = node?.Syntax
+            // A read stays legal. A call without syntax is a write only if it calls a setter.
+            if syntax == nil &&
+                (
+                    node is not BoundUserInstanceCallExpression call ||
+                        call.Method.Name.StartsWith("set_", StringComparison.Ordinal)
+                ) {
+                syntax = enclosing
+            }
+            Report(syntax)
+        }
+
+        private func WritesImportedMember(node BoundExpression?) bool -> switch node {
+            case BoundClrPropertyAssignmentExpression{Member: FieldInfo}: true
+            case BoundClrPropertyAssignmentExpression{Member: PropertyInfo property}:
+            property.SetMethod is {} setter && !CannotWriteImportedReceiver(setter)
+            case write is BoundClrIndexAssignmentExpression:
+            write.Indexer.SetMethod is {} setter && !CannotWriteImportedReceiver(setter)
+            default: false
+        }
+
+        private func Report(syntax SyntaxNode?) {
+            if syntax != nil && syntax.Location.Text != nil && locations.Add((syntax.Location, "GS9012")) {
                 diagnostics.ReportStructReceiverCopyWrite(syntax.Location)
             }
         }
@@ -523,9 +578,7 @@ internal shared class ReadonlyReceiverDiagnostics {
         }
 
         private func ImportedEffect(method MethodInfo) ReceiverEffect {
-            // No member of a native slice assigns its own descriptor.
-            if CannotAssignReceiver(method) ||
-                NativeSliceTypes.IsDefinition(method.DeclaringType, out _) ||
+            if CannotWriteImportedReceiver(method) ||
                 (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) ||
                 (
                     method.Name == "GetType" &&

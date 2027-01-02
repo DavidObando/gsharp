@@ -156,6 +156,67 @@ C().Run()
         Assert.Equal("1211", fixture.Run(path))
     }
 
+    @Theory
+    @InlineData("let f = () -> { this[0] = 5 }")
+    @InlineData("let f = () -> { this[0] += 5 }")
+    @InlineData("let f = () -> { this[0]++ }")
+    @InlineData("let f = () -> { inner[0] = 5 }")
+    @InlineData("let f Action = Touch")
+    @InlineData("let f Action = this.Touch")
+    @InlineData("let f = () -> { let g Action = Touch }")
+    @InlineData("Use(Touch)")
+    @InlineData("Changed += Touch")
+    @InlineData("let f = () -> { m.Translation = Vector3.Zero }")
+    @InlineData("let f = () -> { m[0, 0] = float32(1) }")
+    @InlineData("let f = () -> { m[0, 0] += float32(1) }")
+    func LostWriteThroughStructReceiver_IsRejected(statement string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, diagnostics) = fixture.TryCompile(
+            "import System\nimport System.Numerics\nstruct I { var n int32\n prop this[i int32] int32 { get { return n } set { n = value } } }\n" +
+                "struct S {\n    var n int32\n    var inner I\n    var m Matrix4x4\n    event Changed Action\n" +
+                "    prop this[i int32] int32 { get { return n } set { n = value } }\n" +
+                "    func Touch() { n += 1 }\n    func Use(a Action) { a() }\n    func Run() {\n        " +
+                statement +
+                "\n    }\n}\n",
+            "receiver",
+            false
+        )
+        Assert.Equal(1, code)
+        Assert.Matches(Regex("receiver\\.gs\\(14,\\d+,14,\\d+\\): error GS9012"), diagnostics)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "receiver.dll")))
+    }
+
+    /// A method group that does not write, and a write that reaches shared storage, stay legal.
+    @Fact
+    func MethodGroupReadsAndSharedImportedIndexer_StayAllowed() {
+        Check(`import System
+struct S {
+    var n int32
+    var seg ArraySegment[int32]
+    prop this[i int32] int32 {
+        get { return n + i }
+        set { n = value }
+    }
+    func Get() int32 -> n
+    func Touch() { n += 1 }
+    func Run() {
+        let get Func[int32] = Get
+        let f = () -> {
+            seg[0] = 5
+            return this[1]
+        }
+        var copy = this
+        let touch Action = copy.Touch
+        touch()
+        let r = f()
+        Console.Write("${get()},${r},${seg[0]},${n}")
+    }
+}
+var s = S{n: 2, seg: ArraySegment[int32]([]int32{0, 0})}
+s.Run()
+`, "2,3,5,2")
+    }
+
     shared {
         private func Check(source string, expected string) {
             using let fixture = NativeSliceLanguageTests.Fixture()

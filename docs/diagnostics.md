@@ -489,7 +489,7 @@ Issue #1655: the IDs below used to collide with earlier, unrelated diagnostics (
 | GS9009 | Error | Readonly storage cannot be passed to a writable `ref` or `out` parameter. | An imported `ref`/`out` parameter receives the readonly address `in view`. |
 | GS9010 | Error | A `ref`/`out`/`in` parameter of the enclosing function cannot be captured by a closure because the closure may outlive the caller's argument. | `func Foo(ref x int32) { let Bad = func(a int32) int32 { x = x + 1; return a } }` — `Bad` captures the `ref` parameter `x`. |
 | GS9011 | Error | A `ref`/`var ref` LOCAL alias of the enclosing function cannot be captured by a closure because the closure may outlive the storage it aliases. | `func Foo() { var arr = []int32{1}; var ref alias = arr[0]; var f = func() { alias = alias + 1 } }` — `f` captures the ref-alias local `alias`. |
-| GS9012 | Error | A closure in a struct method changes the struct, but it works on a copy of `this`, so the change is lost. | `let f = () -> { n += 1 }` inside a struct method |
+| GS9012 | Error | A closure or method group in a struct method changes the struct, but it works on a copy of `this`, so the change is lost. | `let f = () -> { n += 1 }` inside a struct method |
 
 ### Reference closure diagnostics (GS9100)
 
