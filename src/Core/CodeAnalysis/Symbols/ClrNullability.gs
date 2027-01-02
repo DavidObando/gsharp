@@ -656,7 +656,12 @@ shared class ClrNullability {
         return result
     }
 
-    private func HasAttributeByFullName(provider ICustomAttributeProvider, fullName string) bool {
+    /// Checks whether imported metadata carries an attribute, by its name, because the attribute type of a
+    /// referenced assembly is not the one of the host.
+    /// @param provider The imported type, member, parameter or assembly to inspect.
+    /// @param fullName The full name of the attribute type.
+    /// @returns `true` when the attribute is present and its metadata can be read.
+    internal func HasAttributeByFullName(provider ICustomAttributeProvider, fullName string) bool {
         let attrs IList[CustomAttributeData]? = SafeGetCustomAttributesData(provider)
         if attrs == nil {
             return false
