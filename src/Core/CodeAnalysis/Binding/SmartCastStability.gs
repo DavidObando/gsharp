@@ -343,7 +343,10 @@ internal shared class SmartCastStability {
             "<${property.Name}>k__BackingField",
             BindingFlags.Instance | BindingFlags.NonPublic
         )
-        return backingField?.IsInitOnly == true
+        // The field alone proves nothing: C# also writes an `initonly` one for a struct getter with code
+        // that uses `field`, and such a getter can return another value at each read.
+        return backingField?.IsInitOnly == true &&
+            ClrNullability.HasAttributeByFullName(getter, "System.Runtime.CompilerServices.CompilerGeneratedAttribute")
     }
 
     private func IsAcceptableBareVariable(variable VariableSymbol, restrictToLocalsAndParams bool) bool {
