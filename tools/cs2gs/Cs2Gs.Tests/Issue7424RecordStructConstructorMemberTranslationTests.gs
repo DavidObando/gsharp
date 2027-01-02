@@ -25,10 +25,9 @@ namespace Demo
         public int X { get; set; }
         public string Name { get; private set; }
         public int Total;
-        private int hidden;
-        public P(int x, string name, int total, int secret) { X = x; Name = name; Total = total; hidden = secret; }
-        public void Bump() { Name += "!"; hidden++; }
-        public int Hidden => hidden;
+        public P(int x, string name, int total) { X = x; Name = name; Total = total; }
+        public void Bump() { Name += "!"; }
+        public int Sum => X + Total;
     }
 
     public record struct G<T>
@@ -56,7 +55,7 @@ namespace Demo
     {
         public static void Main()
         {
-            var p = new P(1, "a", 2, 3);
+            var p = new P(1, "a", 2);
             p.X = 5;
             p.X += 2;
             p.X++;
@@ -65,7 +64,8 @@ namespace Demo
             p.Bump();
             var copy = p;
             copy.X = 100;
-            Console.WriteLine($"{p.X} {copy.X} {p.Name} {p.Total} {p.Hidden} {p == copy}");
+            Console.WriteLine($"{p.X} {copy.X} {p.Name} {p.Total} {p == copy}");
+            Console.WriteLine(p);
             var g = new G<string>("v");
             g.Value = "w";
             Console.WriteLine(g);
@@ -87,9 +87,42 @@ namespace Demo
 
         TranslationTestValidation.AssertBinds(printed)
         Assert.Equal(
-            "8 100 a! 8 4 False\nG { Value = w }\nMixed { A = 1, B = 20, C = 3, D = 4 }\nFixed { X = 3 }\nFalse\n",
+            "8 100 a! 8 False\nP { X = 8, Name = a!, Total = 8, Sum = 16 }\nG { Value = w }\nMixed { A = 1, B = 20, C = 3, D = 4 }\nFixed { X = 3 }\nFalse\n",
             CompileAndRun(printed)
         )
+    }
+
+    /// Where a writable member would run differently from C#, the lifted members
+    /// stay init-only, and a later write does not compile.
+    @Theory
+    @InlineData("public int Y { get; set; } int x; public int X { get => x; set => x = value * 10; }")
+    @InlineData("public int Y { get; set; } public Counter X;")
+    @InlineData("public int Y { get; set; } private int X;")
+    @InlineData("public int Y { get; set; } internal int X { get; set; }")
+    @InlineData("public int X { get; set; } public int Y { get; set; }")
+    @InlineData("public int Z => 1; public int Y { get; set; } public int X { get; set; }")
+    func UnsafeLiftedMembersStayInitOnly(members string) {
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", `
+namespace Demo
+{
+    public struct Counter { public int N; public void Inc() { N++; } }
+
+    public record struct P
+    {
+        ` + members + `
+        public P(int y, TYPE x) { Y = y; X = x; }
+    }
+}
+`.Replace("TYPE", if members.Contains("public Counter X") { "Counter" } else { "int" }))})
+        Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+
+        Assert.Contains("data struct P(", printed, StringComparison.Ordinal)
+        let declaration = printed.Substring(printed.IndexOf("data struct P("))
+        Assert.DoesNotContain("init;", declaration, StringComparison.Ordinal)
+        Assert.DoesNotContain("set;", declaration, StringComparison.Ordinal)
     }
 
     shared {

@@ -2627,6 +2627,48 @@ partial class CSharpToGSharpTranslator {
             return updated
         }
 
+        // Issue #7424: a writable lifted member lets later code observe what the
+        // lift changes. In these cases the members stay init-only, so that such
+        // code does not compile instead of running differently from C#.
+        private func SettableLiftRunsLikeCSharp(symbol INamedTypeSymbol, targets IReadOnlyList[ISymbol]) bool {
+            for target in targets {
+                // `ToString` prints every primary-constructor member (#7464).
+                if target.DeclaredAccessibility != Accessibility.Public {
+                    return false
+                }
+                // The lift drops the accessors of a property that has them (#7459).
+                if target is IPropertySymbol property && !this.IsEmittedAsAutoProperty(property) {
+                    return false
+                }
+                // A property returns a copy of a struct, so a call that mutates a
+                // field would be lost (#7460).
+                if target is IFieldSymbol{IsReadOnly: false} field {
+                    let type = TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.SyntaxDispatch)
+                    if !type.IsReferenceType &&
+                        !type.IsReadOnly &&
+                        type.SpecialType == SpecialType.None &&
+                        type.TypeKind != TypeKind.Enum &&
+                        type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T {
+                        return false
+                    }
+                }
+            }
+            // `ToString` prints the lifted members first, in parameter order.
+            if symbol.DeclaringSyntaxReferences.Length != 1 {
+                return false
+            }
+            let printed = symbol
+                .GetMembers()
+                .Where(
+                    (member ISymbol) -> !member.IsStatic &&
+                        !member.IsImplicitlyDeclared &&
+                        member.DeclaredAccessibility == Accessibility.Public &&
+                        (member is IFieldSymbol || member is IPropertySymbol{IsIndexer: false, GetMethod: not nil})
+                )
+                .Take(targets.Count)
+            return printed.SequenceEqual(targets, SymbolEqualityComparer.Default)
+        }
+
         // Issue #7424: the same replacement for the members that an explicit
         // `record struct` constructor assigns. The constructor lift made each of
         // them a primary-constructor parameter, which G# makes init-only. When
@@ -2846,6 +2888,7 @@ partial class CSharpToGSharpTranslator {
             let fieldsAsParams = HashSet[string]()
             let propertiesAsParams = HashSet[IPropertySymbol](SymbolEqualityComparer.Default)
             let settableParameters = List[(Index int32, SetterVisibility Visibility)]()
+            let liftedTargets = List[ISymbol]()
             for param in ctorSymbol.Parameters {
                 let target = paramToTarget[param]
                 var type = this.typeMapper.Map(target.Type, this.context, param.Locations.FirstOrDefault())
@@ -2889,11 +2932,15 @@ partial class CSharpToGSharpTranslator {
                         )
                     }
                 }
+                liftedTargets.Add(targetSymbol!!)
                 if target.Property != nil {
                     propertiesAsParams.Add(target.Property!!)
                 } else {
                     fieldsAsParams.Add(target.Name)
                 }
+            }
+            if settableParameters.Count > 0 && !this.SettableLiftRunsLikeCSharp(symbol, liftedTargets) {
+                settableParameters.Clear()
             }
             let allParamNames = fieldsAsParams
                 .Concat(propertiesAsParams.Select((p IPropertySymbol) -> p.Name))
