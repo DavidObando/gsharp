@@ -1714,8 +1714,8 @@ internal class MemberLookup {
                     methodName,
                     MemberQuery.Instance(MemberKinds.Method)
                 )
-                case TypeParameterSymbol{ClassConstraint: StructSymbol classConstraint}: TypeMemberModel.GetMethods(
-                    classConstraint,
+                case TypeParameterSymbol{UnwrappedClassConstraintStruct: {} constraint}: TypeMemberModel.GetMethods(
+                    constraint,
                     methodName,
                     MemberQuery.Instance(MemberKinds.Method)
                 )
@@ -6635,6 +6635,14 @@ internal class MemberLookup {
         /// @returns Field type with receiver generic-argument nullability.
         @NullabilityFunnel
         internal func GetClrFieldTypeSymbol(targetType TypeSymbol, closedField FieldInfo) TypeSymbol {
+            // The tuple symbol holds the element types. The closed `ValueTuple` field does not hold their nullability.
+            if targetType.UnwrapAnyNullability() is TupleTypeSymbol tuple {
+                for var i = 0; i < Math.Min(tuple.Arity, 7); i++ {
+                    if string.Equals(closedField.Name, "Item${i + 1}", StringComparison.Ordinal) {
+                        return tuple.ElementTypes[i]
+                    }
+                }
+            }
             if MemberLookupHandleQueries.TryGetMetadataFieldTypeSymbol(
                 targetType,
                 closedField,
@@ -9553,11 +9561,9 @@ internal class MemberLookup {
                     if concrete == nil {
                         return contextObject
                     }
-                    return if concrete.Assembly == typeof(object).Assembly && concrete.FullName is {} fullName {
-                        contextObject.Assembly.GetType(fullName, throwOnError: false) ?? concrete
-                    } else {
-                        concrete
-                    }
+                    // Issue #7265: a constructed host type (the backing of
+                    // `map[string, []int32]`) must move part by part.
+                    return ClrTypeUtilities.RemapHostCoreTypeToContext(concrete, contextObject) ?? concrete
                 }
             }
         }

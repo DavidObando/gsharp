@@ -473,7 +473,8 @@ System.IndexOutOfRangeException`)
         shared {
             private func WithResponseFileExpanded(arguments IReadOnlyList[string]) IReadOnlyList[string] {
                 let expanded = List[string](arguments.SkipLast(1))
-                expanded.AddRange(File.ReadAllLines(arguments.Last().Substring(1)))
+                let lines = File.ReadAllLines(arguments.Last().Substring(1))
+                expanded.AddRange(lines.Select((line string) -> line.Trim('"')))
                 return expanded
             }
         }
@@ -563,7 +564,7 @@ System.IndexOutOfRangeException`)
     }
 
     /// After the fallback, the retry of a crashed verification stays with the
-    /// installed executable: the local tool would only report again that it is
+    /// installed executable. The local tool would only report again that it is
     /// missing, and the findings after the crash would be lost.
     @Fact
     func Verify_CrashOfGlobalIlVerify_RetriesWithTheGlobalExecutable() {

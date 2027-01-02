@@ -15,6 +15,55 @@ import System.Linq
 
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor {
+        private func TryTranslateNullableEnumMethodGroup(
+            member MemberAccessExpressionSyntax,
+            out result GExpression?
+        ) bool {
+            result = nil
+            let use = WalkUpParentheses(member)
+            if member.Name.Identifier.ValueText != "ToString" ||
+                use.Parent is InvocationExpressionSyntax invocation &&
+                invocation.Expression == use ||
+                this.context.GetSymbolInfo(member).Symbol is not IMethodSymbol method ||
+                method.ContainingType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T ||
+                method.ContainingType.TypeArguments[0].TypeKind != TypeKind.Enum ||
+                method.Parameters.Length != 0 ||
+                !this.TryGetConvertedDelegateInvoke(member, out _) ||
+                this.IsWithinExpressionTreeLambda(member) ||
+                this.IsWithinQuotedQueryClause(member) {
+                return false
+            }
+            // C# boxes before binding the method group. A missing value throws on delegate creation.
+            let boxed = ConversionExpression(
+                NamedTypeReference("object"){IsNullable = true},
+                this.TranslateExpression(member.Expression)
+            )
+            let enumType = this.context.Compilation.GetSpecialType(SpecialType.System_Enum)
+            let receiver = ConversionExpression(
+                this.typeMapper.Map(enumType, this.context, member.GetLocation()),
+                EnsureNonNullAssertion(boxed),
+                isCheckedReferenceCast: true
+            )
+            let convertedType = this.context.GetRawCSharpConvertedType(member, RawRoslynTypeReason.OverloadResolution)
+            if convertedType == nil {
+                return false
+            }
+            let target = this.typeMapper.Map(
+                NullabilityImportAdapter.WithDeclaredNonNull(convertedType),
+                this.context,
+                member.GetLocation()
+            )
+            if target == nil {
+                return false
+            }
+            result = ConversionExpression(
+                target,
+                MemberAccessExpression(ParenthesizedExpression(receiver), "ToString"),
+                isCheckedReferenceCast: true
+            )
+            return true
+        }
+
         private func TranslatePromotedBinary(
             source BinaryExpressionSyntax,
             left GExpression?,
@@ -254,14 +303,16 @@ partial class CSharpToGSharpTranslator {
             }
             let target = this.context.GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
             let kind = UnwrapNullable(target)?.SpecialType ?? SpecialType.None
-            let enumType = NarrowEnumUnderlying(target)
             if this
                 .context
                 .SemanticModel
                 .GetOperation(assignment) is not ICompoundAssignmentOperation{OperatorMethod: nil} operation {
                 return nil
             }
-            if operation.IsLifted &&
+            let narrowEnum = NarrowEnumUnderlying(target)
+            let liftedEnum = if operation.IsLifted { EnumUnderlying(target) } else { nil }
+            let enumType = narrowEnum ?? liftedEnum
+            if liftedEnum != nil &&
                 this.ReportWideEnumUpdate(assignment, target) ||
                 (!IsNarrowInteger(kind) && enumType == nil) {
                 return nil
@@ -275,7 +326,7 @@ partial class CSharpToGSharpTranslator {
             }
             let token = assignment.OperatorToken.Text
             let op = token.Substring(0, token.Length - 1)
-            if enumType != nil && (op == "&" || op == "|" || op == "^") {
+            if enumType != nil && !operation.IsLifted && (op == "&" || op == "|" || op == "^") {
                 // Bitwise operations on enum values cannot set bits outside their width.
                 return nil
             }
@@ -307,8 +358,10 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.SyntaxDispatch
             )
             let shift = op == "<<" || op == ">>" || op == ">>>"
-            let computation = if shift || enumType != nil {
+            let computation = if shift || narrowEnum != nil {
                 this.Int32OperatorType(operation.IsLifted)
+            } else if liftedEnum != nil {
+                this.NullableOperatorType(liftedEnum)
             } else {
                 rhsConverted
             }
@@ -324,11 +377,27 @@ partial class CSharpToGSharpTranslator {
                 op,
                 () -> this.TranslateWithLocalAssignmentSeam(
                     assignment.Right,
-                    () -> this.TypeLiftedNullOperand(
-                        assignment.Right,
-                        this.TranslateExpression(assignment.Right),
-                        operation.Value
-                    )!!
+                    () -> {
+                        let rhs = this.TypeLiftedNullOperand(
+                            assignment.Right,
+                            this.TranslateExpression(assignment.Right),
+                            operation.Value
+                        )!!
+                        return if liftedEnum != nil &&
+                            !SymbolEqualityComparer.Default.Equals(
+                                UnwrapNullable(rhsOwn),
+                                UnwrapNullable(computation)
+                            ) {
+                            this.ConvertNumericWidth(
+                                rhs,
+                                rhsOwn ?? rhsConverted,
+                                computation,
+                                assignment.Right.GetLocation()
+                            )
+                        } else {
+                            rhs
+                        }
+                    }
                 ),
                 isPostfix: false,
                 rhsMaySuspend: rhsMaySuspend
@@ -773,12 +842,54 @@ partial class CSharpToGSharpTranslator {
             return this.PreserveProjectChecked(resultValue, source)
         }
 
-        private func TranslateNarrowEnumCast(
+        private func TranslateEnumCast(
             source CastExpressionSyntax,
             value GExpression?,
             from ITypeSymbol?,
             to ITypeSymbol?
         ) GExpression? {
+            let location = source.GetLocation()
+            if EnumUnderlying(from) is {SpecialType: SpecialType.System_UInt32} unsignedWidth &&
+                TryGetNumericKind(to, out var destinationKind) &&
+                (
+                    this.IsInCheckedContext(source) ||
+                        destinationKind is (
+                            SpecialType.System_Int64 or
+                                SpecialType.System_UInt64 or
+                                SpecialType.System_Single or
+                                SpecialType.System_Double or
+                                SpecialType.System_Decimal
+                        )
+                ) {
+                if this.context.SemanticModel.GetConstantValue(source.Expression).Value is uint32 constantValue &&
+                    constantValue <= uint32(int32.MaxValue) {
+                    return nil
+                }
+                var storage = value
+                var storageType = from
+                // A non-nullable destination reads the value first. The lifted form is a block,
+                // which an expression tree cannot contain.
+                if SymbolEqualityComparer.Default.Equals(to, UnwrapNullable(to)) &&
+                    !SymbolEqualityComparer.Default.Equals(from, UnwrapNullable(from)) {
+                    storage = MemberAccessExpression(value, "Value")
+                    storageType = UnwrapNullable(from)
+                }
+                let width = if SymbolEqualityComparer.Default.Equals(storageType, UnwrapNullable(storageType)) {
+                    unsignedWidth
+                } else {
+                    this.NullableOperatorType(unsignedWidth)
+                }
+                // Reinterpret storage as uint32 before the C# numeric conversion, even in a checked context.
+                let unsigned = CheckedExpression(
+                    this.ConvertNumericWidth(storage, storageType, width, location),
+                    isChecked: false
+                )
+                return if SymbolEqualityComparer.Default.Equals(width, to) {
+                    unsigned
+                } else {
+                    this.PreserveProjectChecked(this.ConvertNumericWidth(unsigned, width, to, location), source)
+                }
+            }
             let underlying = NarrowEnumUnderlying(to)
             if underlying == nil ||
                 SymbolEqualityComparer.Default.Equals(from, to) ||
@@ -786,7 +897,6 @@ partial class CSharpToGSharpTranslator {
                 this.context.SemanticModel.GetOperation(source) is not IConversionOperation{OperatorMethod: nil} {
                 return nil
             }
-            let location = source.GetLocation()
             let width = if SymbolEqualityComparer.Default.Equals(to, UnwrapNullable(to)) {
                 underlying
             } else {

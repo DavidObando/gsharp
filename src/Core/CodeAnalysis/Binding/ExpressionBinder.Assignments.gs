@@ -1803,7 +1803,10 @@ internal partial class ExpressionBinder {
                         BindValue(tpField.Type),
                         tpField.Type
                     )
-                    if assignmentReceiver is BoundUnaryExpression or BoundConversionExpression {
+                    // A bare member name has no local slot. Thus the store uses the bound member read (#7351).
+                    if implicitFieldReceiverExpr != nil ||
+                        assignmentReceiver is BoundUnaryExpression or
+                        BoundConversionExpression {
                         return BoundFieldAssignmentExpression.WithExpressionReceiver(
                             nil,
                             assignmentReceiver,
@@ -1915,9 +1918,8 @@ internal partial class ExpressionBinder {
                     effectiveInterface
                 )
             }
-            let tpImportedConstraint TypeSymbol? = tpVarType.ClrInterfaceConstraint ?? tpVarType.ClassConstraint
+            let tpImportedConstraint TypeSymbol? = tpVarType.ClrInterfaceConstraint ?? tpVarType.ImportedClassConstraint
             if tpImportedConstraint != nil &&
-                !(tpImportedConstraint is StructSymbol) &&
                 BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
                     tpImportedConstraint,
                     binderCtx.References,
@@ -2610,7 +2612,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} &&
@@ -2916,7 +2919,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = FinishUserCompoundIncrement(
@@ -3011,7 +3015,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = if syntax.IsIncrementDecrement {
@@ -3321,7 +3326,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return if syntax.IsIncrementDecrement {
@@ -3616,7 +3622,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 return FinishUserCompoundIncrement(
@@ -3673,7 +3680,8 @@ internal partial class ExpressionBinder {
                     syntax.OperatorToken.Kind,
                     compoundTarget,
                     boundRhs,
-                    syntax.Value.Location
+                    syntax.Value.Location,
+                    syntax.IsIncrementDecrement
                 )
                 if userPropCompound != nil {
                     return if syntax.IsIncrementDecrement {
@@ -3917,7 +3925,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return FinishUserCompoundIncrement(syntax, compoundTarget, userCompound, previousDeclaration, previousValue)
@@ -5922,9 +5931,9 @@ internal partial class ExpressionBinder {
                     effectiveInterface
                 )
             }
-            let tpImportedConstraint TypeSymbol? = tpReceiver.ClrInterfaceConstraint ?? tpReceiver.ClassConstraint
+            let tpImportedConstraint TypeSymbol? = tpReceiver.ClrInterfaceConstraint ??
+                tpReceiver.ImportedClassConstraint
             if tpImportedConstraint != nil &&
-                !(tpImportedConstraint is StructSymbol) &&
                 BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
                     tpImportedConstraint,
                     binderCtx.References,
@@ -6892,7 +6901,12 @@ internal partial class ExpressionBinder {
             return false
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        if Binder.IsReferenceTypeForConstraint(receiver.Type) {
+        // Issue #7379: a type-parameter value that is not in storage is also saved, so `++` reads it once.
+        if Binder.IsReferenceTypeForConstraint(receiver.Type) ||
+            (
+                receiver.Type is TypeParameterSymbol{HasValueTypeConstraint: false} &&
+                    !GSharp.Core.CodeAnalysis.Lowering.SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver)
+            ) {
             let saved = DeclareRangeTemp("receiver", receiver.Type, receiver, statements)
             savedReceiver = BoundVariableExpression(receiver.Syntax, saved)
         } else {

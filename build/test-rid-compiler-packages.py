@@ -3,6 +3,8 @@
 
 - `GsharpAssertImages`, the pack-time invariant in src/Sdk/Gsharp.NET.Sdk.Compiler, runs from the real
   project file against fake PE files that carry only a Machine field.
+- GsharpSkipReadyToRunRestore, the switch that leaves out the packs for publishing, runs with the real
+  properties and the real target in a small project.
 - build/check-rid-packages.py runs against a local HTTP server that plays the NuGet flat container.
 """
 
@@ -10,6 +12,7 @@ from __future__ import annotations
 
 import http.server
 import importlib.util
+import json
 import os
 import struct
 import subprocess
@@ -21,6 +24,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 PROJECT = REPO / "src" / "Sdk" / "Gsharp.NET.Sdk.Compiler" / "Gsharp.NET.Sdk.Compiler.gsproj"
+COMPILER = REPO / "src" / "Compiler" / "Compiler.gsproj"
 SPEC = importlib.util.spec_from_file_location("check_rid_packages", REPO / "build" / "check-rid-packages.py")
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError("cannot load build/check-rid-packages.py")
@@ -142,6 +146,68 @@ class AssertImagesTests(unittest.TestCase):
                      "Gsharp.Extensions.dll", "Gsharp.HotReload.Runtime.dll"):
             self.assertIn(name, text)
             self.assertIn(name, compiler)
+
+
+class SkipReadyToRunRestoreTests(unittest.TestCase):
+    """The switch is an environment variable, as CONTRIBUTING.md describes it."""
+
+    def setUp(self) -> None:
+        self.workspace = tempfile.TemporaryDirectory()
+        self.root = Path(self.workspace.name)
+
+    def tearDown(self) -> None:
+        self.workspace.cleanup()
+
+    def msbuild(self, content: str, switch: str, *arguments: str) -> str:
+        project = self.root / "Check.proj"
+        project.write_text(f"<Project>{content}</Project>", encoding="utf-8")
+        env = dict(os.environ, MSBUILDDISABLENODEREUSE="1", DOTNET_CLI_TELEMETRY_OPTOUT="1",
+                   GsharpSkipReadyToRunRestore=switch)
+        result = subprocess.run(["dotnet", "msbuild", str(project), "-nologo", *arguments],
+                                capture_output=True, text=True, env=env, cwd=self.root)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return result.stdout
+
+    def restore_properties(self, switch: str) -> dict[str, str]:
+        names = ("RuntimeIdentifiers", "PublishReadyToRun", "NuGetLockFilePath")
+        real = "".join(ET.tostring(node, encoding="unicode") for name in names
+                       for node in ET.parse(COMPILER).getroot().iter(name))
+        content = f"""<PropertyGroup>
+  <MSBuildRestoreSessionId>restore</MSBuildRestoreSessionId>
+  <BaseIntermediateOutputPath>obj/Compiler</BaseIntermediateOutputPath>
+  {real}
+</PropertyGroup>"""
+        output = self.msbuild(content, switch, *[f"-getProperty:{name}" for name in names])
+        return json.loads(output)["Properties"]
+
+    def test_restore_asks_for_the_five_platforms_only_without_the_switch(self) -> None:
+        usual = self.restore_properties("")
+        self.assertEqual(sorted(checker.RIDS), sorted(usual["RuntimeIdentifiers"].split(";")))
+        self.assertEqual("true", usual["PublishReadyToRun"])
+        self.assertEqual("", usual["NuGetLockFilePath"])
+
+        skipped = self.restore_properties("true")
+        self.assertEqual("", skipped["RuntimeIdentifiers"])
+        self.assertEqual("", skipped["PublishReadyToRun"])
+        # The lock file of the repository lists the five platforms, so this restore must not use or change it.
+        self.assertEqual(("obj", "Compiler", "packages.lock.json"), Path(skipped["NuGetLockFilePath"]).parts[-3:])
+
+    def test_build_packs_the_five_platforms_only_without_the_switch(self) -> None:
+        root = ET.parse(PROJECT).getroot()
+        target = next(node for node in root.iter("Target") if node.get("Name") == "GsharpPackCompilerRids")
+        rids = next(root.iter("GsharpCompilerPackRuntimeIdentifiers"))
+        # The target packs its own project, which is this one here, so Pack only names the platform.
+        content = f"""<PropertyGroup>{ET.tostring(rids, encoding="unicode")}</PropertyGroup>
+  {ET.tostring(target, encoding="unicode")}
+  <Target Name="Build" />
+  <Target Name="Pack"><Message Importance="high" Text="packed=$(GsharpCompilerPackRid)" /></Target>"""
+
+        def packed(switch: str) -> list[str]:
+            output = self.msbuild(content, switch, "-t:Build", "-v:m")
+            return sorted(line.strip().removeprefix("packed=") for line in output.splitlines() if "packed=" in line)
+
+        self.assertEqual(sorted(checker.RIDS), packed(""))
+        self.assertEqual([], packed("true"))
 
 
 class Feed(http.server.BaseHTTPRequestHandler):

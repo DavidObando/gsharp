@@ -86,18 +86,10 @@ partial class CSharpToGSharpTranslator {
                         underlyingType == SpecialType.System_UInt64
                     let fitsInt32 = !is64BitWidth || unchecked(uint64(int64(candidate))) == bits
                     if !fitsInt32 {
-                        // G# enums are always int32-backed (issue #1912 doesn't
-                        // extend to non-default underlying types); a value outside
-                        // int32 range has no faithful G# spelling, so fall back to
-                        // the (already-wrong, but non-crashing) auto-numbered
-                        // ordinal and flag it visibly rather than silently.
-                        this.context.Report(
-                            TranslationDiagnostic(
-                                "EnumMemberDeclaration",
-                                "enum case '${member.Identifier.Text}' has a constant value outside the int32 range G# enums support; the value is dropped.",
-                                member.GetLocation(),
-                                TranslationSeverity.Info
-                            )
+                        this.context.ReportUnsupported(
+                            member,
+                            "Enum case '${member.Identifier.Text}' has no bit-preserving representation in G#'s int32 enum storage.",
+                            "CS2GS-WIDE-ENUM-VALUE"
                         )
                         nextOrdinal++
                         cases.Add(
@@ -1568,39 +1560,6 @@ partial class CSharpToGSharpTranslator {
         ) GMember? {
             let kind TypeDeclarationKind? = kindValue
             this.ReportUnsupportedCrossProjectInheritedImplementations(symbol, node)
-            // Issue #2228: set below when a record's body auto-property data is
-            // successfully lifted to synthetic primary-constructor parameters;
-            // reused after the downgrade decision as the type's `ConstructorLift`
-            // so the member loop skips the now-lifted properties.
-            var autoPropertyLift = ConstructorLift.None
-            // Preserve init-only/required record properties as properties. Mutable
-            // body auto-properties may still use the existing primary-field lift,
-            // but data types now admit auto-properties and zero fields, so an
-            // unlifted property no longer forces a lossy plain-class downgrade.
-            if (kind == TypeDeclarationKind.DataClass || kind == TypeDeclarationKind.DataStruct) &&
-                node is RecordDeclarationSyntax record {
-                let hasAutoPropData = RecordHasAutoPropertyDataMember(record)
-                let hasExplicitInstanceCtor = record
-                    .Members
-                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]()
-                    .Any(
-                        (c Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> !c.Modifiers.Any(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword
-                        )
-                    )
-                // Issue #2228: a record whose data lives entirely in body
-                // `init`/get-only auto-properties — no positional primary-ctor
-                // parameters, no explicit instance constructor — still has a
-                // canonical `data class`/`data struct` form: lift each such
-                // auto-property into a synthetic primary-constructor parameter
-                // (+ field), exactly like AnalyzeConstructorLift already does for
-                // an explicit parameter-copy constructor. This keeps value
-                // equality / `with` support instead of downgrading to a plain
-                // class/struct (which a `with` expression then cannot target).
-                if hasAutoPropData && !hasExplicitInstanceCtor && GetPrimaryConstructorParameterList(symbol) == nil {
-                    autoPropertyLift = this.AnalyzeAutoPropertyLift(record, symbol, kind!!)
-                }
-            }
             let isStaticClass = symbol != nil && symbol.IsStatic && kind == TypeDeclarationKind.Class
             // Issue #1910: merge in every other partial part's members (from any
             // file) so the constructor-lift/static-initializer/property-inits
@@ -1633,11 +1592,7 @@ partial class CSharpToGSharpTranslator {
             // constructor is a simple parameter-to-member copy; non-liftable
             // constructors keep their explicit `init` and assign the `let`
             // fields directly, which is now valid G#.
-            let lift = if autoPropertyLift != ConstructorLift.None {
-                autoPropertyLift
-            } else {
-                this.GetOrAnalyzeConstructorLift(node, mergedMembers, symbol, kind!!)
-            }
+            let lift = this.GetOrAnalyzeConstructorLift(node, mergedMembers, symbol, kind!!)
             // Issues #1990/#2435: G# data structs have no explicit `init`
             // member, but a C# record-struct constructor whose complete effect is a
             // once-only set of member assignments can still be represented at
@@ -2353,6 +2308,9 @@ partial class CSharpToGSharpTranslator {
                 typeScopeAttached: otherParts == nil || otherParts.Count == 0,
                 mergedParts: otherParts != nil
             )
+            if kind == TypeDeclarationKind.DataStruct && symbol != nil && primaryCtor != nil {
+                primaryCtor = this.DeclareSettablePositionalProperties(node, symbol, primaryCtor, members)
+            }
             let attributes = this.MapAttributes(mergedAttributeLists)
             let translated = TypeDeclaration(
                 kind!!,
@@ -2542,152 +2500,6 @@ partial class CSharpToGSharpTranslator {
         /// `init` constructor is dropped. Anything that does not fit the
         /// pattern leaves the constructor untouched ((cref:ConstructorLift.None)).
         ///
-        /// Issue #2228: lifts a record's body `init`/get-only auto-property data
-        /// members into synthetic primary-constructor parameters (+ fields), the
-        /// same target shape (cref:AnalyzeConstructorLift) produces for an
-        /// explicit parameter-copy constructor. Applies only when the record has
-        /// no positional primary-constructor parameters and no explicit instance
-        /// constructor to conflict with (checked by the caller) — every eligible
-        /// auto-property becomes one primary-constructor parameter, in
-        /// declaration order, with the property's inline initializer carried
-        /// over as the parameter's default value. A property without an
-        /// initializer receives `default(T)`, matching the value assigned
-        /// by C#'s synthesized parameterless record constructor. Bails (returns
-        /// (cref:ConstructorLift.None)) if any auto-property participates
-        /// in an interface/override contract (OD-T1): a G# primary-constructor
-        /// parameter is not a property, so lifting it would break the contract
-        /// (GS0187) — the caller then falls back to the plain class/struct
-        /// downgrade.
-        private func AnalyzeAutoPropertyLift(
-            record RecordDeclarationSyntax,
-            symbol INamedTypeSymbol?,
-            kind TypeDeclarationKind?
-        ) ConstructorLift {
-            if symbol == nil {
-                return ConstructorLift.None
-            }
-            let eligible = record
-                .Members
-                .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
-                .Where(
-                    (p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> !p.Modifiers.Any(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword
-                    ) &&
-                        p.ExpressionBody == nil &&
-                        p.AccessorList != nil &&
-                        p
-                            .AccessorList!!
-                            .Accessors
-                            .All((a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil) &&
-                        p
-                            .AccessorList!!
-                            .Accessors
-                            .Any(
-                                (a AccessorDeclarationSyntax) -> a.IsKind(
-                                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
-                                )
-                            )
-                )
-                .ToList()
-            if eligible.Count == 0 {
-                return ConstructorLift.None
-            }
-            let primaryParameters = List[Parameter]()
-            let propertiesAsParams = HashSet[IPropertySymbol](SymbolEqualityComparer.Default)
-            let propertiesAsBodyFields = HashSet[IPropertySymbol](SymbolEqualityComparer.Default)
-            let bodyFieldInitializers = Dictionary[IPropertySymbol, GExpression](SymbolEqualityComparer.Default)
-            for prop in eligible {
-                if this.context.GetDeclaredSymbol(prop) is not IPropertySymbol propSymbol ||
-                    IsContractProperty(propSymbol) {
-                    return ConstructorLift.None
-                }
-                if propSymbol.SetMethod == nil {
-                    continue
-                }
-                if propSymbol.IsRequired || propSymbol.SetMethod?.IsInitOnly == true {
-                    continue
-                }
-                let type GTypeReference? = this.typeMapper.Map(
-                    TranslationContext.GetRawCSharpPropertyType(propSymbol, RawRoslynTypeReason.SyntaxDispatch),
-                    this.context,
-                    prop.Identifier.GetLocation()
-                )
-                // Issue #2281: a G# optional-parameter default must be a
-                // compile-time constant (GS0265) — but a C# record property
-                // initializer is NOT required to be one (it is evaluated once
-                // per constructed instance, exactly like a field initializer).
-                // Use the semantic model (not a syntactic guess, per the
-                // "never guess" rule) to tell the two shapes apart.
-                if prop.Initializer != nil &&
-                    !this.context.SemanticModel.GetConstantValue(prop.Initializer!!.Value).HasValue {
-                    // A `data struct` has no always-available parameterless
-                    // constructor distinct from its primary constructor (a
-                    // value type's zero-arg construction goes through the
-                    // struct-literal path, which only special-cases OMITTED
-                    // fields, not omitted PRIMARY-CTOR PARAMETERS) — so there
-                    // is no sound place to run a non-constant initializer for
-                    // a data struct. Bail the whole lift so the caller's
-                    // existing downgrade-to-plain-struct path takes over,
-                    // which already moves such an initializer into a
-                    // synthesized instance constructor body (OD-T1).
-                    if kind == TypeDeclarationKind.DataStruct {
-                        return ConstructorLift.None
-                    }
-                    // A `data class` always emits BOTH a parameterless
-                    // constructor and its primary constructor (issue #2263):
-                    // the parameterless one runs every declared instance field
-                    // initializer before returning, exactly like a C# record's
-                    // per-instance property initializer. Lifting this property
-                    // to a plain body `let` field (instead of a primary-ctor
-                    // parameter) reuses that machinery — the required/optional
-                    // machinery on the primary constructor itself never needs
-                    // to represent a non-constant value at all.
-                    propertiesAsBodyFields.Add(propSymbol)
-                    bodyFieldInitializers[propSymbol] = this.TranslateExpression(prop.Initializer!!.Value)!!
-                    continue
-                }
-                let defaultValue GExpression? = if prop.Initializer != nil {
-                    this.TranslateExpression(prop.Initializer!!.Value)
-                } else {
-                    cast[GExpression](DefaultValueExpression(type))
-                }
-                primaryParameters.Add(
-                    Parameter(
-                        this.EmittedName(propSymbol, prop.Identifier.ValueText, GSharpIdentifierNameContext.Parameter),
-                        type,
-                        defaultValue: defaultValue
-                    )
-                )
-                propertiesAsParams.Add(propSymbol)
-            }
-            if primaryParameters.Count == 0 && propertiesAsBodyFields.Count == 0 {
-                return ConstructorLift.None
-            }
-            let reportedNames = propertiesAsParams
-                .Concat(propertiesAsBodyFields)
-                .Select((p IPropertySymbol) -> p.Name)
-                .OrderBy((n string) -> n, StringComparer.Ordinal)
-            this.context.Report(
-                TranslationDiagnostic(
-                    "RecordDeclaration",
-                    "record '${record.Identifier.Text}' is canonicalized to a 'data class'/'data struct': body auto-property data member(s) ${string.Join(", ", reportedNames)} become primary-constructor parameter fields (now public and mutable), or — for a non-constant initializer that cannot be a valid G# optional-parameter default — a plain body field carrying that initializer (ADR-0115 §B.3/§B.4, issue #2228, issue #2281).",
-                    record.GetLocation(),
-                    TranslationSeverity.Info
-                )
-            )
-            return ConstructorLift{
-                Constructor: nil,
-                DropConstructor: true,
-                PrimaryParameters: primaryParameters,
-                FieldsAsPrimaryParameters: HashSet[string](),
-                PropertiesAsPrimaryParameters: propertiesAsParams,
-                PropertiesAsBodyFields: propertiesAsBodyFields,
-                FieldInitializers: Dictionary[string, GExpression](),
-                BodyFieldInitializers: bodyFieldInitializers,
-                ResidualInitStatements: List[GStatement]()
-            }
-        }
-
         private func GetOrAnalyzeConstructorLift(
             node TypeDeclarationSyntax,
             members IReadOnlyList[MemberDeclarationSyntax],
@@ -2725,9 +2537,7 @@ partial class CSharpToGSharpTranslator {
                     PrimaryParameters: lift.PrimaryParameters,
                     FieldsAsPrimaryParameters: lift.FieldsAsPrimaryParameters,
                     PropertiesAsPrimaryParameters: lift.PropertiesAsPrimaryParameters,
-                    PropertiesAsBodyFields: lift.PropertiesAsBodyFields,
                     FieldInitializers: lift.FieldInitializers,
-                    BodyFieldInitializers: lift.BodyFieldInitializers,
                     ResidualInitStatements: lift.ResidualInitStatements,
                     InstanceSynthHelpers: capturedInstanceHelpers,
                     StaticSynthHelpers: capturedStaticHelpers
@@ -2739,6 +2549,82 @@ partial class CSharpToGSharpTranslator {
                 this.state.PendingStaticSynthHelpers?.AddRange(lift.StaticSynthHelpers)
             }
             return lift
+        }
+
+        // Issue #7423: a positional property of a C# `record struct` that is not
+        // `readonly` has a `set` accessor. The property that G# synthesizes from a
+        // primary-constructor parameter is init-only (GS0372). An explicit
+        // auto-property of the same name replaces it, and the parameter still
+        // initializes it. All replacements go first, in parameter order, to keep
+        // the C# member order in `ToString`.
+        private func DeclareSettablePositionalProperties(
+            node TypeDeclarationSyntax,
+            symbol INamedTypeSymbol,
+            parameters IReadOnlyList[Parameter],
+            members List[GMember]
+        ) IReadOnlyList[Parameter] {
+            if !symbol.IsRecord ||
+                symbol.IsReadOnly ||
+                node.ParameterList == nil ||
+                node.ParameterList!!.Parameters.Count != parameters.Count {
+                return parameters
+            }
+            let updated = List[Parameter](parameters)
+            var position = 0
+            for var index = 0; index < parameters.Count; index++ {
+                let name = node.ParameterList!!.Parameters[index].Identifier.ValueText
+                // A member that the source declares keeps its own translation.
+                let isSynthesized = symbol
+                    .GetMembers(name)
+                    .OfType[IPropertySymbol]()
+                    .Any(
+                        (property IPropertySymbol) -> property.DeclaringSyntaxReferences.Any(
+                            (reference SyntaxReference) -> reference.GetSyntax() is Microsoft
+                                .CodeAnalysis
+                                .CSharp
+                                .Syntax
+                                .ParameterSyntax
+                        )
+                    )
+                if !isSynthesized {
+                    continue
+                }
+                let parameter = parameters[index]
+                // The replacement drops the parameter's `property:` attributes, so
+                // they move to the replacement.
+                updated[index] = Parameter(
+                    parameter.Name,
+                    parameter.Type,
+                    parameter.IsVariadic,
+                    parameter.RefKind,
+                    parameter.DefaultValue,
+                    parameter.Attributes.Where((attribute AttributeUse) -> attribute.Target != "property").ToList()
+                )
+                // A `...T` parameter stores an array, and a `...List[T]` parameter
+                // stores the list. The recorded storage type covers both.
+                var storageType = parameter.Type
+                if this.context.GetDeclaredSymbol(node.ParameterList!!.Parameters[index]) is IParameterSymbol source &&
+                    this.effectiveTypes.TryGetEmittedParameterType(source, out var emitted) {
+                    storageType = emitted
+                }
+                members.Insert(
+                    position,
+                    PropertyDeclaration(
+                        parameter.Name,
+                        storageType,
+                        []PropertyAccessor{
+                            PropertyAccessor(Cs2Gs.CodeModel.Ast.AccessorKind.Get),
+                            PropertyAccessor(Cs2Gs.CodeModel.Ast.AccessorKind.Set)
+                        },
+                        attributes: parameter
+                            .Attributes
+                            .Where((attribute AttributeUse) -> attribute.Target == "property")
+                            .ToList()
+                    )
+                )
+                position++
+            }
+            return updated
         }
 
         private func AnalyzeConstructorLift(
@@ -3412,62 +3298,6 @@ partial class CSharpToGSharpTranslator {
                         )
                 )
                 return !hasPositional && !hasDataMember
-            }
-
-            /// Determines whether a C# record declares an instance auto-property data
-            /// member in its body (e.g. `public string Title { get; }` or
-            /// `{ get; init; }`). A G# `data` type's fields come exclusively
-            /// from its positional primary-constructor parameters; auto-properties are
-            /// rejected (GS0189) and a body-only record has no `data` fields at all
-            /// (GS0104). Such records therefore map to a plain `class`/`struct`
-            /// (OD-T5).
-            private func RecordHasAutoPropertyDataMember(record RecordDeclarationSyntax) bool {
-                return record
-                    .Members
-                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
-                    .Any(
-                        (p Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> !p.Modifiers.Any(
-                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword
-                        ) &&
-                            p.ExpressionBody == nil &&
-                            p.AccessorList != nil &&
-                            p
-                                .AccessorList!!
-                                .Accessors
-                                .All((a AccessorDeclarationSyntax) -> a.Body == nil && a.ExpressionBody == nil) &&
-                            p
-                                .AccessorList!!
-                                .Accessors
-                                .Any(
-                                    (a AccessorDeclarationSyntax) -> a.IsKind(
-                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
-                                    )
-                                )
-                    )
-            }
-
-            /// Determines whether a property participates in a contract that requires it
-            /// to remain a real property in G# — it implements an interface property or
-            /// is part of an override chain (virtual/abstract/override). Such a property
-            /// cannot be lifted into a primary-constructor parameter (G# primary-ctor
-            /// parameters are not properties), or the contract breaks (GS0187). OD-T1.
-            private func IsContractProperty(property IPropertySymbol) bool {
-                if property.IsVirtual || property.IsAbstract || property.IsOverride {
-                    return true
-                }
-                let containing INamedTypeSymbol? = property.ContainingType
-                if containing == nil {
-                    return false
-                }
-                for iface in containing.AllInterfaces {
-                    for ifaceProperty in iface.GetMembers().OfType[IPropertySymbol]() {
-                        let implementation ISymbol? = containing.FindImplementationForInterfaceMember(ifaceProperty)
-                        if SymbolEqualityComparer.Default.Equals(implementation, property) {
-                            return true
-                        }
-                    }
-                }
-                return false
             }
 
             private func IsIntegral(value object?) bool -> value is uint8 ||

@@ -94,11 +94,21 @@ class TypeParameterSymbol : TypeSymbol {
         nil
     }
 
+    /// Gets the source class that bounds this type parameter, without a stated `?`. `nil` when there is none.
+    /// Code that needs only the source class reads this property and not `ClassConstraint`.
     internal prop UnwrappedClassConstraintStruct StructSymbol? -> if ClassConstraint is {} classConstraint &&
         classConstraint.TryGetStatedNullableUnderlying(out var nullableClass) {
         nullableClass as StructSymbol
     } else {
         ClassConstraint as StructSymbol
+    }
+
+    /// Gets the imported class whose members a value of this type parameter has: the class constraint
+    /// itself, or the imported base that a source class constraint inherits from. `nil` when there is none.
+    internal prop ImportedClassConstraint TypeSymbol? -> if UnwrappedClassConstraintStruct is {} sourceClass {
+        TypeMemberModel.GetNearestImportedBase(sourceClass)
+    } else {
+        ClassConstraint
     }
 
     /// Gets or sets the DEPENDENT bound — another type parameter this one must

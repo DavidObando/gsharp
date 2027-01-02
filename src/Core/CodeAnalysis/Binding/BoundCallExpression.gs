@@ -99,6 +99,9 @@ class BoundCallExpression : BoundCallOperationExpression {
         get;
     }
 
+    /// Marks a call selected by the conversion binder rather than by invocation syntax.
+    internal prop IsUserConversion bool
+
     /// Gets the provided arguments.
     private var _arguments ImmutableArray[BoundExpression]
 

@@ -64,14 +64,11 @@ func Main() {
     @Fact
     func NamedDelegateInfersThroughItsNestedReturnSignature() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = fixture.CompileCSharp(`using System;
+        let framework = ReferenceClosure.RefPackAssemblies().ToArray()
+        let library = fixture.CompileCSharpAgainst(`using System;
 namespace Contracts5273;
-public delegate Tuple<T> Factory<T>(int value);`, "Contracts5273")
-        let references = ReferenceClosure
-            .RefPackAssemblies()
-            .Select((path string) -> "/r:" + path)
-            .Append("/r:" + library)
-            .ToArray()
+public delegate Tuple<T> Factory<T>(int value);`, "Contracts5273", framework)
+        let references = framework.Select((path string) -> "/r:" + path).Append("/r:" + library).ToArray()
         let dll = fixture.Compile(`package NamedCallback5273
 import System
 import Contracts5273

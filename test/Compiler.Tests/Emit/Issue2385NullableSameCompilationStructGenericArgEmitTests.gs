@@ -86,7 +86,7 @@ func main() {
 
 main()`
         let output = CompileAndRun(source)
-        Assert.Equal("2${Environment.NewLine}2${Environment.NewLine}0${Environment.NewLine}", output)
+        Assert.Equal("2${Environment.NewLine}Blue${Environment.NewLine}Red${Environment.NewLine}", output)
     }
 
     @Fact

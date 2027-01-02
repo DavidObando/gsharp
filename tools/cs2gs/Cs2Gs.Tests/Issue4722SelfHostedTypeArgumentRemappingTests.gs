@@ -133,19 +133,7 @@ public static class Remapper {
             Assert.False(compiled.TimedOut, compiled.Output)
             Assert.Equal(0, compiled.ExitCode)
             for image in[]string{native, translated} {
-                let verify = List[string]{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}
-                verify.AddRange(
-                    runtimeReferences.SelectMany(
-                        func(reference string) IEnumerable[string] {
-                            return []string{"-r", reference}
-                        }
-                    )
-                )
-                this.output.WriteLine("UNSUPPRESSED STRICT: dotnet " + string.Join(" ", verify))
-                let verified = ProcessRunner.Run("dotnet", verify, IlVerifyRunner().RepoRoot)
-                this.output.WriteLine(verified.Output)
-                Assert.False(verified.TimedOut, verified.Output)
-                Assert.Equal(0, verified.ExitCode)
+                this.output.WriteLine(StrictIlVerifier.VerifyAgainst(image, runtimeReferences))
                 this.AssertImportedContracts(EmittedFixture.Load(image), directory)
                 this.output.WriteLine(Path.GetFileName(image) + " actual CLR imported-contract controls passed")
             }

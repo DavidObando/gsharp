@@ -288,7 +288,7 @@ Console.WriteLine(next.Item2)
 Console.WriteLine(Counter.Calls)
 `, "NilCoalesceOwnTuple", true, fixture.ReferencePackArguments(explicitReferences))
         IlVerifier.Verify(output)
-        Assert.Equal("7\n7\n2\n".ReplaceLineEndings(Environment.NewLine), fixture.Run(output))
+        Assert.Equal("7\n7\n2\n", fixture.Run(output))
     }
 
     @Fact

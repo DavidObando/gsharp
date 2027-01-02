@@ -7,6 +7,7 @@ import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.GeneratorHost
+import GSharp.Tests
 import GsCallExpressionSyntax = GSharp.Core.CodeAnalysis.Syntax.CallExpressionSyntax
 import GsCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
 import GsSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
@@ -2177,22 +2178,13 @@ func Run() string {
         try {
             let assembly = Path.Combine(directory, "interceptor.dll")
             File.WriteAllBytes(assembly, image)
-            let psi = ProcessStartInfo("dotnet"){
+            let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
+            using let command = IlVerifyCommand(assembly, Directory.EnumerateFiles(runtime, "*.dll"))
+            let psi = ProcessStartInfo("dotnet", command.DotnetArguments){
                 WorkingDirectory = root!!.FullName,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
-            }
-            psi.ArgumentList.Add("ilverify")
-            psi.ArgumentList.Add(assembly)
-            psi.ArgumentList.Add("-s")
-            psi.ArgumentList.Add("System.Private.CoreLib")
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            ) {
-                psi.ArgumentList.Add("-r")
-                psi.ArgumentList.Add(reference)
             }
             using let process = Process.Start(psi)!!
             let stdout = process.StandardOutput.ReadToEndAsync()

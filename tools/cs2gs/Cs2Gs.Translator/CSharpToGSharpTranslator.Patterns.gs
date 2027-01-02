@@ -282,6 +282,7 @@ partial class CSharpToGSharpTranslator {
                         // native range-index operator (Issue #1896), so lower
                         // directly to that same `recv[start..end]` form instead
                         // of desugaring to `Slice`.
+                        this.ReportSkippedIndexParameter(elementAccess.ArgumentList)
                         return this.TranslateRangeSlice(
                             this.TranslateReceiverWithNullForgiveness(elementAccess.Expression),
                             sliceRange
@@ -829,6 +830,7 @@ partial class CSharpToGSharpTranslator {
             if elementAccess.ArgumentList.Arguments.Count > 1 {
                 return IndexExpression(indexedReceiver, this.TranslateIndexArguments(elementAccess.ArgumentList))
             }
+            this.ReportSkippedIndexParameter(elementAccess.ArgumentList)
             let index GExpression? = if elementAccess.ArgumentList.Arguments.Count > 0 {
                 this.CoerceIndexToInt32(
                     elementAccess,
@@ -851,11 +853,13 @@ partial class CSharpToGSharpTranslator {
             }
             if elementBinding.ArgumentList.Arguments.Count == 1 &&
                 elementBinding.ArgumentList.Arguments[0].Expression is RangeExpressionSyntax conditionalRange {
+                this.ReportSkippedIndexParameter(elementBinding.ArgumentList)
                 return this.TranslateRangeSlice(bindingReceiver, conditionalRange)
             }
             if elementBinding.ArgumentList.Arguments.Count > 1 {
                 return IndexExpression(bindingReceiver, this.TranslateIndexArguments(elementBinding.ArgumentList))
             }
+            this.ReportSkippedIndexParameter(elementBinding.ArgumentList)
             let bindingIndex GExpression? = if elementBinding.ArgumentList.Arguments.Count > 0 {
                 this.TranslateIndexArgumentWithNullForgiveness(elementBinding.ArgumentList.Arguments[0])
             } else {
@@ -5111,35 +5115,208 @@ partial class CSharpToGSharpTranslator {
         }
 
         /// Issue #4350: translates every argument of a multi-parameter indexer
-        /// access, preserving source order (and so C#'s left-to-right single
-        /// evaluation of each argument).
+        /// access. G# index arguments are positional, so the result is in
+        /// parameter order. Issue #7440: C# named arguments still evaluate in
+        /// source order.
         private func TranslateIndexArguments(arguments BracketedArgumentListSyntax) List[GExpression] {
-            // Review finding (#4350): a named index argument binds by name, so
-            // `grid[column: c, row: r]` targets `this[int row, int column]`
-            // in the opposite order to its text. G# index arguments are purely
-            // positional; an in-order named list simply drops its names, and a
-            // REORDERED one is reported rather than silently swapping the
-            // bound parameters.
-            for var i = 0; i < arguments.Arguments.Count; i++ {
-                let argument = arguments.Arguments[i]
-                if argument.NameColon != nil &&
-                    this.context.SemanticModel.GetOperation(argument) is IArgumentOperation{Parameter: {} parameter} &&
-                    parameter.Ordinal != i {
-                    this.context.Report(
-                        TranslationDiagnostic(
-                            "ElementAccessExpression",
-                            "named index argument '${argument.NameColon!!.Name.Identifier.ValueText}' is out of parameter order; G# index arguments are positional, so reordered named index arguments have no faithful translation (issue #4350).",
-                            argument.GetLocation(),
-                            TranslationSeverity.Unsupported
-                        )
-                    )
-                    break
-                }
+            if this.TryReorderNamedIndexArguments(arguments) is {} reordered {
+                return reordered
             }
             return arguments
                 .Arguments
                 .Select((a ArgumentSyntax) -> this.TranslateIndexArgumentWithNullForgiveness(a)!!)
                 .ToList()
+        }
+
+        /// Gives the arguments in parameter order when named arguments change it.
+        /// Gives `nil` when the source order is already correct, or after a diagnostic.
+        private func TryReorderNamedIndexArguments(arguments BracketedArgumentListSyntax) List[GExpression]? {
+            let count = arguments.Arguments.Count
+            let parameters = this.BindNamedIndexArguments(arguments)
+            if parameters == nil {
+                return nil
+            }
+            var named ArgumentSyntax? = nil
+            for var i = 0; i < count; i++ {
+                if arguments.Arguments[i].NameColon != nil && parameters[i].Ordinal != i {
+                    named = named ?? arguments.Arguments[i]
+                }
+            }
+            if named == nil {
+                return nil
+            }
+
+            // An omitted parameter leaves a gap that positional arguments cannot express.
+            let sourceIndexes = List[int32]()
+            for var ordinal = 0; ordinal < count; ordinal++ {
+                for var i = 0; i < count; i++ {
+                    if parameters[i].Ordinal == ordinal {
+                        sourceIndexes.Add(i)
+                        break
+                    }
+                }
+            }
+            if sourceIndexes.Count != count {
+                this.ReportNamedIndexArgument(named, "it skips an optional parameter")
+                return nil
+            }
+
+            // An expanded `params` argument has the element type, not the array type.
+            let expanded = this
+                .context
+                .SemanticModel
+                .GetOperation(arguments.Parent!!) is IPropertyReferenceOperation access &&
+                access.Arguments.Any(
+                    (a IArgumentOperation) -> a.ArgumentKind is ArgumentKind.ParamArray or ArgumentKind.ParamCollection
+                )
+
+            // Constants have no evaluation order. One other argument can move without a local.
+            let constants = List[bool]()
+            for var i = 0; i < count; i++ {
+                constants.Add(this.IsOrderFreeIndexArgument(arguments.Arguments[i].Expression, parameters[i]))
+            }
+            let ordered = constants.Where((constant bool) -> !constant).Count() > 1
+            if ordered {
+                if this.state.PendingSpillPrologue == nil {
+                    this.ReportNamedIndexArgument(named, "this position cannot declare the locals that keep C# order")
+                    return nil
+                }
+                if parameters.Any(
+                    (parameter IParameterSymbol) -> parameter.RefKind != RefKind.None ||
+                        TranslationContext
+                            .GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+                            .IsRefLikeType
+                ) {
+                    this.ReportNamedIndexArgument(
+                        named,
+                        "a by-reference or ref-like argument cannot be held in a local"
+                    )
+                    return nil
+                }
+            }
+
+            let values = List[GExpression]()
+            let statements = List[GStatement]()
+            for var i = 0; i < count; i++ {
+                let argument = arguments.Arguments[i]
+                if !ordered || constants[i] {
+                    values.Add(this.TranslateIndexArgumentWithNullForgiveness(argument)!!)
+                    continue
+                }
+                let parameter = parameters[i]
+                var localType GTypeReference? = nil
+                if expanded && parameter.IsParams {
+                    if TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+                    is IArrayTypeSymbol carrier {
+                        localType = this.typeMapper.Map(carrier.ElementType, this.context, argument.GetLocation())
+                    } else {
+                        this.ReportNamedIndexArgument(named, "a params collection element cannot be held in a local")
+                        return nil
+                    }
+                } else {
+                    localType = this.GetCapturedArgumentTempType(parameter, argument)
+                }
+                let stem = if GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxFacts
+                    .IsReservedIdentifier(parameter.Name, GSharp.Core.CodeAnalysis.Syntax.IdentifierNameContext.Local) {
+                    parameter.Name + "Value"
+                } else {
+                    parameter.Name
+                }
+                let name = this.AllocateScopedSynthesizedLocalName(stem, argument)
+                this.state.PendingSpillPrologue!!.Add(LocalDeclarationStatement(BindingKind.Var, name, localType))
+
+                // Statements that the argument hoists must stay in its place in the source order.
+                let outerPrologue = this.state.PendingSpillPrologue
+                this.state.PendingSpillPrologue = statements
+                var value GExpression? = nil
+                try {
+                    value = this.TranslateIndexArgumentWithNullForgiveness(argument)
+                } finally {
+                    this.state.PendingSpillPrologue = outerPrologue
+                }
+                statements.Add(AssignmentStatement(IdentifierExpression(name), value!!))
+                values.Add(IdentifierExpression(name))
+            }
+
+            let result = sourceIndexes.Select((i int32) -> values[i]).ToList()
+            if statements.Count > 0 {
+                // The first position runs before the others, so it evaluates every argument.
+                result[0] = BlockExpression(statements, result[0])
+            }
+            return result
+        }
+
+        /// Gives the parameter of each argument in a list that has a named argument.
+        /// This uses the indexer symbol, because an argument can have no operation of its own.
+        /// Gives `nil` for a positional list, or after a diagnostic.
+        private func BindNamedIndexArguments(arguments BracketedArgumentListSyntax) List[IParameterSymbol]? {
+            let named = arguments.Arguments.FirstOrDefault((a ArgumentSyntax) -> a.NameColon != nil)
+            if named == nil {
+                return nil
+            }
+            if this.context.GetSymbolInfo(arguments.Parent!!).Symbol is IPropertySymbol indexer {
+                let bound = List[IParameterSymbol]()
+                for var i = 0; i < arguments.Arguments.Count; i++ {
+                    let name = arguments.Arguments[i].NameColon?.Name.Identifier.ValueText
+                    var parameter IParameterSymbol? = nil
+                    if name != nil {
+                        parameter = indexer.Parameters.FirstOrDefault((p IParameterSymbol) -> p.Name == name)
+                    } else if i < indexer.Parameters.Length {
+                        parameter = indexer.Parameters[i]
+                    } else if indexer.Parameters.Length > 0 &&
+                        indexer.Parameters[indexer.Parameters.Length - 1].IsParams {
+                        parameter = indexer.Parameters[indexer.Parameters.Length - 1]
+                    }
+                    if parameter == nil {
+                        break
+                    }
+                    bound.Add(parameter)
+                }
+                if bound.Count == arguments.Arguments.Count {
+                    return bound
+                }
+            }
+            this.context.ReportUnsupported(
+                named,
+                "named index argument '${named.NameColon!!.Name.Identifier.ValueText}' cannot be bound to an indexer parameter (issue #7440)."
+            )
+            return nil
+        }
+
+        /// A constant for a built-in type runs no code, so it can change position.
+        private func IsOrderFreeIndexArgument(expression ExpressionSyntax, parameter IParameterSymbol) bool {
+            if !this.context.SemanticModel.GetConstantValue(expression).HasValue {
+                return false
+            }
+            var type = TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+            if parameter.IsParams && type is IArrayTypeSymbol carrier {
+                type = carrier.ElementType
+            }
+            return type.SpecialType != SpecialType.None || type.TypeKind == TypeKind.Enum
+        }
+
+        /// Rejects a single named index argument that does not bind to the first parameter.
+        private func ReportSkippedIndexParameter(arguments BracketedArgumentListSyntax) {
+            if arguments.Arguments.Count == 1 &&
+                this.BindNamedIndexArguments(arguments) is {} parameters &&
+                parameters[0].Ordinal != 0 {
+                this.ReportNamedIndexArgument(arguments.Arguments[0], "it skips an optional parameter")
+            }
+        }
+
+        private func ReportNamedIndexArgument(argument ArgumentSyntax, reason string) {
+            this.context.Report(
+                TranslationDiagnostic(
+                    "ElementAccessExpression",
+                    "named index argument '${argument.NameColon!!.Name.Identifier.ValueText}' is out of parameter order, and ${reason} (issues #4350, #7440).",
+                    argument.GetLocation(),
+                    TranslationSeverity.Unsupported
+                )
+            )
         }
 
         /// Translates a CLR rectangular-array element access directly to native

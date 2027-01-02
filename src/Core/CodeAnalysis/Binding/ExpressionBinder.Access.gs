@@ -212,7 +212,22 @@ internal partial class ExpressionBinder {
         } else {
             TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
         }
+        // `Ui.Refresh(x)` can name a member of a source type `Ui` beside the imported type `Lib.Ui.Refresh`. The fields
+        // of the type of the first name can have the other names. The called name can be a source type itself.
+        // The prefix can also name an imported type `A.Foo` beside a type `Bar` of a namespace `A.Foo`: then `Bar` is a
+        // member of the type, such as a static method, an inherited one, an extension or a nested type.
+        let memberMayFollow = $scope.TryResolveType(namespacePrefix, out _) ||
+            []string{namespacePrefix.Split('.')[0], typeSimpleName}.Any(
+                (name string) -> TryLookupSourceTypeWithImportPrecedence(
+                    name,
+                    preferredArity: -1,
+                    declaration: nil,
+                    out _
+                )
+            )
         let diagnosticMark = Diagnostics.Count
+        let entryNarrowing = CaptureNarrowingBindSnapshot()
+        let useSiteMark = binderCtx.PendingUseSites.Count
         let frame = CallCandidateRecorder.Begin(terminalCall, constructedTarget)
         binderCtx.ExpectCallArguments(terminalCall.Arguments)
         var handled = false
@@ -235,7 +250,8 @@ internal partial class ExpressionBinder {
                     noApplicableOverload,
                     boundArguments,
                     &result,
-                    constructedTarget
+                    constructedTarget,
+                    memberMayFollow
                 )
             // Issue #3821: the shared failure helper only commits to the
             // no-applicable-overload diagnostic when the call carries an explicit
@@ -249,27 +265,8 @@ internal partial class ExpressionBinder {
             // so on the self-migration corpus every argument error at such a call
             // site collapsed into that one misleading line.
             //
-            // Committing is gated twice, because two later arms of
-            // `BindAccessorExpression` can still bind a chain this one gave up on:
-            //
-            //   * the prefix must be a NAMESPACE, not a type. When the last prefix
-            //     segment is itself a type (`Outer.Nested(...)`,
-            //     `DebuggableAttribute.DebuggingModes(2)`), the fully-qualified
-            //     static-access arm can still find a member of it.
-            //   * the terminal simple name must not also name a SOURCE type. A
-            //     package-qualified source construction (`Oahu.Tui.Nested.Refresh(1)`,
-            //     issue #2585) reaches the CLR arm first and can resolve a
-            //     same-named REFERENCE type whose constructors do not match — the
-            //     source arm below is the one that binds it.
-            //
-            // A namespace prefix with no source homonym has neither second chance,
-            // so there the fallthrough can only ever produce GS0157.
             // The error is the missing overload, or one that an argument has reported.
-            if !handled &&
-                (noApplicableOverload || Diagnostics.HasErrorSince(diagnosticMark)) &&
-                namespacePrefix.Length > 0 &&
-                !$scope.TryResolveType(namespacePrefix, out _) &&
-                !TryLookupSourceTypeWithImportPrecedence(typeSimpleName, preferredArity: -1, declaration: nil, out _) {
+            if !handled && (noApplicableOverload || Diagnostics.HasErrorSince(diagnosticMark)) {
                 if noApplicableOverload {
                     ReportNoApplicableClrConstructor(terminalCall, typeSimpleName, constructedTarget, boundArguments)
                 }
@@ -285,6 +282,20 @@ internal partial class ExpressionBinder {
         } finally {
             CallCandidateRecorder.End(frame)
         }
+        // Each nested call that fails is bound twice, so there is a second try only when another member can follow.
+        if Diagnostics.HasErrorSince(diagnosticMark) &&
+            memberMayFollow &&
+            TryBindProgramCallAfterImport(
+                syntax,
+                terminalCall,
+                diagnosticMark,
+                entryNarrowing,
+                useSiteMark,
+                out var programCall
+            ) {
+            result = programCall
+            return true
+        }
         if handled {
             for postfix in postfixes {
                 result = BindPostfix(
@@ -298,6 +309,70 @@ internal partial class ExpressionBinder {
             }
         }
         return handled
+    }
+
+    /// Binds a call that the constructors of an imported type have rejected to another member of its name, such as the
+    /// function of an own class `Environment` for `Environment.SpecialFolder("x")`. The later steps of
+    /// (cref:BindAccessorExpressionCore) decide whether a member takes the call, so their rules are not repeated here. When
+    /// they reject the call too, the errors of the import stay the only ones.
+    /// @param syntax The accessor expression that holds the call.
+    /// @param call The rejected call.
+    /// @param mark The number of diagnostics before the import was tried.
+    /// @param entryNarrowing The narrowing state before the import was tried.
+    /// @param useSiteMark The number of queued uses before the import was tried.
+    /// @param result The bound accessor expression, with what follows the call.
+    /// @returns Whether the call was bound without an error.
+    private func TryBindProgramCallAfterImport(
+        syntax AccessorExpressionSyntax,
+        call CallExpressionSyntax,
+        mark int32,
+        entryNarrowing StatementBinder.NarrowingBindSnapshot,
+        useSiteMark int32,
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        let importErrors = Diagnostics.VisibleSince(mark)
+        // An ambiguous name is reported once for each place, so a second try would not report it again.
+        if importErrors.Any((error Diagnostic) -> error.Id == DiagnosticDescriptors.AmbiguousImportedTypeReference.Id) {
+            return false
+        }
+        // The code behind a rejected call uses the variables and the narrowing that the import has left.
+        let importVariables = $scope.GetDeclaredVariables()
+        let importPatternNames = binderCtx.PatternVariableNames.ToArray()
+        let importNarrowing = CaptureNarrowingBindSnapshot()
+        let useSites = binderCtx.PendingUseSites
+        let importUseSites = useSites.GetRange(useSiteMark, useSites.Count - useSiteMark)
+        Diagnostics.TruncateTo(mark)
+        useSites.RemoveRange(useSiteMark, importUseSites.Count)
+        $scope.RemoveVariablesDeclaredInSpan(call.SyntaxTree, call.Span)
+        RestoreNarrowingBindSnapshot(entryNarrowing)
+        let bound = BindAccessorExpressionCore(syntax, importFailed: true)
+        let callEnd = call.Location.Span.End
+        // An error behind the call belongs to a call that is bound. An error expression without a diagnostic is a failure.
+        let errors = Diagnostics.VisibleSince(mark).Where((diagnostic Diagnostic) -> diagnostic.IsError).ToArray()
+        if errors.All((error Diagnostic) -> error.Location.Span.Start >= callEnd) &&
+            (errors.Length > 0 || bound is not BoundErrorExpression) {
+            result = bound
+            return true
+        }
+        Diagnostics.TruncateTo(mark)
+        Diagnostics.AddRange(importErrors)
+        useSites.RemoveRange(useSiteMark, useSites.Count - useSiteMark)
+        useSites.AddRange(importUseSites)
+        // The code behind the call is bound again, but an ambiguous name is reported once for each place.
+        Diagnostics.AddRange(
+            errors.Where(
+                (error Diagnostic) -> error.Location.Span.Start >= callEnd &&
+                    error.Id == DiagnosticDescriptors.AmbiguousImportedTypeReference.Id
+            )
+        )
+        $scope.RemoveVariablesDeclaredInSpan(syntax.SyntaxTree, syntax.Span)
+        binderCtx.PatternVariableNames.IntersectWith(importPatternNames)
+        for variable in importVariables {
+            $scope.TryDeclareVariable(variable)
+        }
+        RestoreNarrowingBindSnapshot(importNarrowing)
+        return false
     }
 
     /// Issue #2258: binds a fully-qualified imported-type object-initializer

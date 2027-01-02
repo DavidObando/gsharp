@@ -77,6 +77,77 @@ func Main() {
         Assert.Equal("3${Environment.NewLine}", output)
     }
 
+    /// Issue #7286: `decimal` has no operator that returns a native integer,
+    /// so the conversion reported GS9998. The expected values are the ones
+    /// that C# prints for `(nint)d` and `(nuint)d`.
+    @Fact
+    func EndToEnd_DecimalToNativeIntegers_Runs() {
+        let source = `package Probe7286
+import System
+
+func Signed(d decimal) nint -> nint(d)
+func Unsigned(d decimal) nuint -> nuint(d)
+func CheckedSigned(d decimal) nint -> checked(nint(d))
+func CheckedUnsigned(d decimal) nuint -> checked(nuint(d))
+func LiftedSigned(d decimal?) nint? -> nint?(d)
+func LiftedUnsigned(d decimal?) nuint? -> nuint?(d)
+func Widened(d decimal) nint? -> nint?(d)
+
+func Overflows(convert () -> void) {
+    try {
+        convert()
+        Console.WriteLine("no overflow")
+    } catch (e OverflowException) {
+        Console.WriteLine("overflow")
+    }
+}
+
+func Main() {
+    let positive = decimal(129) / decimal(10)
+    let negative = decimal(-129) / decimal(10)
+    Console.WriteLine(Signed(positive))
+    Console.WriteLine(Signed(negative))
+    Console.WriteLine(Unsigned(positive))
+    Console.WriteLine(Unsigned(decimal(-1) / decimal(2)))
+    Console.WriteLine(CheckedSigned(negative))
+    Console.WriteLine(CheckedUnsigned(positive))
+    Console.WriteLine(Signed(decimal(9223372036854775807L)))
+    Console.WriteLine(Unsigned(decimal(18446744073709551615UL)))
+    Console.WriteLine(LiftedSigned(negative))
+    Console.WriteLine(LiftedUnsigned(positive))
+    Console.WriteLine(LiftedSigned(nil) == nil)
+    Console.WriteLine(LiftedUnsigned(nil) == nil)
+    Console.WriteLine(Widened(positive))
+    Overflows(() -> { Signed(decimal(9223372036854775807L) + decimal(1)) })
+    Overflows(() -> { Unsigned(decimal(-1)) })
+    Overflows(() -> { CheckedSigned(decimal(9223372036854775807L) + decimal(1)) })
+    Overflows(() -> { CheckedUnsigned(decimal(18446744073709551615UL) + decimal(1)) })
+}`
+        let output = CompileAndRun(source)
+        Assert.Equal(
+            []string{
+                "12",
+                "-12",
+                "12",
+                "0",
+                "-12",
+                "12",
+                "9223372036854775807",
+                "18446744073709551615",
+                "-12",
+                "12",
+                "True",
+                "True",
+                "12",
+                "overflow",
+                "overflow",
+                "overflow",
+                "overflow"
+            },
+            output.Split([]string{Environment.NewLine}, StringSplitOptions.RemoveEmptyEntries)
+        )
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_1435_exe_").FullName

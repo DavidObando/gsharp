@@ -86,9 +86,6 @@ internal shared class IlVerifier {
     private const ToolProbeTimeoutMilliseconds int32 = 30_000
     private const KillGraceMilliseconds int32 = 10_000
     private const UnavailableOutput string = "<unavailable: output pipe held by a surviving descendant>"
-    /// The arguments of `dotnet` that start the local tool. After `--`, `dotnet` passes a response file on to ilverify
-    /// instead of expanding it.
-    internal let DotnetToolRunArguments []string = []string{"tool", "run", "ilverify", "--"}
     private let ToolLocateSync object = SystemObject()
     private let RuntimeReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
         BuildDefaultRuntimeReferences
@@ -183,11 +180,7 @@ internal shared class IlVerifier {
         allowUnmanagedConstraint bool = true,
         excludedUnmanagedModules HashSet[string]? = nil
     ) {
-        let args = List[string]{assemblyPath, "-s", "System.Private.CoreLib"}
-        for reference in references {
-            args.Add("-r")
-            args.Add(reference)
-        }
+        let options = List[string]()
         if ignoredErrorCodes != nil {
             for code in ignoredErrorCodes {
                 if string.IsNullOrWhiteSpace(code) {
@@ -197,19 +190,24 @@ internal shared class IlVerifier {
                 // error category name (e.g., "CallVirtOnValueType"), NOT
                 // against the rendered "[IL]: Error [code]: ..." line. Pass
                 // the bare code so a partial-substring regex hits cleanly.
-                args.Add("-g")
-                args.Add(code)
+                options.Add("-g")
+                options.Add(code)
             }
         }
         if includedScope != nil {
-            args.Add("-i")
-            args.Add(includedScope)
+            options.Add("-i")
+            options.Add(includedScope)
         }
         if excludedScope != nil {
-            args.Add("-e")
-            args.Add(excludedScope)
+            options.Add("-e")
+            options.Add(excludedScope)
         }
-        let (exitCode, stdout, stderr) = RunVerifier(command, leadingArgs, args, assemblyPath)
+        using let verification = IlVerifyCommand(assemblyPath, references, options.ToArray())
+        let (exitCode, stdout, stderr) = RunVerifier(
+            command,
+            leadingArgs.Concat(verification.ToolArguments),
+            assemblyPath
+        )
         let upstreamReturn = stdout.Contains("[ReturnPtrToStack]", StringComparison.Ordinal)
         if report != nil || upstreamReturn {
             let policy = if exitCode == 2 && stderr.Length == 0 {
@@ -227,7 +225,7 @@ internal shared class IlVerifier {
             let details = "ilverify invocation: " +
                 command +
                 " " +
-                string.Join(" ", leadingArgs.Concat(args)) +
+                string.Join(" ", leadingArgs.Concat(verification.Arguments)) +
                 "${Environment.NewLine}raw exit: $exitCode${Environment.NewLine}raw stdout:${Environment.NewLine}" +
                 stdout +
                 "${Environment.NewLine}raw stderr:${Environment.NewLine}" +
@@ -307,39 +305,20 @@ internal shared class IlVerifier {
         }
     }
 
-    /// Runs ilverify with its arguments in a response file. The references of two shared frameworks alone nearly fill
-    /// the 32,767 characters of a Windows command line, and `dotnet tool run` starts a second process with all of them.
-    private func RunVerifier(
-        command string,
-        leadingArgs IReadOnlyList[string],
-        args IReadOnlyList[string],
-        assemblyPath string
-    )(ExitCode int32, Stdout string, Stderr string) {
-        let responseFile = Path.GetTempFileName()
-        try {
-            // ilverify reads each line as one argument, also with a blank in it.
-            File.WriteAllLines(responseFile, args.Select((argument string) -> "\"" + argument + "\""))
-            let psi = ProcessStartInfo(command){
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WorkingDirectory = FindRepoRoot()
-            }
-            for argument in leadingArgs {
-                psi.ArgumentList.Add(argument)
-            }
-            psi.ArgumentList.Add("@$responseFile")
-            return RunProcess(psi, assemblyPath, VerifyTimeoutMilliseconds)
-        } finally {
-            try {
-                File.Delete(responseFile)
-            } catch (IOException) {
-                /* Failure to remove the response file must not replace the test result. */
-            } catch (UnauthorizedAccessException) {
-                /* Keep the test result if permissions prevent removing the file. */
-            }
+    /// Runs ilverify from the repository root, where `dotnet` finds the manifest of the local tool.
+    private func RunVerifier(command string, args IEnumerable[string], assemblyPath string)(
+        ExitCode int32,
+        Stdout string,
+        Stderr string
+    ) {
+        let psi = ProcessStartInfo(command, args){
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = FindRepoRoot()
         }
+        return RunProcess(psi, assemblyPath, VerifyTimeoutMilliseconds)
     }
 
     private func VerifyShadowUnmanagedConstraint(
@@ -547,67 +526,66 @@ internal shared class IlVerifier {
             }
             // 1) Prefer the local-tool manifest entry: `dotnet tool run ilverify`.
             //    This is what CI restores via `dotnet tool restore`.
-            if TryProbeDotnetToolRun(out var args) {
+            let localFailure = ProbeFailure(VersionProbe("dotnet", IlVerifyCommand.LocalTool))
+            if localFailure == nil {
                 cachedToolCommand = "dotnet"
-                cachedToolArgs = args
+                cachedToolArgs = IlVerifyCommand.LocalTool
                 return (cachedToolCommand!!, cachedToolArgs!!)
             }
             // 2) Fall back to a globally-installed `ilverify` on PATH (or in
             //    $HOME/.dotnet/tools, which dotnet adds for global tools).
-            if TryProbeOnPath("ilverify") {
+            let globalFailure = ProbeFailure(VersionProbe("ilverify", Array.Empty[string]()))
+            if globalFailure == nil {
                 cachedToolCommand = "ilverify"
                 cachedToolArgs = Array.Empty[string]()
                 return (cachedToolCommand!!, cachedToolArgs!!)
             }
             throw XunitException(
-                "ilverify is required by the test suite but was not found. " +
+                "ilverify is required by the test suite but could not be run. " +
                     "Run `dotnet tool restore` at the repository root, or install it globally with " +
                     "`dotnet tool install -g dotnet-ilverify`. To skip verification for local debugging only, " +
-                    "set $SkipEnvVar=1."
+                    "set $SkipEnvVar=1.\n$localFailure\n$globalFailure"
             )
         }
     }
 
-    private func TryProbeDotnetToolRun(out args IReadOnlyList[string]) bool {
-        // `dotnet tool run ilverify --version` returns 0 when the local
-        // manifest knows about the tool. The version flag avoids printing the
-        // full help text on success.
-        let psi = ProcessStartInfo("dotnet"){
+    /// Describes a process that asks ilverify for its version. The version
+    /// keeps the output short.
+    private func VersionProbe(command string, arguments IReadOnlyList[string]) ProcessStartInfo {
+        let probe = ProcessStartInfo(command, arguments){
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
+            // `dotnet` looks for the tool manifest from here upward.
             WorkingDirectory = FindRepoRoot()
         }
-        psi.ArgumentList.Add("tool")
-        psi.ArgumentList.Add("run")
-        psi.ArgumentList.Add("ilverify")
-        psi.ArgumentList.Add("--version")
-        if TryProbe(psi) {
-            args = DotnetToolRunArguments
-            return true
-        }
-        args = Array.Empty[string]()
-        return false
+        probe.ArgumentList.Add("--version")
+        return probe
     }
 
-    private func TryProbeOnPath(command string) bool {
-        let psi = ProcessStartInfo(command){
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        }
-        psi.ArgumentList.Add("--version")
-        return TryProbe(psi)
-    }
-
-    internal func TryProbe(startInfo ProcessStartInfo, timeoutMilliseconds int32 = 30000) bool {
+    /// Runs a probe of ilverify.
+    /// @param probe The process to start.
+    /// @param timeoutMilliseconds The time limit of the process.
+    /// @returns The reason why the probe failed, or nil when it succeeded.
+    internal func ProbeFailure(probe ProcessStartInfo, timeoutMilliseconds int32 = 30000) string? {
+        let invocation = "`" +
+            probe.FileName +
+            " " +
+            string.Join(" ", probe.ArgumentList) +
+            "` in '" +
+            probe.WorkingDirectory +
+            "'"
         try {
-            let (exitCode, _, _) = RunProcess(startInfo, "ilverify tool probe", timeoutMilliseconds)
-            return exitCode == 0
-        } catch {
-            return false
+            let (exitCode, stdout, stderr) = RunProcess(probe, "ilverify tool probe", timeoutMilliseconds)
+            return if exitCode == 0 {
+                nil
+            } else {
+                "$invocation ended with exit code $exitCode:\n" +
+                    ProgramOutput.Text("${stderr.TrimEnd()}\n$stdout").Trim()
+            }
+        } catch (exception Exception) {
+            return "$invocation failed: " + exception.Message
         }
     }
 

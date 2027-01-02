@@ -44,6 +44,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Warning,
         "An argument to a 'ref readonly' parameter should be passed with 'in' or 'ref'."
     )
+    internal let IncompatibleCoreLibrary DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0658",
+        DiagnosticSeverity.Error,
+        "Library '{0}' was compiled against '{1}', which is not supplied by the compilation's references. Compile the library against the reference pack or pass the implementation assemblies."
+    )
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0649",
         DiagnosticSeverity.Error,
@@ -1227,7 +1232,7 @@ internal shared class DiagnosticDescriptors {
     internal let SemicolonBodyRequiresDllImport DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0325",
         DiagnosticSeverity.Error,
-        "Function '{0}' has no body; only '@DllImport'- or '@LibraryImport'-annotated functions may use a ';' body marker."
+        "Function '{0}' has no body; only functions annotated with '@DllImport', '@LibraryImport', or '@UnsafeAccessor' may use a ';' body marker."
     )
     internal let DllImportInvalidFunctionShape DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0326",
@@ -2556,6 +2561,13 @@ internal shared class DiagnosticDescriptors {
         "GS9011",
         DiagnosticSeverity.Error,
         "Ref-aliasing local '{0}' cannot be captured by a closure; the closure may outlive the storage it aliases."
+    )
+
+    // Issue #7344: a closure copies a struct receiver, so a write through it is lost.
+    internal let StructReceiverCopyWrite DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9012",
+        DiagnosticSeverity.Error,
+        "This closure works on a copy of the struct receiver, so the change is lost. Write outside the closure, or change a local copy."
     )
 
     internal let AnalyzerThrewException DiagnosticDescriptor = DiagnosticDescriptor(

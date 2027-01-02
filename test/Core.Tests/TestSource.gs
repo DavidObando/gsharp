@@ -117,12 +117,8 @@ internal shared class TestSource {
         RequireNoExtension(stemPattern)
         let root = TestSource.Root
         let extension = SourceExtension
-        // A set: overlapping directories must not count a file twice. Paths are
-        // folded only on Windows; elsewhere (including case-sensitive macOS
-        // volumes) two spellings may be two files.
-        let files = HashSet[string](
-            if OperatingSystem.IsWindows() { StringComparer.OrdinalIgnoreCase } else { StringComparer.Ordinal }
-        )
+        // A set: overlapping directories must not count a file twice.
+        let files = HashSet[string](HostRuntime.PathComparer)
         for relative in relativeDirectories {
             let directory = Path.Combine(root, NormalizeRelative(relative))
             if !Directory.Exists(directory) {

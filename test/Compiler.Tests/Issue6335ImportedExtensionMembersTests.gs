@@ -253,6 +253,43 @@ Console.WriteLine(greeting["ll"])
         )
     }
 
+    /// A `default` without a type goes to the static extension of the type `Box7131.Item`, and does not convert to the
+    /// enum of the namespace with the same name.
+    @Fact
+    func BareDefault_GoesToAStaticExtensionBesideAnEnumOfTheSameDottedName() {
+        let dir = CreateWorkDir("BareDefaultStaticExtension")
+        try {
+            let types = CompileCSharp(
+                dir,
+                "Types7131",
+                "namespace Box7131; public class Item { } public static class ItemExtensions { extension(Item) { public static string Kind(string? s) => s ?? \"extension\"; } }",
+                nullable: true
+            )
+            let enums = CompileCSharp(
+                dir,
+                "Enums7131",
+                "namespace Box7131.Item; public enum Kind { Zero }",
+                nullable: true
+            )
+            let appPath = Path.Combine(dir, "App.dll")
+            let log = Compile(
+                dir,
+                "App.gs",
+                "package App\nimport System\nimport Box7131\nConsole.WriteLine(Box7131.Item.Kind(default))\n",
+                appPath,
+                "/target:exe",
+                "/reference:" + types,
+                "/reference:" + enums
+            )
+            Assert.Empty(ErrorIds(log))
+            let (exit, output) = RunDotnet(appPath)
+            Assert.True(exit == 0, output)
+            Assert.Equal([]string{"extension"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     @Fact
     func ExtensionBlockMethodsAndStaticExtensionMembers_ExecuteAndVerify() {
         const body = `

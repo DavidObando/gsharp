@@ -339,6 +339,13 @@ class FunctionSymbol : Symbol {
         private set;
     }
 
+    /// Gets a value indicating whether this symbol is the `Invoke` method of a source-declared delegate (issue #7283).
+    /// Such a symbol has no declaration. The emitter takes its token from the receiver's delegate type.
+    internal prop IsSourceDelegateInvoke bool {
+        get;
+        init;
+    }
+
     /// Gets a value indicating whether this function is an instance method on a user-defined class.
     prop IsInstanceMethod bool -> ReceiverType != nil
 
@@ -767,6 +774,18 @@ class FunctionSymbol : Symbol {
 
     /// Gets a value indicating whether this function is a P/Invoke stub (ADR-0086).
     prop IsPInvoke bool -> PInvokeMetadata != nil
+
+    /// Gets or sets a value indicating whether this function is a body-less
+    /// `@UnsafeAccessor` declaration (ADR-0248). The runtime supplies the body,
+    /// so the emitter writes a method with no IL body.
+    prop IsUnsafeAccessor bool {
+        get;
+        internal set;
+    }
+
+    /// Gets a value indicating whether this function has no G# body to bind,
+    /// analyze, or emit: a P/Invoke stub or an `@UnsafeAccessor` declaration.
+    prop IsExtern bool -> IsPInvoke || IsUnsafeAccessor
 
     /// Gets a value indicating whether a fieldless direct-call host needs no enclosing generic slots.
     internal prop HasNonGenericLexicalOwner bool -> LexicalEnclosingType is {} owner &&

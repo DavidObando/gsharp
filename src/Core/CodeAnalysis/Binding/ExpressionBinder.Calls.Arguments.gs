@@ -4034,7 +4034,25 @@ internal partial class ExpressionBinder {
                 // Issue #6747: the target's builder supplies an async literal's task, so an adapter over
                 // the natural `Task[T]` cannot produce another task type or awaited type. Bind the body
                 // against the target whenever the full task return types differ.
-                if literal.Function.IsAsync &&
+                // An adapter converts the value of a `return` as a whole. A `switch` arm that fits the result only by its
+                // constant needs the body bound against the target.
+                if call?.TypeArgumentList != nil &&
+                    !literal.Function.IsAsync &&
+                    literal.Syntax is LambdaExpressionSyntax branchyLambda &&
+                    ExpressionBinder.HasSwitchBody(branchyLambda.Body) &&
+                    literal.FunctionType is FunctionTypeSymbol branchySource &&
+                    !TypeSymbol.ContainsTypeParameter(targetFunctionType) &&
+                    conversions.HasNarrowedLambdaReturns(
+                        literal,
+                        branchySource,
+                        targetFunctionType,
+                        parameterTargetSymbol ?? targetFunctionType
+                    ) {
+                    rebound = Diagnostics.SuppressDuplicateDiagnosticsIn(
+                        branchyLambda.Location,
+                        () -> BindLambdaWithTargetTypedBody(branchyLambda, targetFunctionType)
+                    )
+                } else if literal.Function.IsAsync &&
                     literal.Syntax is LambdaExpressionSyntax asyncLambda &&
                     literal.FunctionType is FunctionTypeSymbol asyncSource &&
                     !TypeSymbol.ContainsTypeParameter(targetFunctionType) &&
@@ -5723,6 +5741,8 @@ internal partial class ExpressionBinder {
     /// @param ce The originating call-expression syntax.
     /// @param argumentNames Optional named-argument labels in source order.
     /// @param result The bound constrained call on success.
+    /// @param boundClass The source class that bounds [`tp`](paramref), to search its imported base instead of
+    /// the constraints; asked after the extension functions, which come before inherited imported members.
     /// @returns `true` when a matching constrained method was found and bound.
     private func TryBindImportedInterfaceOrConstraintCall(
         receiver BoundExpression,
@@ -5734,7 +5754,8 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?,
         explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-        hasUnresolvedTypeArguments bool = false
+        hasUnresolvedTypeArguments bool = false,
+        boundClass StructSymbol? = nil
     ) bool {
         var arguments = arguments
         result = nil
@@ -5747,7 +5768,12 @@ internal partial class ExpressionBinder {
                 roots.AddRange(iface.BaseClrInterfaces)
             }
         }
-        if (tp?.ClrInterfaceConstraint ?? tp?.ClassConstraint) is {} directConstraint {
+        let directConstraint = if boundClass != nil {
+            TypeMemberModel.GetNearestImportedBase(boundClass)
+        } else {
+            tp?.ClrInterfaceConstraint ?? tp?.ClassConstraint
+        }
+        if directConstraint != nil {
             roots.Add(directConstraint)
         }
         let owners = Dictionary[MethodInfo, TypeSymbol]()

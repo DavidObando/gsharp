@@ -321,6 +321,9 @@ internal class FunctionEmitter {
             }
             return this.EmitPInvokeFunction(function)
         }
+        if function.IsUnsafeAccessor {
+            return this.EmitUnsafeAccessorFunction(function)
+        }
         let bodySelection = this.SelectFunctionBody(function, body)
         let isRuntimeAsyncMethod = bodySelection.RuntimeAsyncPlan != nil && !isSynthesizedEntryPointStub
         let bodyEmission = this.EmitFunctionBody(
@@ -1044,6 +1047,43 @@ internal class FunctionEmitter {
     private func AsyncKickoffReturnFlags(asyncPlan AsyncStateMachinePlan) ImmutableArray[uint8] -> this
         .outer
         .GetAsyncReturnNullableFlags(asyncPlan)
+
+    /// Emits an `@UnsafeAccessor` function as an extern MethodDef with no
+    /// IL body and with its user attribute retained for the CLR.
+    private func EmitUnsafeAccessorFunction(function FunctionSymbol) MethodDefinitionHandle {
+        let signature = this.EncodeFunctionSignature(function, nil, nil, false, false)
+        let methodName = GetMethodMetadataName(function, false, false, false)
+        let methodAttributes = GetMethodAttributes(
+            function,
+            false,
+            false,
+            this.emitCtx.InheritedInterfaceMethods.Contains(function),
+            false
+        )
+        let parameterMetadata = this.EmitParameterMetadata(function, nil, nil, false, false, nil)
+        let handle = this.EmitMethodDefinition(
+            function,
+            methodAttributes,
+            methodName,
+            signature,
+            -1,
+            parameterMetadata.FirstParameterHandle
+        )
+        this.EmitGenericParametersAndConstraints(function, handle)
+        this.EmitFunctionAttributes(function, handle, parameterMetadata)
+        if NativeProtocolSafety.RequiresFeatureMarker(function) {
+            this
+                .outer
+                .customAttrEncoder
+                .EmitStringAttribute(
+                    handle,
+                    "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute",
+                    typeof(System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute),
+                    NativeProtocolMetadata.FeatureName
+                )
+        }
+        return handle
+    }
 
     /// Emits a P/Invoke (`@DllImport`) function as a PinvokeImpl MethodDef
     /// with an associated ImplMap row pointing at a ModuleRef

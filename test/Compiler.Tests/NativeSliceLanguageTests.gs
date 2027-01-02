@@ -25,6 +25,20 @@ import Xunit.Sdk
 /// Real-driver, verifier and runtime witnesses for native buffer semantics.
 class NativeSliceLanguageTests {
     @Fact
+    func ReferencePackConsumerRejectsAHostBuiltFixtureBeforeCompilation() {
+        using let fixture = Fixture()
+        let host = fixture.CompileCSharp("public sealed class Contract { }", "HostContract")
+        let references = fixture.ReferencePackArguments(true).Append("/r:" + host).ToArray()
+        let error = Assert.ThrowsAny[XunitException](
+            () -> {
+                fixture.TryCompile("let value = Contract()", "MixedConsumer", true, references)
+            }
+        )
+        Assert.Contains("HostContract.dll", error.Message, StringComparison.Ordinal)
+        Assert.Contains("CompileCSharpAgainst", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
     func NativeSliceMembersDoNotWarnThatTheyChangeTheReceiver() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, log) = fixture.TryCompile(`import System
@@ -575,6 +589,8 @@ True
     }
 
     internal class Fixture : IDisposable {
+        private let hostCSharpContracts HashSet[string] = HashSet[string](StringComparer.Ordinal)
+
         init() {
             Directory = Path.Combine(
                 AppContext.BaseDirectory,
@@ -602,6 +618,9 @@ True
         }
 
         func TryCompile(source string, name string, executable bool, extra ...string)(Code int32, Output string) {
+            if hostCSharpContracts.Count > 0 {
+                CheckReferencePackContracts(extra)
+            }
             let sourceFile = Path.Combine(Directory, name + ".gs")
             File.WriteAllText(sourceFile, source)
             using let output = StringWriter()
@@ -625,9 +644,46 @@ True
             }
         }
 
+        private func CheckReferencePackContracts(extra []string) {
+            let references = extra
+                .Where(
+                    arg -> arg.StartsWith("/r:", StringComparison.OrdinalIgnoreCase) ||
+                        arg.StartsWith("/reference:", StringComparison.OrdinalIgnoreCase)
+                )
+                .Select(arg -> arg.Substring(arg.IndexOf(':') + 1))
+                .ToArray()
+            if references.Any(
+                path -> Path.GetFileName(path) == "System.Runtime.dll" &&
+                    path.Contains("Microsoft.NETCore.App.Ref", StringComparison.OrdinalIgnoreCase)
+            ) {
+                for path in references {
+                    Assert.False(
+                        hostCSharpContracts.Contains(path),
+                        "C# fixture '$path' uses host implementation assemblies. Use CompileCSharp with " +
+                            "explicitReferences: true or CompileCSharpAgainst with ReferenceClosure.RefPackAssemblies()."
+                    )
+                }
+            }
+        }
+
         func CompileCSharp(source string, name string, extra ...string) string {
             return CompileCSharpCore(source, name, nil, extra)
         }
+
+        func CompileCSharp(source string, name string, explicitReferences bool) string -> if explicitReferences {
+            CompileCSharpAgainst(source, name, ReferenceClosure.RefPackAssemblies())
+        } else {
+            CompileCSharp(source, name)
+        }
+
+        internal func CompileCSharpAgainst(source string, name string, paths IEnumerable[string]) string ->
+        EmitCSharp(
+            source,
+            name,
+            nil,
+            OutputKind.DynamicallyLinkedLibrary,
+            paths.Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+        )
 
         func CompileCSharpExecutable(source string, name string) string {
             return CompileCSharpCore(source, name, nil, OutputKind.ConsoleApplication, []string{})
@@ -660,6 +716,21 @@ True
                         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 )
             }
+            let path = EmitCSharp(source, name, reference, outputKind, metadataReferences)
+            hostCSharpContracts.Add(path)
+            if reference != nil {
+                hostCSharpContracts.Add(reference)
+            }
+            return path
+        }
+
+        private func EmitCSharp(
+            source string,
+            name string,
+            reference string?,
+            outputKind OutputKind,
+            metadataReferences IEnumerable[MetadataReference]
+        ) string {
             let compilation = CSharpCompilation.Create(
                 name,
                 []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source)},
@@ -711,7 +782,7 @@ True
             let stderr = process!!.StandardError.ReadToEnd()
             Assert.True(process!!.WaitForExit(30_000), "native slice witness timed out")
             Assert.True(process!!.ExitCode == 0, stderr)
-            return stdout.ReplaceLineEndings("\n")
+            return ProgramOutput.Text(stdout)
         }
 
         func RunBytes(assembly string) []uint8 {

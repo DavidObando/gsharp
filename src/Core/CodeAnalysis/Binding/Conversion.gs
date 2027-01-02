@@ -1773,7 +1773,7 @@ class Conversion {
             // while enum values additionally box to System.Enum. A same-compilation
             // EnumSymbol has no ClrType yet, so retain its object-boxing path too.
             if (IsValueTypeLikeFrom(from) && ConversionMetadataHelpers.IsValueTypeBaseType(to)) ||
-                (IsEnumLikeType(from) && ConversionMetadataHelpers.IsEnumBaseType(to)) ||
+                (ConversionMetadataHelpers.IsEnumBaseType(to) && IsEnumLikeType(from)) ||
                 (from is EnumSymbol && ConversionMetadataHelpers.IsObjectType(to)) {
                 return Conversion.Implicit
             }
@@ -3430,7 +3430,8 @@ class Conversion {
                     contractFrom,
                     contractTo,
                     allowStructuralProjection: false,
-                    allowExplicitReference: false
+                    allowExplicitReference: false,
+                    areReferences: true
                 ).IsImplicit {
                 return true
             }
@@ -3753,11 +3754,13 @@ class Conversion {
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(sourceBare, out var sourceClr) {
                 return IsClrReferenceViewAssignable(targetClr, sourceClr)
             }
+            // Two references are never an enum conversion, and the bases of a class can be missing (#7415).
             return ClassifyCore(
                 sourceBare,
                 targetBare,
                 allowStructuralProjection: false,
-                allowExplicitReference: false
+                allowExplicitReference: false,
+                areReferences: IsReferenceLikeTarget(sourceBare) && IsReferenceLikeTarget(targetBare)
             ).IsImplicit
         }
 

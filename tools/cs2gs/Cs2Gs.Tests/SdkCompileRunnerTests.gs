@@ -235,7 +235,7 @@ public sealed class ProbeTests
                 let build = ProcessRunner.Run(
                     "dotnet",
                     []string{"build", csproj, "-c", "Release", "-p:Cs2GsArtifactRoot=" + artifactDir},
-                    GsharpTestProjectRunner.TryFindRepoRoot() ?? projectDir,
+                    SdkCompileRunner.BuildWorkingDirectory(GsharpTestProjectRunner.TryFindRepoRoot(), projectDir),
                     TimeSpan.FromMinutes(3)
                 )
                 Assert.True(build.ExitCode == 0, build.Output)
@@ -297,7 +297,7 @@ public sealed class ProbeTests
             )
             let metadata = SdkCompileRunner.ResolveMirroredTestMetadata(
                 csproj,
-                GsharpTestProjectRunner.TryFindRepoRoot() ?? projectDir,
+                SdkCompileRunner.BuildWorkingDirectory(GsharpTestProjectRunner.TryFindRepoRoot(), projectDir),
                 "Release",
                 artifactDir
             )
@@ -366,7 +366,7 @@ public sealed class ProbeTests
                 let build = ProcessRunner.Run(
                     "dotnet",
                     []string{"build", csproj, "-c", "Release", "-p:Cs2GsArtifactRoot=" + artifactDir},
-                    GsharpTestProjectRunner.TryFindRepoRoot() ?? projectDir,
+                    SdkCompileRunner.BuildWorkingDirectory(GsharpTestProjectRunner.TryFindRepoRoot(), projectDir),
                     TimeSpan.FromMinutes(3)
                 )
                 Assert.True(build.ExitCode == 0, build.Output)
@@ -427,7 +427,7 @@ public sealed class ProbeTests
             )
             let metadata = SdkCompileRunner.ResolveMirroredTestMetadata(
                 csproj,
-                GsharpTestProjectRunner.TryFindRepoRoot() ?? projectDir,
+                SdkCompileRunner.BuildWorkingDirectory(GsharpTestProjectRunner.TryFindRepoRoot(), projectDir),
                 "Release",
                 artifactDir
             )
@@ -521,7 +521,7 @@ public sealed class ProbeTests
                 let build = ProcessRunner.Run(
                     "dotnet",
                     []string{"build", csproj, "-c", "Release", "-p:Cs2GsArtifactRoot=" + artifactDir},
-                    GsharpTestProjectRunner.TryFindRepoRoot() ?? projectDir,
+                    SdkCompileRunner.BuildWorkingDirectory(GsharpTestProjectRunner.TryFindRepoRoot(), projectDir),
                     TimeSpan.FromMinutes(3)
                 )
                 Assert.True(build.ExitCode == 0, build.Output)

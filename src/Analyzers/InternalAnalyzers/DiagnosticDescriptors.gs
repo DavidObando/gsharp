@@ -103,10 +103,21 @@ shared class DiagnosticDescriptors {
     let ProgramOutputNotNormalized DiagnosticDescriptor = DiagnosticDescriptor(
         "GSA0011",
         "Normalize program output before comparing it with a newline literal",
-        "Program output holds Environment.NewLine; normalize it with ProgramOutput.Text(...) or ReplaceLineEndings(\"\\n\") before comparing it with a string that holds '\\n'",
+        "Program output holds Environment.NewLine; normalize it with ProgramOutput.Text(...), from test/Shared/ProgramOutput.gs, before comparing it with a string that holds '\\n'",
         "GSharp.InternalAnalyzers",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "Console.WriteLine writes Environment.NewLine, which is \\r\\n on Windows, so a test that compares a program's raw console output with an expected string holding \\n passes on Linux and macOS and fails on Windows (issues #1011, #6659, #6755, #6758). Normalize the output with ProgramOutput.Text(...) (or ReplaceLineEndings(\"\\n\") where that helper is not linked) first."
+        description: "Console.WriteLine writes Environment.NewLine, which is \\r\\n on Windows, so a test that compares a program's raw console output with an expected string holding \\n passes on Linux and macOS and fails on Windows (issues #1011, #6659, #6755, #6758). Normalize the output with ProgramOutput.Text(...) first; a project without that helper links test/Shared/ProgramOutput.gs."
+    )
+
+    /// Reports `Environment.NewLine` in the text that a test compares.
+    let PlatformNewlineInTestText DiagnosticDescriptor = DiagnosticDescriptor(
+        "GSA0012",
+        "Write newlines in the text of tests as '\\n'",
+        "This text holds Environment.NewLine; write the newline as '\\n', and pass the program output that it is compared with through ProgramOutput.Text(...)",
+        "GSharp.InternalAnalyzers",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Tests compare text in '\\n' on every platform. An expectation with Environment.NewLine passes on Linux and macOS next to output in '\\n', and fails on Windows."
     )
 }

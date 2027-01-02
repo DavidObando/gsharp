@@ -57,24 +57,15 @@ open class IlVerifyRunner {
         }
         this.EnsureToolAvailable()
         let references = BuildReferenceSet(assemblyPath, additionalReferences)
-        let verifierArgs = List[string]{assemblyPath, "-s", "System.Private.CoreLib", "--verbose"}
-        for reference in references {
-            verifierArgs.Add("-r")
-            verifierArgs.Add(reference)
-        }
-        for code in KnownIlVerifyFalsePositives {
-            // ilverify's `-g` regex matches the bare error-category name.
-            verifierArgs.Add("-g")
-            verifierArgs.Add(code)
-        }
+        let excludedMembers = List[string]()
         var globalToolExecutable string? = nil
-        var (exit, output) = this.RunVerifier(globalToolExecutable, verifierArgs)
+        var (exit, output) = this.RunVerifier(globalToolExecutable, assemblyPath, references, excludedMembers)
         if exit != 0 && IsMissingToolOutput(output) {
             globalToolExecutable = this.ResolveGlobalToolExecutable()
             if string.IsNullOrEmpty(globalToolExecutable) {
                 return IlVerifyResult.Unavailable(output)
             }
-            exit, output = this.RunVerifier(globalToolExecutable, verifierArgs)
+            exit, output = this.RunVerifier(globalToolExecutable, assemblyPath, references, excludedMembers)
         }
         let initialExit = exit
         let outputs = List[string]{output}
@@ -107,7 +98,6 @@ open class IlVerifyRunner {
             return kept
         }
         let errors = List[IlVerifyError](FilterFalsePositives(ParseErrors(output)))
-        let excludedMembers = List[string]()
         // An unhandled ilverify exception exits with neither 0 (verified) nor
         // 2 (ordinary verification errors). Verbose mode identifies the member
         // being verified when it crashed. Exclude that member and retry until
@@ -119,12 +109,7 @@ open class IlVerifyRunner {
                 break
             }
             excludedMembers.Add(crashingMember)
-            let retryArgs = List[string](verifierArgs)
-            for member in excludedMembers {
-                retryArgs.Add("--exclude")
-                retryArgs.Add("^" + Regex.Escape(member) + "$$")
-            }
-            exit, output = this.RunVerifier(globalToolExecutable, retryArgs)
+            exit, output = this.RunVerifier(globalToolExecutable, assemblyPath, references, excludedMembers)
             outputs.Add(output)
             errors.AddRange(FilterFalsePositives(ParseErrors(output)))
         }
@@ -240,34 +225,34 @@ open class IlVerifyRunner {
         return (result.ExitCode, result.Output)
     }
 
-    /// Runs ilverify with its arguments in a response file. The references of
-    /// an app that uses ASP.NET do not fit into a Windows command line, which
-    /// has fewer than 32,767 characters.
+    /// Runs ilverify without the known false positives, and names each member
+    /// before it is verified.
     /// @param globalToolExecutable The installed `ilverify` executable, or `nil` for the repo-local tool.
-    /// @param verifierArgs The verifier arguments.
+    /// @param assemblyPath The assembly to verify.
+    /// @param references The assemblies that it can refer to.
+    /// @param excludedMembers The members on which ilverify crashed before.
     /// @returns The process exit code and combined output.
-    private func RunVerifier(globalToolExecutable string?, verifierArgs IReadOnlyList[string])(
-        Exit int32,
-        Output string
-    ) {
-        let responseFile = Path.GetTempFileName()
-        try {
-            // ilverify reads each line as one argument, also with a blank in it.
-            File.WriteAllLines(responseFile, verifierArgs)
-            if globalToolExecutable != nil {
-                return this.RunGlobalTool(globalToolExecutable, []string{"@$responseFile"})
-            }
-            // Without `--`, `dotnet tool run` expands the file itself and
-            // starts ilverify with the long command line again.
-            return this.RunDotnet([]string{"tool", "run", "ilverify", "--", "@$responseFile"})
-        } finally {
-            try {
-                File.Delete(responseFile)
-            } catch (IOException) {
-                /* Verification does not depend on removing the response file. */
-            } catch (UnauthorizedAccessException) {
-                /* Verification does not depend on removing the response file. */
-            }
+    private func RunVerifier(
+        globalToolExecutable string?,
+        assemblyPath string,
+        references IReadOnlyList[string],
+        excludedMembers IReadOnlyList[string]
+    )(Exit int32, Output string) {
+        let options = List[string]{"--verbose"}
+        for code in KnownIlVerifyFalsePositives {
+            // ilverify's `-g` regex matches the bare error-category name.
+            options.Add("-g")
+            options.Add(code)
+        }
+        for member in excludedMembers {
+            options.Add("--exclude")
+            options.Add("^" + Regex.Escape(member) + "$$")
+        }
+        using let command = IlVerifyCommand(assemblyPath, references, options.ToArray())
+        return if globalToolExecutable != nil {
+            this.RunGlobalTool(globalToolExecutable, command.ToolArguments)
+        } else {
+            this.RunDotnet(command.DotnetArguments)
         }
     }
 
@@ -329,9 +314,13 @@ open class IlVerifyRunner {
                 shadowOutput = "Could not construct unmanaged-constraint shadow assembly for '$assemblyPath'."
                 return false
             }
-            let shadowVerifierArgs = BuildShadowVerifierArgs(shadowAssemblyPath, shadowReferences, excludedMembers)
             var rawShadowOutput string? = nil
-            shadowExit, rawShadowOutput = this.RunVerifier(globalToolExecutable, shadowVerifierArgs)
+            shadowExit, rawShadowOutput = this.RunVerifier(
+                globalToolExecutable,
+                shadowAssemblyPath,
+                shadowReferences,
+                excludedMembers
+            )
             shadowOutput = (rawShadowOutput ?? string.Empty)
                 .Replace(Path.GetFullPath(shadowAssemblyPath), assemblyPath, StringComparison.Ordinal)
                 .Replace(shadowAssemblyPath, assemblyPath, StringComparison.Ordinal)
@@ -419,9 +408,13 @@ open class IlVerifyRunner {
                 shadowOutput = "Could not construct shadow assembly for '$assemblyPath'."
                 return false
             }
-            let shadowVerifierArgs = BuildShadowVerifierArgs(shadowPath, references, excludedMembers)
             var rawShadowOutput string? = nil
-            shadowExit, rawShadowOutput = this.RunVerifier(globalToolExecutable, shadowVerifierArgs)
+            shadowExit, rawShadowOutput = this.RunVerifier(
+                globalToolExecutable,
+                shadowPath,
+                references,
+                excludedMembers
+            )
             shadowOutput = (rawShadowOutput ?? string.Empty)
                 .Replace(Path.GetFullPath(shadowPath), assemblyPath, StringComparison.Ordinal)
                 .Replace(shadowPath, assemblyPath, StringComparison.Ordinal)
@@ -472,27 +465,6 @@ open class IlVerifyRunner {
                 /* Verification does not depend on removing the shadow assemblies. */
             }
         }
-    }
-
-    private func BuildShadowVerifierArgs(
-        shadowAssemblyPath string,
-        references IReadOnlyList[string],
-        excludedMembers IReadOnlyList[string]
-    ) List[string] {
-        let shadowVerifierArgs = List[string]{shadowAssemblyPath, "-s", "System.Private.CoreLib", "--verbose"}
-        for reference in references {
-            shadowVerifierArgs.Add("-r")
-            shadowVerifierArgs.Add(reference)
-        }
-        for code in KnownIlVerifyFalsePositives {
-            shadowVerifierArgs.Add("-g")
-            shadowVerifierArgs.Add(code)
-        }
-        for member in excludedMembers {
-            shadowVerifierArgs.Add("--exclude")
-            shadowVerifierArgs.Add("^" + Regex.Escape(member) + "$$")
-        }
-        return shadowVerifierArgs
     }
 
     shared {

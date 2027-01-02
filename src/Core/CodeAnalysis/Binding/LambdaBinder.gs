@@ -1907,7 +1907,12 @@ internal class LambdaBinder {
                     placeholderReturnType
                 }
             }
-        } else if (!isExpressionTreeTarget || returnType == TypeSymbol.Null) &&
+        } else if (
+            !isExpressionTreeTarget ||
+                returnType == TypeSymbol.Null ||
+                // A constant reaches a narrower integer result only by its value, so the body must carry the result.
+            ExpressionBinder.IsImplicitConstantNarrowingArgument(boundBody, placeholderReturnType)
+        ) &&
             placeholderReturnType != TypeSymbol.Error &&
             placeholderReturnType != TypeSymbol.Void &&
             !(boundBody is BoundErrorExpression) {

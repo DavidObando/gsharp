@@ -4,7 +4,6 @@ package Cs2Gs.Tests
 
 import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
-import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import Microsoft.CodeAnalysis
@@ -12,7 +11,6 @@ import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import System
 import System.Collections.Generic
-import System.IO
 import System.Linq
 import System.Reflection
 import Xunit
@@ -61,7 +59,7 @@ public static class P {
             verifyTranslation: (raw string) -> {
                 printed = raw
             },
-            verifyAssembly: VerifyStrictIL,
+            verifyAssembly: StrictIlVerifier.Verify,
             nullableContextOptions: NullableContextOptions.Disable
         )
         Assert.Contains("p = pValue!!", printed)
@@ -198,7 +196,7 @@ public static class P {
             verifyTranslation: (raw string) -> {
                 printed = raw
             },
-            verifyAssembly: VerifyStrictIL,
+            verifyAssembly: StrictIlVerifier.Verify,
             nullableContextOptions: NullableContextOptions.Disable
         )
         Assert.Contains("var p Node?", printed)
@@ -231,20 +229,6 @@ public static class P {
                 syntaxVisitor.Visit(member)
             }
             return (visitor, document)
-        }
-
-        private func VerifyStrictIL(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            ) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
         }
     }
 }

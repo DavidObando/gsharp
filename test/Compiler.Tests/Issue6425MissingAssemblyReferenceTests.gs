@@ -325,6 +325,26 @@ public shared class P {
         }
     }
 
+    /// The type has a constructor whose parameter type is in an assembly that was not supplied. So a bare `default` is
+    /// an argument, and not a conversion to the zero value of the type, also when the constructor takes two arguments.
+    /// @param call The name in the call.
+    /// @param id The only diagnostic.
+    @Theory
+    @InlineData("StructWithMissingCtor", "GS0647")
+    @InlineData("DirectRef.StructWithMissingCtor", "GS0647")
+    @InlineData("DirectRef.StructWithMissingPairCtor", "GS0267")
+    func BareDefault_ForAnUnloadableConstructor_HasOneError(call string, id string) {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = "package Probe\nimport DirectRef\nfunc Make() object -> ${call}(default)\n"
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Default.gs"))){
+            IsLibrary = true
+        }
+        let diagnostic = Assert.Single(compilation.GetDiagnostics())
+        Assert.Equal(id, diagnostic.Id)
+        Assert.Equal(2, diagnostic.Location.StartLine)
+    }
+
     @Fact
     func FriendAssemblyInternalUnloadableShadow_BlocksBaseForFriend_AndNotForNonFriend() {
         let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
@@ -505,7 +525,33 @@ public shared class P {
     )
     @InlineData("public func Use[T LeafDerivedOptions](value () -> sequence[T]) int32 -> ResultHost.OnlyOpenSeq(value)")
     @InlineData("public func Use(value () -> []LeafDerivedOptions) int32 -> ResultHost.OnlyOpenOrObjects(value)")
+    @InlineData("public func Use(value []() -> OpenDerivedOptions) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value System.Action[System.IDisposable]) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> (() -> LeafDerivedOptions)) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> IComparer[OpenDerivedOptions]) int32 -> ShapeHost.PickLeafCmp(value)")
+    @InlineData("public func Use(value (OpenDerivedOptions) -> LeafDerivedOptions) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> int32, host IndexHost) int32 -> host[value]")
+    @InlineData(
+        "public func Use[T LeafDerivedOptions](value () -> IEnumerable[T]) int32 -> ResultHost.OnlyOpenSeq(value)"
+    )
+    @InlineData("public func Use(value () -> LeafDerivedOptions?) int32 -> ResultHost.OnlyOpen(value)")
     func FunctionValue_WithDecidedResult_Compiles(declaration string) {
+        AssertCompiles(declaration)
+    }
+
+    /// A type parameter with only a `class` bound never converts to a class or to its sequence, whatever the base of
+    /// that class is. The overload for `object` is the only one, as in C#.
+    @Theory
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeaf(value)")
+    @InlineData("public func Use[T class](value T?) int32 -> ShapeHost.PickLeaf(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafFunc(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafConsumer(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafItems(value)")
+    @InlineData("public func Use[T class](value () -> T) int32 -> ShapeHost.PickLeafFunc(value)")
+    @InlineData("public func Use[T class](value []T) int32 -> ShapeHost.PickLeafItems(value)")
+    @InlineData("public func Use[T class](value IEnumerable[T]) int32 -> ShapeHost.PickLeafItems(value)")
+    func ClassBoundTypeParameter_Compiles(declaration string) {
         AssertCompiles(declaration)
     }
 
@@ -583,6 +629,15 @@ public shared class P {
     @InlineData("public func Use(value LeafSeqOptions) int32 -> ResultHost.PickAllOpen(value, value)")
     @InlineData("public class Use[T OpenDerivedOptions] : CtorArgHost { public init(value T) : base(value) { } }")
     @InlineData("public class Use : CtorArgHost { public init(value LeafDerivedOptions) : base(value) { } }")
+    @InlineData("public func Use(value []() -> LeafDerivedOptions) int32 -> ShapeHost.PickFuncs(value)")
+    @InlineData("public func Use(value System.Action[System.IDisposable]) int32 -> ShapeHost.PickLeafConsumer(value)")
+    @InlineData("public func Use(value () -> (() -> LeafDerivedOptions)) int32 -> ShapeHost.PickNestedFunc(value)")
+    @InlineData("public func Use(value () -> IComparer[System.IDisposable]) int32 -> ShapeHost.PickLeafCmp(value)")
+    @InlineData(
+        "public func Use(value (System.IDisposable) -> LeafDerivedOptions) int32 -> ShapeHost.PickLeafInput(value)"
+    )
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ShapeHost.PickByIn(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions, host IndexHost) int32 -> host[value]")
     func ArgumentWithMissingBase_DoesNotChooseObjectSilently(declaration string) {
         let (exitCode, output) = CompileLibraryWithMissingDependency(declaration)
         Assert.NotEqual(0, exitCode)
@@ -1550,6 +1605,9 @@ namespace DirectRef {
     public struct StructWithMissingCtor {
         public StructWithMissingCtor(SyntaxToken token) { }
     }
+    public struct StructWithMissingPairCtor {
+        public StructWithMissingPairCtor(SyntaxToken token, int count) { }
+    }
     public sealed class GenericWithMissingConstraint<T> where T : IBaseContract { }
     public sealed class Holder {
         public static int ConstrainedStatic<T>() where T : IBaseContract => 1;
@@ -1801,6 +1859,30 @@ namespace DirectRef {
         public delegate System.IDisposable Maker();
         public static int PickMaker(Maker m) => 1;
         public static int PickMaker(object o) => 2;
+    }
+    public static class ShapeHost {
+        public static int PickFuncs(System.Collections.Generic.IEnumerable<System.Func<System.IDisposable>> f) => 1;
+        public static int PickFuncs(object o) => 2;
+        public static int PickLeafConsumer(System.Action<LeafDerivedOptions> f) => 1;
+        public static int PickLeafConsumer(object o) => 2;
+        public static int PickNestedFunc(System.Func<System.Func<System.IDisposable>> f) => 1;
+        public static int PickNestedFunc(object o) => 2;
+        public static int PickLeafCmp(System.Func<System.Collections.Generic.IComparer<LeafDerivedOptions>> f) => 1;
+        public static int PickLeafCmp(object o) => 2;
+        public static int PickLeafInput(System.Func<LeafDerivedOptions, System.IDisposable> f) => 1;
+        public static int PickLeafInput(object o) => 2;
+        public static int PickByIn(in System.Func<System.IDisposable> f) => 1;
+        public static int PickByIn(object o) => 2;
+        public static int PickLeaf(LeafDerivedOptions value) => 1;
+        public static int PickLeaf(object o) => 2;
+        public static int PickLeafFunc(System.Func<LeafDerivedOptions> f) => 1;
+        public static int PickLeafFunc(object o) => 2;
+        public static int PickLeafItems(System.Collections.Generic.IEnumerable<LeafDerivedOptions> items) => 1;
+        public static int PickLeafItems(object o) => 2;
+    }
+    public sealed class IndexHost {
+        public int this[System.Func<System.IDisposable> f] => 1;
+        public int this[object o] => 2;
     }
     public static class BoundedHost {
         public static int Pick<T>(T value) where T : System.IDisposable => 1;

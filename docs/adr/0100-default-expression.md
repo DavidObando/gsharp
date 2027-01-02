@@ -51,8 +51,18 @@ Both forms are added; both are additive and behave the same as in C#:
    - the value of a `return` statement when the enclosing function has
      a known declared return type (`return default`);
    - an argument to a parameter of known type (`f(default)`);
-   - a branch of a conditional expression whose type is supplied by
-     its sibling (`true ? 42 : default`).
+   - a branch of a conditional expression (`true ? 42 : default`).
+     The target decides the type (see the amendment below).
+
+### Amendment (2027-01-01): the target decides
+
+Decided by the maintainer on issue #6934. When a conditional expression
+has a target type, that target decides the type of a bare `default` in a
+branch. The sibling branch supplies the type only when there is no target.
+So `let r int32 = (c ? default : 2) ?? 9` selects `9` when `c` is true,
+and the same expression as an argument for an `int32` parameter means the
+same. This differs from C#, which types the branch from its sibling there.
+Forms where the compiler does not yet follow this rule are defects.
 
 `default(T?)` requires a well-formed nullable type under [ADR-0224](0224-source-nullable-type-parameter-kind-constraints.md).
 An explicit open-parameter `T?` therefore needs a proven representation kind.

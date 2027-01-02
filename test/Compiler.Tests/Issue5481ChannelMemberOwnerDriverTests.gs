@@ -2,6 +2,7 @@ package GSharp.Compiler.Tests
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests.LanguageConformance
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -104,12 +105,8 @@ func Main() {
         Assert.NotEmpty(bytes)
         Assert.NotEmpty(referenceBytes)
         Assert.NotEmpty(pdbBytes)
-        let verify = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-        for path in references.Concat([]string{channelRuntime, producer}) {
-            verify.Add("-r")
-            verify.Add(path)
-        }
-        let verified = Run(verify)
+        using let verify = IlVerifyCommand(image, references.Concat([]string{channelRuntime, producer}))
+        let verified = Run(verify.DotnetArguments)
         Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Output) + verified.Error)
         Assert.Empty(verified.Error)
         let metadata = NormalizedIlDump.Create(image)

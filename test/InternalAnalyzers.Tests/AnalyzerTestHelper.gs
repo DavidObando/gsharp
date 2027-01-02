@@ -27,7 +27,8 @@ internal shared class AnalyzerTestHelper {
 
     /// Runs [`analyzer`](paramref) over [`source`](paramref) compiled against the .NET reference pack, so
     /// framework types load through a MetadataLoadContext as in a real build. The packaged verifier compiles
-    /// against the host runtime only. A `UnitSeparator` line starts a new compilation unit.
+    /// against the host runtime only. It emits first, as gsc does, because emitting changes the bound
+    /// initializers of the fields. A `UnitSeparator` line starts a new compilation unit.
     /// @returns The source text of each produced diagnostic's span, prefixed by its ID, in span order. Put the
     /// reported code in one unit.
     func RunWithReferencePack(analyzer GSharpDiagnosticAnalyzer, source string) []string {
@@ -42,6 +43,8 @@ internal shared class AnalyzerTestHelper {
             .Where((d Diagnostic) -> d.IsError)
             .Select((d Diagnostic) -> d.ToString())
         Assert.Empty(errors)
+        let emitted = compilation.Emit(Stream.Null)
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics))
         return GSharpAnalyzerDriver
             .Run(compilation, ImmutableArray.Create(analyzer))
             .OrderBy((d Diagnostic) -> d.Location.Span.Start)

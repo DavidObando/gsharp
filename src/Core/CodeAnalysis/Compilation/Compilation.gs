@@ -11,6 +11,8 @@ import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.IO
 import System.Linq
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
 import System.Threading
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Diagnostics
@@ -1114,7 +1116,9 @@ open class Compilation : IDisposable {
                 }
                 ThrowIfCannotBuild_Locked()
                 let parse = SyntaxTrees.SelectMany((st SyntaxTree) -> st.Diagnostics.AsEnumerable())
-                let items = ApplySourceSuppressions(parse.Concat(declarations.Diagnostics).ToImmutableArray())
+                let items = DeduplicateIncompatibleCoreLibraries(
+                    ApplySourceSuppressions(parse.Concat(declarations.Diagnostics).ToImmutableArray())
+                )
                 WorkBudget.CancellationToken.ThrowIfCancellationRequested()
                 Volatile.Write[DiagnosticList?](&this.declarationDiagnostics, DiagnosticList(items))
                 return items
@@ -1149,7 +1153,7 @@ open class Compilation : IDisposable {
                     return bodyDiagnostics!!.Items
                 }
                 ThrowIfCannotBuild_Locked()
-                let items = ApplySourceSuppressions(program.Diagnostics)
+                let items = DeduplicateIncompatibleCoreLibraries(ApplySourceSuppressions(program.Diagnostics))
                 WorkBudget.CancellationToken.ThrowIfCancellationRequested()
                 Volatile.Write[DiagnosticList?](&this.bodyDiagnostics, DiagnosticList(items))
                 return items
@@ -1187,10 +1191,11 @@ open class Compilation : IDisposable {
                     return allDiagnostics!!.Items
                 }
                 ThrowIfCannotBuild_Locked()
-                var items = declaration.AddRange(body)
+                var items = DeduplicateIncompatibleCoreLibraries(declaration.AddRange(body))
                 if !items.Any((d Diagnostic) -> d.IsError) {
                     items = items.AddRange(Intercept(program).Diagnostics)
                 }
+
                 if !items.Any((d Diagnostic) -> d.IsError) {
                     let documentation = ValidateDocumentation(program)
                     items = items.AddRange(ApplySourceSuppressions(documentation.ToImmutableArray()))
@@ -1202,6 +1207,35 @@ open class Compilation : IDisposable {
                 buildGate.Release()
             }
         }
+    }
+
+    private func DeduplicateIncompatibleCoreLibraries(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[
+        Diagnostic
+    ] {
+        if !diagnostics.Any(
+            (diagnostic Diagnostic) -> diagnostic.Id == DiagnosticDescriptors.IncompatibleCoreLibrary.Id
+        ) {
+            return diagnostics
+        }
+        let first = Dictionary[string, Diagnostic](StringComparer.OrdinalIgnoreCase)
+        for diagnostic in diagnostics {
+            if diagnostic.Id == DiagnosticDescriptors.IncompatibleCoreLibrary.Id {
+                let library = diagnostic.MessageArguments[0]
+                if !first.TryGetValue(library, out var earlier) || diagnostic.Location.CompareTo(earlier.Location) < 0 {
+                    first[library] = diagnostic
+                }
+            }
+        }
+        let seen = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        return diagnostics
+            .Where(
+                (diagnostic Diagnostic) -> diagnostic.Id != DiagnosticDescriptors.IncompatibleCoreLibrary.Id ||
+                    (
+                        object.ReferenceEquals(first[diagnostic.MessageArguments[0]], diagnostic) &&
+                            seen.Add(diagnostic.MessageArguments[0])
+                    )
+            )
+            .ToImmutableArray()
     }
 
     /// Issue #5623: gets GS0634 when an executable has no entry point.
@@ -2644,6 +2678,10 @@ open class Compilation : IDisposable {
                 pdbStream: nil,
                 embeddedResources: EmbeddedResources
             )
+            let incompatible = CheckEmittedCoreLibraryReferences(staged)
+            if !incompatible.IsEmpty {
+                return CreateEmitResult(success: false, diagnostics.AddRange(incompatible))
+            }
             WorkBudget.CancellationToken.ThrowIfCancellationRequested()
             using let stream = File.Create(program.PackageName + ".dll")
             staged.Position = 0
@@ -2794,6 +2832,15 @@ open class Compilation : IDisposable {
                     targetFrameworkMoniker: targetFrameworkMoniker
                 )
             }
+            let incompatible = CheckEmittedCoreLibraryReferences(stagedPe).AddRange(
+                CheckEmittedCoreLibraryReferences(stagedReference)
+            )
+            if !incompatible.IsEmpty {
+                return CreateEmitResult(
+                    success: false,
+                    diagnostics.AddRange(DeduplicateIncompatibleCoreLibraries(incompatible))
+                )
+            }
             if docStream != nil {
                 using let measurement = CompilationMeasurements.BeginPhase("documentation.emit")
                 DocumentationFileEmitter.Emit(
@@ -2872,7 +2919,9 @@ open class Compilation : IDisposable {
         let parseDiagnostics = SyntaxTrees.SelectMany((st SyntaxTree) -> st.Diagnostics.AsEnumerable())
         let syntaxDiagnostics = parseDiagnostics.Concat(GlobalScope.Diagnostics).ToImmutableArray()
         var program = BoundProgram
-        let allDiagnostics = ApplySourceSuppressions(syntaxDiagnostics.Concat(program.Diagnostics).ToImmutableArray())
+        let allDiagnostics = DeduplicateIncompatibleCoreLibraries(
+            ApplySourceSuppressions(syntaxDiagnostics.Concat(program.Diagnostics).ToImmutableArray())
+        )
         if allDiagnostics.Any((d Diagnostic) -> d.IsError) {
             return (nil, program, allDiagnostics)
         }
@@ -3012,6 +3061,25 @@ open class Compilation : IDisposable {
         } finally {
             NativeProtocolSafety.EndMemo()
         }
+    }
+
+    // Catch assembly references emitted without a selected source symbol.
+    private func CheckEmittedCoreLibraryReferences(staged MemoryStream) ImmutableArray[Diagnostic] {
+        if staged.Length == 0 ||
+            (References ?? GlobalScope.References) is not{ChecksImplementationCoreReferences: true} references {
+            return ImmutableArray[Diagnostic].Empty
+        }
+        staged.Position = 0
+        using let pe = PEReader(staged, PEStreamOptions.LeaveOpen)
+        let reader = pe.GetMetadataReader()
+        let diagnostics = DiagnosticBag()
+        for handle in reader.AssemblyReferences {
+            let name = reader.GetString(reader.GetAssemblyReference(handle).Name)
+            if references.GetIncompatibleCoreLibrary(name, EffectiveConsumerAssemblyName) is {} library {
+                diagnostics.ReportIncompatibleCoreLibrary(default(TextLocation), library)
+            }
+        }
+        return diagnostics.ToImmutableArray()
     }
 
     private func CreateEmitResult(success bool, diagnostics ImmutableArray[Diagnostic]) EmitResult {

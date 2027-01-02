@@ -14,8 +14,6 @@ import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import System
-import System.Collections.Generic
-import System.IO
 import System.Linq
 import System.Text
 import Xunit
@@ -58,7 +56,7 @@ public class Holder {
                 Assert.Equal(requiresAssertion, printed.Contains("stored!!", StringComparison.Ordinal))
             },
             verifyAssembly: (assembly string) -> {
-                VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
                 let result = ProcessRunner.Run("dotnet", []string{assembly})
                 Assert.Equal(0, result.ExitCode)
                 Assert.Equal(string.Empty, result.Stderr)
@@ -99,7 +97,7 @@ public class Holder {
                 AssertClean(printed)
             },
             verifyAssembly: (assembly string) -> {
-                VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
                 let result = ProcessRunner.Run("dotnet", []string{assembly})
                 Assert.Equal(0, result.ExitCode)
                 Assert.Equal(string.Empty, result.Stderr)
@@ -386,21 +384,6 @@ public class Holder {
                     .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
             )
             return compilation
-        }
-
-        internal func VerifyStrictIL(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory
-                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                .ToArray()
-            Assert.NotEmpty(references)
-            for reference in references {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
         }
     }
 }

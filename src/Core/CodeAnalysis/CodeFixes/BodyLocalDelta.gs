@@ -198,11 +198,11 @@ internal shared class BodyLocalDelta {
             return BodyLocalResult("the body is not the body of one function or method")
         }
         let options = baseline.EffectiveOptions
-        if function.IsPInvoke ||
+        if function.IsExtern ||
             function.NullableSequenceSpecialization != NullableSequenceSpecializationKind.None ||
             function.IsReturnTypeInferred {
             return BodyLocalResult(
-                "the member is a P/Invoke stub, a nullable-sequence specialization or has an inferred return type"
+                "the member is an extern function, a nullable-sequence specialization or has an inferred return type"
             )
         }
         if owner != nil && declarations.LatestRichAnonymousObjectPlans.ContainsKey(owner) {

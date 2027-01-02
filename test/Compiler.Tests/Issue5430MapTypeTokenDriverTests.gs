@@ -1,6 +1,7 @@
 package GSharp.Compiler.Tests
 
 import GSharp.Compiler
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -131,12 +132,8 @@ let tree Expression[Func[map[string,int32]]] = () -> map[string,int32]{"key":7}
             Assert.NotEmpty(bytes)
             Assert.NotEmpty(refBytes)
             Assert.NotEmpty(pdbBytes)
-            let verify = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-            for path in references {
-                verify.Add("-r")
-                verify.Add(path)
-            }
-            let verified = Run(verify)
+            using let verify = IlVerifyCommand(image, references)
+            let verified = Run(verify.DotnetArguments)
             Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Output) + verified.Error)
             Assert.Empty(verified.Error)
             let executed = Run([]string{image})

@@ -28,7 +28,7 @@ public static class Api {
     public static string ArrayResult<T>(T value, Expression<Func<T, T[]>> f) => "func";
     public static string ArrayResult<T>(T value, Expression<Action<T>> f) => "action";
 }
-`, "NilGeneric7081")
+`, "NilGeneric7081", explicitReferences: explicitReferences)
         let program = fixture.Compile(`import System
 import NilGeneric7081
 Console.WriteLine(Api.H(Api.Platform(), x -> nil))
@@ -43,12 +43,7 @@ Console.WriteLine(Api.Plain[string]("a", x -> nil))
 Console.WriteLine(Api.ArrayResult(s, x -> x.ToString()))
 `, "GenericNilTreeTargets", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + api).ToArray())
         IlVerifier.Verify(program, []string{api})
-        Assert.Equal(
-            "func\nfunc\nfunc\naction\naction\naction\naction\naction\naction\n".ReplaceLineEndings(
-                Environment.NewLine
-            ),
-            fixture.Run(program)
-        )
+        Assert.Equal("func\nfunc\nfunc\naction\naction\naction\naction\naction\naction\n", fixture.Run(program))
     }
 
     @Theory
@@ -56,7 +51,7 @@ Console.WriteLine(Api.ArrayResult(s, x -> x.ToString()))
     @InlineData(true)
     func GenericNilLambdaProbeDoesNotRequireRecoveredTypeArguments(explicitReferences bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let api = fixture.CompileCSharp(`#nullable disable
+        const contract = `#nullable disable
 using System;
 using System.Linq.Expressions;
 namespace NilGeneric7091;
@@ -64,14 +59,19 @@ public static class Api {
     public static string H<T>(T value, Expression<Func<T, T>> f) => "func";
     public static string H<T>(T value, Expression<Action<T>> f) => "action";
 }
-`, "NilGeneric7091")
+`
+        let api = if explicitReferences {
+            fixture.CompileCSharpAgainst(contract, "NilGeneric7091", ReferenceClosure.RefPackAssemblies())
+        } else {
+            fixture.CompileCSharp(contract, "NilGeneric7091")
+        }
         let program = fixture.Compile(`import System
 import NilGeneric7091
 func W[T](w T) string -> Api.H(w, x -> nil)
 Console.WriteLine(W("a"))
 `, "GenericNilLambdaProbe", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + api).ToArray())
         IlVerifier.Verify(program, []string{api})
-        Assert.Equal("action" + Environment.NewLine, fixture.Run(program))
+        Assert.Equal("action\n", fixture.Run(program))
     }
 
     @Fact

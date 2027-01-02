@@ -1563,6 +1563,10 @@ internal partial class ExpressionBinder {
                         return arrayMethodGroup
                     }
                     return BindExtensionMethodGroupOrError(receiver, ne, receiverSyntax, receiverStart)
+                } else if receiver != nil &&
+                    receiver.Type is DelegateTypeSymbol sourceDelegate &&
+                    ne.IdentifierToken.ValueText == "Invoke" {
+                    return BindSourceDelegateInvokeGroup(receiver, sourceDelegate, ne)
                 } else if receiver != nil && receiver.Type is TypeParameterSymbol tpRecv {
                     // Issue #1235: a value whose static type is a type parameter
                     // constrained to a class (or interface) exposes that
@@ -1585,6 +1589,26 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
         }
+    }
+
+    /// Binds `value.Invoke` on a source-declared delegate as a method group over the value (issue #7283).
+    /// A source delegate has no CLR type at bind time, so reflection cannot find the method.
+    /// As in C#, the new delegate's target is the delegate value at the time of the reference.
+    private func BindSourceDelegateInvokeGroup(
+        receiver BoundExpression,
+        delegateType DelegateTypeSymbol,
+        name NameExpressionSyntax
+    ) BoundExpression {
+        let invoke = FunctionSymbol(
+            "Invoke",
+            delegateType.Parameters,
+            delegateType.ReturnType,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public,
+            receiverType: cast[TypeSymbol?](delegateType)
+        ){IsSourceDelegateInvoke = true}
+        return BoundMethodGroupExpression(name, receiver, invoke, delegateType.EquivalentFunctionType)
     }
 
     private func TryBindNullableInstanceMember(
@@ -1925,7 +1949,7 @@ internal partial class ExpressionBinder {
         if propertyType is not StructSymbol targetStruct {
             return false
         }
-        if compoundSyntax.IsIncrementDecrement && !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
+        if !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
             return false
         }
         let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(compoundSyntax.OperatorToken.Kind)
@@ -2205,9 +2229,8 @@ internal partial class ExpressionBinder {
                 HasWritableOrEventUnderlyingMember(narrowedReceiver, tpIface, memberName, kind, compoundSyntax) {
                 return true
             }
-            let tpImportedConstraint TypeSymbol? = tpSym.ClrInterfaceConstraint ?? tpSym.ClassConstraint
+            let tpImportedConstraint TypeSymbol? = tpSym.ClrInterfaceConstraint ?? tpSym.ImportedClassConstraint
             if tpImportedConstraint != nil &&
-                !(tpImportedConstraint is StructSymbol) &&
                 MemberLookupHandleQueries.GetReflectionTypeOrNull(
                     tpImportedConstraint,
                     $scope.References,
@@ -12628,7 +12651,7 @@ internal partial class ExpressionBinder {
                 return ApplyMemberNarrowing(BoundPropertyAccessExpression(nil, receiver, propDeclaringType, prop))
             }
         }
-        let importedClassConstraint TypeSymbol? = tpRecv.ClassConstraint
+        let importedClassConstraint TypeSymbol? = tpRecv.ImportedClassConstraint
         let importedClass Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
             importedClassConstraint,
             $scope.References,

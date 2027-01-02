@@ -277,7 +277,7 @@ public static class Probe {
                     "forwarded|forwarded|forwarded",
                     Path.Combine(directory, "Library.dll")
                 )
-                Issue5581ExpandedParamsNullElementsTests.AssertStrictIl(Path.Combine(directory, "Library.dll"))
+                StrictIlVerifier.Verify(Path.Combine(directory, "Library.dll"))
                 Assert.Contains("Sink(node Node?)", printed)
                 Assert.DoesNotContain("!!", printed)
             },

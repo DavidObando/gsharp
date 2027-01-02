@@ -19,10 +19,16 @@ internal shared class ReadonlyReceiverDiagnostics {
         diagnostics ImmutableArray[Diagnostic].Builder
     ) {
         let bag = DiagnosticBag()
-        let effects = ReceiverEffects(bodies)
+        let effects = ReceiverEffects(bodies, false)
+        let copyEffects = ReceiverEffects(bodies, true)
         let locations = HashSet[(TextLocation, string)]()
         for (fn, body) in bodies {
             CallWalker(effects, bag, locations, fn).VisitStatement(body.PreEmitAnalysisBody ?? body)
+            if fn.ThisParameter is {} receiver &&
+                RefCapabilities.IsImplicitThisParameter(receiver) &&
+                receiver.Type is StructSymbol{IsClass: false} {
+                ClosureFinder(receiver, copyEffects, bag, locations).VisitStatement(body.PreEmitAnalysisBody ?? body)
+            }
         }
         CallWalker(effects, bag, locations, nil).VisitStatement(entry.PreEmitAnalysisBody ?? entry)
         diagnostics.AddRange(
@@ -63,6 +69,9 @@ internal shared class ReadonlyReceiverDiagnostics {
             "System.Range" or
             "System.Text.Rune"
     }
+
+    private func CannotAssignReceiver(method MethodInfo) bool -> RefCapabilities.IsReadOnlyMethod(method) ||
+        ByteStringTypes.IsImmutableReceiver(method.DeclaringType)
 
     // These are warning exceptions, not evidence that an implementation leaves its receiver unchanged.
     private func IsExemptInterface(type Type) bool {
@@ -132,7 +141,8 @@ internal shared class ReadonlyReceiverDiagnostics {
         return false
     }
 
-    private class ReceiverEffects(bodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement]) {
+    // `onCopy` summarizes writes that a shallow copy of the receiver loses (issue #7344).
+    private class ReceiverEffects(bodies IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement], onCopy bool) {
         private let summaries Dictionary[FunctionSymbol, EffectWalker] = Dictionary[FunctionSymbol, EffectWalker]()
 
         internal func Get(method FunctionSymbol) ReceiverEffect {
@@ -162,7 +172,7 @@ internal shared class ReadonlyReceiverDiagnostics {
                     continue
                 }
                 if !summaries.TryGetValue(definition, out var summary) {
-                    summary = EffectWalker(receiver)
+                    summary = EffectWalker(receiver, onCopy)
                     summary.VisitStatement(body.PreEmitAnalysisBody ?? body)
                     summaries.Add(definition, summary)
                 }
@@ -208,7 +218,7 @@ internal shared class ReadonlyReceiverDiagnostics {
         }
     }
 
-    private class EffectWalker(receiver ParameterSymbol) : ReceiverWalker {
+    private open class EffectWalker(receiver ParameterSymbol, onCopy bool) : ReceiverWalker {
         internal var Writes bool
         internal var Unknown bool
         internal let Callees List[FunctionSymbol] = List[FunctionSymbol]()
@@ -227,7 +237,9 @@ internal shared class ReadonlyReceiverDiagnostics {
                 case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: var owner}:
                 IsOwnStorage(owner)
                 case tuple is BoundTupleElementAccessExpression: IsOwnStorage(tuple.Receiver)
-                case index is BoundIndexExpression when index.Target.Type is ArrayTypeSymbol: IsOwnStorage(index.Target)
+                // A copy of the receiver shares each array with the original.
+                case index is BoundIndexExpression when !onCopy && index.Target.Type is ArrayTypeSymbol:
+                IsOwnStorage(index.Target)
                 case address is BoundAddressOfExpression: IsOwnStorage(address.Operand)
                 case reference is BoundManagedReferenceExpression: IsOwnStorage(reference.Location)
                 case dereference is BoundDereferenceExpression: IsOwnStorage(dereference.Operand)
@@ -235,7 +247,7 @@ internal shared class ReadonlyReceiverDiagnostics {
             }
         }
 
-        override func VisitExpression(node BoundExpression?) {
+        open override func VisitExpression(node BoundExpression?) {
             switch node {
                 case write is BoundAssignmentExpression: Writes |= write.Variable == receiver
                 case write is BoundFieldAssignmentExpression: Writes |=
@@ -247,7 +259,7 @@ internal shared class ReadonlyReceiverDiagnostics {
                         (if write.Target != nil { BoundVariableExpression(nil, write.Target) } else { nil })
                     if target != nil {
                         let original = OriginalReceiver(target)
-                        Writes |= (original.Type is ArrayTypeSymbol && IsOwnStorage(original)) ||
+                        Writes |= (!onCopy && original.Type is ArrayTypeSymbol && IsOwnStorage(original)) ||
                             (
                                 ExpressionBinder.TryGetFixedBufferFieldAccess(original, out var buffer) &&
                                     IsOwnStorage(buffer)
@@ -277,26 +289,95 @@ internal shared class ReadonlyReceiverDiagnostics {
                     Unknown = true
                 }
                 case change is BoundClrEventSubscriptionExpression when IsOwnStorage(change.Receiver): Unknown = true
-                case call is BoundUserInstanceCallExpression when IsOwnStorage(call.Receiver): Callees.Add(call.Method)
+                // A read stays legal in a closure, even if its getter writes.
+                case call is BoundUserInstanceCallExpression when IsOwnStorage(call.Receiver) &&
+                    !(onCopy && call.Syntax is IndexExpressionSyntax):
+                Callees.Add(call.Method)
                 case call is BoundImportedInstanceCallExpression when IsOwnStorage(call.Receiver):
-                Unknown |= !RefCapabilities.IsReadOnlyMethod(call.Method)
-                case property is BoundPropertyAccessExpression when !property.Property.IsAutoProperty &&
+                Unknown |= !CannotAssignReceiver(call.Method)
+                case property is BoundPropertyAccessExpression when !onCopy &&
+                    !property.Property.IsAutoProperty &&
                     property.Property.GetterSymbol is {} getter &&
                     IsOwnStorage(property.Receiver):
                 Callees.Add(getter)
                 case BoundClrPropertyAccessExpression{Member: PropertyInfo property, Receiver: var target} when
                 property.GetMethod is {} getter && IsOwnStorage(target):
-                Unknown |= !RefCapabilities.IsReadOnlyMethod(getter)
+                Unknown |= !CannotAssignReceiver(getter)
                 case indexer is BoundClrIndexExpression when indexer.Indexer.GetMethod is {} getter &&
                     IsOwnStorage(indexer.Target):
-                Unknown |= !RefCapabilities.IsReadOnlyMethod(getter)
+                Unknown |= !CannotAssignReceiver(getter)
                 case address is BoundAddressOfExpression when !address.IsReadOnly:
                 Unknown |= IsOwnStorage(address.Operand)
                 case reference is BoundManagedReferenceExpression when !reference.IsReadOnly:
                 Unknown |= IsOwnStorage(reference.Location)
                 default: { }
             }
+            Classified(node)
             base.VisitExpression(node)
+        }
+
+        /// Runs after one node's own receiver effect is recorded, before its children.
+        protected open func Classified(node BoundExpression?) { }
+    }
+
+    // Issue #7344: a closure over a struct method's `this` holds a copy, so its writes are lost.
+    private class ClosureFinder(
+        receiver ParameterSymbol,
+        effects ReceiverEffects,
+        diagnostics DiagnosticBag,
+        locations HashSet[(TextLocation, string)]
+    ) : BoundTreeWalker {
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                CopyWriteWalker(receiver, effects, diagnostics, locations).VisitStatement(literal.Body)
+                return
+            }
+            base.VisitExpression(node)
+        }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
+            CopyWriteWalker(receiver, effects, diagnostics, locations).VisitStatement(node.Literal.Body)
+        }
+
+        protected override func VisitGoStatement(node BoundGoStatement) {
+            CopyWriteWalker(receiver, effects, diagnostics, locations).VisitExpression(node.Expression)
+        }
+    }
+
+    // Walks code that runs on a copy of the receiver and reports each certain write.
+    private class CopyWriteWalker(
+        receiver ParameterSymbol,
+        effects ReceiverEffects,
+        diagnostics DiagnosticBag,
+        locations HashSet[(TextLocation, string)]
+    ) : EffectWalker(receiver, true) {
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                VisitStatement(literal.Body)
+                return
+            }
+            base.VisitExpression(node)
+        }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
+            VisitStatement(node.Literal.Body)
+        }
+
+        protected override func Classified(node BoundExpression?) {
+            // A field of an imported struct is a certain write, unlike its other members.
+            var writes = Writes || (Unknown && node is BoundClrPropertyAssignmentExpression{Member: FieldInfo})
+            for callee in Callees {
+                writes = writes || effects.Get(callee) == ReceiverEffect.Writes
+            }
+            Writes = false
+            Unknown = false
+            Callees.Clear()
+            if writes &&
+                node?.Syntax is {} syntax &&
+                syntax.Location.Text != nil &&
+                locations.Add((syntax.Location, "GS9012")) {
+                diagnostics.ReportStructReceiverCopyWrite(syntax.Location)
+            }
         }
     }
 
@@ -340,7 +421,7 @@ internal shared class ReadonlyReceiverDiagnostics {
 
         private func ImportedEffect(method MethodInfo) ReceiverEffect {
             // No member of a native slice assigns its own descriptor.
-            if RefCapabilities.IsReadOnlyMethod(method) ||
+            if CannotAssignReceiver(method) ||
                 NativeSliceTypes.IsDefinition(method.DeclaringType, out _) ||
                 (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) ||
                 (

@@ -454,10 +454,11 @@ internal partial class DeclarationBinder {
         ValidateUnscopedRefPlacement(function)
         // ADR-0086 / issue #727: when @DllImport is present and well-formed,
         // attach the resolved PInvokeMetadata so the emitter wires the
-        // ImplMap row and the body-binder skips body binding. If the user
-        // wrote `;` but no @DllImport, surface GS0325.
+        // ImplMap row and the body-binder skips body binding. A body-less
+        // runtime extern must also carry a recognized implementation attribute.
         let isPInvoke = PInvokeBinder.TryAttachPInvokeMetadata(function, syntax, Diagnostics)
-        if !isPInvoke && syntax.HasSemicolonBody {
+        let hasUnsafeAccessor = UnsafeAccessorBinder.TryMarkUnsafeAccessor(function, syntax, Diagnostics)
+        if !isPInvoke && !hasUnsafeAccessor && syntax.HasSemicolonBody {
             Diagnostics.ReportSemicolonBodyRequiresDllImport(syntax.Identifier.Location, function.Name)
         }
         let functions = ImmutableArray.Create(function)
@@ -1068,19 +1069,23 @@ internal partial class DeclarationBinder {
         } else {
             declaringType.Definition ?? declaringType
         }
+        // Issue #7282: as in C#, `S?` also names the struct `S` here. The signature keeps `S?`.
         let sourceOwner StructSymbol? = TryGetSamePackageOwner(sourceType, $package)
         let targetOwner = TryGetSamePackageOwner(targetType, $package)
+        let liftedSourceOwner = TryGetSamePackageOwner(sourceType.UnwrapAnyNullability(), $package)
+        let liftedTargetOwner = TryGetSamePackageOwner(targetType.UnwrapAnyNullability(), $package)
         let owner StructSymbol? = if declaringDefinition != nil {
             (
-                if object.ReferenceEquals(sourceOwner, declaringDefinition) ||
-                    object.ReferenceEquals(targetOwner, declaringDefinition) {
+                if object.ReferenceEquals(liftedSourceOwner, declaringDefinition) ||
+                    object.ReferenceEquals(liftedTargetOwner, declaringDefinition) {
                     declaringDefinition
                 } else {
                     default(StructSymbol?)
                 }
             )
         } else {
-            sourceOwner ?? targetOwner
+            // A free operator keeps its declaring type in metadata: `S?` counts only when no plain type does.
+            sourceOwner ?? targetOwner ?? liftedSourceOwner ?? liftedTargetOwner
         }
         if owner == nil {
             Diagnostics.ReportConversionOperatorMustInvolveEnclosingType(syntax.Identifier.Location)

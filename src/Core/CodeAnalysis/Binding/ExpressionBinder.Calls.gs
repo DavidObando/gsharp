@@ -1534,13 +1534,17 @@ internal partial class ExpressionBinder {
         return clrType
     }
 
+    /// Binds a call that no constructor of an imported type accepts as a conversion, or reports it.
+    /// @param memberMayFollow Whether the caller goes on with another member when this method returns false. A
+    /// `default` without a type fits every type, so it does not convert to the imported one then.
     private func FinishClrConstructorBindingFailure(
         syntax CallExpressionSyntax,
         typeName string,
         noApplicableOverload bool,
         boundArguments ImmutableArray[BoundExpression],
         @NotNullWhen(true) ref result BoundExpression?,
-        conversionTarget TypeSymbol? = nil
+        conversionTarget TypeSymbol? = nil,
+        memberMayFollow bool = false
     ) bool {
         let constructedType = conversionTarget
         var conversionTarget = conversionTarget
@@ -1619,9 +1623,13 @@ internal partial class ExpressionBinder {
             // not-found/overload diagnostics rather than a new one.
             if ClassifyConversionOfWaitingArgument(boundArguments, conversionTarget) !=
             ClrOverloadResolution.ImplicitConversionKind.None ||
+                !memberMayFollow &&
+                ConvertsBareDefault(argument, conversionTarget) ||
                 argument.Type is {} sourceType &&
                 sourceType != TypeSymbol.Error &&
                 Conversion.Classify(sourceType, conversionTarget).Exists {
+                // The conversion uses the type, as in `OverloadResolver.BindCallExpression`.
+                reportObsoleteUseIfApplicable(syntax.Identifier.Location, conversionTarget, conversionTarget.Name)
                 result = conversions.BindConversion(
                     syntax.Arguments[0].Location,
                     argument,
@@ -1644,6 +1652,36 @@ internal partial class ExpressionBinder {
         ReportNoApplicableClrConstructor(syntax, typeName, constructedType, boundArguments)
         result = BoundErrorExpression(syntax)
         return true
+    }
+
+    /// Returns whether `T(x)` converts a `default` without a type to the imported type `T`. Such a `default`
+    /// converts to every type, so `T` decides: a constructor that takes an argument means that the call has too few of
+    /// them, also one whose signature names a type of an assembly that was not supplied. A G# struct can have a primary
+    /// constructor that is not in its metadata. `System.Void` has no constructor and no values either.
+    /// O(n) time in the number of constructors.
+    private func ConvertsBareDefault(argument BoundExpression, target TypeSymbol) bool {
+        return argument is BoundDefaultExpression &&
+            argument.Type == TypeSymbol.Error &&
+            target != TypeSymbol.Void &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+                target,
+                $scope.References,
+                out var clrType,
+                allowSymbolicErasure: true
+            ) &&
+            AccessibleClrConstructors(clrType).All(
+                (constructor ConstructorInfo) -> constructor.GetParameters().Length == 0
+            ) &&
+            !MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                clrType,
+                ".ctor",
+                isStatic: false,
+                $scope.References,
+                out _,
+                canAccessInternalsOf: CanAccessInternalsOf,
+                checkHierarchy: false
+            ) &&
+            !($scope.TryCreateSemanticAggregate(clrType, out var aggregate) && aggregate.HasPrimaryConstructor)
     }
 
     /// Issue #6933: reports that no constructor of an imported type accepts the arguments. The error is that of
@@ -2057,6 +2095,10 @@ internal partial class ExpressionBinder {
         result = nil
         noApplicableOverload = false
         boundArgumentsOnFailure = default(ImmutableArray[BoundExpression])
+        if binderCtx.ReportIncompatibleCoreUse?(syntax.Identifier.Location, clrType) == true {
+            result = BoundErrorExpression(syntax)
+            return true
+        }
         if clrType.IsAbstract || clrType.IsInterface {
             return false
         }

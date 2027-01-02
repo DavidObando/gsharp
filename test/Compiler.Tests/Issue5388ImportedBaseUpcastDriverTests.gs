@@ -4,6 +4,7 @@ import GSharp.Compiler
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.Tests
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import NominalConversion = GSharp.Core.CodeAnalysis.Binding.Conversion
@@ -1885,16 +1886,13 @@ namespace MultiControl {
     }
 
     private func VerifyResult(image string, contract string?)(Code int32, Bytes[]uint8, Error string) {
-        let arguments = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-        for path in RuntimeReferences() {
-            arguments.Add("-r")
-            arguments.Add(path)
-        }
+        let references = List[string](RuntimeReferences())
         if contract != nil {
-            arguments.Add("-r")
-            arguments.Add(contract)
+            references.Add(contract)
         }
-        return Run(arguments)
+        using let command = IlVerifyCommand(image, references)
+        output.WriteLine("ilverify " + string.Join(" ", command.Arguments))
+        return Run(command.DotnetArguments)
     }
 
     private func Run(arguments IEnumerable[string])(Code int32, Bytes[]uint8, Error string) {

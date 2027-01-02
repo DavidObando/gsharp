@@ -47,6 +47,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         assemblyName
     )
 
+    internal func ReportIncompatibleCoreLibrary(location TextLocation, library string) -> Report(
+        location,
+        DiagnosticDescriptors.IncompatibleCoreLibrary,
+        library,
+        "System.Private.CoreLib"
+    )
+
     /// Issue #2455: reports that a bare simple type name collides between two
     /// or more different top-level packages that are EACH visible via an
     /// explicit `import` somewhere in the compilation, so its identity
@@ -1174,6 +1181,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         parameterName string,
         refKindKeyword string
     ) -> Report(location, DiagnosticDescriptors.RefParameterCannotBeCaptured, parameterName, refKindKeyword)
+
+    /// GS9012 / issue #7344: a closure changes its copy of a struct method's receiver.
+    /// @param location The text location of the write.
+    func ReportStructReceiverCopyWrite(location TextLocation) -> Report(
+        location,
+        DiagnosticDescriptors.StructReceiverCopyWrite
+    )
 
     /// GS9011 / issue #4271: a `ref`/`var ref` LOCAL alias of the enclosing
     /// function was captured by a closure (lambda or local function). Like the
