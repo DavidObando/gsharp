@@ -35,6 +35,44 @@ func F() {}
         )
     }
 
+    /// Only the imports move: the document keeps its newlines and the text between the imports.
+    /// The imports are those of src/Core/CodeAnalysis/Symbols/SymbolPrinter.gs.
+    /// @param between The text between two imports.
+    /// @param after The text after the last import.
+    @Theory
+    @InlineData("\n", "\n")
+    @InlineData("\r\n", "\r\n")
+    @InlineData("\n", "")
+    @InlineData("\n\n", "\n")
+    @InlineData("\n// A comment.\n", "\n")
+    func SortImports_KeepsTheTextBetweenTheImports(between string, after string) {
+        let source = string.Join(
+            between,
+            "import System.IO",
+            "import GSharp.Core.CodeAnalysis.Symbols.Display",
+            "import GSharp.Core.CodeAnalysis.Syntax",
+            "import GSharp.Core.IO",
+            "import System"
+        ) +
+            after
+        let expected = string.Join(
+            between,
+            "import GSharp.Core.CodeAnalysis.Symbols.Display",
+            "import GSharp.Core.CodeAnalysis.Syntax",
+            "import GSharp.Core.IO",
+            "import System",
+            "import System.IO"
+        ) +
+            after
+        let uri = DocumentUri.From("file:///SymbolPrinter.gs")!!
+        let start = Position(0, 0)
+        let sort = Assert.Single(
+            CodeActionComputer.ComputeCodeActions(uri, LanguageServerTestHelpers.Content(source), Range(start, start)),
+            (action CommandOrCodeAction) -> action.CodeAction.Title == "Sort imports"
+        )
+        Assert.Equal(expected, ApplyEdit(source, sort.CodeAction.Edit!!.Changes!![uri].Single()))
+    }
+
     @Fact
     func NullConditionalQuickFix_OfferedOnNullableMemberAccess() {
         // ADR-0099 / issue #730: GS0158 ("Cannot find member") on a `.` access whose receiver
