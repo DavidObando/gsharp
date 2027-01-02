@@ -444,6 +444,12 @@ internal partial class DeclarationBinder {
                     PInvokeBinder.BindFunctionReturnMarshalAs(methodSymbol, Diagnostics)
                     ValidateUnscopedRefPlacement(methodSymbol)
                 }
+                UnsafeAccessorBinder.TryMarkUnsafeAccessor(
+                    methodSymbol,
+                    methodSyntax,
+                    Diagnostics,
+                    isInterfaceMember: true
+                )
                 // ADR-0085: reject `open` / `override` modifiers on interface
                 // members — these are tracked as deferred follow-ups (GS0321).
                 // The parser does not currently accept them on interface method

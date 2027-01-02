@@ -97,7 +97,7 @@ internal class IndependentMethodBody {
 
     shared {
         /// Unknown nodes stay on the coordinator. This proof excludes token-producing operations and shared synthesis.
-        func CanPrepare(function FunctionSymbol, body BoundBlockStatement) bool -> !function.IsPInvoke &&
+        func CanPrepare(function FunctionSymbol, body BoundBlockStatement) bool -> !function.IsExtern &&
             !function.IsAbstract &&
             !function.IsAsyncOrSuspending &&
             function.StateMachineType == nil &&

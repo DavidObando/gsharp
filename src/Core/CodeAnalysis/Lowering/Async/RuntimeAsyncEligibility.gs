@@ -82,7 +82,7 @@ internal shared class RuntimeAsyncEligibility {
         if !function.IsAsync || function.IsSuspending || function.IsAsyncVoid {
             return false
         }
-        if function.IsAbstract || function.IsPInvoke {
+        if function.IsAbstract || function.IsExtern {
             return false
         }
         if function.ReturnRefKind != RefKind.None || TypeSymbol.IsByRefLike(function.Type) {

@@ -439,19 +439,28 @@ partial class DeclarationBinder {
                     ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
                 }
                 ValidateUnscopedRefPlacement(methodSymbol)
+                let hasUnsafeAccessor = UnsafeAccessorBinder.TryMarkUnsafeAccessor(
+                    methodSymbol,
+                    methodSyntax,
+                    Diagnostics
+                )
                 if methodSyntax.HasSemicolonBody {
                     if isStatic {
-                        Diagnostics.ReportSemicolonBodyRequiresDllImport(
-                            methodSyntax.Identifier.Location,
-                            methodSymbol.Name
-                        )
+                        if !hasUnsafeAccessor {
+                            Diagnostics.ReportSemicolonBodyRequiresDllImport(
+                                methodSyntax.Identifier.Location,
+                                methodSymbol.Name
+                            )
+                        }
                     } else {
                         methodSymbol.IsAbstract = true
-                        Diagnostics.ReportAbstractMethodRequiresOpenClass(
-                            methodSyntax.Identifier.Location,
-                            methodName,
-                            structSymbol.Name
-                        )
+                        if !hasUnsafeAccessor {
+                            Diagnostics.ReportAbstractMethodRequiresOpenClass(
+                                methodSyntax.Identifier.Location,
+                                methodName,
+                                structSymbol.Name
+                            )
+                        }
                     }
                 }
                 for existingMethod in existingMethods {

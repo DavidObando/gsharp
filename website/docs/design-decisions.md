@@ -260,6 +260,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0221](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0221-iterative-source-declaration-dependencies.md) | Accepted | Iterative source declaration dependencies | Splits source declaration scheduling into header, member, and usage-validation phases to avoid deep recursive dependency resolution. |
 | [0223](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0223-compiler-as-library-surface.md) | Accepted | Compiler-as-library surface for `GSharp.Core` | Exposes public entry-point and internal-error diagnostics, adds hermetic reference sets (`ReferenceResolver.ForReferencePack`), and defines packaging, runtime discovery, and thread-safety contracts. |
 | [0227](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0227-code-fixes-and-transformation-backend.md) | Accepted | Code fixes, span-edit transformation backend, and diagnostic-delta gate | Adds `GSharp.Core.CodeAnalysis.CodeFixes` with a deterministic span-edit engine and diagnostic-delta verification gate. |
+| [0248](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0248-unsafe-accessor-externs.md) | Proposed | Runtime-implemented `UnsafeAccessor` declarations | Defines platform-identity recognition and bodyless extern emission for static `@UnsafeAccessor` functions, separate from P/Invoke. |
 
 ## Language server, analyzers, and migration
 

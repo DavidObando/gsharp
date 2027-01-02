@@ -454,10 +454,11 @@ internal partial class DeclarationBinder {
         ValidateUnscopedRefPlacement(function)
         // ADR-0086 / issue #727: when @DllImport is present and well-formed,
         // attach the resolved PInvokeMetadata so the emitter wires the
-        // ImplMap row and the body-binder skips body binding. If the user
-        // wrote `;` but no @DllImport, surface GS0325.
+        // ImplMap row and the body-binder skips body binding. A body-less
+        // runtime extern must also carry a recognized implementation attribute.
         let isPInvoke = PInvokeBinder.TryAttachPInvokeMetadata(function, syntax, Diagnostics)
-        if !isPInvoke && syntax.HasSemicolonBody {
+        let hasUnsafeAccessor = UnsafeAccessorBinder.TryMarkUnsafeAccessor(function, syntax, Diagnostics)
+        if !isPInvoke && !hasUnsafeAccessor && syntax.HasSemicolonBody {
             Diagnostics.ReportSemicolonBodyRequiresDllImport(syntax.Identifier.Location, function.Name)
         }
         let functions = ImmutableArray.Create(function)
