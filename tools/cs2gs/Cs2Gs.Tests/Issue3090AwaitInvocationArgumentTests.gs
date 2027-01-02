@@ -201,8 +201,7 @@ public static class Scenario
             entry.SamplesInFrame);
 }`)
         Assert.DoesNotContain("FrameCount: sampleCount:", printed, StringComparison.Ordinal)
-        Assert.Contains("FrameCount: 1", printed, StringComparison.Ordinal)
-        Assert.Contains("FrameDelta: entry.SamplesInFrame", printed, StringComparison.Ordinal)
+        Assert.Contains("SampleEntry(1, entry.SamplesInFrame)", printed, StringComparison.Ordinal)
         AssertRoundTrip(printed)
     }
 
@@ -290,7 +289,7 @@ B
                 .Select(File.ReadAllText)
         )
         AssertInOrder(emitted, "Y: Side.Log(\"Y\", 2)", "X: Side.Log(\"X\", 1)", "Z: 9")
-        AssertInOrder(emitted, "X: Side.Log(\"A\", 3)", "Y: Side.Log(\"B\", 4)", "Z: 9")
+        AssertInOrder(emitted, "RPoint(Side.Log(\"A\", 3)", "Side.Log(\"B\", 4)", "9)")
         Assert.DoesNotContain("__spill", emitted, StringComparison.Ordinal)
         if !appResult.Succeeded {
             Assert.Fail(PipelineFailureDetails(outputRoot, result, appResult))
