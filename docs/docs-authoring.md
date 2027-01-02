@@ -112,7 +112,7 @@ Do not hard-code the deployed `/gsharp/` prefix in internal links. Preserve docu
 
 `website/docs` is development documentation at `/docs/next`. The first entry in `versions.json` is the default released snapshot at `/docs`; older snapshots retain their versioned paths.
 
-When refreshing a release, use the source from its actual Git tag, not a wholesale copy of unreleased main. The 0.6 snapshot is based on `v0.6.385` (`40de9b0da6b557f2142a729d6a7b31985286dec6`), with reviewed editorial corrections. The 0.4 snapshot remains based on `v0.4.591`. Update the advertised package in `src/data/release.json`, the matching installation instructions, and the public-installation checks together. Historical versions must retain their own syntax and commands.
+When refreshing a release, use the source from its actual Git tag, not a wholesale copy of unreleased main. The 0.7 snapshot is based on `v0.7.78` (`5dc34fa294a939465e5a90687bd90c52d87546ab`), with reviewed editorial corrections. The 0.4 snapshot remains based on `v0.4.591`. Update the advertised package in `src/data/release.json`, the matching installation instructions, and the public-installation checks together. Historical versions must retain their own syntax and commands.
 
 The original Trail editor captures remain historical 0.4.591 evidence. Preserve the image bytes and provenance; distinguish the extension version, application SDK and .NET SDK. Verify new downloads independently with the published SDK instead of relabeling screenshots.
 
