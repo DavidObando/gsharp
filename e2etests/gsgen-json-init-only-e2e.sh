@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Issue #7304: a generated JSON context sets init-only properties and
-# positional data class parameters through '@UnsafeAccessor' functions.
+# positional data class parameters through '@UnsafeAccessor' functions (#7304, #7420).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,8 +39,22 @@ class InitOnly {
 
 data class Positional(Name string, Count int32)
 
+// An init-only slice with nullable elements, alone and beside a sibling that differs only in element nullability (#7420).
+class LoneSlice {
+    prop A []string? { get; init; }
+}
+
+class MixedSlices {
+    prop A []string? { get; init; }
+    prop B []string { get; init; }
+    prop C []?object? { get; init; }
+    prop D []?string? { get; init; }
+}
+
 @JsonSerializable(typeof(InitOnly))
 @JsonSerializable(typeof(Positional))
+@JsonSerializable(typeof(LoneSlice))
+@JsonSerializable(typeof(MixedSlices))
 partial class ReproContext : JsonSerializerContext {
 }
 
@@ -56,11 +70,20 @@ func Main() {
     Console.WriteLine(positionalJson)
     let positionalBack = JsonSerializer.Deserialize("{\"Name\":\"d\",\"Count\":4}", positionalInfo)!!
     Console.WriteLine("${positionalBack.Name}|${positionalBack.Count}")
+
+    let loneInfo = ReproContext.Default.LoneSlice
+    Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize("{\"A\":[null,\"x\"]}", loneInfo)!!, loneInfo))
+
+    let mixedInfo = ReproContext.Default.MixedSlices
+    let mixed = "{\"A\":[null],\"B\":[\"b\"],\"C\":[null],\"D\":[null]}"
+    Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize(mixed, mixedInfo)!!, mixedInfo))
 }
 SOURCE
 
 build=$(dotnet build InitOnly.gsproj -c Release -v:q 2>&1) || { printf '%s\n' "$build"; exit 1; }
 output=$(dotnet run --project InitOnly.gsproj -c Release --no-build --no-restore)
 expected='{"Name":"a","Count":1}'$'\n''b|2'$'\n''{"Name":"c","Count":3}'$'\n''d|4'
+expected+=$'\n''{"A":[null,"x"]}'
+expected+=$'\n''{"A":[null],"B":["b"],"C":[null],"D":[null]}'
 [[ "$output" == "$expected" ]] || { printf 'Unexpected JSON output:\n%s\n' "$output"; exit 1; }
 echo 'Generated JSON context round-tripped init-only properties and positional data class parameters.'

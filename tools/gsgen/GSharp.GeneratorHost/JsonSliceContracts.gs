@@ -75,7 +75,33 @@ internal class JsonSliceContracts {
                 let argument = SyntaxFactory.ParseTypeName(array.ElementType.ToDisplayString(typeFormat) + "[]")
                 edits[infoName.TypeArgumentList.Arguments[0]] = argument
                 edits[callName.TypeArgumentList.Arguments[0]] = argument
+                this.AdaptAccessor(model, initializer, method.TypeArguments[0], argument)
                 return
+            }
+        }
+    }
+
+    // An init-only member is set by a call to a generated '@UnsafeAccessor' function, not by an assignment (#7420).
+    // The setter passes it the adapted value, so its parameter takes the member's element type too.
+    private func AdaptAccessor(
+        model SemanticModel,
+        initializer InitializerExpressionSyntax,
+        erased ITypeSymbol,
+        argument TypeSyntax
+    ) {
+        for entry in initializer.Expressions.OfType[AssignmentExpressionSyntax]() {
+            if entry.Left is IdentifierNameSyntax name &&
+                name.Identifier.ValueText == "Setter" &&
+                entry.Right is LambdaExpressionSyntax lambda &&
+                lambda.ExpressionBody is InvocationExpressionSyntax call &&
+                model.GetSymbolInfo(call).Symbol is IMethodSymbol accessor &&
+                accessor.IsExtern &&
+                accessor.Parameters.Length == 2 &&
+                SymbolEqualityComparer.Default.Equals(accessor.Parameters[1].Type, erased) &&
+                accessor.Parameters[1].DeclaringSyntaxReferences.Length == 1 &&
+                accessor.Parameters[1].DeclaringSyntaxReferences[0].GetSyntax() is ParameterSyntax parameter &&
+                parameter.Type?.DescendantNodesAndSelf().OfType[ArrayTypeSyntax]().FirstOrDefault() is {} array {
+                edits[array] = argument
             }
         }
     }
