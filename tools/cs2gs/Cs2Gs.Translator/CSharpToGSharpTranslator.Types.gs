@@ -796,11 +796,20 @@ partial class CSharpToGSharpTranslator {
                 !TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.SyntaxDispatch).IsReferenceType {
                 return false
             }
-            return GetLambdaResultExpressions(lambda).Any(
-                (result ExpressionSyntax) -> NullabilityImportAdapter.IsDeclaredNullable(
-                    this.effectiveTypes.GetExpressionType(result).StructuralProjectedRoslynType
+            return GetLambdaResultExpressions(lambda).Any(this.SelectorResultMayBeNull)
+        }
+
+        // A null test keeps a guarded read non-null, also when the read is one arm of a conditional.
+        private func SelectorResultMayBeNull(result ExpressionSyntax) bool -> switch Unparenthesize(result) {
+            case conditional is ConditionalExpressionSyntax: this.SelectorResultMayBeNull(conditional.WhenTrue) ||
+                this.SelectorResultMayBeNull(conditional.WhenFalse)
+            default: NullabilityImportAdapter.IsDeclaredNullable(
+                this.effectiveTypes.GetExpressionType(result).StructuralProjectedRoslynType
+            ) &&
+                !this.IsDominatedByNullCheckGuard(
+                    Unparenthesize(result),
+                    this.context.GetSymbolInfo(Unparenthesize(result)).Symbol
                 )
-            )
         }
 
         // Whether gsc infers the type arguments of the call that receives this lambda.

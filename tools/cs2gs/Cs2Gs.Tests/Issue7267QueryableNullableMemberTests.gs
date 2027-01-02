@@ -45,4 +45,39 @@ public static class Demo {
         Assert.DoesNotContain("return x.f!!", translated)
         Assert.DoesNotContain("return x.n!!", translated)
     }
+
+    /// A guarded arm keeps the selector result non-null.
+    @Theory
+    @InlineData(`names.Select(x => x.n != null ? x.n : "z")`)
+    @InlineData(`names.Select(x => x.n == null ? "z" : x.n)`)
+    @InlineData(`names.Select(x => x.n ?? "z")`)
+    @InlineData(`names.Select(x => { if (x.n == null) return "z"; return x.n; })`)
+    @InlineData(`names.Select(x => x.n!)`)
+    @InlineData(`names.Select(x => (string)x.n)`)
+    func AGuardedSelectorResultStaysNonNull(query string) {
+        // A block body is not legal in an expression tree.
+        let receiver = if query.Contains("{") { "names.AsEnumerable()" } else { "names" }
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System;
+using System.Linq;
+class P {
+    public string N { get; set; }
+    public P Q { get; set; }
+}
+public static class Demo {
+    public static string Run() {
+        var ps = new[] { new P { Q = new P { N = "ab" } }, new P { Q = new P { N = "c" } } }.AsQueryable();
+        var names = from p in ps let n = p.Q == null ? null : p.Q.N select new { p.Q, n };
+        var log = "";
+        foreach (var v in QUERY) log += v.Length;
+        return log;
+    }
+}
+`.Replace(
+            "QUERY",
+            query.Replace("names.", receiver + ".")
+        ), expectedOutput: "21", referenceQueryable: true, strictIl: false)
+        Assert.DoesNotContain(" string? {", translated)
+    }
 }
