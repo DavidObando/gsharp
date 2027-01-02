@@ -108,6 +108,127 @@ namespace Demo
         )
     }
 
+    /// Issue #7381: a checked cast to a `uint` enum accepts the C# uint range, and
+    /// throws outside it.
+    @Fact
+    func CheckedCastToUintEnum_AcceptsTheUintRangeAndThrowsOutsideIt() {
+        const Source = `
+using System;
+
+namespace Demo
+{
+    public enum U : uint { One = 1, High = 4000000000U }
+    public enum Other : uint { High = 4000000000U }
+    public enum Signed { Negative = -1, Positive = 1 }
+
+    public static class C
+    {
+        private const U Stored = checked((U)4000000000L);
+
+        private static void Show(Func<U> producer)
+        {
+            try { Console.WriteLine(unchecked((long)(uint)producer())); }
+            catch (OverflowException) { Console.WriteLine("overflow"); }
+        }
+
+        public static void Run()
+        {
+            long large = 4000000000L;
+            uint unsigned = 4000000000U;
+            double real = 4000000000d;
+            ulong tooLarge = 5000000000UL;
+            int negative = -1;
+            Signed signed = Signed.Negative;
+            long? some = large;
+            long? none = null;
+            Show(() => checked((U)4000000000L));
+            Show(() => Stored);
+            Show(() => checked((U)large));
+            Show(() => checked((U)unsigned));
+            Show(() => checked((U)real));
+            Show(() => checked((U)Other.High));
+            Show(() => checked((U)Signed.Positive));
+            Show(() => checked((U)1));
+            Show(() => checked((U)tooLarge));
+            Show(() => checked((U)negative));
+            Show(() => checked((U)signed));
+            object boxed = U.High;
+            Show(() => checked((U)boxed));
+            System.Linq.Expressions.Expression<Func<int, U>> tree = x => checked((U)x);
+            Show(() => tree.Compile()(1));
+            Show(() => tree.Compile()(-1));
+            System.Linq.Expressions.Expression<Func<long, U?>> toNullable = x => checked((U?)x);
+            Show(() => toNullable.Compile()(4000000000L).Value);
+            Show(() => toNullable.Compile()(-1L).Value);
+            checked
+            {
+                U? lifted = (U?)some;
+                U? empty = (U?)none;
+                Console.WriteLine(unchecked((long)(uint)lifted.Value));
+                Console.WriteLine(empty.HasValue);
+                Console.WriteLine(unchecked((long)(uint)(U)some));
+            }
+        }
+    }
+}
+`
+        let printed = TranslateAndValidate(Source)
+        let stdout = CompileAndRun(printed, "C.Run()")
+        Assert.Equal(
+            "4000000000\n4000000000\n4000000000\n4000000000\n4000000000\n4000000000\n1\n1\n" +
+                "overflow\noverflow\noverflow\n4000000000\n1\noverflow\n4000000000\noverflow\n4000000000\nFalse\n4000000000",
+            stdout.Replace("\r\n", "\n").Trim()
+        )
+    }
+
+    /// Issue #7381: with `CheckForOverflowUnderflow`, a lambda or local function keeps
+    /// the overflow context of the C# block around it.
+    @Fact
+    func CastToUintEnum_InAnOverflowCheckedProject_KeepsTheContextOfEachLambda() {
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Snippet.cs", `
+using System;
+
+namespace Demo
+{
+    public enum U : uint { One = 1 }
+
+    public static class C
+    {
+        private static void Show(Func<U> producer)
+        {
+            try { Console.WriteLine(unchecked((long)(uint)producer())); }
+            catch (OverflowException) { Console.WriteLine("overflow"); }
+        }
+
+        public static void Run()
+        {
+            long negative = -1L;
+            Show(() => (U)negative);
+            Show(unchecked(() => (U)negative));
+            unchecked
+            {
+                Show(() => (U)negative);
+                U Local() => (U)negative;
+                Show(Local);
+            }
+            checked
+            {
+                Show(() => (U)negative);
+            }
+        }
+    }
+}
+`)})
+        Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
+        let tree = Assert.Single(project.Documents).SemanticModel.SyntaxTree
+        let compilation = project.Compilation.WithOptions(project.Compilation.Options.WithOverflowChecks(true))
+        let document = LoadedDocument("Snippet.cs", tree, compilation.GetSemanticModel(tree))
+        let context = TranslationContext(compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let stdout = CompileAndRun(printed, "C.Run()")
+        Assert.Equal("overflow\n4294967295\n4294967295\n4294967295\noverflow", stdout.Replace("\r\n", "\n").Trim())
+    }
+
     @Fact
     func NullableUintEnumCast_ToNonNullable_WorksInExpressionTreesAndAfterNullTests() {
         const Source = `

@@ -9,6 +9,7 @@ import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import Microsoft.CodeAnalysis.Operations
+import System
 import System.Collections.Generic
 import System.Globalization
 import System.Linq
@@ -890,6 +891,26 @@ partial class CSharpToGSharpTranslator {
                     this.PreserveProjectChecked(this.ConvertNumericWidth(unsigned, width, to, location), source)
                 }
             }
+            // Issue #7381: a `uint` enum is stored as int32. A checked conversion must test
+            // the C# uint range first, and then keep the bits.
+            if EnumUnderlying(to) is {SpecialType: SpecialType.System_UInt32} unsignedTarget &&
+                (TryGetNumericKind(from, out _) || UnwrapNullable(from)?.TypeKind == TypeKind.Enum) &&
+                CanLeaveInt32Range(from) &&
+                EnumUnderlying(from)?.SpecialType != SpecialType.System_UInt32 &&
+                !this.IsInt32RangeConstant(source.Expression) &&
+                this.IsLexicallyChecked(source) &&
+                this.context.SemanticModel.GetOperation(source) is IConversionOperation{OperatorMethod: nil} {
+                // Only a nullable source needs a nullable intermediate. Its lifting is a
+                // block, which an expression tree cannot contain.
+                let width = if SymbolEqualityComparer.Default.Equals(from, UnwrapNullable(from)) ||
+                    SymbolEqualityComparer.Default.Equals(to, UnwrapNullable(to)) {
+                    unsignedTarget
+                } else {
+                    this.NullableOperatorType(unsignedTarget)
+                }
+                let ranged = CheckedExpression(this.ConvertNumericWidth(value, from, width, location), isChecked: true)
+                return CheckedExpression(this.ConvertNumericWidth(ranged, width, to, location), isChecked: false)
+            }
             let underlying = NarrowEnumUnderlying(to)
             if underlying == nil ||
                 SymbolEqualityComparer.Default.Equals(from, to) ||
@@ -908,6 +929,15 @@ partial class CSharpToGSharpTranslator {
                 this.ConvertNumericWidth(value, from, width, location)
             }
             return this.ConvertNumericWidth(narrowed, width, to, location)
+        }
+
+        private func IsInt32RangeConstant(expression ExpressionSyntax) bool {
+            let constant = this.context.SemanticModel.GetConstantValue(expression)
+            if !constant.HasValue || constant.Value == nil {
+                return false
+            }
+            let value = Convert.ToDouble(constant.Value, CultureInfo.InvariantCulture)
+            return value >= 0.0 && value <= float64(int32.MaxValue)
         }
 
         private func ConvertNumericWidth(
@@ -951,6 +981,22 @@ partial class CSharpToGSharpTranslator {
 
         private func IsInCheckedContext(source ExpressionSyntax) bool ->
         AuthoredCheckedContext(source) ?? this.context.Compilation.Options.CheckOverflow
+
+        // The C# overflow context. Unlike (cref:AuthoredCheckedContext), it reaches
+        // into lambdas and local functions, as C# does (issue #7381).
+        private func IsLexicallyChecked(source ExpressionSyntax) bool {
+            for node in source.Ancestors() {
+                switch node {
+                    case expression is CheckedExpressionSyntax {
+                        return expression.IsKind(SyntaxKind.CheckedExpression)
+                    }
+                    case statement is CheckedStatementSyntax {
+                        return statement.IsKind(SyntaxKind.CheckedStatement)
+                    }
+                }
+            }
+            return this.context.Compilation.Options.CheckOverflow
+        }
 
         private func HasImplicitCheckedContext(source ExpressionSyntax) bool ->
         this.context.Compilation.Options.CheckOverflow && AuthoredCheckedContext(source) == nil
@@ -1039,6 +1085,12 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 return nil
+            }
+
+            // Whether a value of [`type`](paramref) can be outside `0..int.MaxValue`.
+            private func CanLeaveInt32Range(type ITypeSymbol?) bool {
+                let kind = EnumUnderlying(type)?.SpecialType ?? UnwrapNullable(type)?.SpecialType
+                return kind is not(SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char)
             }
 
             private func NarrowEnumUnderlying(type ITypeSymbol?) ITypeSymbol? ->
