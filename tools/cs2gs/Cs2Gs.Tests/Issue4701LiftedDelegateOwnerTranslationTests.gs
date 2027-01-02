@@ -225,7 +225,7 @@ namespace Issue4758
             let contractsEmit = contractsCompilation.Emit(contractsImage)
             Assert.True(contractsEmit.Success, string.Join(Environment.NewLine, contractsEmit.Diagnostics))
             File.WriteAllBytes(contractsPath, contractsImage.ToArray())
-            AssertStrictIl(contractsPath, contractsPath)
+            StrictIlVerifier.VerifyWith(contractsPath, contractsPath)
             let references = CSharpProjectLoader
                 .RuntimeReferences()
                 .Append(MetadataReference.CreateFromFile(contractsPath))
@@ -241,7 +241,7 @@ namespace Issue4758
             let nativeEmit = project.Compilation.Emit(nativeImage)
             Assert.True(nativeEmit.Success, string.Join(Environment.NewLine, nativeEmit.Diagnostics))
             File.WriteAllBytes(nativePath, nativeImage.ToArray())
-            AssertStrictIl(nativePath, contractsPath)
+            StrictIlVerifier.VerifyWith(nativePath, contractsPath)
             let unit = Translate(project)
             let printed = GSharpPrinter.Print(unit)
             Assert.Contains("typeof(Owner_Callback[_])", printed, StringComparison.Ordinal)
@@ -263,7 +263,7 @@ namespace Issue4758
                 []string{contractsPath}
             )
             Assert.True(compiled.ExitCode == 0, compiled.Output + Environment.NewLine + printed)
-            AssertStrictIl(dllPath, contractsPath)
+            StrictIlVerifier.VerifyWith(dllPath, contractsPath)
             let _ = EmittedFixture.Load(contractsPath)
             let nativeAssembly = EmittedFixture.Load(nativePath)
             let nativeOwner = Assert.Single(
@@ -535,7 +535,7 @@ namespace Issue4759.External
                 Assert.True(consumerEmit.Success, string.Join(Environment.NewLine, consumerEmit.Diagnostics))
                 let consumerPath = Path.Combine(Path.GetDirectoryName(assemblyPath)!!, "Issue4759.External.dll")
                 File.WriteAllBytes(consumerPath, consumerImage.ToArray())
-                AssertStrictIl(consumerPath, namedAssemblyPath)
+                StrictIlVerifier.VerifyWith(consumerPath, namedAssemblyPath)
                 let loadedAssemblies = EmittedFixture.LoadTogether(namedAssemblyPath, consumerPath)
                 let externalDerived = Assert.Single(
                     loadedAssemblies[1].GetTypes(),
@@ -956,19 +956,6 @@ namespace Issue4701
             return Assert.IsAssignableFrom[Type](Assert.Single(marker.ConstructorArguments).Value)
         }
 
-        private func AssertStrictIl(assembly string, extraReferences ...string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory
-                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                .Concat(extraReferences) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
-        }
-
         private func AssertCompiled(unit CompilationUnit, nativeImage []uint8, assert(Assembly) -> void) {
             AssertCompiled(unit, nativeImage, (assembly Assembly, _ string) -> assert(assembly))
         }
@@ -983,7 +970,7 @@ namespace Issue4701
                 let assembly = Path.Combine(directory, "Delegates.dll")
                 let nativeAssembly = Path.Combine(directory, "Native.dll")
                 File.WriteAllBytes(nativeAssembly, nativeImage)
-                AssertStrictIl(nativeAssembly)
+                StrictIlVerifier.VerifyWith(nativeAssembly)
                 File.WriteAllText(source, printed)
                 let compiled = GscInvoker(compiler!!).Compile(
                     []string{source},
@@ -993,7 +980,7 @@ namespace Issue4701
                 )
                 Assert.True(compiled.ExitCode == 0, compiled.Output + Environment.NewLine + printed)
                 Assert.True(File.Exists(assembly), compiled.Output + Environment.NewLine + printed)
-                AssertStrictIl(assembly)
+                StrictIlVerifier.VerifyWith(assembly)
                 assert(EmittedFixture.Load(assembly), assembly)
             } finally {
                 Directory.Delete(directory, recursive: true)

@@ -85,7 +85,7 @@ open class Issue4612GenericStoreBridgeTests {
                 Path.Combine(directory, "Native.runtimeconfig.json"),
                 `{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}`
             )
-            AssertStrictIl(nativePath)
+            StrictIlVerifier.Verify(nativePath)
             let expected = Encoding.UTF8.GetBytes("True" + Environment.NewLine)
             Assert.Equal(expected, RunOutputBytes(nativePath))
             let compiler = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)
@@ -135,7 +135,7 @@ open class Issue4612GenericStoreBridgeTests {
             )
             Assert.True(compiled.ExitCode == 0, compiled.Output)
             Assert.Contains("GS0536", compiled.Output)
-            AssertStrictIl(target)
+            StrictIlVerifier.Verify(target)
             Assert.Equal(expected, RunOutputBytes(target))
         } finally {
             DeleteDirectory(directory)
@@ -191,7 +191,7 @@ static class P {
             source,
             verifyTranslation: (raw string) -> Assert.Equal(printed, raw),
             verifyAssembly: (assembly string) -> {
-                AssertStrictIl(assembly)
+                StrictIlVerifier.Verify(assembly)
                 Assert.Equal(Encoding.UTF8.GetBytes("True|True|1|1|2"), RunOutputBytes(assembly))
             }
         )
@@ -228,7 +228,7 @@ static class P {
             source,
             verifyTranslation: (raw string) -> Assert.Equal(printed, raw),
             verifyAssembly: (assembly string) -> {
-                AssertStrictIl(assembly)
+                StrictIlVerifier.Verify(assembly)
                 Assert.Equal(Encoding.UTF8.GetBytes("generic:False"), RunOutputBytes(assembly))
             }
         )
@@ -263,7 +263,7 @@ static class P {
             source,
             verifyTranslation: (raw string) -> Assert.Equal(printed, raw),
             verifyAssembly: (assembly string) -> {
-                AssertStrictIl(assembly)
+                StrictIlVerifier.Verify(assembly)
                 Assert.Equal(Encoding.UTF8.GetBytes("False"), RunOutputBytes(assembly))
             }
         )
@@ -307,7 +307,7 @@ static class P {
         LiteralConstructionRuntimeParity.AssertMatches(
             source,
             verifyAssembly: (assembly string) -> {
-                AssertStrictIl(assembly)
+                StrictIlVerifier.Verify(assembly)
                 Assert.Equal(Encoding.UTF8.GetBytes("False"), RunOutputBytes(assembly))
             }
         )
@@ -3396,19 +3396,6 @@ namespace Demo
         private func AssertProcess(result ProcessRunResult) {
             Assert.False(result.TimedOut, result.Output)
             Assert.True(result.ExitCode == 0, result.Output)
-        }
-
-        private func AssertStrictIl(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory
-                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                .ToArray()
-            Assert.NotEmpty(references)
-            for reference in references {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            AssertProcess(ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot))
         }
 
         private func RunOutputBytes(assembly string) []uint8 {

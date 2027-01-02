@@ -342,16 +342,7 @@ public class LocalFunctionHoistTranslationTests
             this.output.WriteLine(compiled.Output)
             Assert.False(compiled.TimedOut, compiled.Output)
             Assert.Equal(0, compiled.ExitCode)
-            let verifyArguments = List[string]{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}
-            for reference in references {
-                verifyArguments.Add("-r")
-                verifyArguments.Add(reference)
-            }
-            this.output.WriteLine("STRICT ILVerify: dotnet " + string.Join(" ", verifyArguments))
-            let verified = ProcessRunner.Run("dotnet", verifyArguments, IlVerifyRunner().RepoRoot)
-            this.output.WriteLine(verified.Output)
-            Assert.False(verified.TimedOut, verified.Output)
-            Assert.Equal(0, verified.ExitCode)
+            this.output.WriteLine(StrictIlVerifier.VerifyAgainst(image, references))
             Environment.SetEnvironmentVariable(GsharpTestProjectRunner.SourceRootEnvironmentVariable, root)
             for path in[]string{native, image} {
                 let assembly = EmittedFixture.Load(path)

@@ -3,12 +3,10 @@
 package Cs2Gs.Tests
 
 import Cs2Gs.CodeModel.Printing
-import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import System
 import System.Collections.Generic
-import System.IO
 import System.Linq
 import Xunit
 
@@ -102,7 +100,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL)
+        }, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Fact
@@ -221,7 +219,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL)
+        }, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Fact
@@ -341,7 +339,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL)
+        }, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Fact
@@ -435,7 +433,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL)
+        }, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Fact
@@ -524,7 +522,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL)
+        }, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Fact
@@ -554,7 +552,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL)
+        }, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Fact
@@ -592,7 +590,7 @@ public static class P
         Console.Write($"{joined}|{skipped}|{executed}|{string.Join(",", Log)}");
     }
 }
-`, verifyAssembly: VerifyStrictIL)
+`, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Fact
@@ -615,7 +613,7 @@ public static class P
         Console.Write(xs[0].Read());
     }
 }
-`, verifyAssembly: VerifyStrictIL)
+`, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     @Fact
@@ -655,7 +653,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL)
+        }, verifyAssembly: StrictIlVerifier.Verify)
     }
 
     shared {
@@ -670,20 +668,6 @@ public static class P
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
             return (GSharpPrinter.Print(unit), context.Diagnostics)
-        }
-
-        private func VerifyStrictIL(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            ) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
         }
     }
 }

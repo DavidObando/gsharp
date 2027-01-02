@@ -4,12 +4,11 @@
 
 package Cs2Gs.Tests
 
-import Cs2Gs.Pipeline
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
-import System.Collections.Generic
 import System.IO
+import System.Linq
 import Xunit
 
 /// Issue #6450: oblivious generic selector lambdas returning tuples whose
@@ -600,27 +599,13 @@ public static class P
 
     shared {
         private func VerifyStrictIL(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            ) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            if Path.GetDirectoryName(assembly) is {} assemblyDir {
-                for sibling in Directory.EnumerateFiles(assemblyDir, "*.dll") {
-                    let fileName = Path.GetFileName(sibling)
-                    if !string.Equals(sibling, assembly, StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(fileName, "Native.dll", StringComparison.OrdinalIgnoreCase) {
-                        arguments.Add("-r")
-                        arguments.Add(sibling)
-                    }
-                }
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
+            let siblings = Directory
+                .EnumerateFiles(Path.GetDirectoryName(assembly)!!, "*.dll")
+                .Where(
+                    (path string) -> !string.Equals(path, assembly, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(Path.GetFileName(path), "Native.dll", StringComparison.OrdinalIgnoreCase)
+                )
+            StrictIlVerifier.VerifyWith(assembly, siblings.ToArray())
         }
     }
 }

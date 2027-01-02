@@ -19,6 +19,7 @@ import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
 import System.Runtime.Loader
 import Xunit
+import Xunit.Sdk
 
 /// #4489: the self-migration ilverify stage ignores exactly one ilverify
 /// 10.0.8 false positive (upstream dotnet/runtime#134711), a
@@ -137,6 +138,21 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             let remaining = Assert.Single(brokenResult.Errors)
             Assert.Equal("StackUnderflow", remaining.Code)
             Assert.Equal("Demo.Outer+Inner::Broken()", remaining.Method)
+        } finally {
+            Directory.Delete(directory, recursive: true)
+        }
+    }
+
+    /// The strict verifier of the tests has no such rule, and reports the false positive. It runs only the tool of the
+    /// repository, so this is not part of the test above, which also accepts an installed ilverify.
+    @Fact
+    func StrictVerifier_ReportsFilterInFinallyUnderflow() {
+        let directory = NewDirectory()
+        try {
+            let clean = Path.Combine(directory, "Clean.dll")
+            File.WriteAllBytes(clean, CompileFixture())
+            let strict = Assert.ThrowsAny[XunitException](() -> StrictIlVerifier.Verify(clean))
+            Assert.Contains("[StackUnderflow]", strict.Message, StringComparison.Ordinal)
         } finally {
             Directory.Delete(directory, recursive: true)
         }

@@ -1390,7 +1390,7 @@ namespace Demo {
             (directory string, printed string, compiled ProcessRunResult) -> {
                 let library = Path.Combine(directory, "Library.dll")
                 AssertSuccessfulTarget(directory, compiled, expected, library)
-                AssertStrictIl(library)
+                StrictIlVerifier.VerifyWith(library)
                 let compact = Regex.Replace(printed, `\s+`, string.Empty)
                 Assert.Contains("Counter.Strict(List[string]{\"ok\"})", compact)
                 Assert.Contains("Counter.Nullable(cast[IEnumerable[string?]](List[string?]{nil,\"x\"}))", compact)
@@ -1983,20 +1983,7 @@ public static class P {
             Assert.DoesNotContain(": warning ", compiled.Output)
             let assembly = Path.Combine(directory, "Target.dll")
             AssertOutput(ProcessRunner.Run("dotnet", []string{assembly}), expected)
-            AssertStrictIl(assembly, references)
-        }
-
-        internal func AssertStrictIl(assembly string, additionalReferences ...string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory
-                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                .ToArray()
-            Assert.NotEmpty(references)
-            for reference in references.Concat(additionalReferences) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            AssertProcess(ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot))
+            StrictIlVerifier.VerifyWith(assembly, references)
         }
 
         internal func AssertOutput(result ProcessRunResult, expected string) {

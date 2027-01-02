@@ -4,6 +4,7 @@ import GSharp.Compiler
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.Tests
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
@@ -3963,21 +3964,17 @@ class Program {
     }
 
     private func Verify(image string, contract string?) {
-        let arguments = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-        for path in RuntimeReferences() {
-            arguments.Add("-r")
-            arguments.Add(path)
-        }
+        let references = List[string](RuntimeReferences())
         if contract != nil {
-            arguments.Add("-r")
-            arguments.Add(contract)
+            references.Add(contract)
         }
         let channelsRuntime = Path.Combine(Path.GetDirectoryName(image)!!, "Gsharp.Runtime.Channels.dll")
         if File.Exists(channelsRuntime) {
-            arguments.Add("-r")
-            arguments.Add(channelsRuntime)
+            references.Add(channelsRuntime)
         }
-        let verified = Run(arguments)
+        using let command = IlVerifyCommand(image, references)
+        output.WriteLine("ilverify " + string.Join(" ", command.Arguments))
+        let verified = Run(command.DotnetArguments)
         Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Bytes) + verified.Error)
         Assert.Empty(verified.Error)
     }
