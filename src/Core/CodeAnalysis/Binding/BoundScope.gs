@@ -109,7 +109,7 @@ partial class BoundScope {
             AttributeUseSiteInterceptors = GetBindingServices().AttributeUseSiteInterceptors,
             InterceptorIndex = GetBindingServices().InterceptorIndex,
             InterceptorsInitialized = GetBindingServices().InterceptorsInitialized,
-            AttributeUseSiteContexts = GetBindingServices().AttributeUseSiteContexts,
+            AttributeUseSiteContextTable = GetBindingServices().AttributeUseSiteContextTable,
             AttributeUseSiteAssemblyAttributes = GetBindingServices().AttributeUseSiteAssemblyAttributes,
             AttributeUseSiteModuleAttributes = GetBindingServices().AttributeUseSiteModuleAttributes,
             SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors,

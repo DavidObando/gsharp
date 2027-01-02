@@ -130,7 +130,7 @@ partial class Binder {
         probeServices.AttributeUseSiteInterceptors = services.AttributeUseSiteInterceptors
         probeServices.InterceptorIndex = services.InterceptorIndex
         probeServices.InterceptorsInitialized = services.InterceptorsInitialized
-        probeServices.AttributeUseSiteContexts = services.AttributeUseSiteContexts
+        probeServices.AttributeUseSiteContextTable = services.AttributeUseSiteContextTable
         probeServices.AttributeUseSiteAssemblyAttributes = services.AttributeUseSiteAssemblyAttributes
         probeServices.AttributeUseSiteModuleAttributes = services.AttributeUseSiteModuleAttributes
         probeServices.SpeculativeBodies = services.SpeculativeBodies
@@ -9349,13 +9349,15 @@ partial class Binder {
             binder
                 .binderCtx
                 .Services
-                .AttributeUseSiteContexts = CreateUseSiteContexts(
-                    structs,
-                    interfaces,
-                    functions,
-                    binder.$scope.GetDeclaredDelegates(),
-                    enums,
-                    variables
+                .AttributeUseSiteContextTable = Lazy[Dictionary[SyntaxNode, Symbol]](
+                    CreateUseSiteContexts(
+                        structs,
+                        interfaces,
+                        functions,
+                        binder.$scope.GetDeclaredDelegates(),
+                        enums,
+                        variables
+                    )
                 )
             binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
@@ -10545,7 +10547,19 @@ partial class Binder {
                 // `func Main()` keeps its own body and the (empty) statement block.
                 statement = inferredEntryBody
             }
-            ReadonlyReceiverDiagnostics.Analyze(functionBodies, statement, diagnostics)
+            let receiverPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
+                ReferenceEqualityComparer.Instance
+            )
+            ReadonlyReceiverDiagnostics.Analyze(
+                functionBodies,
+                statement,
+                diagnostics,
+                if deltaRecorder != nil {
+                    receiverPerBody
+                } else {
+                    default(Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?)
+                }
+            )
             let refStructPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
                 ReferenceEqualityComparer.Instance
             )
@@ -10619,7 +10633,8 @@ partial class Binder {
                     recordedFeatureDeclDiags,
                     recordedBodyFailedCalls,
                     hasRequiredCtorPathCheck,
-                    callEffectSnapshot
+                    callEffectSnapshot,
+                    receiverPerBody
                 )
             } else {
                 default(IncrementalDeltaSnapshot?)
@@ -10761,6 +10776,7 @@ partial class Binder {
                     contexts[syntax] = variable
                 }
             }
+            CompilationMeasurements.Count("binding.use-site-context-entries", int64(contexts.Count))
             return contexts
         }
 
@@ -10818,13 +10834,15 @@ partial class Binder {
             parentScope.GetBindingServices().AttributeUseSiteOptions = bodyOptions
             parentScope
                 .GetBindingServices()
-                .AttributeUseSiteContexts = CreateUseSiteContexts(
-                    globalScope.Structs,
-                    globalScope.Interfaces,
-                    globalScope.Functions,
-                    globalScope.Delegates,
-                    globalScope.Enums,
-                    globalScope.Variables
+                .AttributeUseSiteContextTable = Lazy[Dictionary[SyntaxNode, Symbol]](
+                    () -> CreateUseSiteContexts(
+                        globalScope.Structs,
+                        globalScope.Interfaces,
+                        globalScope.Functions,
+                        globalScope.Delegates,
+                        globalScope.Enums,
+                        globalScope.Variables
+                    )
                 )
             if globalScope.InterceptorFunctions.IsDefault {
                 let services = parentScope.GetBindingServices()

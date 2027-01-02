@@ -159,7 +159,8 @@ partial class Binder {
             compilerFeatureDeclDiagnostics ImmutableArray[Diagnostic],
             recordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?,
             hasRequiredConstructorPathCheck bool,
-            callEffects CallEffectDependencySnapshot
+            callEffects CallEffectDependencySnapshot,
+            receiverPerBody Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]
         ) IncrementalDeltaSnapshot? {
             if !TryBuildAnalyzerMap(rendezvousPerBody, out var rendezvousDiags) ||
                 !TryBuildAnalyzerMap(managedRefPerBody, out var managedRefDiags) ||
@@ -198,7 +199,8 @@ partial class Binder {
                 nonEmptyFailedCalls.ToImmutable(),
                 HasNullableSpecializationDuplicates,
                 hasRequiredConstructorPathCheck,
-                callEffects
+                callEffects,
+                receiverPerBody.ToImmutableDictionary(ReferenceEqualityComparer.Instance)
             )
         }
 
@@ -1069,7 +1071,14 @@ partial class Binder {
                 baseProgram.Functions.SetItems(postSuspensionReboundBodies)
             }
             let receiverDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
-            ReadonlyReceiverDiagnostics.Analyze(updatedFunctions, baseProgram.Statement, receiverDiagnostics)
+            let updatedReceiverDiags = ReadonlyReceiverDiagnostics.AnalyzeDelta(
+                baseProgram.Functions,
+                updatedFunctions,
+                postSuspensionReboundBodies,
+                baseProgram.Statement,
+                baseDelta.ReceiverBodyDiagnostics,
+                receiverDiagnostics
+            )
             // These warnings depend on other bodies. Rebind if analysis finds one on a reused, shifted tree.
             if bodyOptions.DirtyTrees is {} editedTrees &&
                 receiverDiagnostics.Any(
@@ -1127,7 +1136,8 @@ partial class Binder {
                     refreshedWrittenFields,
                     refreshedNonNullReturns,
                     deltaCallEffectRecorder
-                )
+                ),
+                updatedReceiverDiags
             )
 
             // Sort directly from updatedFunctions without capturing baseProgram so superseded
