@@ -1887,7 +1887,12 @@ internal partial class MethodBodyEmitter {
         // Load receiver address, then ldflda.
         let receiverIsClass = (fa.Receiver.Type is StructSymbol rs && rs.IsClass) ||
             MethodBodyHandleQueries.IsImportedReferenceType(fa.Receiver!!.Type)
-        if preserveStorage {
+        // Issue #7404: a class-constrained T value is a reference. Box it, and do not take its storage address.
+        if preserveStorage ||
+            (
+                fa.Receiver!!.Type.StripTopLevelPlatform() is TypeParameterSymbol receiverTp &&
+                    Binder.IsReferenceTypeForConstraint(receiverTp)
+            ) {
             this.EmitExplicitFieldReceiver(fa.Receiver!!)
         } else if !receiverIsClass &&
             fa.Receiver is BoundDereferenceExpression deref &&
