@@ -4,6 +4,7 @@
 
 package GSharp.Tests
 
+import Microsoft.CodeAnalysis
 import System
 import System.Collections.Frozen
 import System.IO
@@ -24,6 +25,15 @@ internal shared class HostRuntime {
         StringComparer.OrdinalIgnoreCase,
     )
 
+    /// PathComparer compares paths as the file system of the host does. Case is
+    /// folded only on Windows; elsewhere (including case-sensitive macOS
+    /// volumes) two spellings may be two files.
+    let PathComparer StringComparer = if OperatingSystem.IsWindows() {
+        StringComparer.OrdinalIgnoreCase
+    } else {
+        StringComparer.Ordinal
+    }
+
     /// Assemblies returns every managed assembly of the host runtime folder.
     /// O(f log f) time on the first call, f files in the folder (one PE
     /// header read each, then the sort); O(1) afterwards.
@@ -35,6 +45,26 @@ internal shared class HostRuntime {
     /// `Microsoft.*` assemblies. O(1) after the first call.
     /// @returns The managed system assemblies of the host runtime folder.
     func SystemAssemblies() []string -> systemAssemblies.Value
+
+    /// AssembliesWith returns (cref:Assemblies) and the additional assemblies,
+    /// each file once (see (cref:PathComparer)). O(n) time for n assemblies
+    /// after the first call of (cref:Assemblies).
+    /// @param additional The paths of managed assemblies outside of that folder.
+    /// @returns The paths; the additional ones are last, in their order.
+    func AssembliesWith(additional ...string) []string -> Assemblies()
+        .Concat(additional)
+        .Distinct(PathComparer)
+        .ToArray()
+
+    /// MetadataReferences returns Roslyn references to (cref:AssembliesWith).
+    /// Native libraries are not among them, because Roslyn rejects them with
+    /// CS0009. O(n) time for n assemblies after the first call of
+    /// (cref:Assemblies).
+    /// @param additional The paths of managed assemblies outside of that folder.
+    /// @returns The references, in the order of the paths.
+    func MetadataReferences(additional ...string) []MetadataReference -> AssembliesWith(additional)
+        .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+        .ToArray()
 
     /// ManagedAssembliesIn returns the managed assemblies of folder, such as a
     /// shared framework folder; native libraries, which carry no metadata, are

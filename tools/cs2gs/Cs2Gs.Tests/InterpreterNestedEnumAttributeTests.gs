@@ -77,14 +77,13 @@ open class InterpreterNestedEnumAttributeTests {
             `
 public enum Driver { Decoy = 91 }
 `
-        let references = Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .Concat([]string{typeof(TheoryAttribute).Assembly.Location, typeof(ITestCase).Assembly.Location})
-            .Distinct()
-            .ToArray()
+        let references = HostRuntime.AssembliesWith(
+            typeof(TheoryAttribute).Assembly.Location,
+            typeof(ITestCase).Assembly.Location
+        )
         let project = CSharpProjectLoader.LoadInMemory(
             [](string, source string){("InterpreterTheory.cs", source)},
-            references.Select((path string) -> MetadataReference.CreateFromFile(path)).ToArray()
+            HostRuntime.MetadataReferences(references)
         )
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         using let nativeImage = MemoryStream()

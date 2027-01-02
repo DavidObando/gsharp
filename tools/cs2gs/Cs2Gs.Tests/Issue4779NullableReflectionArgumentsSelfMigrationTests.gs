@@ -307,24 +307,19 @@ public class LocalFunctionHoistTranslationTests
                     this.output.WriteLine("Actual project Roslyn native build succeeded: " + native)
                 }
             }
-            let productReferences = []string{
+            let references = HostRuntime.AssembliesWith(
                 typeof(CSharpCompilation).Assembly.Location,
                 typeof(Compilation).Assembly.Location,
                 typeof(CSharpProjectLoader).Assembly.Location,
                 typeof(CSharpToGSharpTranslator).Assembly.Location,
                 typeof(GSharpPrinter).Assembly.Location,
                 typeof(ProcessRunner).Assembly.Location,
-                typeof(TypeSymbol).Assembly.Location
-            }
-            let references = HostRuntime
-                .Assemblies()
-                .Concat(productReferences)
-                .Append(typeof(Assert).Assembly.Location)
-                .Append(typeof(FactAttribute).Assembly.Location)
-                .Append(typeof(ITestOutputHelper).Assembly.Location)
-                .Append(native)
-                .Distinct()
-                .ToArray()
+                typeof(TypeSymbol).Assembly.Location,
+                typeof(Assert).Assembly.Location,
+                typeof(FactAttribute).Assembly.Location,
+                typeof(ITestOutputHelper).Assembly.Location,
+                native
+            )
             let arguments = List[string]{
                 LocalFunctionHoistTranslationTests.FindCompiler()!!,
                 "/target:library",

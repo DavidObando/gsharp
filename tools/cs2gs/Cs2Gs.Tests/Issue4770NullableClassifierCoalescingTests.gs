@@ -303,12 +303,7 @@ public static class Probe
                 typeof(TypeSymbol).Assembly.Location,
                 typeof(Assert).Assembly.Location
             }
-            var references = HostRuntime
-                .Assemblies()
-                .Concat(extraReferences)
-                .Distinct()
-                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
-                .ToArray()
+            var references = HostRuntime.MetadataReferences(extraReferences)
             Emit(contractsPath, contracts, references)
             references = references.Append(MetadataReference.CreateFromFile(contractsPath)).ToArray()
             let project = CSharpProjectLoader.LoadInMemory(
