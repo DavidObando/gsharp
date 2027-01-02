@@ -353,7 +353,7 @@ import Direction6599
 var n int32 = 0
 Api.Fill(out n)
 Console.WriteLine(Api.Read(in n))`, "consumer6599", true, "/r:" + producer)
-        Assert.Equal("42" + Environment.NewLine, fixture.Run(consumer))
+        Assert.Equal("42\n", fixture.Run(consumer))
     }
 
     @Fact
@@ -405,7 +405,7 @@ Api.Input(ref value)
 Api.Both(ref value)
 Api.Generic[int32](ref value)
 Console.WriteLine(Api.Read(in value))`, "refconsumer6599", true, "/r:" + producer)
-        Assert.Equal("11" + Environment.NewLine, fixture.Run(consumer))
+        Assert.Equal("11\n", fixture.Run(consumer))
         for call in[]string{"Api.Input(in value)", "Api.Input(value)", "Api.Both(in value)"} {
             let (code, output) = fixture.TryCompile(
                 "import RefDirections6599\nfunc Bad(in value int32) { " + call + " }",
@@ -897,7 +897,7 @@ namespace DeconstructDirections6599 {
 import DeconstructDirections6599
 let (a, b) = Good()
 Console.WriteLine(a + b)`, "deconstructgood6599", true, "/r:" + producer)
-        Assert.Equal("3" + Environment.NewLine, fixture.Run(good))
+        Assert.Equal("3\n", fixture.Run(good))
         let (code, output) = fixture.TryCompile(`import DeconstructDirections6599
 let (a, b) = Bad()`, "deconstructbad6599", true, "/r:" + producer)
         Assert.NotEqual(0, code)

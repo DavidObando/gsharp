@@ -5,6 +5,8 @@
     <RootNamespace>Cs2Gs.Translator</RootNamespace>
     <!-- Roslyn's experimental collection-element placeholder calls no member; the pragma analysis must recognize it. -->
     <NoWarn>$(NoWarn);RSEXPERIMENTAL006</NoWarn>
+    <!-- GSA0012 is a rule for the compiler and its tests. -->
+    <NoWarn>$(NoWarn);GSA0012</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

@@ -37,13 +37,21 @@ import System.Collections.Immutable
 /// normalize at their return (see `ProgramOutput`) or carry
 /// `@RawProgramOutput`. The attribute is read from same-compilation members
 /// only; imported members do not expose their CLR attributes here.
+///
+/// GSA0012 enforces the style that this comparison needs: tests write
+/// expected text in `\n` on every platform. It reports the expected argument
+/// of the same assertions when it holds `Environment.NewLine`, also where the
+/// actual text holds it too, and every conversion of a text to
+/// `Environment.NewLine`. An expectation that a helper takes as a parameter
+/// or returns is not seen.
 @GSharpDiagnosticAnalyzer
 class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
     private var _supportedDiagnostics ImmutableArray[DiagnosticDescriptor] = ImmutableArray.Create(
-        DiagnosticDescriptors.ProgramOutputNotNormalized
+        DiagnosticDescriptors.ProgramOutputNotNormalized,
+        DiagnosticDescriptors.PlatformNewlineInTestText
     )
 
     override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> _supportedDiagnostics
@@ -65,11 +73,34 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
             var sources Dictionary[Symbol, List[BoundExpression]]? = nil
             for block in context.Bodies {
                 for node in block.DescendantsAndSelf() {
-                    if node is not BoundCallOperationExpression call || !IsStringAssertion(call) {
+                    if node is not BoundCallOperationExpression call {
+                        continue
+                    }
+                    let isAssertion = IsStringAssertion(call)
+                    if !isAssertion && !IsStringReplacement(call) {
+                        continue
+                    }
+                    sources = sources ?? CollectSources(context)
+                    let platformText = if isAssertion { ArgumentSyntax(call, 0) } else { call.Syntax }
+                    let holdsPlatformNewline = if isAssertion {
+                        PlatformNewlineFinder(sources, context.Compilation.GlobalScope.Statements).Holds(
+                            call.Arguments[0]
+                        )
+                    } else {
+                        ConvertsToPlatformNewline(
+                            call,
+                            PlatformNewlineFinder(sources, context.Compilation.GlobalScope.Statements)
+                        )
+                    }
+                    if platformText != nil && holdsPlatformNewline {
+                        context.ReportDiagnostic(
+                            Diagnostic.Create(DiagnosticDescriptors.PlatformNewlineInTestText, platformText.Location)
+                        )
+                    }
+                    if !isAssertion {
                         continue
                     }
                     let actual = call.Arguments[1]
-                    sources = sources ?? CollectSources(context)
                     if !HoldsLineFeed(call.Arguments[0], sources, HashSet[Symbol](SymbolEqualityComparer.Default)) {
                         continue
                     }
@@ -99,6 +130,20 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
             }
         }
 
+        /// Whether [`call`](paramref) is `string.ReplaceLineEndings` or `string.Replace`.
+        private func IsStringReplacement(call BoundCallOperationExpression) bool -> (
+            call.CalledFunction.Name == "ReplaceLineEndings" || call.CalledFunction.Name == "Replace"
+        ) &&
+            IsType(call.CalledFunction.ContainingType, "System", "String")
+
+        /// Whether a string replacement turns newlines into `Environment.NewLine`, which its last
+        /// text argument then holds. `ReplaceLineEndings()` does so too, but tests of raw bytes may
+        /// use it, so only `PlatformNewlineFinder` counts it.
+        private func ConvertsToPlatformNewline(call BoundCallOperationExpression, finder PlatformNewlineFinder) bool {
+            let index = if call.CalledFunction.Name == "Replace" { 1 } else { 0 }
+            return call.Arguments.Length > index && finder.Holds(call.Arguments[index])
+        }
+
         /// Whether [`expected`](paramref) is a constant string that holds `\n`: a literal, a
         /// `const`, or a local whose every assignment in the body is one.
         private func HoldsLineFeed(
@@ -107,24 +152,32 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
             visited HashSet[Symbol]
         ) bool {
             let value = Unwrap(expected)
-            var constant object? = nil
-            if value.ConstantValue.HasValue {
-                constant = value.ConstantValue.Value
-            } else if value is BoundFieldAccessExpression field {
-                constant = field.Field.ConstantValue
-            } else if value is BoundVariableExpression variable {
-                if variable.Variable is GlobalVariableSymbol global && global.ConstantValue != nil {
-                    constant = global.ConstantValue
-                } else {
-                    return AllSources(
-                        variable.Variable,
-                        sources,
-                        visited,
-                        (source BoundExpression) -> HoldsLineFeed(source, sources, visited)
-                    )
-                }
+            let text = ConstantText(value)
+            if text != nil {
+                return text.Contains('\n')
             }
-            return constant is string text && text.Contains('\n')
+            return value is BoundVariableExpression variable &&
+                AllSources(
+                    variable.Variable,
+                    sources,
+                    visited,
+                    (source BoundExpression) -> HoldsLineFeed(source, sources, visited)
+                )
+        }
+
+        /// The text of a literal or a `const`, or nil.
+        internal func ConstantText(value BoundExpression) string? {
+            if value.ConstantValue.HasValue {
+                return value.ConstantValue.Value as string
+            }
+            if value is BoundFieldAccessExpression field {
+                return field.Field.ConstantValue as string
+            }
+            return if value is BoundVariableExpression{Variable: GlobalVariableSymbol global} {
+                global.ConstantValue as string
+            } else {
+                nil
+            }
         }
 
         private func AllSources(
@@ -269,29 +322,61 @@ class ProgramOutputNormalizationAnalyzer : GSharpDiagnosticAnalyzer {
         }
 
         /// Whether [`type`](paramref) is `ns.name`. An imported type's `Name` is its full name.
-        private func IsType(type Symbol?, ns string, name string) bool -> type != nil &&
+        internal func IsType(type Symbol?, ns string, name string) bool -> type != nil &&
             type.ContainingNamespace == ns &&
             (type.Name == name || type.Name == ns + "." + name)
 
-        /// The syntax of argument [`index`](paramref) of [`call`](paramref). A bound argument's own
-        /// syntax can be the whole call.
+        /// The syntax of argument [`index`](paramref) of [`call`](paramref), without its name. A bound
+        /// argument's own syntax can be the whole call.
         private func ArgumentSyntax(call BoundCallOperationExpression, index int32) SyntaxNode? {
             var syntax SyntaxNode? = call.Syntax
             while syntax != nil && syntax is not CallExpressionSyntax {
                 syntax = if syntax is AccessorExpressionSyntax accessor { accessor.RightPart } else { nil }
             }
-            if syntax is CallExpressionSyntax callSyntax && callSyntax.Arguments.Count == call.Arguments.Length {
-                return callSyntax.Arguments[index]
+            if syntax is not CallExpressionSyntax callSyntax {
+                return nil
             }
-            return nil
+            let stored = if Unwrap(call.Arguments[index]) is BoundVariableExpression read {
+                ArgumentIndex(read.Variable)
+            } else {
+                -1
+            }
+            let position = if stored < 0 { index } else { stored }
+            if position >= callSyntax.Arguments.Count {
+                return nil
+            }
+            let written = callSyntax.Arguments[position]
+            return if written is NamedArgumentExpressionSyntax named { named.Expression } else { written }
         }
 
-        private func Unwrap(expression BoundExpression) BoundExpression {
+        /// The index in the source of the argument that [`variable`](paramref) holds, or -1. For named
+        /// arguments in another order than the parameters, the compiler stores each one in a local of its own.
+        internal func ArgumentIndex(variable Symbol) int32 {
+            let name = variable.Name
+            let prefix = if name.StartsWith("<>expanded", StringComparison.Ordinal) {
+                "<>expandedNamedArg"
+            } else {
+                "<>namedArg"
+            }
+            if name.StartsWith(prefix, StringComparison.Ordinal) &&
+                int32.TryParse(name.Substring(prefix.Length), out var index) {
+                return index
+            }
+            return -1
+        }
+
+        /// The expression without conversions, and without the block that stores reordered named arguments.
+        internal func Unwrap(expression BoundExpression) BoundExpression {
             var current = expression
             while current is BoundConversionExpression conversion {
                 current = conversion.Expression
             }
-            return current
+            return if current is BoundBlockExpression{Expression: BoundVariableExpression read} &&
+                ArgumentIndex(read.Variable) >= 0 {
+                read
+            } else {
+                current
+            }
         }
     }
 }
