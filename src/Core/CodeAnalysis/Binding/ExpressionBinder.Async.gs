@@ -740,7 +740,7 @@ internal partial class ExpressionBinder {
             // and methods. TypeMemberModel walks inherited events; retain the
             // constraint as the event owner while the receiver remains T.
             if isEventCapableOperator &&
-                boundReceiver.Type is TypeParameterSymbol{ClassConstraint: StructSymbol classConstraint} &&
+                boundReceiver.Type is TypeParameterSymbol{UnwrappedClassConstraintStruct: {} classConstraint} &&
                 TypeMemberModel.TryGetEvent(
                     classConstraint,
                     eventName,
@@ -914,7 +914,7 @@ internal partial class ExpressionBinder {
                 // Issue #2519: use the class constraint as the member surface
                 // for `T.member op= value`, matching simple reads/writes and
                 // method/event lookup through the same constrained receiver.
-                if boundReceiver.Type is TypeParameterSymbol{ClassConstraint: StructSymbol compoundConstraint} {
+                if boundReceiver.Type is TypeParameterSymbol{UnwrappedClassConstraintStruct: {} compoundConstraint} {
                     let compoundResult BoundExpression? = TryBindChainedCompoundAssignment(
                         compoundConstraint,
                         boundReceiver,

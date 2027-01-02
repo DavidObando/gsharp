@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -51,6 +52,77 @@ open class Box[T Box] { }
 open class Box2[T Box2[T]] { }`
         let dllPath = CompileLibrary(source)
         TryCleanup(dllPath)
+    }
+
+    /// The members that the bound inherits from an imported class: reads, writes and calls, through a
+    /// second source class, a constructed generic class and a nilable receiver. Members of the source class
+    /// and extension functions come before them, as for a receiver of the class itself.
+    @Theory
+    @InlineData("Fault", "T", "Fault(\"x\")", "Console.WriteLine(value.Message)", "x")
+    @InlineData("NamedFault", "T", "NamedFault(\"x\")", "Console.WriteLine(value.Message)", "x")
+    @InlineData("Fault", "T", "Fault(\"x\")", "value.Source = \"here\"\nConsole.WriteLine(value.Source)", "here")
+    @InlineData("Fault", "T", "Fault(\"x\")", "Console.WriteLine(value.GetBaseException().Message)", "x")
+    @InlineData("Fault", "T?", "Fault(\"x\")", "Console.WriteLine(value?.Message)", "x")
+    @InlineData("Fault", "T?", "Fault(\"x\")", "Console.WriteLine(value?.GetBaseException()?.Message)", "x")
+    @InlineData("Bag[string]", "T", "Bag[string]()", "value.Add(\"a\")\nConsole.WriteLine(value.Count)", "1")
+    @InlineData("Bag[Item]", "T", "Bag[Item]()", "value.Add(Item(\"a\"))\nConsole.WriteLine(value[0].Name)", "a")
+    @InlineData("Fault?", "T", "Fault(\"x\")", "Console.WriteLine(value?.Message)", "x")
+    @InlineData("Fault", "T", "Fault(\"x\")", "let read = () -> value.Message\nConsole.WriteLine(read())", "x")
+    @InlineData("Loud", "T", "Loud()", "Console.WriteLine(value.Message)", "loud")
+    @InlineData("Extended", "T", "Extended()", "Console.WriteLine(value.GetBaseException())", "extension")
+    @InlineData("Extended", "T?", "Extended()", "Console.WriteLine(value?.GetBaseException())", "extension")
+    @InlineData("Holder", "T", "Holder()", "Console.WriteLine(value.GetBaseException())", "own")
+    @InlineData("Holder", "T?", "Holder()", "Console.WriteLine(value?.GetBaseException())", "own")
+    @InlineData("Mapper", "T", "Mapper()", "Console.WriteLine(Mapper().Map(x -> x))", "own")
+    @InlineData("Mapper", "T", "Mapper()", "Console.WriteLine(value.Map(x -> x))", "own")
+    @InlineData("Mapper", "T?", "Mapper()", "Console.WriteLine(value?.Map(x -> x))", "own")
+    @InlineData("Mapper?", "T", "Mapper()", "Console.WriteLine(value?.Map(x -> x))", "own")
+    @InlineData("Names", "T", "Names()", "Console.WriteLine(value.Contains(\"a\"))", "own")
+    @InlineData("Names?", "T", "Names()", "Console.WriteLine(value?.Contains(\"a\"))", "own")
+    @InlineData("Names?", "T", "Names()", "Console.WriteLine(value?.IndexOf(3))", "own 3")
+    @InlineData("Names", "T", "Names()", "Console.WriteLine(value.IndexOf(\"a\"))", "own a")
+    @InlineData("Names?", "T", "Names()", "Console.WriteLine(value?.IndexOf(\"a\"))", "own a")
+    @InlineData("Names", "T", "Names()", "Console.WriteLine(value.IndexOf(\"a\", 0))", "-1")
+    @InlineData("Names?", "T", "Names()", "Console.WriteLine(value?.IndexOf(\"a\", 0))", "-1")
+    func EndToEnd_BaseClassConstraint_HasMembersOfTheImportedBase(
+        bound string,
+        type string,
+        argument string,
+        statements string,
+        expected string
+    ) {
+        const declarations = `package p
+import System
+import System.Collections.Generic
+open class Fault : Exception {
+    init(message string) : base(message) { }
+}
+class NamedFault : Fault {
+    init(message string) : base(message) { }
+}
+class Item(Name string) { }
+open class Bag[E] : List[E] { }
+open class Loud : Exception {
+    override prop Message string -> "loud"
+}
+open class Extended : Exception { }
+func (e Extended) GetBaseException() string { return "extension" }
+open class Holder : Exception {
+    let GetBaseException () -> string = () -> "own"
+}
+func (h Holder) GetBaseException() string { return "extension" }
+open class Mapper : Exception {
+    let Map ((int32) -> int32) -> string = (f (int32) -> int32) -> "own"
+}
+func (m Mapper) Map(f (string) -> string) string { return "extension" }
+open class Names : List[string] {
+    func Contains(s string) string -> "own"
+    func IndexOf(n int32) string -> "own " + n.ToString()
+    func IndexOf(s string) string -> "own " + s
+}
+`
+        let use = "func Use[T ${bound}](value ${type}) {\n${statements}\n}\nfunc Main() { Use[${bound}](${argument}) }"
+        Assert.Equal("${expected}\n", ProgramOutput.Text(CompileAndRun(declarations + use)))
     }
 
     shared {

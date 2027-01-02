@@ -5741,6 +5741,8 @@ internal partial class ExpressionBinder {
     /// @param ce The originating call-expression syntax.
     /// @param argumentNames Optional named-argument labels in source order.
     /// @param result The bound constrained call on success.
+    /// @param boundClass The source class that bounds [`tp`](paramref), to search its imported base instead of
+    /// the constraints; asked after the extension functions, which come before inherited imported members.
     /// @returns `true` when a matching constrained method was found and bound.
     private func TryBindImportedInterfaceOrConstraintCall(
         receiver BoundExpression,
@@ -5752,7 +5754,8 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?,
         explicitTypeArgs []?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-        hasUnresolvedTypeArguments bool = false
+        hasUnresolvedTypeArguments bool = false,
+        boundClass StructSymbol? = nil
     ) bool {
         var arguments = arguments
         result = nil
@@ -5765,7 +5768,12 @@ internal partial class ExpressionBinder {
                 roots.AddRange(iface.BaseClrInterfaces)
             }
         }
-        if (tp?.ClrInterfaceConstraint ?? tp?.ClassConstraint) is {} directConstraint {
+        let directConstraint = if boundClass != nil {
+            TypeMemberModel.GetNearestImportedBase(boundClass)
+        } else {
+            tp?.ClrInterfaceConstraint ?? tp?.ClassConstraint
+        }
+        if directConstraint != nil {
             roots.Add(directConstraint)
         }
         let owners = Dictionary[MethodInfo, TypeSymbol]()

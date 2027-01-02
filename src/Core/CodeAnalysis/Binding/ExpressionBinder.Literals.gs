@@ -4463,7 +4463,7 @@ internal partial class ExpressionBinder {
                 ) {
                 continue
             }
-            if tp.ClassConstraint is StructSymbol classConstraint {
+            if tp.UnwrappedClassConstraintStruct is {} classConstraint {
                 if TypeMemberModel.TryGetFieldIncludingInherited(
                     classConstraint,
                     memberName,

@@ -1714,8 +1714,8 @@ internal class MemberLookup {
                     methodName,
                     MemberQuery.Instance(MemberKinds.Method)
                 )
-                case TypeParameterSymbol{ClassConstraint: StructSymbol classConstraint}: TypeMemberModel.GetMethods(
-                    classConstraint,
+                case TypeParameterSymbol{UnwrappedClassConstraintStruct: {} constraint}: TypeMemberModel.GetMethods(
+                    constraint,
                     methodName,
                     MemberQuery.Instance(MemberKinds.Method)
                 )

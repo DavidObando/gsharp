@@ -1499,7 +1499,7 @@ partial class SemanticModel {
         let unwrapped = UnwrapNullability(receiverType)
         let structReceiver StructSymbol? = switch unwrapped {
             case structure is StructSymbol: structure
-            case typeParameter is TypeParameterSymbol: typeParameter.ClassConstraint as StructSymbol
+            case typeParameter is TypeParameterSymbol: typeParameter.UnwrappedClassConstraintStruct
             default: default(StructSymbol?)
         }
         if structReceiver != nil && (function.ReceiverType ?? function.StaticOwnerType) is StructSymbol declaredOwner {
@@ -1558,7 +1558,7 @@ partial class SemanticModel {
                 }
             }
             case typeParameter is TypeParameterSymbol {
-                if typeParameter.ClassConstraint is StructSymbol classStruct {
+                if typeParameter.UnwrappedClassConstraintStruct is {} classStruct {
                     for candidate in EnumerateCandidateInterfaces(classStruct) {
                         yield candidate
                     }

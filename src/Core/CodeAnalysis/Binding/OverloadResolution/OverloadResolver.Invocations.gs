@@ -2688,7 +2688,7 @@ internal partial class OverloadResolver {
         ]? {
             let start StructSymbol? = switch receiverType {
                 case receiverStruct is StructSymbol: receiverStruct
-                case TypeParameterSymbol{ClassConstraint: StructSymbol constraint}: constraint
+                case TypeParameterSymbol{UnwrappedClassConstraintStruct: {} constraint}: constraint
                 default: default(StructSymbol?)
             }
             if start == nil {
