@@ -47,7 +47,14 @@ internal partial class ExpressionBinder {
         }
     }
 
-    private func BindAccessorExpressionCore(syntax AccessorExpressionSyntax) BoundExpression {
+    /// Binds an accessor chain by trying each of its readings in order.
+    /// @param syntax The accessor expression to bind.
+    /// @param importFailed Whether an imported constructor has already rejected the call, so that it is not tried again.
+    /// @returns The bound expression.
+    private func BindAccessorExpressionCore(
+        syntax AccessorExpressionSyntax,
+        importFailed bool = false
+    ) BoundExpression {
         var missingQualifiedType SyntaxToken? = nil
         var invalidQualifiedGenericType SyntaxToken? = nil
         var invalidQualifiedGenericExpectedArity = 0
@@ -75,7 +82,7 @@ internal partial class ExpressionBinder {
         // Resolve it the same way here so construction works identically whether
         // written as a simple name or a fully-qualified path, at top level and
         // inside function/method bodies alike.
-        if TryBindQualifiedClrConstructorCall(syntax, out var qualifiedCtorCall) {
+        if !importFailed && TryBindQualifiedClrConstructorCall(syntax, out var qualifiedCtorCall) {
             return qualifiedCtorCall
         }
         // Issue #2258: a fully-qualified imported-type object-initializer
@@ -2879,6 +2886,12 @@ internal partial class ExpressionBinder {
             case ne is NameExpressionSyntax {
                 let memberName = ne.IdentifierToken.ValueText
                 if enumSymbol.TryGetMember(memberName, out var member) {
+                    if binderCtx.ReportIncompatibleCoreUse?(
+                        qualifierSyntax?.Location ?? ne.Location,
+                        enumSymbol
+                    ) == true {
+                        return BoundErrorExpression(ne)
+                    }
                     // Issue #188 / #175: every read of an `@Obsolete` enum
                     // member surfaces GS0204 at the member-identifier
                     // location (e.g. `Color.Red`).

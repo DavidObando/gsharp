@@ -541,7 +541,10 @@ class Lowerer : BoundTreeRewriter {
     protected override func RewritePropertyAccessExpression(node BoundPropertyAccessExpression) BoundExpression {
         // ADR-0051: an auto-property read lowers to a backing-field read only
         // when UsesBackingField permits it. Otherwise it stays an accessor call.
-        if UsesBackingField(node.Property, isWrite: false) {
+        // Issue #7364: a field read is also storage. A call on a value would
+        // change the property. The getter returns a copy, as for other callers.
+        if UsesBackingField(node.Property, isWrite: false) &&
+            !MayBeMutableValue(node.SubstitutedType ?? node.Property.Type) {
             return node.CopyCalleeIdentifierTo(
                 BoundFieldAccessExpression(
                     node.Syntax,
@@ -626,6 +629,21 @@ class Lowerer : BoundTreeRewriter {
             return true
         }
         return HasExactPropertyDispatch(prop, owner)
+    }
+
+    /// Tells whether a value of [`type`](paramref) can change in the storage that holds it.
+    /// @remarks Structs, tuples, `Nullable<V>` and type parameters that are not known to be references
+    /// can. Primitives and enums cannot (issue #7364).
+    /// @param type The property type.
+    /// @returns `true` when a read must give a copy of the value.
+    private func MayBeMutableValue(type TypeSymbol) bool {
+        let current = type.StripReferenceNullability()
+        if current is TypeParameterSymbol {
+            return !Binder.IsReferenceTypeForConstraint(current)
+        }
+        return ConversionMetadataHelpers.IsValueType(current) &&
+            !DeclarationBinderHandleQueries.IsPrimitiveType(current) &&
+            !ConversionMetadataHelpers.IsEnumType(current)
     }
 
     private func LowerAwaitForRange(

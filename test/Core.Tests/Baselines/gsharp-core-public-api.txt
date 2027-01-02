@@ -4074,6 +4074,7 @@ type sealed class GSharp.Core.CodeAnalysis.DiagnosticBag : System.Object, System
   method public Void ReportStaticVirtualMemberNotFoundOnTypeParameter(GSharp.Core.CodeAnalysis.Text.TextLocation location, String typeParameterName, String memberName)
   method public Void ReportStructCannotHaveBaseClass(GSharp.Core.CodeAnalysis.Text.TextLocation location, String structName, String baseTypeName)
   method public Void ReportStructLayoutInvalidLayoutKind(GSharp.Core.CodeAnalysis.Text.TextLocation location, String value)
+  method public Void ReportStructReceiverCopyWrite(GSharp.Core.CodeAnalysis.Text.TextLocation location)
   method public Void ReportStructuralAdaptation(GSharp.Core.CodeAnalysis.Text.TextLocation location, String sourceType, String targetType, String reason)
   method public Void ReportStructuralProjectionFailure(GSharp.Core.CodeAnalysis.Text.TextLocation location, GSharp.Core.CodeAnalysis.Symbols.TypeSymbol fromType, GSharp.Core.CodeAnalysis.Symbols.TypeSymbol toType, String reason)
   method public Void ReportSuppressDiagnosticInvalidId(GSharp.Core.CodeAnalysis.Text.TextLocation location, String text)

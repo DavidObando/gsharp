@@ -1842,6 +1842,7 @@ internal class SymbolMemberOverlay {
             let copy = BoundCallExpression(node.Syntax, fn, args, retType, node.IsConditionalElided){
                 StaticGenericOwnerType = ownerStruct,
                 StaticGenericInterfaceOwnerType = ownerIface,
+                IsUserConversion = node.IsUserConversion,
                 MethodTypeArguments = typeArgs
             }
             CopyCallMeta(node, copy, elidedStmts)

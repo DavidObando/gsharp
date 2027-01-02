@@ -33,6 +33,7 @@ import System.Reflection
 internal class BinderContext {
     internal var RecordAttributeApplication((BoundAttribute) -> void)?
     internal var RecordUseSiteSelection((TextLocation, object?, string?, bool) -> void)?
+    internal var ReportIncompatibleCoreUse((TextLocation, object?) -> bool)?
     internal var CompleteUseSiteExpression((SyntaxNode, BoundExpression) -> void)?
     internal var RecordImplicitUseSiteExpression((SyntaxNode, BoundExpression) -> void)?
 
@@ -507,6 +508,7 @@ internal class BinderContext {
         NonNullByRefVariables = HashSet[VariableSymbol]()
         PendingPatternVariableLeaks = Dictionary[BoundIfStatement, ImmutableArray[LocalVariableSymbol]]()
         PatternVariableNames = HashSet[string](StringComparer.Ordinal)
+        PendingUseSites = List[Binder.PendingUseSite]()
         InitialScope = BoundScope(parent)
         RootScope = InitialScope
     }
@@ -906,6 +908,12 @@ internal class BinderContext {
     /// branch does); `BindBlockStatements` declares them into the enclosing
     /// block scope alongside the facts proved by the normal exit join.
     prop PendingPatternVariableLeaks Dictionary[BoundIfStatement, ImmutableArray[LocalVariableSymbol]] {
+        get;
+    }
+
+    /// Gets the uses of declarations that are checked after the binding, for example for `@Obsolete`. A caller that
+    /// takes back a trial binding removes the uses that the trial has added.
+    prop PendingUseSites List[Binder.PendingUseSite] {
         get;
     }
 

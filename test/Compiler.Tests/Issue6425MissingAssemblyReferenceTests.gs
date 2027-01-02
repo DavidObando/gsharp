@@ -435,6 +435,103 @@ public shared class P {
         "public func Run[T OpenDerivedOptions](value T) { }\npublic func Use(value OpenDerivedOptions) { Run(value) }"
     )
     func ClassWithMissingBase_AsBound_Compiles(declaration string) {
+        AssertCompiles(declaration)
+    }
+
+    /// A call compiles when the missing base of the result cannot change its overload: another part of the delegate
+    /// already decides, or the result converts with every base, or with none.
+    @Theory
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickArity(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickAction(value)")
+    @InlineData("public func Use(value (int32) -> LeafDerivedOptions) int32 -> ResultHost.PickParameter(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickArray(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> T) int32 -> ResultHost.PickArray(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickMaker(value)")
+    @InlineData("public func Use(value () -> OpenDerivedOptions) int32 -> ResultHost.PickMaker(value)")
+    @InlineData("public func Use[T IDerivedDisposableArg](value () -> T) int32 -> ResultHost.Pick(value)")
+    @InlineData("public func Use(value LeafDerivedOptions) int32 -> ResultHost.Pick(() -> value)")
+    @InlineData("public func Use(value () -> OpenDerivedOptions) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> OpenDerivedOptions) int32 -> ResultHost.PickArity(value)")
+    @InlineData("public func Use(value () -> OpenDerivedOptions) int32 -> ResultHost.PickAction(value)")
+    @InlineData("public func Use(value (int32) -> OpenDerivedOptions) int32 -> ResultHost.PickParameter(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> T) int32 -> ResultHost.PickLeaf(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> T) int32 -> ResultHost.OnlyLeaf(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> T) int32 -> ResultHost.OnlyLeaves(value, value)")
+    @InlineData("public func Use(value () -> List[LeafDerivedOptions]) int32 -> ResultHost.Pick(value)")
+    @InlineData("public func Use(value () -> []LeafDerivedOptions) int32 -> ResultHost.Pick(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> List[T]) int32 -> ResultHost.Pick(value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> []T) int32 -> ResultHost.Pick(value)")
+    @InlineData(
+        "public func Use(value () -> IEnumerable[IEnumerable[LeafDerivedOptions]]) int32 -> ResultHost.PickSeq(value)"
+    )
+    @InlineData("public func Use(value () -> IEnumerable[LeafDerivedOptions]) int32 -> ResultHost.OnlyObjects(value)")
+    @InlineData("public func Use(value () -> []LeafDerivedOptions) int32 -> ResultHost.OnlyObjects(value)")
+    @InlineData("public func Use(value () -> List[LeafDerivedOptions]) int32 -> ResultHost.OnlyObjects(value)")
+    @InlineData("public func Use(value () -> List[List[LeafDerivedOptions]]) int32 -> ResultHost.OnlyObjects(value)")
+    @InlineData(
+        "public func Use(value () -> Dictionary[string, LeafDerivedOptions]) int32 -> ResultHost.PickSeq(value)"
+    )
+    @InlineData("public func Use(value () -> IComparer[LeafDerivedOptions]) int32 -> ResultHost.PickComparer(value)")
+    @InlineData(
+        "public func Use(value () -> System.Action[LeafDerivedOptions]) int32 -> ResultHost.PickConsumer(value)"
+    )
+    @InlineData(
+        "public func Use(value () -> System.Linq.IGrouping[object, LeafDerivedOptions]) int32 -> ResultHost.PickGroup(value)"
+    )
+    @InlineData(
+        "public open class Mine { }\npublic func Use(value () -> System.Linq.IGrouping[Mine, LeafDerivedOptions]) int32 -> ResultHost.PickGroup(value)"
+    )
+    @InlineData("public func Use(value () -> []LeafDerivedOptions) int32 -> ResultHost.OnlyOpenSeq(value)")
+    @InlineData("public func Use(value () -> IEnumerable[LeafDerivedOptions]) int32 -> ResultHost.OnlyOpenSeq(value)")
+    @InlineData("public func Use(value () -> List[LeafDerivedOptions]) int32 -> ResultHost.OnlyOpenSeq(value)")
+    @InlineData("public func Use(value () -> List[LeafDerivedOptions]) int32 -> ResultHost.OnlyOpenSeqs(value, value)")
+    @InlineData(
+        "public func Use(value () -> IComparer[OpenDerivedOptions]) int32 -> ResultHost.OnlyLeafComparer(value)"
+    )
+    @InlineData(
+        "public func Use(value () -> System.Action[OpenDerivedOptions]) int32 -> ResultHost.OnlyLeafConsumer(value)"
+    )
+    @InlineData("public func Use(value () -> IEnumerable[LeafDerivedOptions]) int32 -> ResultHost.PickOpenSeq(value)")
+    @InlineData(
+        "public func Use[T LeafDerivedOptions](value () -> System.Linq.IGrouping[object, T]) int32 -> ResultHost.PickGroup(value)"
+    )
+    @InlineData(
+        "public func Use(value (OpenDerivedOptions) -> LeafDerivedOptions) int32 -> ResultHost.OnlyLeafInput(value)"
+    )
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.OnlyOpen(value)")
+    @InlineData(
+        "public func Use(value () -> IEnumerable[LeafDerivedOptions]) int32 -> ResultHost.OnlyOpenOrObjects(value)"
+    )
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> sequence[T]) int32 -> ResultHost.OnlyOpenSeq(value)")
+    @InlineData("public func Use(value () -> []LeafDerivedOptions) int32 -> ResultHost.OnlyOpenOrObjects(value)")
+    @InlineData("public func Use(value []() -> OpenDerivedOptions) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value System.Action[System.IDisposable]) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> (() -> LeafDerivedOptions)) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> IComparer[OpenDerivedOptions]) int32 -> ShapeHost.PickLeafCmp(value)")
+    @InlineData("public func Use(value (OpenDerivedOptions) -> LeafDerivedOptions) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickInt(value)")
+    @InlineData("public func Use(value () -> int32, host IndexHost) int32 -> host[value]")
+    func FunctionValue_WithDecidedResult_Compiles(declaration string) {
+        AssertCompiles(declaration)
+    }
+
+    /// A type parameter with only a `class` bound never converts to a class or to its sequence, whatever the base of
+    /// that class is. The overload for `object` is the only one, as in C#.
+    @Theory
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeaf(value)")
+    @InlineData("public func Use[T class](value T?) int32 -> ShapeHost.PickLeaf(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafFunc(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafConsumer(value)")
+    @InlineData("public func Use[T class](value T) int32 -> ShapeHost.PickLeafItems(value)")
+    @InlineData("public func Use[T class](value () -> T) int32 -> ShapeHost.PickLeafFunc(value)")
+    @InlineData("public func Use[T class](value []T) int32 -> ShapeHost.PickLeafItems(value)")
+    @InlineData("public func Use[T class](value IEnumerable[T]) int32 -> ShapeHost.PickLeafItems(value)")
+    func ClassBoundTypeParameter_Compiles(declaration string) {
+        AssertCompiles(declaration)
+    }
+
+    private func AssertCompiles(declaration string) {
         let (exitCode, output) = CompileLibraryWithMissingDependency(declaration)
         Assert.True(exitCode == 0, output)
         Assert.DoesNotContain("error", output, StringComparison.Ordinal)
@@ -474,8 +571,49 @@ public shared class P {
     @InlineData(
         "public func Use[T LeafDerivedOptions](value Duo[T]) int32 -> BoundedHost.PickNested(value)\npublic open class Bag[X] : List[X] { }\npublic interface Duo[X] : System.IEquatable[Bag[int32]], IEnumerable[Bag[X]] { }"
     )
+    @InlineData("public func Use(value []LeafDerivedOptions) int32 -> CovariantHost.PickSeq(value)")
+    @InlineData("public func Use(value []LeafDerivedOptions) int32 -> ResultHost.PickSeqs(value, value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.Pick(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.Only(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickAny(value, value)")
+    @InlineData("public func Use(value () -> OpenDerivedOptions) int32 -> ResultHost.Pick(value)")
+    @InlineData("public func Use(value () -> OpenDerivedOptions) int32 -> ResultHost.Only(value)")
+    @InlineData("public func Use(value () -> OpenDerivedOptions) int32 -> ResultHost.PickAny(value, value)")
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> T) int32 -> ResultHost.Pick(value)")
+    @InlineData("public func Use[T OpenDerivedOptions](value () -> T) int32 -> ResultHost.Pick(value)")
+    @InlineData("public func Use(value () -> List[LeafDerivedOptions]) int32 -> ResultHost.PickSeq(value)")
+    @InlineData("public func Use(value () -> []LeafDerivedOptions) int32 -> ResultHost.PickSeq(value)")
+    @InlineData("public func Use(value () -> []LeafDerivedOptions) int32 -> ResultHost.PickArray(value)")
+    @InlineData("public func Use(value (object) -> LeafDerivedOptions) int32 -> ResultHost.PickInput(value)")
+    @InlineData("public func Use(value (object) -> LeafDerivedOptions) int32 -> ResultHost.OnlyInput(value)")
+    @InlineData(
+        "public func Use(value (OpenDerivedOptions) -> LeafDerivedOptions) int32 -> ResultHost.PickInput(value)"
+    )
+    @InlineData(
+        "public func Use(value (OpenDerivedOptions) -> LeafDerivedOptions) int32 -> ResultHost.OnlyInput(value)"
+    )
+    @InlineData("public func Use(value () -> []LeafDerivedOptions) int32 -> ResultHost.PickList(value)")
+    @InlineData(
+        "public func Use[T LeafDerivedOptions](value () -> System.Linq.IGrouping[T, string]) int32 -> ResultHost.PickGroup(value)"
+    )
+    @InlineData("public func Use[T LeafDerivedOptions](value () -> sequence[T]) int32 -> ResultHost.PickSeq(value)")
+    @InlineData(
+        "public func Use[T LeafDerivedOptions](value () -> IEnumerable[System.Linq.IGrouping[T, string]?]) int32 -> ResultHost.PickGroups(value)"
+    )
+    @InlineData("public func Use(value OpenSeqOptions) int32 -> ResultHost.PickAll(value, value)")
+    @InlineData("public func Use(value OpenSeqOptions) int32 -> ResultHost.OnlyAll(value, value)")
+    @InlineData("public func Use(value LeafSeqOptions) int32 -> ResultHost.PickAllOpen(value, value)")
     @InlineData("public class Use[T OpenDerivedOptions] : CtorArgHost { public init(value T) : base(value) { } }")
     @InlineData("public class Use : CtorArgHost { public init(value LeafDerivedOptions) : base(value) { } }")
+    @InlineData("public func Use(value []() -> LeafDerivedOptions) int32 -> ShapeHost.PickFuncs(value)")
+    @InlineData("public func Use(value System.Action[System.IDisposable]) int32 -> ShapeHost.PickLeafConsumer(value)")
+    @InlineData("public func Use(value () -> (() -> LeafDerivedOptions)) int32 -> ShapeHost.PickNestedFunc(value)")
+    @InlineData("public func Use(value () -> IComparer[System.IDisposable]) int32 -> ShapeHost.PickLeafCmp(value)")
+    @InlineData(
+        "public func Use(value (System.IDisposable) -> LeafDerivedOptions) int32 -> ShapeHost.PickLeafInput(value)"
+    )
+    @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ShapeHost.PickByIn(value)")
+    @InlineData("public func Use(value () -> LeafDerivedOptions, host IndexHost) int32 -> host[value]")
     func ArgumentWithMissingBase_DoesNotChooseObjectSilently(declaration string) {
         let (exitCode, output) = CompileLibraryWithMissingDependency(declaration)
         Assert.NotEqual(0, exitCode)
@@ -1401,6 +1539,7 @@ namespace DirectRef {
     public class OpenDerivedOptions : BaseOptions { }
     public class LeafDerivedOptions : OpenDerivedOptions { }
     public class OpenSeqOptions : BaseSeqOptions { }
+    public class LeafSeqOptions : OpenSeqOptions { }
     public interface IDerivedContract : IBaseContract { }
     public class MidDerivedOptions : BaseOptions {
         public int Shadowed() => 1;
@@ -1636,6 +1775,87 @@ namespace DirectRef {
     public static class CovariantHost {
         public static int PickSeq(System.Collections.Generic.IEnumerable<System.IDisposable> xs) => 1;
         public static int PickSeq(object o) => 2;
+    }
+    public static class ResultHost {
+        public static int Pick(System.Func<System.IDisposable> f) => 1;
+        public static int Pick(object o) => 2;
+        public static int Only(System.Func<System.IDisposable> f) => 1;
+        public static int PickSeq(System.Func<System.Collections.Generic.IEnumerable<System.IDisposable>> f) => 1;
+        public static int PickSeq(object o) => 2;
+        public static int OnlyObjects(System.Func<System.Collections.Generic.IEnumerable<object>> f) => 1;
+        public static int PickComparer(System.Func<System.Collections.Generic.IComparer<object>> f) => 1;
+        public static int PickComparer(object o) => 2;
+        public static int PickConsumer(System.Func<System.Action<object>> f) => 1;
+        public static int PickConsumer(object o) => 2;
+        public static int PickGroup(System.Func<System.Linq.IGrouping<string, object>> f) => 1;
+        public static int PickGroup(object o) => 2;
+        public static int PickGroups(System.Func<System.Collections.Generic.IEnumerable<System.Linq.IGrouping<System.IDisposable, object>>> f) => 1;
+        public static int PickGroups(object o) => 2;
+        public static int PickArray(System.Func<System.IDisposable[]> f) => 1;
+        public static int PickArray(object o) => 2;
+        public static int PickList(System.Func<System.Collections.Generic.IList<System.IDisposable>> f) => 1;
+        public static int PickList(object o) => 2;
+        public static int OnlyOpenSeq(System.Func<System.Collections.Generic.IEnumerable<OpenDerivedOptions>> f) => 1;
+        public static int OnlyOpenSeqs(params System.Func<System.Collections.Generic.IEnumerable<OpenDerivedOptions>>[] fs) => 1;
+        public static int OnlyLeafComparer(System.Func<System.Collections.Generic.IComparer<LeafDerivedOptions>> f) => 1;
+        public static int OnlyLeafConsumer(System.Func<System.Action<LeafDerivedOptions>> f) => 1;
+        public static int PickOpenSeq(System.Func<System.Collections.Generic.IEnumerable<OpenDerivedOptions>> f) => 1;
+        public static int OnlyOpen(System.Func<OpenDerivedOptions> f) => 1;
+        public static int OnlyOpenOrObjects(System.Func<System.Collections.Generic.IEnumerable<OpenDerivedOptions>> f) => 1;
+        public static string OnlyOpenOrObjects(System.Func<System.Collections.Generic.IEnumerable<object>> f) => null;
+        public static int OnlyLeafInput(System.Func<LeafDerivedOptions, OpenDerivedOptions> f) => 1;
+        public static int PickOpenSeq(object o) => 2;
+        public static int PickInput(System.Func<LeafDerivedOptions, System.IDisposable> f) => 1;
+        public static int PickInput(object o) => 2;
+        public static int OnlyInput(System.Func<LeafDerivedOptions, System.IDisposable> f) => 1;
+        public static int PickLeaf(System.Func<LeafDerivedOptions> f) => 1;
+        public static int PickLeaf(object o) => 2;
+        public static int OnlyLeaf(System.Func<LeafDerivedOptions> f) => 1;
+        public static int OnlyLeaves(params System.Func<LeafDerivedOptions>[] fs) => 1;
+        public static int PickAny(params System.Func<System.IDisposable>[] fs) => 1;
+        public static int PickAny(params object[] os) => 2;
+        public static int PickSeqs(params System.Collections.Generic.IEnumerable<System.IDisposable>[] xs) => 1;
+        public static int PickSeqs(params object[] os) => 2;
+        public static int PickAll<T>(params System.Collections.Generic.IEnumerable<T>[] xs) => 1;
+        public static int PickAll(params object[] os) => 2;
+        public static int OnlyAll<T>(params System.Collections.Generic.IEnumerable<T>[] xs) => 1;
+        public static int PickAllOpen<T>(params System.Collections.Generic.IEnumerable<T>[] xs) => 1;
+        public static int PickAllOpen(params OpenSeqOptions[] os) => 2;
+        public static int PickInt(System.Func<int> f) => 1;
+        public static int PickInt(object o) => 2;
+        public static int PickArity(System.Func<int, System.IDisposable> f) => 1;
+        public static int PickArity(object o) => 2;
+        public static int PickParameter(System.Func<string, System.IDisposable> f) => 1;
+        public static int PickParameter(object o) => 2;
+        public static int PickAction(System.Action a) => 1;
+        public static int PickAction(object o) => 2;
+        public delegate System.IDisposable Maker();
+        public static int PickMaker(Maker m) => 1;
+        public static int PickMaker(object o) => 2;
+    }
+    public static class ShapeHost {
+        public static int PickFuncs(System.Collections.Generic.IEnumerable<System.Func<System.IDisposable>> f) => 1;
+        public static int PickFuncs(object o) => 2;
+        public static int PickLeafConsumer(System.Action<LeafDerivedOptions> f) => 1;
+        public static int PickLeafConsumer(object o) => 2;
+        public static int PickNestedFunc(System.Func<System.Func<System.IDisposable>> f) => 1;
+        public static int PickNestedFunc(object o) => 2;
+        public static int PickLeafCmp(System.Func<System.Collections.Generic.IComparer<LeafDerivedOptions>> f) => 1;
+        public static int PickLeafCmp(object o) => 2;
+        public static int PickLeafInput(System.Func<LeafDerivedOptions, System.IDisposable> f) => 1;
+        public static int PickLeafInput(object o) => 2;
+        public static int PickByIn(in System.Func<System.IDisposable> f) => 1;
+        public static int PickByIn(object o) => 2;
+        public static int PickLeaf(LeafDerivedOptions value) => 1;
+        public static int PickLeaf(object o) => 2;
+        public static int PickLeafFunc(System.Func<LeafDerivedOptions> f) => 1;
+        public static int PickLeafFunc(object o) => 2;
+        public static int PickLeafItems(System.Collections.Generic.IEnumerable<LeafDerivedOptions> items) => 1;
+        public static int PickLeafItems(object o) => 2;
+    }
+    public sealed class IndexHost {
+        public int this[System.Func<System.IDisposable> f] => 1;
+        public int this[object o] => 2;
     }
     public static class BoundedHost {
         public static int Pick<T>(T value) where T : System.IDisposable => 1;

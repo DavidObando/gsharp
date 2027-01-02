@@ -12,6 +12,35 @@ import Xunit
 
 class Issue7059ExplicitNullableOutTests {
     @Theory
+    @InlineData(`if (!d.TryGetValue(key, out string? v)) { v = "one"; }`, false)
+    @InlineData(`if (d.TryGetValue(key, out string? v)) { } else { v = "one"; }`, false)
+    @InlineData(`if (!(d.TryGetValue(key, out string? v))) { if (choose) v = "one"; else v = "two"; }`, false)
+    @InlineData(`if (!d.TryGetValue(key, out string? v)) { if (!choose) return "two"; v = "one"; }`, false)
+    @InlineData(`if (!d.TryGetValue(key, out string? v)) { if (choose) v = "one"; }`, true)
+    @InlineData(`if (!d.TryGetValue(key, out string? v) && choose) { v = "one"; }`, true)
+    func ConditionalOut_JoinedConsumerUsesNonNullAssignments(body string, requiresAssertion bool) {
+        let printed = Render(`#nullable enable
+using System;
+using System.Collections.Generic;
+public static class Probe {
+    static string Read(int key, bool choose) {
+        var d = new Dictionary<int, string> { [1] = "old" };
+        BODY
+        return new List<string> { v }[0];
+    }
+    public static void Run() => Console.WriteLine(Read(1, true) + ":" + Read(2, true));
+}
+`.Replace("BODY", body), enabledProject: true)
+        Assert.Equal(requiresAssertion, printed.Contains("v!!"))
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Probe.Run()",
+            "old:one",
+            rejectRedundantAssertions: true
+        )
+    }
+
+    @Theory
     @InlineData(`Console.WriteLine(v!.Length);`, "3")
     @InlineData(`Console.WriteLine(Length(v!));`, "3")
     @InlineData(`Console.WriteLine(new List<string> { v! }[0].Length);`, "3")

@@ -43,6 +43,11 @@ internal shared class ByteStringTypes {
         return MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clrType) && IsDefinition(clrType)
     }
 
+    /// No member of ByteString or its UTF-8 enumerable assigns its own value.
+    /// The enumerators change their position, so they are not included.
+    internal func IsImmutableReceiver(type Type?) bool -> IsDefinition(type) ||
+        (type != nil && type.Name == "Utf8Enumerable" && IsDefinition(type.DeclaringType))
+
     internal func TryResolveDefinition(references ReferenceResolver, @NotNullWhen(true) out type Type?) bool {
         type = nil
         if references.GetCoreType("System.Object").Assembly.GetName().Version?.Major < 10 {

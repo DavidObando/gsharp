@@ -70,6 +70,9 @@ internal shared class ReadonlyReceiverDiagnostics {
             "System.Text.Rune"
     }
 
+    private func CannotAssignReceiver(method MethodInfo) bool -> RefCapabilities.IsReadOnlyMethod(method) ||
+        ByteStringTypes.IsImmutableReceiver(method.DeclaringType)
+
     // These are warning exceptions, not evidence that an implementation leaves its receiver unchanged.
     private func IsExemptInterface(type Type) bool {
         let definition = if type.IsGenericType { type.GetGenericTypeDefinition() } else { type }
@@ -291,7 +294,7 @@ internal shared class ReadonlyReceiverDiagnostics {
                     !(onCopy && call.Syntax is IndexExpressionSyntax):
                 Callees.Add(call.Method)
                 case call is BoundImportedInstanceCallExpression when IsOwnStorage(call.Receiver):
-                Unknown |= !RefCapabilities.IsReadOnlyMethod(call.Method)
+                Unknown |= !CannotAssignReceiver(call.Method)
                 case property is BoundPropertyAccessExpression when !onCopy &&
                     !property.Property.IsAutoProperty &&
                     property.Property.GetterSymbol is {} getter &&
@@ -299,10 +302,10 @@ internal shared class ReadonlyReceiverDiagnostics {
                 Callees.Add(getter)
                 case BoundClrPropertyAccessExpression{Member: PropertyInfo property, Receiver: var target} when
                 property.GetMethod is {} getter && IsOwnStorage(target):
-                Unknown |= !RefCapabilities.IsReadOnlyMethod(getter)
+                Unknown |= !CannotAssignReceiver(getter)
                 case indexer is BoundClrIndexExpression when indexer.Indexer.GetMethod is {} getter &&
                     IsOwnStorage(indexer.Target):
-                Unknown |= !RefCapabilities.IsReadOnlyMethod(getter)
+                Unknown |= !CannotAssignReceiver(getter)
                 case address is BoundAddressOfExpression when !address.IsReadOnly:
                 Unknown |= IsOwnStorage(address.Operand)
                 case reference is BoundManagedReferenceExpression when !reference.IsReadOnly:
@@ -418,7 +421,7 @@ internal shared class ReadonlyReceiverDiagnostics {
 
         private func ImportedEffect(method MethodInfo) ReceiverEffect {
             // No member of a native slice assigns its own descriptor.
-            if RefCapabilities.IsReadOnlyMethod(method) ||
+            if CannotAssignReceiver(method) ||
                 NativeSliceTypes.IsDefinition(method.DeclaringType, out _) ||
                 (method.IsSpecialName && method.Name.StartsWith("get_", StringComparison.Ordinal)) ||
                 (

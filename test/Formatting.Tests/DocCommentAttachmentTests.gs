@@ -131,6 +131,11 @@ class DocCommentAttachmentTests {
             yield Shape("private interface", Member("private interface INested { }"), "interface")
             yield Shape("private enum", Member("private enum NestedEnum { A }"), "enum")
             yield Shape("deinit", Member("deinit { }"), "deinit")
+            yield Shape(
+                "annotated private init",
+                Member("@System.Obsolete(\"x\")\n    private init(a string, b int32) { }"),
+                "@System.Obsolete"
+            )
         }
 
         /// Wraps one documented member in a type that already has a member before

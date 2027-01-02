@@ -2057,6 +2057,10 @@ internal partial class ExpressionBinder {
         result = nil
         noApplicableOverload = false
         boundArgumentsOnFailure = default(ImmutableArray[BoundExpression])
+        if binderCtx.ReportIncompatibleCoreUse?(syntax.Identifier.Location, clrType) == true {
+            result = BoundErrorExpression(syntax)
+            return true
+        }
         if clrType.IsAbstract || clrType.IsInterface {
             return false
         }

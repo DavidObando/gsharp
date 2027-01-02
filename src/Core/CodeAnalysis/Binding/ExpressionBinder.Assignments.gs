@@ -1803,7 +1803,10 @@ internal partial class ExpressionBinder {
                         BindValue(tpField.Type),
                         tpField.Type
                     )
-                    if assignmentReceiver is BoundUnaryExpression or BoundConversionExpression {
+                    // A bare member name has no local slot. Thus the store uses the bound member read (#7351).
+                    if implicitFieldReceiverExpr != nil ||
+                        assignmentReceiver is BoundUnaryExpression or
+                        BoundConversionExpression {
                         return BoundFieldAssignmentExpression.WithExpressionReceiver(
                             nil,
                             assignmentReceiver,
@@ -2399,15 +2402,23 @@ internal partial class ExpressionBinder {
         // through `D : GB[string]`) takes an `EventHandler[string]` handler
         // (issue #4391) and a private base event is reported rather than
         // subscribed to (issue #4394).
-        if isEventOperator &&
-            function?.ThisParameter != nil &&
-            function!!.ReceiverType is StructSymbol receiverStruct &&
+        // Issue #7345: a local or a parameter shadows an event of the same name.
+        let shadowsEvent = $scope.TryLookupSymbol(name) is LocalVariableSymbol
+        let ownThis = function?.ThisParameter
+        let eventReceiver = if !isEventOperator || shadowsEvent {
+            default(ParameterSymbol?)
+        } else if ownThis != nil {
+            ownThis
+        } else {
+            GetEffectiveThisParameter()
+        }
+        if eventReceiver?.Type is StructSymbol receiverStruct &&
             !SourceValueMemberPrecedesInheritedEvent(receiverStruct, name) &&
             TypeMemberModel.TryGetEvent(receiverStruct, name, out var ev, out var eventOwner) {
             if ReportInaccessibleSourceEvent(ev, eventOwner, bareName, syntax.Value) {
                 return BoundErrorExpression(nil)
             }
-            let receiver = BoundVariableExpression(nil, function!!.ThisParameter!!)
+            let receiver = BoundVariableExpression(nil, eventReceiver)
             let eventType = eventOwner.SubstituteMemberType(ev.Type) ?? ev.Type
             let handler = BindEventSubscriptionHandler(syntax.Value, eventType)
             return BoundEventSubscriptionExpression(nil, receiver, eventOwner, ev, handler, isAdd, eventType)
@@ -2428,7 +2439,7 @@ internal partial class ExpressionBinder {
         // instance and `Type.Event += handler` paths use, which is what keeps
         // issue #3775's nil-tolerance (`e += nil` is a silent no-op in C#, not
         // a conversion error) identical on the static path.
-        if isEventOperator {
+        if isEventOperator && !shadowsEvent {
             let staticOwner StructSymbol? = switch $scope.TryLookupSymbol(name) {
                 case eventField is ImplicitStaticFieldVariableSymbol when eventField.Field.IsEventBackingField:
                 eventField.StructType
@@ -2602,7 +2613,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             if compoundTarget is BoundUnaryExpression{IsNarrowingUnwrap: true} &&
@@ -2908,7 +2920,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = FinishUserCompoundIncrement(
@@ -3003,7 +3016,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 result = if syntax.IsIncrementDecrement {
@@ -3313,7 +3327,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return if syntax.IsIncrementDecrement {
@@ -3608,7 +3623,8 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Kind,
                 compoundTarget,
                 boundRhs,
-                syntax.Value.Location
+                syntax.Value.Location,
+                syntax.IsIncrementDecrement
             )
             if userCompound != nil {
                 return FinishUserCompoundIncrement(
@@ -3665,7 +3681,8 @@ internal partial class ExpressionBinder {
                     syntax.OperatorToken.Kind,
                     compoundTarget,
                     boundRhs,
-                    syntax.Value.Location
+                    syntax.Value.Location,
+                    syntax.IsIncrementDecrement
                 )
                 if userPropCompound != nil {
                     return if syntax.IsIncrementDecrement {
@@ -3909,7 +3926,8 @@ internal partial class ExpressionBinder {
             syntax.OperatorToken.Kind,
             compoundTarget,
             boundRhs,
-            syntax.Value.Location
+            syntax.Value.Location,
+            syntax.IsIncrementDecrement
         )
         if userCompound != nil {
             return FinishUserCompoundIncrement(syntax, compoundTarget, userCompound, previousDeclaration, previousValue)
@@ -6884,7 +6902,12 @@ internal partial class ExpressionBinder {
             return false
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        if Binder.IsReferenceTypeForConstraint(receiver.Type) {
+        // Issue #7379: a type-parameter value that is not in storage is also saved, so `++` reads it once.
+        if Binder.IsReferenceTypeForConstraint(receiver.Type) ||
+            (
+                receiver.Type is TypeParameterSymbol{HasValueTypeConstraint: false} &&
+                    !GSharp.Core.CodeAnalysis.Lowering.SideEffectSpiller.IsInPlaceStorageWriteReceiver(receiver)
+            ) {
             let saved = DeclareRangeTemp("receiver", receiver.Type, receiver, statements)
             savedReceiver = BoundVariableExpression(receiver.Syntax, saved)
         } else {

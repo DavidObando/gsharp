@@ -314,6 +314,107 @@ func Main() {
     }
 
     @Fact
+    func CompoundIndexerWritesThroughByValueParametersPersist() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, log) = fixture.TryCompile(`import System
+import System.Collections.Generic
+import System.Threading.Tasks
+struct St {
+    var b int32
+    prop this[i int32] int32 { get { return b } set { b = value } }
+    prop this[i int32, j int32] int32 { get { return b } set { b = value } }
+}
+struct Outer { var Inner St }
+interface IStore { prop this[i int32] int32 { get; set; } }
+struct Store : IStore {
+    var b int32
+    prop this[i int32] int32 { get { return b } set { b = value } }
+}
+func Compound(s St) {
+    s[0] = 5
+    s[0] += 1
+    s[0]++
+    s[0, 0] += 1
+    Console.WriteLine(s.b)
+}
+func Nested(o Outer) {
+    o.Inner[0] = 5
+    o.Inner[0] += 1
+    Console.WriteLine(o.Inner.b)
+}
+func Generic[T IStore](s T) {
+    s[0] += 3
+    Console.WriteLine(s[0])
+}
+func Lambda(s St) {
+    let add = () -> { s[0] += 4 }
+    add()
+    add()
+    Console.WriteLine(s.b)
+}
+func Iterate(s St) IEnumerable[int32] {
+    s[0] += 2
+    yield s.b
+    s[0] += 2
+    yield s.b
+}
+func One() Task[int32] -> Task.FromResult(1)
+async func Async(s St) {
+    s[0] += await One()
+    await Task.Yield()
+    s[0] += await One()
+    Console.WriteLine(s.b)
+}
+func (s St) Extension() {
+    s[0] += 7
+    Console.WriteLine(s.b)
+}
+class Counter {
+    var Calls int32
+    func Next() int32 {
+        Calls++
+        return 0
+    }
+}
+func Effects(s St) {
+    let counter = Counter()
+    s[counter.Next()] += 1
+    s[counter.Next()]++
+    let outer = () -> {
+        let inner = () -> { s[0] += 10 }
+        inner()
+    }
+    outer()
+    Console.WriteLine("${s.b} ${counter.Calls}")
+}
+func Main() {
+    var caller = St{}
+    Compound(caller)
+    Nested(Outer{})
+    Generic(Store{})
+    Lambda(caller)
+    for item in Iterate(caller) { Console.WriteLine(item) }
+    Async(caller).Wait()
+    caller.Extension()
+    Console.WriteLine(caller.b)
+    Effects(caller)
+    let boxed object = Outer{}
+    if boxed is Outer matched {
+        matched.Inner[0] += 1
+        Console.WriteLine(matched.Inner.b)
+    }
+}
+`, "compound-indexer-variables", true, fixture.ReferencePackArguments(true))
+        Assert.True(code == 0, log)
+        let dll = Path.Combine(fixture.Directory, "compound-indexer-variables.dll")
+        IlVerifier.Verify(dll)
+        Assert.Equal("8\n6\n3\n8\n2\n4\n2\n7\n0\n12 2\n0\n", fixture.Run(dll))
+        // A pattern variable is 'let' storage, so a nested write keeps its warning (#7003).
+        Assert.Contains("Member 'set_Item' changes its receiver. This write works on a copy", log)
+        Assert.Equal(1, Regex.Matches(log, "warning GS0707:").Count)
+    }
+
+    @Fact
     func SimpleIndexerSetterOnPatternBindingKeepsItsOwnStorage() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let exe = fixture.Compile(`import System

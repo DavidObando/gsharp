@@ -20,6 +20,13 @@ import System.Globalization
 import System.Linq
 
 partial class CSharpToGSharpTranslator {
+    shared {
+        /// Issue #7020: id for a nested delegate argument of a quoted
+        /// expression that G# emits as a delegate constant. The warning form
+        /// is forwarded by the pipeline's Translate stage.
+        const QuotedDelegateDiagnosticId string = "CS2GS-QUOTED-DELEGATE"
+    }
+
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         private var patternSuppressionDeclarations List[GStatement]?
 
@@ -83,10 +90,73 @@ partial class CSharpToGSharpTranslator {
             return this.TranslateLambda(lambda, exactTargetInvoke)
         }
 
+        private func CapturesEnclosingQuotedParameter(lambda AnonymousFunctionExpressionSyntax) bool {
+            if this.context.SemanticModel.GetOperation(lambda) is not IAnonymousFunctionOperation nested {
+                return false
+            }
+            let treeParameters = HashSet[IParameterSymbol](SymbolEqualityComparer.Default)
+            for var ancestor = nested.Parent; ancestor != nil; ancestor = ancestor?.Parent {
+                if ancestor is IAnonymousFunctionOperation outer &&
+                    (
+                        outer.Syntax is AnonymousFunctionExpressionSyntax explicitLambda &&
+                            this.IsExpressionTreeLambda(explicitLambda) ||
+                            outer.Parent is IConversionOperation conversion &&
+                            IsExpressionTreeType(
+                                TranslationContext.GetRawCSharpOpType(
+                                    conversion,
+                                    RawRoslynTypeReason.CSharpConversionClassification
+                                )
+                            )
+                    ) {
+                    treeParameters.UnionWith(outer.Symbol.Parameters)
+                }
+            }
+            if treeParameters.Count == 0 {
+                return false
+            }
+            for reference in nested.DescendantsAndSelf().OfType[IParameterReferenceOperation]() {
+                if !treeParameters.Contains(reference.Parameter) {
+                    continue
+                }
+                for var parent = reference.Parent; parent != nil; parent = parent?.Parent {
+                    if parent is INameOfOperation {
+                        break
+                    }
+                    if object.ReferenceEquals(parent, nested) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         private func TranslateLambda(
             lambda AnonymousFunctionExpressionSyntax,
             exactTargetInvoke IMethodSymbol?
         ) GExpression {
+            if SkipValuePreservingParents(lambda)?.Parent is ArgumentSyntax &&
+                this
+                    .context
+                    .GetRawCSharpConvertedType(lambda, RawRoslynTypeReason.CSharpConversionClassification)
+                    ?.TypeKind == TypeKind.Delegate &&
+                (this.IsWithinExpressionTreeLambda(lambda) || this.IsWithinQuotedQueryClause(lambda)) {
+                if this.CapturesEnclosingQuotedParameter(lambda) {
+                    this.context.ReportUnsupported(
+                        lambda,
+                        "G# cannot quote a nested delegate that captures a parameter of the enclosing expression tree.",
+                        diagnosticId: QuotedDelegateDiagnosticId
+                    )
+                } else {
+                    this.context.Report(
+                        TranslationDiagnostic(
+                            lambda.Kind().ToString(),
+                            "G# emits this nested delegate argument as a delegate constant instead of a lambda node.",
+                            lambda.GetLocation(),
+                            TranslationSeverity.Warning
+                        ){DiagnosticId = QuotedDelegateDiagnosticId}
+                    )
+                }
+            }
             let parameters = List[Parameter]()
             let projectedParameters = List[IParameterSymbol]()
             let parameterList ParameterListSyntax? = switch lambda {

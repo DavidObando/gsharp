@@ -312,7 +312,7 @@ or per-scalar allocation. Eager decoding uses the same decoding decision.
 
 `default(T)` evaluates to the zero-initialised value of any type `T`: `0`/`false`/`0.0` for built-in value types, `nil` for reference types and `T?`, field-wise zero for user structs, and the runtime substitution of `T` for an unconstrained type parameter (so `default(T)` in a generic function emits `initobj T` and Just Works for both reference- and value-type substitutions).
 
-The bare `default` literal is valid in *target-typed* positions and takes its type from the surrounding context: the initializer of a `let`/`var` with an explicit type clause, the value of a `return` when the enclosing function has a known declared return type, an argument bound against a parameter of known type, and a branch of a conditional expression typed by its sibling. A bare `default` used where no target type is available is reported as `GS0362`.
+The bare `default` literal is valid in *target-typed* positions and takes its type from the surrounding context: the initializer of a `let`/`var` with an explicit type clause, the value of a `return` when the enclosing function has a known declared return type, an argument bound against a parameter of known type, and a branch of a conditional expression. The target decides the type of a bare `default`: a branch takes the type that the conditional expression's target calls for, and takes the type of its sibling only when the expression has no target. A bare `default` used where no target type is available is reported as `GS0362`.
 
 The arm-leader use of `default` inside `switch`/`select` is unchanged — the parser recognises the arm leader before attempting expression parsing.
 
@@ -337,9 +337,9 @@ An initializer-less `var` binds the named type's **zero value**: `0`/`false` for
 
 `let` communicates immutability of the binding. `var` introduces a mutable variable. `const` is for compile-time constants. Tuple deconstruction uses `let` or `var`; named deconstruction uses `let`. Multi-target assignment is statement syntax over existing writable storage and inline `let` or `var` targets, which declare variables (`existing, let fresh = Pair()`), and accepts either one RHS per target or one matching tuple-valued RHS. The legacy `identifier ":=" Expression` short variable-declaration form was removed; use `let name = expr` (immutable) or `var name = expr` (mutable) instead.
 
-A property or indexer setter cannot write through a temporary known to be a struct (`GS0499`). This applies to simple and compound assignment. A constructor result of a CLR readonly struct is allowed. A store through a writable `ref` result is a write to the referenced storage, not a setter call.
+A compound indexed write through a by-value parameter changes the parameter's own value, as a simple indexed write does. The caller's argument does not change. A property or indexer setter cannot write through a temporary known to be a struct (`GS0499`). This applies to simple and compound assignment. A constructor result of a CLR readonly struct is allowed. A store through a writable `ref` result is a write to the referenced storage, not a setter call.
 
-A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. An indexed write through a `let` field, and a compound indexed write through a `let` local or pattern variable, already work on a copy. A change to the struct itself is lost there; a change through a reference that the struct holds remains. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, members of the built-in `slice` and readonly slice types, `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
+A call that changes or may change the struct stored in a `let` receiver reports `GS0707`. The call retains its current behavior; a later version will run it on a copy. An indexed write through a `let` field, and a compound indexed write through a `let` local or pattern variable, already work on a copy. A change to the struct itself is lost there; a change through a reference that the struct holds remains. Use `var` to retain mutations. Calls on enums, primitives, built-in immutable value types, or an already boxed copy do not report the warning. Async, iterator, and suspending methods already use a copy of the value receiver; they do not warn. Calls on a `let` field of `this` in its own constructor act on the original field and do not warn. Imported getters, members of the built-in `slice` and readonly slice types, members of `bytestring` and its UTF-8 scalar enumerable (but not their enumerators), `Object` overrides, and members implementing `IEquatable[T]`, `IComparable`, `IComparable[T]`, `IFormattable`, `ISpanFormattable`, or `IConvertible` also do not report the warning. A user call on a `using let` receiver follows the same rule; compiler-generated disposal still acts on the original resource.
 
 ### Discard
 
@@ -1102,7 +1102,11 @@ Functions use `func`. Receiver clauses always declare extension functions — fo
 instance member, takes exactly one by-value operand, returns no value, and
 mutates its receiver in place. It may be written inside the type or with a
 receiver clause. At a compound-assignment expression it takes precedence over
-falling back to the related binary operator. The emitted CLR member is the
+falling back to the related binary operator. A by-value property of a struct
+type is not a target for the instance operator, because the operator would change
+a copy. Then `P += x` uses the binary operator and the setter, as in C#, and is
+an error (`GS0129`) if no binary operator applies. An indexer element and a `base.P` target are different:
+the operator runs on a copy, which is then written back through the setter. The emitted CLR member is the
 matching public instance `op_*Assignment` special-name method.
 
 **User-defined conversion operators.** A package may declare implicit and explicit conversions on its own struct types using the spelling `func operator implicit (x T) U { … }` and `func operator explicit (x T) U { … }`. The contextual keywords `implicit` and `explicit` are recognized **only** immediately after `operator` (neither is a reserved keyword elsewhere). A conversion operator is implicitly **static**, takes **exactly one** by-value parameter (the source operand type `T`) and declares the target type `U` as its return type; it uses no receiver clause. At least one of `T` or `U` must be a struct owned by the current package, and `T` and `U` must differ. The declaration is emitted as a CLR `public static hidebysig specialname` method named `op_Implicit` or `op_Explicit` with signature `U (T)`, matching C#. Implicit conversions are applied automatically at assignment, at argument passing, and wherever a target type is expected; explicit conversions are applied at the type-call cast form `U(x)`. When a user conversion is applied the compiler emits a `call` to the operator. Conversions defined on imported/referenced CLR types (BCL `op_Implicit`/`op_Explicit`) are likewise recognized and applied. Malformed declarations are diagnosed: more or fewer than one parameter is `GS0393`; neither the source nor the target being an owned struct (or `T` equal to `U`) is `GS0394`; declaring two conversions with the same source/target pair (whether implicit or explicit) is `GS0395`.
@@ -1174,7 +1178,7 @@ Argument conversions use the parameter type after substituting the receiver and 
 
 For overloads declared in G#, the compiler keeps the selection made by the 0.6.174 rules when they select one function and its arguments satisfy the current conversion rules. This check includes lambda result conversions and expression-tree targets. An inapplicable expression-tree overload does not prevent the released selection, and a quoted return conversion added after 0.6.174 does not make a historical choice valid. Otherwise the compiler uses the current applicability and ranking rules. This does not change how imported overloads are ranked.
 
-For two ordinary imported one-parameter overloads on the same type, an `(IEnumerable[T]) -> void` variable selects `Action[List[T]]` over `object` when the reference conversion keeps the existing delegate and `T` is a type parameter or a class or struct declared in G#. For `string`, `int32`, or `object` in place of `T`, G# still selects `object`; C# selects the delegate overload (see [#7183](https://github.com/DavidObando/gsharp/issues/7183)). This does not prefer a different named delegate, change extension-method selection, or settle a tie between delegate targets.
+For two ordinary imported one-parameter overloads on the same type, an `(IEnumerable[T]) -> void` variable selects `Action[List[T]]` over `object` when the conversion can reuse the existing delegate. This includes `string`, `int32`, `object`, in-scope type parameters, and classes or structs declared in G#. The selected overload can change the type of the call expression. This rule does not prefer a different named delegate, change extension-method selection, or settle a tie between delegate targets.
 
 For generic candidates the filter step additionally validates the inferred (or explicitly supplied) type arguments against each generic parameter's CLR constraints — `where T : class`, `where T : struct`, `where T : new()`, and base/interface bounds. A candidate whose constraints are violated by the inferred type arguments is dropped before ranking. Constraints are checked **after** type inference: the type arguments inference picked are what the check sees. (See .)
 
@@ -1233,7 +1237,9 @@ InterfaceMethodDecl = "func" identifier "(" Parameters? ")" TypeClause? Function
 ```
 
 A field initializer or a base-constructor argument can be a block expression.
-Base-constructor arguments are evaluated in order before the call.
+Base-constructor arguments may name the selected constructor's parameters.
+Arguments are evaluated in source order before the call, even when named
+arguments appear in a different order from their parameters.
 
 An explicit interface implementation places its interface type immediately
 after the member keyword:
@@ -1410,6 +1416,11 @@ substituted through the receiver's type arguments on member access, exactly like
 a generic field: reading or writing `box.Value` where `box : Box[int32]` binds
 as `int32`. The accessor call on a constructed receiver is emitted
 against the constructed type so the substitution holds at run time.
+
+A read of a by-value property whose type is a struct gives a copy of the value,
+inside the declaring type as outside it. A `ref` property gives its storage. A method call such as `Position.Move()` changes that
+copy, not the property. To keep the change, copy the value to a `var`, call the
+method, and assign the property.
 
 #### Get-only auto-properties
 
@@ -1599,7 +1610,7 @@ The conditional expression `cond ? whenTrue : whenFalse` requires `cond` to be `
 
 The binary null-coalescing operator `a ?? b` evaluates `a`; if it is non-nil the result is `a`, otherwise `b` is evaluated and yields the result. The right operand `b` is evaluated **lazily** — only when `a` reads as nil. The left operand can be a reference, a nullable value type, a type parameter that can represent nil, or `nil`. For a nullable value type `T?`, "is nil" is `HasValue == false`. When both sides share an underlying type `T`, the result is `T` when `b` is non-nullable, `T?` when `b` is nullable, or `T!` when `b` is a platform reference.
 
-The selected operand is implicitly converted to the result type after the nil test. A non-nullable value type on the left reports `GS0129`. A bare `nil` on the left can coalesce with a nullable value type. It reports `GS0129` with a non-nullable, non-tuple value type on the right. Structural projection between unrelated imported collections does not supply a common type for `??`: for example, `HashSet[int32]? ?? List[int32]` is not valid unless both operands can convert to an applicable contextual target without that projection. A natural common type takes precedence over a contextual target such as `object`. When choosing a natural type, `??` can reuse the left delegate but does not construct a new delegate from its value. The fallback can convert to the left delegate type, and a function literal can bind to its target callable type.
+The selected operand is implicitly converted to the result type after the nil test. A non-nullable value type on the left reports `GS0129`. A bare [`default`](#default-expressions) in the left operand takes the nullable form of the target type of the `??` expression, so `(c ? default : 2) ?? 9` selects `9` when `c` is true. This applies to an initializer and to an argument whose parameter type is known without this argument. A bare `nil` on the left can coalesce with a nullable value type. It reports `GS0129` with a non-nullable, non-tuple value type on the right. Structural projection between unrelated imported collections does not supply a common type for `??`: for example, `HashSet[int32]? ?? List[int32]` is not valid unless both operands can convert to an applicable contextual target without that projection. A natural common type takes precedence over a contextual target such as `object`. When choosing a natural type, `??` can reuse the left delegate but does not construct a new delegate from its value. The fallback can convert to the left delegate type, and a function literal can bind to its target callable type.
 
 `??` is **right-associative** and sits at a precedence below `||` (logical or) and above the ternary conditional, so `a ?? b ?? c` parses as `a ?? (b ?? c)` and `a ?? b ? c : d` parses as `(a ?? b) ? c : d`. The compound form `a ??= b` is the assignment analogue. (G# previously spelled this operator `?:`; that spelling was removed in favor of `??`.)
 
@@ -1639,7 +1650,13 @@ Generic instantiation uses brackets and bounded lookahead to distinguish type ar
 
 Function literals use `func` or `async func`. A trailing lambda can appear after an explicit call close-paren and is desugared into the final argument. G# also supports a dedicated arrow-lambda expression form: `(p1, p2) -> body`. Parameter types and the return type are **inferred** from the target delegate type; they may also be spelled explicitly (`(p1 T1, p2 T2) -> body`). A single-parameter lambda may drop the parentheses (`x -> body`). The body is either a single expression or a brace-delimited block. A block body is a statement block with an optional trailing value expression: an `if`-without-`else` and other void control-flow run as statements, `return` works anywhere, and the trailing expression (or `return`) supplies the lambda value (void when neither yields a value) — full parity with `func` literals. Arrow lambdas share the function-literal capture, lowering, and emit pipeline (closures, `ldftn`/`newobj`, delegate construction). A lambda can also convert to `System.Linq.Expressions.Expression[TDelegate]` when `TDelegate` is a delegate type (G# function type, named delegate, or imported CLR delegate). The conversion works in assignments, returns, and call arguments and emits a runtime expression tree. As in C#, when the lambda's return value needs a conversion that changes its representation to reach the delegate's return type (numeric, nullable, boxing or user-defined), the tree body contains that conversion: `(x uint32) -> x` against `Expression[Func[uint32, int64]]` has the body `Convert(x, Int64)`. A reference conversion (for example `string` to `object`) keeps the lambda's own body. Unsupported expression-tree constructs — statement-bodied lambdas, async/await, assignments, switch/pattern-heavy forms, throw expressions, null propagation, tuples, unsafe/byref/pointer shapes, collection initializers, map literals, and other constructs without a stable `System.Linq.Expressions` representation — report `GS0473`; an `Expression[T]` whose `T` is not delegate-like reports `GS0474`.
 
+In an expression tree, a user-defined conversion binds a `Convert` node with
+the selected conversion operator as its `Method`. An ordinary method call
+continues to bind a `Call` node.
+
 When overloads differ in their expression-tree targets, overload resolution compares the delegate signatures inside the targets.
+
+When two applicable imported overloads on the same declaring type differ only in a delegate returning `Task[R]` or `ValueTask`, an async lambda whose expression body or trailing block value is a bare `nil` prefers `Task[R]` if `R` accepts `nil`. This does not change conversions of stored delegate values.
 An explicitly typed lambda parameter must match the corresponding expression-tree delegate parameter type.
 A lambda with a value-returning body prefers an applicable value-returning delegate over a `void` delegate with the same inputs.
 The lambda's return can also infer a type argument when the expression-tree target belongs to a single generic method.
@@ -2759,6 +2776,14 @@ do the same for a single expression. Both `checked` and `unchecked` are
 **contextual** identifiers — they are only recognized as the block/expression
 forms when immediately followed by `{` or `(` respectively; a bare identifier
 named `checked` used as an ordinary value is unaffected.
+
+Checked arithmetic keeps the operator's usual result type. For example, adding
+two `uint8` operands produces a `uint8` and throws `OverflowException` if the
+result cannot fit. This also applies when a lifted operator has non-nil operands
+or a compound arithmetic assignment writes back to its target. Shift operators,
+and shift assignments to `int8`, `uint8`, `int16`, and `uint16` targets, still
+truncate. A checked `char <<= n` throws if the result does not fit in `char`. An inner `unchecked` context restores
+unchecked arithmetic within an enclosing `checked` context.
 
 ```ebnf
 CheckedStmt       ::= ('checked' | 'unchecked') Block

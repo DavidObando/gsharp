@@ -91,6 +91,31 @@ Console.WriteLine(apple.bytes.Length)`
     }
 
     @Fact
+    func Issue7361_Cast_Selects_The_Exact_Explicit_Operator() {
+        let source = `package Test
+import System
+
+struct Amount(Value int32) {
+}
+
+func operator implicit(value Amount) int32 -> 1
+func operator explicit(value Amount) int64 -> 2
+
+let a = Amount(0)
+Console.WriteLine(int64(a))
+Console.WriteLine(cast[int64](a))
+Console.WriteLine(int32(a))
+Console.WriteLine(float64(a))
+var widened int64 = a
+Console.WriteLine(widened)
+var lifted Amount? = a
+Console.WriteLine(int64?(lifted))`
+        let output = CompileAndRun(source)
+        let lines = []string{"2", "2", "1", "2", "1", "2", ""}
+        Assert.Equal(string.Join(Environment.NewLine, lines), output)
+    }
+
+    @Fact
     func Both_Implicit_And_Explicit_RoundTrip() {
         let source = `package Test
 import System

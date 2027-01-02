@@ -93,6 +93,61 @@ class Widget {
         Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0227")
     }
 
+    @Theory
+    @InlineData(`init() {}`)
+    @InlineData(`private init() {}`)
+    @InlineData(`convenience init(a int32) { init() }
+    init() {}`)
+    @InlineData(`deinit {}`)
+    func DocCommentAboveAnnotatedConstructorOrDeinit_IsAttached(declaration string) {
+        let source = `package Lib
+
+import System
+
+class Widget {
+    /// Documented member.
+    @Obsolete("x")
+    ` + declaration + `
+}`
+        let tree = SyntaxTree.Parse(source)
+        using let pe = MemoryStream()
+        let result = Compilation(tree).Emit(pe)
+        Assert.True(result.Success)
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0227")
+        let documented = Assert.Single(DocumentationAttacher.Attach(tree))
+        Assert.Contains("Documented member.", documented.Value)
+    }
+
+    @Fact
+    func GeneratedContextConstructorShape_DoesNotProduceGS0227() {
+        let result = Compile(
+            "package Lib\n\n" +
+                "open class Base {\n    init(options string?) {}\n}\n\n" +
+                "class Context : Base {\n" +
+                "    /// ```xmldoc\n" +
+                "    /// <inheritdoc />\n" +
+                "    /// ```\n" +
+                "    @SuppressDiagnostic(\"GS0204\")\n" +
+                "    init() : base(nil) {\n    }\n}\n"
+        )
+        Assert.True(result.Success)
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0227")
+    }
+
+    @Fact
+    func DocCommentBetweenAnnotationAndInit_StaysAttached() {
+        let result = Compile(`package Lib
+
+import System
+
+class Widget {
+    @Obsolete("x")
+    /// Documented.
+    init() {}
+}`)
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0227")
+    }
+
     shared {
         private func Compile(source string, warnOnMissingDocs bool = false) EmitResult {
             let tree = SyntaxTree.Parse(source)

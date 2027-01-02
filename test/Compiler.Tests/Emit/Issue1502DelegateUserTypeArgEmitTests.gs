@@ -110,7 +110,7 @@ class C { shared { func Make() Lazy[Color] -> Lazy[Color](() -> Color.Green) } }
 
 func Main() { System.Console.WriteLine(C.Make().Value) }`
         let output = CompileAndRun(source)
-        Assert.Equal("1${Environment.NewLine}", output)
+        Assert.Equal("Green${Environment.NewLine}", output)
     }
 
     @Fact
@@ -236,7 +236,7 @@ func Main() {
     System.Console.WriteLine(Make().Value)
 }`
         let output = CompileAndRun(source)
-        Assert.Equal("2${Environment.NewLine}2${Environment.NewLine}", output)
+        Assert.Equal("2${Environment.NewLine}Two${Environment.NewLine}", output)
     }
 
     shared {

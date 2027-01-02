@@ -145,6 +145,14 @@ internal partial class MethodBodyEmitter {
         // null source, so a possibly-null function value stays correct.
         let delegateSourceType = UnwrapReferenceNullable(conv.Expression.Type)
         let delegateTargetType = UnwrapReferenceNullable(conv.Type)
+        // The abstract delegate bases have no Invoke signature to adapt.
+        if delegateTargetType is FunctionTypeSymbol &&
+            ConversionMetadataHelpers.IsSystemDelegateBaseType(delegateSourceType) {
+            this.EmitExpression(conv.Expression)
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.ResolveElementTypeToken(delegateTargetType))
+            return
+        }
         // Issue #5536: a function value or method group keeps its delegate. The binder admits it only when
         // `Conversion.KeepsFunctionValueDelegate` holds, or for an explicit checked cast. A checked cast is
         // `castclass`, which keeps the reference or throws. A value that is already a valid target reference needs
@@ -915,7 +923,7 @@ internal partial class MethodBodyEmitter {
         if to == SpecialType.Decimal || from == SpecialType.Decimal {
             return MethodBodyHandleQueries.TryGetHostNumericType(from, out var fromHost) &&
                 MethodBodyHandleQueries.TryGetHostNumericType(to, out var toHost) &&
-                TryEmitDecimalConversion(fromHost, toHost)
+                TryEmitDecimalConversion(fromHost, toHost, isChecked)
         }
         if MethodBodyHandleQueries.IsUnsignedSpecialType(from) &&
             (to == SpecialType.Single || to == SpecialType.Double) {
@@ -988,7 +996,7 @@ internal partial class MethodBodyEmitter {
     // `System.Decimal -> netstandard`. `System.Decimal` and its operators are
     // also present in every target framework, so there is no #3730-shaped
     // absence to guard. Recorded so a future sweep does not re-derive it.
-    private func TryEmitDecimalConversion(from Type, to Type) bool {
+    private func TryEmitDecimalConversion(from Type, to Type, isChecked bool) bool {
         // To decimal: every numeric source has either an `op_Implicit`
         // (integrals, char) or an `op_Explicit` (float, double).
         if to.IsSameAs(typeof(decimal)) {
@@ -1012,8 +1020,17 @@ internal partial class MethodBodyEmitter {
             this.il.Call(this.outer.memberRefs.GetMethodEntityHandle(op))
             return true
         }
-        // From decimal: every numeric target has an `op_Explicit`.
+        // From decimal: every numeric target but the native integers has an
+        // `op_Explicit`. As C# does, reach those through the 64-bit operator
+        // of the same signedness, then narrow the result.
         if from.IsSameAs(typeof(decimal)) {
+            let carrier = if to.IsSameAs(typeof(nint)) {
+                typeof(int64)
+            } else if to.IsSameAs(typeof(nuint)) {
+                typeof(uint64)
+            } else {
+                to
+            }
             // `System.Decimal` declares many `op_Explicit(decimal)`
             // overloads that differ ONLY by return type (decimal -> byte,
             // sbyte, short, ushort, int, uint, long, ulong, float, double,
@@ -1024,7 +1041,7 @@ internal partial class MethodBodyEmitter {
             var op MethodInfo? = nil
             for m in typeof(decimal).GetMethods() {
                 if m.Name == "op_Explicit" &&
-                    m.ReturnType.IsSameAs(to) &&
+                    m.ReturnType.IsSameAs(carrier) &&
                     m.GetParameters().Length == 1 &&
                     m.GetParameters()[0].ParameterType.IsSameAs(typeof(decimal)) {
                     op = m
@@ -1035,6 +1052,11 @@ internal partial class MethodBodyEmitter {
                 return false
             }
             this.il.Call(this.outer.memberRefs.GetMethodEntityHandle(op))
+            if to.IsSameAs(typeof(nint)) {
+                this.il.OpCode(if isChecked { ILOpCode.Conv_ovf_i } else { ILOpCode.Conv_i })
+            } else if to.IsSameAs(typeof(nuint)) {
+                this.il.OpCode(if isChecked { ILOpCode.Conv_ovf_u_un } else { ILOpCode.Conv_u })
+            }
             return true
         }
         return false
