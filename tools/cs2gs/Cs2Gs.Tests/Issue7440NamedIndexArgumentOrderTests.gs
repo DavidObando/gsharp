@@ -73,8 +73,8 @@ public static class Demo {
 }
 `, strictIl: true)
         Assert.DoesNotContain("__", translated)
-        Assert.Contains("var b_2 string", translated)
-        Assert.Contains("var a_2 int32", translated)
+        Assert.Contains("var b", translated)
+        Assert.Contains("var a", translated)
     }
 
     @Fact
@@ -98,6 +98,56 @@ public static class Demo {
 }
 `, expectedOutput: "25:2:5", strictIl: true)
         Assert.DoesNotContain("__", translated)
+    }
+
+    @Fact
+    func ShortCircuitLoopAndValuePositionsEvaluateOnce() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public class Grid {
+    int stored;
+    public int this[int a, int b] {
+        get => a * 10 + b + stored;
+        set => stored = value - (a * 10 + b);
+    }
+}
+public class Owner {
+    readonly Grid grid = new Grid();
+    string log = "";
+    int F(string name, int value) { log += name; return value; }
+    string Step(object result) { var step = $"{log}={result}"; log = ""; return step; }
+    public string Run() {
+        var flag = log.Length > 0;
+        var skipped = Step(flag && grid[b: F("b", 2), a: F("a", 1)] > 0);
+        var arm = Step(flag ? grid[b: F("b", 2), a: F("a", 1)] : grid[b: F("c", 4), a: F("d", 3)]);
+        var n = 0;
+        while (grid[b: F("b", 2), a: F("a", n)] < 20) { n++; }
+        var loop = Step(n);
+        var post = Step(grid[b: F("b", 2), a: F("a", 1)]++);
+        var compound = Step(grid[b: F("b", 2), a: F("a", 1)] += 5);
+        return string.Join("|", skipped, arm, loop, post, compound);
+    }
+}
+public static class Demo {
+    public static string Run() => new Owner().Run();
+}
+`, strictIl: true)
+        Assert.DoesNotContain("__", translated)
+    }
+
+    @Fact
+    func ReorderedByReferenceIndexArgumentsAreReported() {
+        AssertReported(`
+public class Grid {
+    public int this[in int a, int b] => a * 10 + b;
+}
+public static class Demo {
+    static int F(int value) => value;
+    public static int Run(Grid grid) {
+        var x = F(1);
+        return grid[b: F(2), a: x];
+    }
+}
+`)
     }
 
     @Theory

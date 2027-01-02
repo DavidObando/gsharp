@@ -5172,10 +5172,16 @@ partial class CSharpToGSharpTranslator {
                     this.ReportNamedIndexArgument(named!!, "this position cannot declare the locals that keep C# order")
                     return nil
                 }
-                if bound.Any((a IArgumentOperation) -> a.Parameter!!.RefKind != RefKind.None || TranslationContext
-                        .GetRawCSharpParameterType(a.Parameter!!, RawRoslynTypeReason.OverloadResolution)
-                        .IsRefLikeType) {
-                    this.ReportNamedIndexArgument(named!!, "a by-reference or ref-like argument cannot be held in a local")
+                if bound.Any(
+                    (a IArgumentOperation) -> a.Parameter!!.RefKind != RefKind.None ||
+                        TranslationContext
+                            .GetRawCSharpParameterType(a.Parameter!!, RawRoslynTypeReason.OverloadResolution)
+                            .IsRefLikeType
+                ) {
+                    this.ReportNamedIndexArgument(
+                        named!!,
+                        "a by-reference or ref-like argument cannot be held in a local"
+                    )
                     return nil
                 }
             }
@@ -5201,13 +5207,16 @@ partial class CSharpToGSharpTranslator {
                     parameter.Name
                 }
                 let name = this.AllocateScopedSynthesizedLocalName(stem, argument)
-                this.state.PendingSpillPrologue!!.Add(
-                    LocalDeclarationStatement(
-                        BindingKind.Var,
-                        name,
-                        this.GetCapturedArgumentTempType(parameter, argument)
+                this
+                    .state
+                    .PendingSpillPrologue!!
+                    .Add(
+                        LocalDeclarationStatement(
+                            BindingKind.Var,
+                            name,
+                            this.GetCapturedArgumentTempType(parameter, argument)
+                        )
                     )
-                )
                 statements.Add(AssignmentStatement(IdentifierExpression(name), value))
                 values.Add(IdentifierExpression(name))
             }
@@ -5224,7 +5233,10 @@ partial class CSharpToGSharpTranslator {
         private func ReportSkippedIndexParameter(arguments BracketedArgumentListSyntax) {
             if arguments.Arguments.Count == 1 &&
                 arguments.Arguments[0].NameColon != nil &&
-                this.context.SemanticModel.GetOperation(arguments.Arguments[0]) is IArgumentOperation{Parameter: {} parameter} &&
+                this
+                    .context
+                    .SemanticModel
+                    .GetOperation(arguments.Arguments[0]) is IArgumentOperation{Parameter: {} parameter} &&
                 parameter.Ordinal != 0 {
                 this.ReportNamedIndexArgument(arguments.Arguments[0], "it skips an optional parameter")
             }
