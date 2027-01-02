@@ -28,7 +28,8 @@ class Issue7475ErasedExtensionReceiverTests {
                 ("map[string, () -> S]{}.BlockMethod()", "GS0159"),
                 ("map[string, () -> S]{}.GenericKey()", "GS0156"),
                 ("map[S, []C]{}.GenericKeyArrays()", "GS0156"),
-                ("List[S]().Concat([]object{})", "GS0156")
+                ("List[S]().Concat([]object{})", "GS0156"),
+                ("List[(S, C)]().SamePairs()", "GS0156")
             }
             for (call, code) in cases {
                 let (exitCode, output) = fixture.TryCompile(
@@ -63,9 +64,10 @@ Console.WriteLine(map[S, []object]{S{}: []object{1}}.GenericKeyArrays())
 Console.WriteLine(List[S]{S{}}.Pick())
 Console.WriteLine(List[C]{C()}.Pick())
 Console.WriteLine(List[S]{S{}}.Concat([]S{S{}}).Count())
+Console.WriteLine([]S{S{}}.SpanLength(S{}))
 `, "Accepted7475", true, references)
             IlVerifier.Verify(dll, []string{library})
-            Assert.Equal("1\n1\n1\n1\n1\n1\nobject\nsequence\n2\n", fixture.Run(dll))
+            Assert.Equal("1\n1\n1\n1\n1\n1\nobject\nsequence\n2\n1\n", fixture.Run(dll))
         } finally {
             Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
         }
@@ -104,6 +106,8 @@ public static class Api
     {
         public int BlockMethod() => s.Count();
     }
+    public static int SamePairs<T>(this IEnumerable<(T, T)> s) => s.Count();
+    public static int SpanLength<T>(this ReadOnlySpan<T> s, T item) => s.Length;
     public static string Pick(this object s) => "object";
     public static string Pick(this IEnumerable<object> s) => "sequence";
 }`

@@ -6337,20 +6337,18 @@ internal partial class ExpressionBinder {
         ) bool -> IsErasedArgumentApplicabilityMismatch(receiverType, clrParameterType, isReceiver: true)
 
         /// Issue #7475: a generic `this` parameter is an erased slot, which the check above
-        /// exempts. It can still require a shape that the receiver does not have: a fixed nested
-        /// shape, as in `KeyValuePair<K, Func<object>>`, or a type argument that the call states
-        /// or that another argument also reaches, as in `Concat[T](IEnumerable<T>, IEnumerable<T>)`.
-        /// This method compares the receiver with that parameter after inference.
+        /// exempts. Inference over erased types can still accept a receiver that does not convert to
+        /// the parameter, as with `KeyValuePair<K, Func<object>>`, `(T, T)` or
+        /// `Concat[T](IEnumerable<T>, IEnumerable<T>)`. This method compares the receiver with the
+        /// parameter after inference.
         /// @param receiverType The receiver's real (symbolic) type.
         /// @param method The selected extension method.
         /// @param symbolicTypeArgs The inferred symbolic method type arguments.
-        /// @param hasExplicitTypeArgs Whether the call states its type arguments.
         /// @returns The real `this` parameter type that the receiver does not convert to, or `null`.
         internal func FindErasedGenericReceiverMismatch(
             receiverType TypeSymbol,
             method MethodInfo,
-            symbolicTypeArgs ImmutableArray[TypeSymbol?],
-            hasExplicitTypeArgs bool
+            symbolicTypeArgs ImmutableArray[TypeSymbol?]
         ) TypeSymbol? {
             if !method.IsGenericMethod ||
                 (
@@ -6366,16 +6364,10 @@ internal partial class ExpressionBinder {
             }
             let openMethod = if method.IsGenericMethodDefinition { method } else { method.GetGenericMethodDefinition() }
             let parameters = openMethod.GetParameters()
+            // A `this` parameter that names no method type parameter is not an erased slot.
             if parameters.Length == 0 ||
                 parameters[0].ParameterType.IsByRef ||
-                (
-                    !hasExplicitTypeArgs &&
-                        !SharesGenericParameter(parameters) &&
-                        !ContainsFixedErasureSurrogate(
-                            parameters[0].ParameterType,
-                            CollectErasureSurrogates(receiverType)
-                        )
-                ) {
+                !parameters[0].ParameterType.ContainsGenericParameters {
                 return nil
             }
             let realParameter TypeSymbol? = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
@@ -6394,55 +6386,6 @@ internal partial class ExpressionBinder {
             }
         }
 
-        /// Issue #7475: whether a later parameter names a method type parameter of the `this` parameter.
-        private func SharesGenericParameter(parameters []ParameterInfo) bool {
-            let receiverParameters = HashSet[int32]()
-            CollectMethodParameterPositions(parameters[0].ParameterType, receiverParameters)
-            for var i = 1; i < parameters.Length; i++ {
-                let others = HashSet[int32]()
-                CollectMethodParameterPositions(parameters[i].ParameterType, others)
-                if others.Overlaps(receiverParameters) {
-                    return true
-                }
-            }
-            return false
-        }
-
-        private func CollectMethodParameterPositions(type Type, positions HashSet[int32]) {
-            if type.IsGenericParameter {
-                if type.DeclaringMethod != nil {
-                    positions.Add(type.GenericParameterPosition)
-                }
-            } else if type.HasElementType {
-                if type.GetElementType() is {} element {
-                    CollectMethodParameterPositions(element, positions)
-                }
-            } else if type.IsGenericType {
-                for argument in type.GetGenericArguments() {
-                    CollectMethodParameterPositions(argument, positions)
-                }
-            }
-        }
-
-        /// Issue #7475: whether a nested position that names no generic parameter
-        /// carries an erasure surrogate.
-        private func ContainsFixedErasureSurrogate(type Type, surrogates IReadOnlyCollection[Type]) bool {
-            if type.IsArray {
-                let element Type? = type.GetElementType()
-                return element != nil &&
-                    (IsErasureSurrogate(element, surrogates) || ContainsFixedErasureSurrogate(element, surrogates))
-            }
-            if !type.IsGenericType {
-                return false
-            }
-            for argument in type.GetGenericArguments() {
-                if IsErasureSurrogate(argument, surrogates) || ContainsFixedErasureSurrogate(argument, surrogates) {
-                    return true
-                }
-            }
-            return false
-        }
-
         private func ReceiverOrArgumentApplies(sourceType TypeSymbol, targetType TypeSymbol, isReceiver bool) bool {
             let conversion = Conversion.ClassifyNonStructural(sourceType, targetType)
             let applies = if isReceiver {
@@ -6452,6 +6395,8 @@ internal partial class ExpressionBinder {
                 conversion.Exists
             }
             return applies ||
+                isReceiver &&
+                VariadicCarriers.GetImplicitArraySpanOperand(sourceType, targetType) != nil ||
                 Conversion.HasClrArgumentRuntimeRelation(sourceType, targetType) ||
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) ||
                 Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)
