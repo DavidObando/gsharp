@@ -577,8 +577,10 @@ class PublishJobTests(unittest.TestCase):
         self.assertNotRegex(vscode, r'"\$MARKETPLACE_VSCE" publish[^\n]*--pre-release')
         self.assertIn('npx --yes --ignore-scripts "$MARKETPLACE_VSCE" publish --help', job(self.text, "vsix"))
         studio = job(self.text, "publish-visual-studio-marketplace")
-        self.assertRegex(studio, r"(?m)^\s+-oidc$")
-        self.assertNotIn("-personalAccessToken", studio)
+        # microsoft/vsmarketplace#2310: the job exchanges the OIDC token itself, never with -oidc.
+        self.assertIn("./build/get-marketplace-credential.ps1 -Publisher", studio)
+        self.assertRegex(studio, r"(?m)^\s+-personalAccessToken \$credential$")
+        self.assertNotRegex(studio, r"(?m)^\s+-oidc$")
         self.assertIn("run: ./build/test-vsix-publisher.ps1", job(self.text, "visual-studio-extension"))
         self.assertNotRegex(self.text, r"vsce publish --packagePath \./vsix/vscode-gsharp\.vsix\n")
         release = job(self.text, "publish-github-release")
