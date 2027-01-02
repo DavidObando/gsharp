@@ -147,7 +147,7 @@ public static class Demo {
         return grid[b: F(2), a: x];
     }
 }
-`)
+`, "a by-reference or ref-like argument")
     }
 
     @Theory
@@ -161,11 +161,11 @@ public class Grid {
 public static class Demo {
     public static int Run(Grid grid) => ` + access + `;
 }
-`)
+`, "it skips an optional parameter")
     }
 
     shared {
-        private func AssertReported(source string) {
+        private func AssertReported(source string, reason string) {
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             let document = Assert.Single(project.Documents)
@@ -174,7 +174,7 @@ public static class Demo {
             Assert.Contains(
                 context.Diagnostics,
                 (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
-                    d.Message!!.Contains("out of parameter order", StringComparison.Ordinal)
+                    d.Message!!.Contains("out of parameter order, and " + reason, StringComparison.Ordinal)
             )
         }
     }
