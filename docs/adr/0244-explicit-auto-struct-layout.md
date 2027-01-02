@@ -10,7 +10,7 @@
 
 ## Context
 
-ADR-0093 §1 accepts only `LayoutKind.Sequential` and `LayoutKind.Explicit`. `@StructLayout(LayoutKind.Auto)` is rejected with GS0346 in `StructLayoutBinder`. Structs default to Sequential and classes default to Auto, as in C#.
+ADR-0093 §1 originally accepted only `LayoutKind.Sequential` and `LayoutKind.Explicit`, and `StructLayoutBinder` rejected `@StructLayout(LayoutKind.Auto)` with GS0346. Structs default to Sequential and classes default to Auto, as in C#.
 
 C# accepts `[StructLayout(LayoutKind.Auto)]` on structs. Programs use it to let the runtime reorder fields and reduce padding. When cs2gs keeps the attribute, the G# output fails with GS0346. When the attribute is removed, the layout changes to Sequential.
 

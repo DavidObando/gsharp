@@ -379,12 +379,12 @@ internal shared class StructLayoutBinder {
         if attribute == nil {
             return nil
         }
-        // 1) Positional LayoutKind. Reject Auto (ADR-0093 §1 / GS0346).
+        // 1) Positional LayoutKind.
         var layout = LayoutKind.Sequential
         if attribute.GetConstructorArgument(0, "layoutKind") is {} layoutArgument {
             let raw object? = layoutArgument.Value
             if raw != nil && KnownAttributes.TryConvertAttributeEnum[LayoutKind](raw, out var parsed) {
-                if parsed != LayoutKind.Sequential && parsed != LayoutKind.Explicit {
+                if parsed != LayoutKind.Sequential && parsed != LayoutKind.Explicit && parsed != LayoutKind.Auto {
                     diagnostics.ReportStructLayoutInvalidLayoutKind(attribute.Syntax.Location, parsed.ToString())
                     return nil
                 }

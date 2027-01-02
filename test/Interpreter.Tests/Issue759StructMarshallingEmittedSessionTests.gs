@@ -57,10 +57,10 @@ Console.WriteLine("bound")`
     }
 
     @Fact
-    func Auto_LayoutKind_Reports_GS0346_Under_EmittedSession() {
+    func UnsupportedLayoutKind_Reports_GS0346_Under_EmittedSession() {
         let source = `import System.Runtime.InteropServices
 
-@StructLayout(LayoutKind.Auto)
+@StructLayout(cast[LayoutKind](99))
 struct Bad {
     var X int32
 }`
