@@ -30,6 +30,7 @@ partial class CSharpToGSharpTranslator {
                 FieldsAsPrimaryParameters = HashSet[string]()
                 PropertiesAsPrimaryParameters = HashSet[IPropertySymbol](SymbolEqualityComparer.Default)
                 FieldInitializers = Dictionary[string, GExpression]()
+                SettableParameters = List[(Index int32, SetterVisibility Visibility)]()
                 ResidualInitStatements = List[GStatement]()
                 InstanceSynthHelpers = List[MethodDeclaration]()
                 StaticSynthHelpers = List[MethodDeclaration]()
@@ -59,6 +60,13 @@ partial class CSharpToGSharpTranslator {
             /// lifting. Symbol identity is required because ordinary and explicit-
             /// interface properties may legally share a simple name.
             prop PropertiesAsPrimaryParameters HashSet[IPropertySymbol] {
+                get;
+                init;
+            }
+
+            /// Gets the lifted primary-constructor parameters of a `record struct`
+            /// whose C# member stays writable (issue #7424), by position.
+            prop SettableParameters List[(Index int32, SetterVisibility Visibility)] {
                 get;
                 init;
             }
