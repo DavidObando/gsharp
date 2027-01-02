@@ -64,7 +64,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             parameterMap[parameter] = local
         }
         let bodySource = ExtractLambdaBodyExpression(literal.Body)
-        let body = this.TranslateExpression(bodySource, parameterMap)
+        let body = this.TranslateExpression(StripImplicitWidening(bodySource), parameterMap)
         let lambda = BoundClrStaticCallExpression(
             syntax,
             ExpressionLambdaMethod,
@@ -99,6 +99,10 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 return BuildLiteralExpressionNode(literal)
             }
             case default_ is BoundDefaultExpression {
+                // As C# does, a `default` value is a typed constant. No constant can hold `void` or a ref struct.
+                if default_.Type != TypeSymbol.Void && !TypeSymbol.IsByRefLike(default_.Type) {
+                    return BuildRuntimeConstant(default_, default_.Type)
+                }
                 return BoundClrStaticCallExpression(
                     expression.Syntax,
                     ExpressionDefaultMethod,
@@ -875,7 +879,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         }
         let elements = List[BoundExpression](array.Elements.Length)
         for element in array.Elements {
-            elements.Add(this.TranslateExpression(element, parameterMap))
+            elements.Add(this.TranslateExpression(StripImplicitWidening(element), parameterMap))
         }
         return BoundClrStaticCallExpression(
             array.Syntax,
@@ -959,7 +963,9 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                         ),
                         ImmutableArray.Create(
                             member,
-                            UpcastToExpression(this.TranslateExpression(initializer.Value, parameterMap))
+                            UpcastToExpression(
+                                this.TranslateExpression(StripImplicitWidening(initializer.Value), parameterMap)
+                            )
                         )
                     )
                 )
@@ -1174,7 +1180,9 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                     ),
                     ImmutableArray.Create[BoundExpression](
                         member,
-                        UpcastToExpression(this.TranslateExpression(initializer.Value, parameterMap))
+                        UpcastToExpression(
+                            this.TranslateExpression(StripImplicitWidening(initializer.Value), parameterMap)
+                        )
                     )
                 )
             )
@@ -1260,7 +1268,9 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                     ExpressionTypeSymbol,
                     ImmutableArray.Create[BoundExpression](
                         UpcastToExpression(member),
-                        UpcastToExpression(this.TranslateExpression(initializer.Value, parameterMap))
+                        UpcastToExpression(
+                            this.TranslateExpression(StripImplicitWidening(initializer.Value), parameterMap)
+                        )
                     )
                 )
             )
@@ -1409,6 +1419,15 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         // different value on each runtime. The tree contains the folded value, as the emitted body does.
         if ConstantExpressionEvaluator.TryFoldFloatingConstantConversionToLiteral(conversion, out var folded) {
             return this.TranslateExpression(folded, parameterMap)
+        }
+        // Issue #7284: a null value that a conversion types is a constant of the target type, as in C#.
+        if IsNullConstant(conversion) {
+            return BuildRuntimeConstant(BoundLiteralExpression(nil, nil, TypeSymbol.Null), conversion.Type)
+        }
+        // A change of nullability annotation only is not a node of the tree.
+        if !conversion.IsAuthored &&
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(conversion.Expression.Type, conversion.Type) {
+            return this.TranslateExpression(conversion.Expression, parameterMap)
         }
         var operand = this.TranslateExpression(conversion.Expression, parameterMap)
         if TryGetDecimalNativeCarrier(conversion.Expression.Type, conversion.Type, out var carrier) {
@@ -2066,7 +2085,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 TypeSymbol.FromClrTypeWithoutNullability(typeof(MemberAssignment), NullabilityFreeReason.TypeLiteral),
                 ImmutableArray.Create[BoundExpression](
                     BuildUserFieldInfoLookup(BoundNodeForm.DeclaringType(field), field.Field.Name),
-                    UpcastToExpression(this.TranslateExpression(field.Value, parameterMap))
+                    UpcastToExpression(this.TranslateExpression(StripImplicitWidening(field.Value), parameterMap))
                 )
             )
             case property is BoundPropertyAssignmentExpression when ReferencesReceiver(
@@ -2085,7 +2104,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                         ),
                         property.Property
                     ),
-                    UpcastToExpression(this.TranslateExpression(property.Value, parameterMap))
+                    UpcastToExpression(this.TranslateExpression(StripImplicitWidening(property.Value), parameterMap))
                 )
             )
             default: default(BoundClrStaticCallExpression?)
@@ -2144,6 +2163,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         expectedType TypeSymbol?,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
+        let argument = StripImplicitWidening(argument)
         let expectedType = if IsTreeConversion(argument) { argument.Type } else { expectedType }
         if expectedType != nil &&
             MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) &&
@@ -2201,6 +2221,32 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
     }
 
     shared {
+        // Issue #7284: a factory takes an operand that is assignable to its slot. As C# does, omit an implicit
+        // widening there: an argument, an array element, a member value and a lambda body.
+        private func StripImplicitWidening(node BoundExpression) BoundExpression {
+            var current = node
+            while current is BoundConversionExpression{IsAuthored: false} conversion &&
+                conversion.Expression.Type != TypeSymbol.Null &&
+                conversion.Expression is not BoundFunctionLiteralExpression &&
+                conversion.Expression is not BoundMethodGroupExpression &&
+                conversion.Expression is not BoundClrMethodGroupExpression &&
+                !IsNullConstant(conversion) &&
+                Conversion.IsRepresentationPreservingImplicit(conversion.Expression.Type, conversion.Type) {
+                current = conversion.Expression
+            }
+            return current
+        }
+
+        private func IsNullConstant(conversion BoundConversionExpression) bool -> switch conversion.Expression {
+            case literal is BoundLiteralExpression: literal.Value == nil && literal.Type == TypeSymbol.Null
+            case value is BoundDefaultExpression:
+            Conversion.IsNullDefault(value.Type) &&
+                Conversion.IsRepresentationPreservingImplicit(value.Type, conversion.Type)
+            case inner is BoundConversionExpression:
+            IsNullConstant(inner) && Conversion.IsRepresentationPreservingImplicit(inner.Type, conversion.Type)
+            default: false
+        }
+
         internal func IsTreeConversion(node BoundExpression?) bool -> node is BoundConversionExpression{
             Expression: BoundFunctionLiteralExpression
         } conversion &&

@@ -7607,6 +7607,16 @@ internal class ConversionClassifier {
     }
 
     shared {
+        /// Marks a conversion that the source states.
+        /// @param expression The result of an explicit conversion.
+        /// @returns The same expression.
+        internal func MarkAuthored(expression BoundExpression) BoundExpression {
+            if expression is BoundConversionExpression conversion {
+                conversion.IsAuthored = true
+            }
+            return expression
+        }
+
         /// Gives the type that a value without a target is stored as: only the compiler knows the type of `nil`,
         /// and of a function that never returns. O(n) time in the size of the type.
         /// @param type The type of the value.

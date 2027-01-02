@@ -793,7 +793,8 @@ abstract class BoundTreeRewriter {
             return node
         }
         let copy = BoundConversionExpression(node.Syntax, node.Type, expression, node.IsChecked){
-            IsPatternInputConversion = node.IsPatternInputConversion
+            IsPatternInputConversion = node.IsPatternInputConversion,
+            IsAuthored = node.IsAuthored
         }
         node.CopyImplicitConversionTo(copy)
         return copy

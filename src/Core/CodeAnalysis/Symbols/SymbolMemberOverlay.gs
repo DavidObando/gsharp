@@ -1813,7 +1813,8 @@ internal class SymbolMemberOverlay {
                 return node
             }
             let copy = BoundConversionExpression(node.Syntax, type, expr, node.IsChecked){
-                IsPatternInputConversion = node.IsPatternInputConversion
+                IsPatternInputConversion = node.IsPatternInputConversion,
+                IsAuthored = node.IsAuthored
             }
             if node.ImplicitConversionOperand != nil &&
                 object.ReferenceEquals(node.ImplicitConversionOperand, node.Expression) {
