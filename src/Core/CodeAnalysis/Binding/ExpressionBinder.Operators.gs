@@ -4171,21 +4171,19 @@ internal partial class ExpressionBinder {
     )
 
     shared {
-        /// Whether the body of a lambda is a single `switch` expression. An `if` body is not one: it keeps the overload
-        /// that its natural type selects.
-        internal func HasSwitchBody(body ExpressionSyntax) bool {
-            var branch = body
-            while branch is ParenthesizedExpressionSyntax parenthesized {
-                branch = parenthesized.Expression
-            }
-            return branch is SwitchExpressionSyntax
-        }
+        /// Whether the body of a lambda is a single `switch` expression, also in parentheses or `checked`/`unchecked`.
+        /// An `if` body is not one: it keeps the overload that its natural type selects.
+        internal func HasSwitchBody(body ExpressionSyntax) bool -> UnwrapValueWrappers(body) is SwitchExpressionSyntax
 
         /// Issue #5635: gets a value indicating whether [`syntax`](paramref) is a block value, also in parentheses or
         /// `checked`/`unchecked`. These wrappers bind their operand as the value.
         /// @param syntax The value syntax.
         /// @returns `true` when the value is a block.
-        internal func IsBlockValueSyntax(syntax ExpressionSyntax) bool {
+        internal func IsBlockValueSyntax(syntax ExpressionSyntax) bool ->
+        UnwrapValueWrappers(syntax) is BlockExpressionSyntax
+
+        /// The operand inside the wrappers that bind their operand as the value: parentheses and `checked`/`unchecked`.
+        private func UnwrapValueWrappers(syntax ExpressionSyntax) ExpressionSyntax {
             var valueSyntax = syntax
             while valueSyntax is ParenthesizedExpressionSyntax || valueSyntax is CheckedExpressionSyntax {
                 valueSyntax = if valueSyntax is ParenthesizedExpressionSyntax parenthesized {
@@ -4194,7 +4192,7 @@ internal partial class ExpressionBinder {
                     cast[CheckedExpressionSyntax](valueSyntax).Expression
                 }
             }
-            return valueSyntax is BlockExpressionSyntax
+            return valueSyntax
         }
 
         private func IsPointerOffsetType(type TypeSymbol) bool -> type == TypeSymbol.Int8 ||

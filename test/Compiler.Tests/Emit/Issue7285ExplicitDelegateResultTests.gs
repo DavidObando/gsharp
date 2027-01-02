@@ -31,6 +31,8 @@ public static class G {
     @InlineData("G.X[int32, uint8](3, (x int32) -> 7)")
     @InlineData("G.A[int32, uint8](3, (x int32) -> switch x { case 3: 7 default: 8 })")
     @InlineData("G.A[int32, uint8](3, (x int32) -> (switch x { case 3: 7 default: 8 }))")
+    @InlineData("G.A[int32, uint8](3, (x int32) -> checked(switch x { case 3: 7 default: 8 }))")
+    @InlineData("G.A[int32, uint8](3, (x int32) -> (unchecked((switch x { case 3: 7 default: 8 }))))")
     func ExplicitImportedDelegate_ConvertsTheLiteralResult(call string) {
         AssertPrints("Console.WriteLine($call)", "7\n")
     }
@@ -39,6 +41,33 @@ public static class G {
     @Fact
     func BranchyBody_PrefersTheExplicitResultToAWiderOne() {
         AssertPrints("Console.WriteLine(G.P[int32, uint8](3, (x int32) -> switch x { case 3: 7 default: 8 }))", "R\n")
+    }
+
+    /// `checked` around the `switch` does not change the choice.
+    @Theory
+    @InlineData("checked")
+    @InlineData("unchecked")
+    func CheckedSwitchBody_PrefersTheExplicitResult(context string) {
+        AssertPrints(
+            "Console.WriteLine(G.P[int32, uint8](3, (x int32) -> $context(switch x { case 3: 7 default: 8 })))",
+            "R\n"
+        )
+    }
+
+    /// The arms take the result of the target inside that context.
+    @Theory
+    @InlineData("checked", "overflow\n")
+    @InlineData("unchecked", "44\n")
+    func CheckedSwitchBody_ConvertsTheArmsInItsContext(context string, expected string) {
+        AssertPrints(
+            "var big = 300\n" +
+                "try {\n" +
+                "    Console.WriteLine(G.A[int32, uint8](3, (x int32) -> $context(switch x { case 3: uint8(big) default: 8 })))\n" +
+                "} catch (e OverflowException) {\n" +
+                "    Console.WriteLine(\"overflow\")\n" +
+                "}",
+            expected
+        )
     }
 
     /// An `if` body does not become applicable by its constants. C# picks `long` for the ternary form too.
