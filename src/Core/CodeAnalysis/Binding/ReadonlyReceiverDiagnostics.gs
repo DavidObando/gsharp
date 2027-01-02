@@ -89,12 +89,13 @@ internal shared class ReadonlyReceiverDiagnostics {
 
     // These are all the facts that (cref:ReceiverEffects) reads from a body.
     private func HasSameEffects(fn FunctionSymbol, previous BoundBlockStatement, current BoundBlockStatement) bool {
-        // No effect query or own-storage call reaches a method of a class.
-        if fn.ThisParameter is not{} receiver || receiver.Type is StructSymbol{IsClass: true} {
-            return true
-        }
+        // (cref:ReceiverEffects) reads this fact also for a function without a receiver.
         if IteratorDetection.ContainsYield(previous) != IteratorDetection.ContainsYield(current) {
             return false
+        }
+        // No effect query or own-storage call reaches a method with a reference receiver.
+        if fn.ThisParameter is not{} receiver || Binder.IsReferenceTypeForConstraint(receiver.Type) {
+            return true
         }
         return HasSameSummary(receiver, false, previous, current) && HasSameSummary(receiver, true, previous, current)
     }

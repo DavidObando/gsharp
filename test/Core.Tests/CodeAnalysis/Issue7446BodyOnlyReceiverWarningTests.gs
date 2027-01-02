@@ -62,6 +62,32 @@ class Issue7446BodyOnlyReceiverWarningTests {
         Assert.Equal(0L, measurements.GetCounter("binding.use-site-context-entries"))
     }
 
+    // The delta pass builds the use-site table late, under the overlay of the fork.
+    @Fact
+    func ShiftedUseSites_ReadTheLateBuiltContextTable() {
+        let source = "package App\nimport System\n" +
+            "class Legacy {\n    func Run() int32 {\n        return Old()\n    }\n}\n" +
+            "class Current {\n    func Run() int32 {\n        return Old()\n    }\n}\n"
+        let target = Parse("package App\nimport System\n@Obsolete(\"old\")\nfunc Old() int32 -> 1\n", "old.gs")
+        let before = Parse(source, "users.gs")
+        let after = Parse(source.Replace("        return Old()", "        var a = 1\n        return Old()"), "users.gs")
+        let original = Compilation(target, before){IsLibrary = true, IncrementalBodyReuse = true}
+        Assert.NotEmpty(original.GetDiagnostics())
+
+        let fork = original.Fork(before, after)
+        using let measurements = CompilationMeasurements.Start("issue7446-use-site")
+        let reused = All(fork)
+        Assert.Equal(1L, measurements.GetCounter("bodies.delta-fast-path"))
+        Assert.True(measurements.GetCounter("binding.use-site-context-entries") > 0L)
+        Assert.Equal(All(Compilation(target, after){IsLibrary = true}), reused)
+        Assert.Equal(2, reused.Length)
+    }
+
+    private func All(compilation Compilation) []string -> compilation
+        .GetDiagnostics()
+        .Select((d Diagnostic) -> "${d.Id} ${d.Location.Text!!.FileName}${d.Location.Span}: ${d.Message}")
+        .ToArray()
+
     private func Parse(source string, file string) SyntaxTree -> SyntaxTree.Parse(SourceText.From(source, file))
 
     private func Warnings(compilation Compilation) []string -> compilation
