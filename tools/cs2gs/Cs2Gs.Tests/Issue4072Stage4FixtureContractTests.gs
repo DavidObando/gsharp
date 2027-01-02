@@ -256,6 +256,44 @@ open class Issue4072Stage4FixtureContractTests {
     }
 
     @Theory
+    @InlineData(nil, false)
+    @InlineData("0", false)
+    @InlineData("1", true)
+    func ConfiguredSourceRoot_GeneratedProjectsUseTheSdkPinOfTheCheckoutOnlyOnRequest(
+        request string?,
+        usesCheckout bool
+    ) {
+        let sourceRoot = Path.Combine(AppContext.BaseDirectory, "sdk-pin-source-root", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(sourceRoot)
+        let originalSourceRoot string? = Environment.GetEnvironmentVariable(
+            GsharpTestProjectRunner.SourceRootEnvironmentVariable
+        )
+        let originalRequest string? = Environment.GetEnvironmentVariable(
+            GsharpTestProjectRunner.CheckoutSdkEnvironmentVariable
+        )
+        try {
+            Environment.SetEnvironmentVariable(GsharpTestProjectRunner.SourceRootEnvironmentVariable, sourceRoot)
+            Environment.SetEnvironmentVariable(GsharpTestProjectRunner.CheckoutSdkEnvironmentVariable, request)
+            let expected = if usesCheckout {
+                GsharpTestProjectRunner.FindAssemblyRepoRoot()
+            } else {
+                CanonicalRootPath.Resolve(sourceRoot)
+            }
+            Assert.Equal(
+                expected,
+                SdkCompileRunner.BuildWorkingDirectory(GsharpTestProjectRunner.FindRepoRoot(), "/tmp/app")
+            )
+        } finally {
+            Environment.SetEnvironmentVariable(GsharpTestProjectRunner.CheckoutSdkEnvironmentVariable, originalRequest)
+            Environment.SetEnvironmentVariable(
+                GsharpTestProjectRunner.SourceRootEnvironmentVariable,
+                originalSourceRoot
+            )
+            Directory.Delete(sourceRoot, recursive: true)
+        }
+    }
+
+    @Theory
     @InlineData(false)
     @InlineData(true)
     func ReadOnlyConfiguredSourceRoot_SdkCompileAndTestUseWritableFeeds(runTests bool) {
