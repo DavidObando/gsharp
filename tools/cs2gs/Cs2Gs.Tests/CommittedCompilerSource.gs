@@ -4,6 +4,7 @@
 
 package Cs2Gs.Tests
 
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.IO
@@ -44,14 +45,7 @@ internal shared class CommittedCompilerSource {
     internal func GSharpFiles(root string, relativeDirectories ...string) IReadOnlyList[string] {
         // A set: overlapping directories ("src" and "src/Core") must not count
         // a file twice.
-        // Path case is folded only on Windows; elsewhere (including
-        // case-sensitive macOS volumes) two spellings may be two files.
-        let pathComparer = if OperatingSystem.IsWindows() {
-            StringComparer.OrdinalIgnoreCase
-        } else {
-            StringComparer.Ordinal
-        }
-        let files = HashSet[string](pathComparer)
+        let files = HashSet[string](HostRuntime.PathComparer)
         for relative in relativeDirectories {
             let directory = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar))
             if !Directory.Exists(directory) {
@@ -70,7 +64,7 @@ internal shared class CommittedCompilerSource {
                     "a count over nothing proves nothing (#4656)."
             )
         }
-        return files.OrderBy((path string) -> path, pathComparer).ToList()
+        return files.OrderBy((path string) -> path, HostRuntime.PathComparer).ToList()
     }
 
     /// Whether [`path`](paramref) lies in build output (an `obj` or
