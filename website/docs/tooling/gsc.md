@@ -62,6 +62,7 @@ gsc @app.rsp
 | `/target:library`, `/target:lib`, `/target:dll` | Emit a library assembly. No `.runtimeconfig.json` is written for library targets. |
 | `/targetframework:<tfm>` | Set the target framework moniker. Used for executable runtime config and target-framework reference identity. |
 | `/tfm:<tfm>` | Alias for `/targetframework:<tfm>`. |
+| `/targetos:windows`, `/targetos:any` | Declare the deployment target for interop checks. The default is `any`. `windows` accepts an unannotated `CharSet.Auto` `char` field in an unmanaged callback. SDK projects use the `GSharpTargetOS` property. |
 | `/r:<file>` | Add a metadata or reference assembly. May be repeated. |
 | `/reference:<file>` | Alias for `/r:<file>`. |
 | `/define:<names>`, `/d:<names>` | Define base [conditional symbols](../ref/clr-interop.md#scoped-conditional-symbols). Separate names with commas or semicolons. Surrounding whitespace is trimmed and case is preserved. May be repeated; the symbols accumulate. A missing value is an error. An invalid individual name is warning GS9312 and is ignored. The compiler defines no symbols implicitly. |

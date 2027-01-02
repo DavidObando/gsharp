@@ -801,10 +801,14 @@ internal partial class DeclarationBinder {
         runtimeMarshallingDisabled bool
     ) {
         PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics, runtimeMarshallingDisabled)
-        ValidateUnmanagedCallersOnly(function, detector)
+        ValidateUnmanagedCallersOnly(function, detector, runtimeMarshallingDisabled)
     }
 
-    internal func ValidateUnmanagedCallersOnly(function FunctionSymbol, detector BlittableDetector) {
+    internal func ValidateUnmanagedCallersOnly(
+        function FunctionSymbol,
+        detector BlittableDetector,
+        runtimeMarshallingDisabled bool
+    ) {
         let syntax = function.Declaration
         if KnownAttributes.FindUnmanagedCallersOnly(function.Attributes) == nil || syntax == nil {
             return
@@ -836,7 +840,8 @@ internal partial class DeclarationBinder {
             function.Type,
             function.ReturnRefKind,
             true,
-            nil
+            nil,
+            runtimeMarshallingDisabled
         ) is {} returnError {
             Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(location, returnError)
         }
@@ -850,7 +855,8 @@ internal partial class DeclarationBinder {
                 parameter.Type,
                 parameter.RefKind,
                 false,
-                parameter.Name
+                parameter.Name,
+                runtimeMarshallingDisabled
             ) is {} parameterError {
                 Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(parameterLocation, parameterError)
             }

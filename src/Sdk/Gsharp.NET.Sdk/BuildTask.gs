@@ -106,6 +106,7 @@ open class BuildTask : Task, ICancelableTask {
 
     /// Gets or sets whether .NET 11 Runtime Async emission is enabled (GSharpRuntimeAsync MSBuild property).
     prop RuntimeAsync string?
+    prop TargetOS string?
 
     /// Gets or sets compiler feature flags (Features MSBuild property, e.g. runtime-async=on).
     prop Features string?
@@ -338,6 +339,9 @@ open class BuildTask : Task, ICancelableTask {
                 args.Add(QuoteIfNeeded("/pathmap:${pathMap}"))
             }
         }
+        if string.Equals(this.TargetOS, "windows", StringComparison.Ordinal) {
+            args.Add("/targetos:windows")
+        }
         if ResolveRuntimeAsync(this.RuntimeAsync, this.Features) {
             args.Add("/runtime-async+")
         }
@@ -443,6 +447,15 @@ open class BuildTask : Task, ICancelableTask {
             this.CommandLineArgs = commandLineArgs
         }
         if ParseBool(this.SkipCompilerExecution) {
+            // ADR-0242 item 5: the editor reads the target OS from the response file. A design-time build
+            // writes it only for a windows target, or to replace a file that can hold a stale one.
+            if ParseBool(this.ProvideCommandLineArgs) &&
+                (
+                    string.Equals(this.TargetOS, "windows", StringComparison.Ordinal) ||
+                        File.Exists(this.ResponseFilePath)
+                ) {
+                WriteResponseFile(args)
+            }
             return true
         }
         var acquired WorkerCoreLease
@@ -462,13 +475,7 @@ open class BuildTask : Task, ICancelableTask {
         using let coreLease = acquired
         this.WorkerGrant = coreLease.Grant
         args[1] = "--workers:${coreLease.Grant}"
-        if !string.IsNullOrEmpty(this.ResponseFilePath) {
-            let responseFileDirectory = Path.GetDirectoryName(this.ResponseFilePath)
-            if !string.IsNullOrEmpty(responseFileDirectory) {
-                Directory.CreateDirectory(responseFileDirectory)
-            }
-            File.WriteAllLines(this.ResponseFilePath, args, Encoding.UTF8)
-        }
+        WriteResponseFile(args)
         let state = ProjectState()
         let directory = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, this.BasePath ?? ""))
         let toolPath = Path.GetFullPath(gsharpCompilerFullPath)
@@ -607,6 +614,16 @@ open class BuildTask : Task, ICancelableTask {
             )
         }
         return proc!!.ExitCode == 0 && !this.Log.HasLoggedErrors
+    }
+
+    private func WriteResponseFile(args List[string]) {
+        if this.ResponseFilePath is {} path && path.Length != 0 {
+            let directory = Path.GetDirectoryName(path)
+            if !string.IsNullOrEmpty(directory) {
+                Directory.CreateDirectory(directory)
+            }
+            File.WriteAllLines(path, args, Encoding.UTF8)
+        }
     }
 
     private func LogFailure(message string) {

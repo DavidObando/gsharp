@@ -22,6 +22,153 @@ import Xunit
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
     @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func DisabledMarshallingCallbacksAcceptDecimalAndRejectNestedWideFields(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = CSharpFixture(`using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+[assembly: DisableRuntimeMarshalling]
+namespace Contracts {
+    public struct Inner { public Int128 Value; }
+    public struct Outer { public Inner Value; }
+    public static unsafe class Bridge {
+        public static int Call(delegate* unmanaged<decimal, decimal> callback) => (int)callback(21m);
+        [UnmanagedCallersOnly] public static int Wide(Outer value) => 0;
+    }
+}
+`, allowUnsafe: true)
+            const header = `import Contracts
+import System
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+@assembly: DisableRuntimeMarshalling
+`
+            let supported = Compile(fixture.DirectoryPath, "DecimalCallback", header + `
+@UnmanagedCallersOnly
+func Twice(value decimal) decimal -> value * 2m
+unsafe {
+    Console.WriteLine(Bridge.Call(&Twice))
+}
+`, fixture.AssemblyPath)
+            Assert.True(supported.Code == 0, supported.Diagnostics)
+            Assert.Equal("42" + Environment.NewLine, Run(supported.Path))
+            let rejected = Compile(fixture.DirectoryPath, "WideCallback", header + `
+struct InnerWide { var Value Int128 }
+struct OuterWide { var Value InnerWide }
+@UnmanagedCallersOnly
+func LocalWide(value OuterWide) int32 -> 0
+unsafe func Address() nint -> nint(&Bridge.Wide)
+`, fixture.AssemblyPath, executable: false)
+            Assert.NotEqual(0, rejected.Code)
+            Assert.Contains("GS0648", rejected.Diagnostics)
+            Assert.Contains("GS0405", rejected.Diagnostics)
+            Assert.Contains("Int128", rejected.Diagnostics)
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
+    @Theory
+    @InlineData("", false, false)
+    @InlineData("any", false, false)
+    @InlineData(" Windows ", false, true)
+    @InlineData("any", true, true)
+    func AutoCharsetUsesOnlyTheDeclaredDeploymentContract(targetOS string, disabled bool, expected bool) {
+        using let fixture = CSharpFixture("public struct Dependency { public int Value; }")
+        let header = "import System.Runtime.CompilerServices\nimport System.Runtime.InteropServices\n"
+        let source = header + (if disabled { "@assembly: DisableRuntimeMarshalling\n" } else { "" }) + `
+@StructLayout(LayoutKind.Sequential, CharSet: CharSet.Auto)
+struct Entry { var Code char }
+@UnmanagedCallersOnly
+func Callback(value Entry) int32 -> int32(value.Code)
+`
+        let result = Compile(
+            fixture.DirectoryPath,
+            "TargetAwareCallback",
+            source,
+            fixture.AssemblyPath,
+            executable: false,
+            targetOS
+        )
+        if expected {
+            Assert.True(result.Code == 0, result.Diagnostics)
+            IlVerifier.Verify(result.Path)
+        } else {
+            Assert.NotEqual(0, result.Code)
+            Assert.Contains("GS0648", result.Diagnostics)
+        }
+    }
+
+    @Theory
+    @InlineData("handles", true)
+    @InlineData("handles", false)
+    @InlineData("mlc", true)
+    @InlineData("mlc", false)
+    func ImportedCallbackUsesItsDeclaringAssembliesMarshallingMode(mode string, producerDisabled bool) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            let prefix = "using System.Runtime.CompilerServices;\nusing System.Runtime.InteropServices;\n"
+            using let fixture = CSharpFixture(
+                prefix + (if producerDisabled { "[assembly: DisableRuntimeMarshalling]\n" } else { "" }) + `
+namespace Contracts {
+    public struct Entry { public bool Flag; }
+    public static class Host {
+        [UnmanagedCallersOnly]
+        public static int Callback(Entry value) => value.Flag ? 1 : 0;
+    }
+}
+`
+            )
+            let source = "import Contracts\nimport System.Runtime.CompilerServices\n" +
+                (if producerDisabled { "" } else { "@assembly: DisableRuntimeMarshalling\n" }) +
+                "unsafe func Address() nint -> nint(&Host.Callback)\n"
+            let result = Compile(
+                fixture.DirectoryPath,
+                "ImportedCallbackMode",
+                source,
+                fixture.AssemblyPath,
+                executable: false
+            )
+            if producerDisabled {
+                Assert.True(result.Code == 0, result.Diagnostics)
+            } else {
+                Assert.NotEqual(0, result.Code)
+                Assert.Contains("GS0405", result.Diagnostics)
+            }
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
+    }
+
+    @Fact
+    func ImportedCallbackCannotHideAutoLayoutBehindPointer() {
+        using let fixture = CSharpFixture(`using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+[assembly: DisableRuntimeMarshalling]
+namespace Contracts {
+    [StructLayout(LayoutKind.Auto)]
+    public struct Entry { public bool Flag; }
+    public static unsafe class Host {
+        [UnmanagedCallersOnly]
+        public static int Callback(Entry** value) => 0;
+    }
+}
+`, allowUnsafe: true)
+        let result = Compile(fixture.DirectoryPath, "ImportedAutoPointer", `
+import Contracts
+unsafe func Address() nint -> nint(&Host.Callback)
+`, fixture.AssemblyPath, executable: false)
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0405", result.Diagnostics)
+        Assert.Contains("Auto layout", result.Diagnostics)
+    }
+
+    @Theory
     @InlineData("public int Value;", "LayoutKind.Sequential", true)
     @InlineData("public int Value; public static bool Flag;", "LayoutKind.Sequential", true)
     @InlineData("[MarshalAs(UnmanagedType.I4)] public int Value;", "LayoutKind.Sequential", true)
@@ -1199,11 +1346,14 @@ namespace Contracts {
     }
 }`
 
-        private func Compile(directory string, name string, source string, reference string, executable bool = true)(
-            Code int32,
-            Diagnostics string,
-            Path string
-        ) {
+        private func Compile(
+            directory string,
+            name string,
+            source string,
+            reference string,
+            executable bool = true,
+            targetOS string = ""
+        )(Code int32, Diagnostics string, Path string) {
             let sourcePath = Path.Combine(directory, name + ".gs")
             let outputPath = Path.Combine(directory, name + ".dll")
             File.WriteAllText(sourcePath, source)
@@ -1215,6 +1365,9 @@ namespace Contracts {
                 "/out:" + outputPath,
                 "/reference:" + reference,
                 sourcePath
+            }
+            if targetOS.Length != 0 {
+                arguments.Add("/targetos:" + targetOS)
             }
             using let stdout = StringWriter()
             using let stderr = StringWriter()
