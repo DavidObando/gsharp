@@ -59,6 +59,24 @@ internal partial class ExpressionBinder {
         return expression
     }
 
+    private func BindAuthoredArgumentConversion(
+        syntax CallExpressionSyntax,
+        argument BoundExpression,
+        targetType TypeSymbol
+    ) BoundExpression {
+        let converted = conversions.BindConversion(
+            syntax.Arguments[0].Location,
+            argument,
+            targetType,
+            allowExplicit: true
+        )
+        return if object.ReferenceEquals(converted, argument) {
+            converted
+        } else {
+            ConversionClassifier.MarkAuthored(converted)
+        }
+    }
+
     private func BindWithExpression(syntax WithExpressionSyntax) BoundExpression {
         let receiver = BindExpression(syntax.Receiver)
         return LowerCopyOrWith(receiver, syntax.Initializers, syntax.WithToken.Location, syntax)
@@ -1585,12 +1603,7 @@ internal partial class ExpressionBinder {
             // case, so it belongs on the same fallback.
             if Conversion.HasCheckedReferenceConversion(argument.Type, conversionTarget) ||
                 Conversion.HasCheckedUnboxingConversion(argument.Type, conversionTarget) {
-                result = conversions.BindConversion(
-                    syntax.Arguments[0].Location,
-                    argument,
-                    conversionTarget,
-                    allowExplicit: true
-                )
+                result = BindAuthoredArgumentConversion(syntax, argument, conversionTarget)
                 return true
             }
             // Issue #3684 (family F8), third shape: a DELEGATE target —
@@ -1603,12 +1616,7 @@ internal partial class ExpressionBinder {
             if MemberLookupHandleQueries.IsImportedDelegateType(conversionTarget) &&
                 argument.Type is {} argumentType &&
                 Conversion.Classify(argumentType, conversionTarget).Exists {
-                result = conversions.BindConversion(
-                    syntax.Arguments[0].Location,
-                    argument,
-                    conversionTarget,
-                    allowExplicit: true
-                )
+                result = BindAuthoredArgumentConversion(syntax, argument, conversionTarget)
                 return true
             }
             // Issue #3749, fourth shape: an ENUM (or any other) target reached
@@ -1630,12 +1638,7 @@ internal partial class ExpressionBinder {
                 Conversion.Classify(sourceType, conversionTarget).Exists {
                 // The conversion uses the type, as in `OverloadResolver.BindCallExpression`.
                 reportObsoleteUseIfApplicable(syntax.Identifier.Location, conversionTarget, conversionTarget.Name)
-                result = conversions.BindConversion(
-                    syntax.Arguments[0].Location,
-                    argument,
-                    conversionTarget,
-                    allowExplicit: true
-                )
+                result = BindAuthoredArgumentConversion(syntax, argument, conversionTarget)
                 return true
             }
         }

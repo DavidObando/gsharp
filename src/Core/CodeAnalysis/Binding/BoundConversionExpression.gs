@@ -58,4 +58,10 @@ class BoundConversionExpression : BoundExpression {
         get;
         set;
     }
+
+    /// Gets or sets whether the source states this conversion. An expression tree keeps such a conversion.
+    internal prop IsAuthored bool {
+        get;
+        set;
+    }
 }

@@ -1780,11 +1780,18 @@ internal partial class ExpressionBinder {
         // which gives untyped lambda parameters the delegate's parameter types.
         if conversions.ContainsNestedLambdaSyntax(syntax) &&
             MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out _) {
-            return conversions.BindConversion(syntax, targetType, allowExplicit: true)
+            return ConversionClassifier.MarkAuthored(
+                conversions.BindConversion(syntax, targetType, allowExplicit: true)
+            )
         }
         let operand = BindContextualCastOperand(syntax, targetType, castIsChecked, castIsUnchecked)
         using let scope_ = binderCtx.PushCheckedContextState(castIsChecked, castIsUnchecked)
-        return conversions.BindConversion(syntax.Location, operand, targetType, allowExplicit: true)
+        let converted = conversions.BindConversion(syntax.Location, operand, targetType, allowExplicit: true)
+        return if object.ReferenceEquals(converted, operand) {
+            converted
+        } else {
+            ConversionClassifier.MarkAuthored(converted)
+        }
     }
 
     /// Issue #6721: binds the operand of an explicit cast so that a

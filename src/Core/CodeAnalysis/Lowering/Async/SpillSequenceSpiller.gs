@@ -1841,7 +1841,8 @@ shared class SpillSequenceSpiller {
             }
             let spilled = SpillExpression(conv.Expression)
             let value = BoundConversionExpression(nil, conv.Type, spilled.Value, conv.IsChecked){
-                IsPatternInputConversion = conv.IsPatternInputConversion
+                IsPatternInputConversion = conv.IsPatternInputConversion,
+                IsAuthored = conv.IsAuthored
             }
             conv.CopyImplicitConversionTo(value)
             return BoundSpillSequenceExpression(nil, spilled.Locals, spilled.SideEffects, value)
@@ -2701,7 +2702,10 @@ shared class SpillSequenceSpiller {
                             conversion.Type,
                             spilledInner.Value,
                             conversion.IsChecked
-                        ){IsPatternInputConversion = conversion.IsPatternInputConversion}
+                        ){
+                            IsPatternInputConversion = conversion.IsPatternInputConversion,
+                            IsAuthored = conversion.IsAuthored
+                        }
                         conversion.CopyImplicitConversionTo(convertedValue)
                         let rebuiltCp = BoundConstantPattern(cp.Syntax, cp.Type, convertedValue){
                             UnionUnwrap = cp.UnionUnwrap
@@ -4302,7 +4306,7 @@ shared class SpillSequenceSpiller {
                     convType,
                     BoundVariableExpression(nil, pointerTemp),
                     conv.IsChecked
-                ){IsPatternInputConversion = conv.IsPatternInputConversion}
+                ){IsPatternInputConversion = conv.IsPatternInputConversion, IsAuthored = conv.IsAuthored}
                 conv.CopyImplicitConversionTo(reloaded)
                 return reloaded
             }
