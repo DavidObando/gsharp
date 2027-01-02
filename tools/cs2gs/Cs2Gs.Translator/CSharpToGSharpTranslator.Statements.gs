@@ -463,6 +463,18 @@ partial class CSharpToGSharpTranslator {
                                     type = PromoteNestedPositions(type, declaredType, nestedPositions, "")
                                 }
                             }
+                            if declaredType != nil &&
+                                Unparenthesize(declarator.Initializer?.Value) is LambdaExpressionSyntax{
+                                    Body: InvocationExpressionSyntax materializer
+                                } &&
+                                this.IsWidenedLocalListMaterialization(materializer, arraySink: false) {
+                                type = PromoteNestedPositions(
+                                    type,
+                                    declaredType,
+                                    HashSet[string](StringComparer.Ordinal){"0.0"},
+                                    ""
+                                )
+                            }
                         }
                         // Issue #1072: a non-nullable reference/array local that is
                         // null-checked or null-assigned in its scope is really nullable.
@@ -1535,7 +1547,13 @@ partial class CSharpToGSharpTranslator {
             if unwrapped is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.DefaultLiteralExpression) {
                 return false
             }
-            if unwrapped is ConditionalAccessExpressionSyntax || unwrapped.IsKind(SyntaxKind.AsExpression) {
+            if unwrapped is BinaryExpressionSyntax asExpression && asExpression.IsKind(SyntaxKind.AsExpression) {
+                return !ObliviousNullabilityAnalyzer.IsNonNullReferenceAsConversion(
+                    asExpression,
+                    this.context.SemanticModel
+                )
+            }
+            if unwrapped is ConditionalAccessExpressionSyntax {
                 return true
             }
             if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
@@ -8371,6 +8389,24 @@ partial class CSharpToGSharpTranslator {
             } else {
                 this.TranslateBinaryRightOperand(binary)
             }
+            if equality &&
+                !IsNullOrSuppressedNull(binary.Left) &&
+                !IsNullOrSuppressedNull(binary.Right) &&
+                (
+                    this.context.GetRawCSharpExpressionType(binary.Left, RawRoslynTypeReason.SyntaxDispatch)
+                    is INamedTypeSymbol{IsAnonymousType: true} ||
+                        this.context.GetRawCSharpExpressionType(binary.Right, RawRoslynTypeReason.SyntaxDispatch)
+                    is INamedTypeSymbol{IsAnonymousType: true}
+                ) &&
+                this.context.SemanticModel.GetOperation(binary) is IBinaryOperation{OperatorMethod: nil} &&
+                !this.IsWithinExpressionTreeLambda(binary) &&
+                !this.IsWithinQuotedQueryClause(binary) {
+                let identity = InvocationExpression(
+                    MemberAccessExpression(TypeExpression(NamedTypeReference("object")), "ReferenceEquals"),
+                    []GExpression{left!!, right!!}
+                )
+                return if op == "==" { cast[GExpression](identity) } else { UnaryExpression("!", identity) }
+            }
             if this.NullComparisonUsesUserOperator(binary) {
                 // Preserve C#'s selected operator. An untyped G# nil comparison uses the built-in null test.
                 left = this.PreserveUserOperatorNullOperand(binary.Left, left)
@@ -8683,28 +8719,6 @@ partial class CSharpToGSharpTranslator {
                 translated
             }
             return InvocationExpression(MemberAccessExpression(receiver, "ToString"))
-        }
-
-        // Issue #1960 item 2: true when `assignment` is a `+=`/`-=` whose LEFT
-        // side is delegate-typed (TypeKind.Delegate covers both a named delegate
-        // and Action/Func-shaped BCL delegates) but is NOT a declared C# event —
-        // i.e. a raw delegate multicast combine/remove, which has no G# form.
-        // A real event access (`obj.Ticked += handler`) resolves to an
-        // IEventSymbol and is excluded so it keeps flowing through the normal
-        // compound-assignment path (G#'s event-subscription `+=`/`-=`).
-        private func IsDelegateMulticastCombine(assignment AssignmentExpressionSyntax, out op string) bool {
-            op = assignment.OperatorToken.Text
-            if !assignment.IsKind(SyntaxKind.AddAssignmentExpression) &&
-                !assignment.IsKind(SyntaxKind.SubtractAssignmentExpression) {
-                return false
-            }
-            if this.context.GetSymbolInfo(assignment.Left).Symbol is IEventSymbol {
-                return false
-            }
-            return this
-                .context
-                .GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
-                ?.TypeKind == TypeKind.Delegate
         }
 
         // Issue #2259 (oblivious sink): an ELEMENT-access assignment target
@@ -9197,8 +9211,244 @@ partial class CSharpToGSharpTranslator {
                 }
                 return OutArgumentExpression("out", name)
             }
+            if single.Parent is DeclarationExpressionSyntax{
+                Type: NullableTypeSyntax,
+                Parent: ArgumentSyntax argument
+            } &&
+                this.context.GetDeclaredSymbol(single) is ILocalSymbol declaredLocal &&
+                TranslationContext.GetRawCSharpLocalType(declaredLocal, RawRoslynTypeReason.SyntaxDispatch)
+            is {IsReferenceType: true} && this.ExplicitOutParameter(argument) is {} parameter {
+                let (requiresNullableStorage, hasValueWrite) = this.ClassifyOutLocalWrites(single, declaredLocal)
+                let parameterType = TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                let originalType = TranslationContext.GetRawCSharpParameterType(
+                    parameter.OriginalDefinition,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                if this.IsSourceSymbol(parameter) &&
+                    (
+                        originalType is not ITypeParameterSymbol typeParameter ||
+                            CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(typeParameter)
+                    ) &&
+                    (
+                        NullabilityImportAdapter.IsDeclaredNullable(originalType) ||
+                            this.ShouldPromoteToNullableReference(parameter.OriginalDefinition)
+                    ) {
+                    return OutArgumentExpression("out var", name)
+                }
+                if !requiresNullableStorage {
+                    if !hasValueWrite && NullabilityImportAdapter.IsDeclaredNonNull(parameterType) {
+                        this.effectiveTypes.SetEmittedLocalStorageAcceptsNil(declaredLocal, false)
+                    }
+                    return OutArgumentExpression("out var", name)
+                }
+                let type = this.typeMapper.MapExplicitType(
+                    TranslationContext.GetRawCSharpLocalType(declaredLocal, RawRoslynTypeReason.SyntaxDispatch),
+                    this.context,
+                    single.GetLocation()
+                )
+                this.state.EmittedLocalTypeClauses.Add(declaredLocal)
+                this.effectiveTypes.SetEmittedLocalStorageAcceptsNil(declaredLocal, type?.IsNullable == true)
+                this.RecordEmittedLocalNullability(declaredLocal, type, nil, nil)
+                return OutArgumentExpression("out var", name){DeclaredType = type}
+            }
             return OutArgumentExpression("out var", name)
         }
+
+        private func ExplicitOutLocalStorageAcceptsNil(expression ExpressionSyntax?, inferredOnly bool = false) bool? {
+            if Unparenthesize(expression) is IdentifierNameSyntax identifier &&
+                this.context.GetSymbolInfo(identifier).Symbol is ILocalSymbol local &&
+                local
+                    .DeclaringSyntaxReferences
+                    .FirstOrDefault()
+                    ?.GetSyntax() is SingleVariableDesignationSyntax{
+                        Parent: DeclarationExpressionSyntax{Type: NullableTypeSyntax, Parent: ArgumentSyntax argument}
+                    } single {
+                if this.state.OutLocalStorageInProgress.Contains(local) {
+                    return false
+                }
+                if this.effectiveTypes.TryGetEmittedLocalStorageAcceptsNil(local, out var acceptsNil) {
+                    if inferredOnly && acceptsNil {
+                        return nil
+                    }
+                    return acceptsNil || this.InferredOutReadMayBeNil(identifier, argument, local, single)
+                }
+                if this.context.IsFlowNonNull(identifier) &&
+                    this.ExplicitOutParameter(argument) is {} parameter &&
+                    !this.ShouldPromoteToNullableReference(parameter) &&
+                    !this.OutDeclarationRequiresNullablePredeclaration(single, local) {
+                    let (requiresNullableStorage, hasValueWrite) = this.ClassifyOutLocalWrites(single, local)
+                    if requiresNullableStorage {
+                        return if inferredOnly { default(bool?) } else { true }
+                    }
+                    if !hasValueWrite &&
+                        NullabilityImportAdapter.IsDeclaredNonNull(
+                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+                        ) {
+                        return this.InferredOutReadMayBeNil(identifier, argument, local, single)
+                    }
+                }
+            }
+            return nil
+        }
+
+        private func InferredOutReadMayBeNil(
+            read IdentifierNameSyntax,
+            argument ArgumentSyntax,
+            local ILocalSymbol,
+            declaration SingleVariableDesignationSyntax
+        ) bool {
+            let attributeType = this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute")
+            let parameter = this.ExplicitOutParameter(argument)
+            if attributeType == nil || parameter == nil {
+                return false
+            }
+            for attribute in parameter.GetAttributes() {
+                if !SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, attributeType) ||
+                    attribute.ConstructorArguments.Length != 1 ||
+                    attribute.ConstructorArguments[0].Value is not bool maybeNullWhen {
+                    continue
+                }
+                let scope_ = this.GetNullabilityScope(local) ?? this.GetPredeclaredOutBodyScope(declaration)
+                // A capture has the declared type, not the call's flow-dependent type.
+                if !this.IsEmittedScopeCandidate(read, scope_, excludeNested: true) {
+                    return false
+                }
+                let gotoIndex = this.GetScopeGotoIndex(scope_)
+                if argument.Parent?.Parent is not InvocationExpressionSyntax invocation ||
+                    gotoIndex.HasLabels ||
+                    gotoIndex.Jumps.Count > 0 {
+                    return true
+                }
+                if this.InferredOutJoinProvesNonNull(invocation, !maybeNullWhen, local, read, scope_) {
+                    return false
+                }
+                // A fixed declared type does not establish the postcondition of the call.
+                // Reuse the same guard regions and invalidation as ordinary smart casts.
+                return !this
+                    .ComputeBooleanFlowRegions(invocation, !maybeNullWhen)
+                    .Any((region SyntaxNode) -> region.Span.Contains(read.Span)) ||
+                    this.ClosureAssignedLocalLosesNarrowing(local, invocation, read, scope_) ||
+                    this.SymbolIsWrittenBetween(local, invocation, read, scope_) ||
+                    this.HasLoopCarriedWrite(read, local, scope_, invocation)
+            }
+            return false
+        }
+
+        private func InferredOutJoinProvesNonNull(
+            invocation InvocationExpressionSyntax,
+            nonNullWhen bool,
+            local ILocalSymbol,
+            read IdentifierNameSyntax,
+            $scope SyntaxNode
+        ) bool {
+            var condition = WalkUpParentheses(invocation)
+            var nonNullOnTrue = nonNullWhen
+            while condition.Parent is PrefixUnaryExpressionSyntax negation &&
+                negation.IsKind(SyntaxKind.LogicalNotExpression) {
+                condition = WalkUpParentheses(negation)
+                nonNullOnTrue = !nonNullOnTrue
+            }
+            if condition.Parent is not IfStatementSyntax conditional ||
+                conditional.Condition != condition ||
+                conditional.Span.End > read.SpanStart {
+                return false
+            }
+            let following = List[SyntaxNode]()
+            AddFollowingStatements(conditional, following)
+            if !following.Any((region SyntaxNode) -> region.Span.Contains(read.Span)) {
+                return false
+            }
+            // Seed only the arm where the out call guarantees a non-null result.
+            let proof = this.GetGSharpAssignmentNarrowingProof(
+                conditional,
+                local,
+                read,
+                $scope,
+                nil,
+                requireRuntimeNonNullProof: false,
+                outConditionNonNullOnTrue: nonNullOnTrue
+            )
+            return proof != nil && this.AssignmentNarrowingSurvivesToRead(local, proof, read, read, $scope)
+        }
+
+        private func ExplicitOutParameter(argument ArgumentSyntax) IParameterSymbol? ->
+        (this.context.SemanticModel.GetOperation(argument) as IArgumentOperation)?.Parameter ??
+            this.GetArgumentParameter(argument)
+
+        private func ClassifyOutLocalWrites(single SingleVariableDesignationSyntax, local ILocalSymbol)(
+            Nullable bool,
+            ValueWrite bool
+        ) {
+            if this.state.OutLocalStorageWrites.TryGetValue(local, out var cached) {
+                return cached
+            }
+            if !this.state.OutLocalStorageInProgress.Add(local) {
+                return (false, false)
+            }
+            try {
+                let result = this.ComputeOutLocalWrites(single, local)
+                this.state.OutLocalStorageWrites[local] = result
+                return result
+            } finally {
+                this.state.OutLocalStorageInProgress.Remove(local)
+            }
+        }
+
+        private func ComputeOutLocalWrites(single SingleVariableDesignationSyntax, local ILocalSymbol)(
+            Nullable bool,
+            ValueWrite bool
+        ) {
+            let scope_ = this.GetNullabilityScope(local) ?? this.GetPredeclaredOutBodyScope(single)
+            var hasValueWrite = false
+            for node in this.ScopeSymbolWriteCandidates(scope_, local) {
+                if node is not AssignmentExpressionSyntax assignment || assignment.SpanStart <= single.SpanStart {
+                    continue
+                }
+                if this.BindsTo(assignment.Left, local) {
+                    if assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                        assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression) {
+                        if this.ExplicitOutWriteMayBeNull(assignment.Right) {
+                            return (true, hasValueWrite)
+                        }
+                        hasValueWrite = hasValueWrite ||
+                            SkipValuePreservingParents(assignment)?.Parent is not ExpressionStatementSyntax
+                    }
+                } else if assignment.Left is TupleExpressionSyntax &&
+                    this
+                        .context
+                        .SemanticModel
+                        .GetOperation(assignment) is IDeconstructionAssignmentOperation deconstruction {
+                    var storesNull = false
+                    this.ForEachDeconstructionPair(
+                        deconstruction.Target,
+                        deconstruction.Value,
+                        (target IOperation, value IOperation?, type ITypeSymbol?) -> {
+                            if this.DeconstructionElementMatchesSymbol(target, local, ownReceiverOnly: false) {
+                                storesNull = storesNull ||
+                                    (
+                                        value?.Syntax is ExpressionSyntax expression &&
+                                            this.ExplicitOutWriteMayBeNull(expression)
+                                    ) ||
+                                    NullabilityImportAdapter.IsDeclaredNullable(type)
+                            }
+                        }
+                    )
+                    if storesNull {
+                        return (true, hasValueWrite)
+                    }
+                }
+            }
+            return (false, hasValueWrite)
+        }
+
+        private func ExplicitOutWriteMayBeNull(value ExpressionSyntax) bool ->
+        IsNullOrSuppressedNull(value) || this.NullableReferenceValueMayBeNull(value, respectDeclaredCallResults: true)
 
         private func ScopeReferencesLocal(scope_ SyntaxNode?, local ILocalSymbol) bool {
             if scope_ == nil {
@@ -10390,6 +10640,10 @@ partial class CSharpToGSharpTranslator {
                 this.RejectRefReassignment(refAssignment) is {} rejection {
                 return ThrowStatement(rejection)
             }
+            if expression is ConditionalAccessExpressionSyntax conditional &&
+                this.ReportUnsupportedConditionalDelegateUpdate(conditional) {
+                return RawStatement("// unsupported: conditional delegate compound assignment")
+            }
             if expression != nil && this.IsElidedInvocation(expression) {
                 this.RecordConditionalInvocation(expression)
                 return nil
@@ -10416,28 +10670,6 @@ partial class CSharpToGSharpTranslator {
                 return this.TranslateVoidConditionalAccessWithLocalAssignmentSeam(voidConditionalAccess)
             }
             switch expression {
-                case assignment is AssignmentExpressionSyntax when this.IsDelegateMulticastCombine(
-                    assignment,
-                    out var combineOp
-                ) {
-                    // Issue #1960 item 2: `handler += Second;` / `handler -= Second;`
-                    // on a plain delegate-typed target (NOT a declared `event` —
-                    // those already lower to G#'s dedicated event-subscription
-                    // `+=`/`-=` form, ADR-0052/ADR-0036) has no G# equivalent.
-                    // G#'s `+=`/`-=` syntax binds ONLY to an actual CLR event
-                    // (Parser.cs's `EventSubscriptionExpressionSyntax`; the binder's
-                    // general compound-assignment fallback has no `+`/`-` operator
-                    // for delegate/function types, and `Delegate.Combine`/`Remove`
-                    // are reachable only from the compiler's own synthesized event
-                    // accessors, not from ordinary call-expression binding). Rather
-                    // than emit `+=`/`-=` that fails to bind in gsc, gap loudly.
-                    let combineMessage = "delegate multicast '$combineOp' on a non-event delegate-typed target has no G# equivalent: " +
-                        "G#'s '+='/'-=' syntax binds only to a declared CLR event, and 'Delegate.Combine'/'Delegate.Remove' " +
-                        "are reachable only from the compiler's own synthesized event accessors, not from ordinary call " +
-                        "binding (issue #1960)."
-                    this.context.ReportUnsupported(assignment, combineMessage)
-                    return RawStatement("// unsupported: delegate multicast '$combineOp'")
-                }
                 case assignment is AssignmentExpressionSyntax {
                     if this.TranslatePromotedCompound(assignment) is {} lowered {
                         return NumericUpdateStatement(lowered, assignment)
@@ -10676,6 +10908,28 @@ partial class CSharpToGSharpTranslator {
                     return ExpressionStatement(this.TranslateExpression(expression), isVoid: isVoid)
                 }
             }
+        }
+
+        private func ReportUnsupportedConditionalDelegateUpdate(conditional ConditionalAccessExpressionSyntax) bool {
+            if conditional.WhenNotNull is not AssignmentExpressionSyntax assignment ||
+                !(
+                    assignment.IsKind(SyntaxKind.AddAssignmentExpression) ||
+                        assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
+                ) ||
+                this.context.GetSymbolInfo(assignment.Left).Symbol is IEventSymbol ||
+                this
+                    .context
+                    .GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.TypeKind !=
+            TypeKind.Delegate {
+                return false
+            }
+            this.context.ReportUnsupported(
+                assignment,
+                "G# has no conditional delegate compound assignment. Use an explicit receiver guard.",
+                "CS2GS-CONDITIONAL-DELEGATE-UPDATE"
+            )
+            return true
         }
 
         private func TranslateVoidConditionalAccessWithLocalAssignmentSeam(
@@ -11022,8 +11276,14 @@ partial class CSharpToGSharpTranslator {
         private func TranslateAssignmentTarget(left ExpressionSyntax) GExpression? {
             let left = Unparenthesize(left) ?? left
             if left is MemberAccessExpressionSyntax member {
+                let emittedName = if this.context.GetSymbolInfo(member).Symbol is IEventSymbol event_ &&
+                    this.EventValueBackingName(member, event_) is {} backing {
+                    backing
+                } else {
+                    this.EmittedName(member, member.Name.Identifier)
+                }
                 if this.TryTranslateConstrainedReceiver(member.Expression, out var constrainedReceiver) {
-                    return MemberAccessExpression(constrainedReceiver, this.EmittedName(member, member.Name.Identifier))
+                    return MemberAccessExpression(constrainedReceiver, emittedName)
                 }
                 if member.Expression is IdentifierNameSyntax receiverId &&
                     this.context.GetSymbolInfo(receiverId).Symbol is {IsStatic: false} receiverSymbol &&
@@ -11041,7 +11301,7 @@ partial class CSharpToGSharpTranslator {
                         ) {
                         qualifiedReceiver = EnsureNonNullAssertion(qualifiedReceiver)
                     }
-                    return MemberAccessExpression(qualifiedReceiver, this.EmittedName(member, member.Name.Identifier))
+                    return MemberAccessExpression(qualifiedReceiver, emittedName)
                 }
                 // ADR-0186 step 6 (PR 0): an oblivious-metadata receiver is
                 // `T!`, which gsc checks itself.
@@ -11057,7 +11317,7 @@ partial class CSharpToGSharpTranslator {
                     ) {
                     return MemberAccessExpression(
                         EnsureNonNullAssertion(this.TranslateExpression(member.Expression)),
-                        this.EmittedName(member, member.Name.Identifier)
+                        emittedName
                     )
                 }
             }

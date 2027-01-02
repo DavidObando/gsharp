@@ -738,14 +738,20 @@ public func Run() int32 -> Api.Secret()
             .Single((attribute AssemblyMetadataAttribute) -> attribute.Key == "NetStandard20ReferenceDirectory")
             .Value!!
         Assert.True(Directory.Exists(refDir))
+        let referencePaths = Directory.GetFiles(refDir, "*.dll")
         using let unsafeShim = CSharpFixture(`using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Friend")]
 namespace System.Runtime.CompilerServices {
     internal static class Unsafe {
         public static unsafe void* AsPointer<T>(ref T value) => null;
     }
-}`, assemblyName: "FriendOnlyUnsafe", allowUnsafe: true)
-        let paths = Directory.EnumerateFiles(refDir, "*.dll").Prepend(unsafeShim.AssemblyPath).ToArray()
+}`, assemblyName: "FriendOnlyUnsafe", allowUnsafe: true, frameworkReferences: referencePaths
+            .Select(
+                (path string) -> cast[Microsoft.CodeAnalysis.MetadataReference](
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)
+                )
+            ))
+        let paths = referencePaths.Prepend(unsafeShim.AssemblyPath).ToArray()
         using let resolver = ReferenceResolver.WithReferences(paths)
         resolver.CurrentAssemblyName = "Stranger"
         let source = `package Probe

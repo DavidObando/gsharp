@@ -5,10 +5,80 @@
 package GSharp.Compiler.Tests
 
 import System
+import System.Linq
 import System.Text
 import Xunit
 
 class Issue7004NilExpressionOverloadTests {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func GenericTreeProbesPreserveNullableAndPlatformResultArguments(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharp(`#nullable disable
+using System;
+using System.Linq.Expressions;
+namespace NilGeneric7081;
+public static class Api {
+    public static string Platform() => "a";
+    public static string H<T>(T value, Expression<Func<T, T>> f) => "func";
+    public static string H<T>(T value, Expression<Action<T>> f) => "action";
+    public static string Plain<T>(T value, Func<T, T> f) => "func";
+    public static string Plain<T>(T value, Action<T> f) => "action";
+    public static string ArrayResult<T>(T value, Expression<Func<T, T[]>> f) => "func";
+    public static string ArrayResult<T>(T value, Expression<Action<T>> f) => "action";
+}
+`, "NilGeneric7081", explicitReferences: explicitReferences)
+        let program = fixture.Compile(`import System
+import NilGeneric7081
+Console.WriteLine(Api.H(Api.Platform(), x -> nil))
+Console.WriteLine(Api.H[string?]("a", x -> nil))
+Console.WriteLine(Api.H[string]("a", x -> nil))
+Console.WriteLine(Api.H(1, x -> nil))
+Console.WriteLine(Api.H([]int32{1}, x -> nil))
+Console.WriteLine(Api.Plain(Api.Platform(), x -> nil))
+let s string? = Api.Platform()
+Console.WriteLine(Api.Plain(s, x -> nil))
+Console.WriteLine(Api.Plain[string]("a", x -> nil))
+Console.WriteLine(Api.ArrayResult(s, x -> x.ToString()))
+`, "GenericNilTreeTargets", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + api).ToArray())
+        IlVerifier.Verify(program, []string{api})
+        Assert.Equal(
+            "func\nfunc\nfunc\naction\naction\naction\naction\naction\naction\n".ReplaceLineEndings(
+                Environment.NewLine
+            ),
+            fixture.Run(program)
+        )
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func GenericNilLambdaProbeDoesNotRequireRecoveredTypeArguments(explicitReferences bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        const contract = `#nullable disable
+using System;
+using System.Linq.Expressions;
+namespace NilGeneric7091;
+public static class Api {
+    public static string H<T>(T value, Expression<Func<T, T>> f) => "func";
+    public static string H<T>(T value, Expression<Action<T>> f) => "action";
+}
+`
+        let api = if explicitReferences {
+            fixture.CompileCSharpAgainst(contract, "NilGeneric7091", ReferenceClosure.RefPackAssemblies())
+        } else {
+            fixture.CompileCSharp(contract, "NilGeneric7091")
+        }
+        let program = fixture.Compile(`import System
+import NilGeneric7091
+func W[T](w T) string -> Api.H(w, x -> nil)
+Console.WriteLine(W("a"))
+`, "GenericNilLambdaProbe", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + api).ToArray())
+        IlVerifier.Verify(program, []string{api})
+        Assert.Equal("action" + Environment.NewLine, fixture.Run(program))
+    }
+
     @Fact
     func NestedDelegateResultsPreferAValueReturningDelegate() {
         using let fixture = NativeSliceLanguageTests.Fixture()

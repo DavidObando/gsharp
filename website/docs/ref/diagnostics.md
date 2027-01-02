@@ -50,7 +50,7 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 | IL3050 | Warning | A `RequiresDynamicCodeAttribute` member was used while AOT analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 | IL3002 | Warning | A `RequiresAssemblyFilesAttribute` member was used while single-file analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
 
-The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067, IL2070, IL2072 and IL2075 are advisory: the build reports them only when the source is a bare parameter of the current function or the return value of a call written directly as the argument or receiver (methods declared under `System`, which include the ILLink intrinsics, and generic source methods are not classified), so a clean build does not mean a clean trimmed publish. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
+The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. IL2067, IL2070, IL2072 and IL2075 are advisory: the build reports them only when the source is a bare parameter of the current function or the return value of a call written directly as the argument or receiver (methods declared under `System`, which include the ILLink intrinsics, and generic source methods are not classified), so a clean build does not mean a clean trimmed publish. For the `System.Type` reflection methods that take `BindingFlags` (for example `GetConstructors(BindingFlags)` and `GetMethod(string, BindingFlags)`), the `this` requirement comes from a constant flags argument, as in ILLink: `BindingFlags.Public` requires only the public member types. When the build cannot prove the flags value, it uses the metadata annotation, which can report a warning that ILLink does not report. ILLink remains authoritative. `@SuppressDiagnostic`, `/nowarn`, `.editorconfig` and `/gsdiag` silence only the build copy; a `RequiresUnreferencedCode` scope or `UnconditionalSuppressMessage` silences both.
 
 ## Unmanaged callbacks
 
@@ -510,7 +510,7 @@ Using unavailable types or members still produces ordinary binding errors.
 
 The GS9300–GS9319 block is reserved for the G# analyzer framework host:
 `gsc` loading and running `GSharpDiagnosticAnalyzer` assemblies
-passed via `/gsanalyzer:`. Compiler-intrinsic validation also uses GS9309–GS9312
+passed via `/gsanalyzer:`. Compiler-intrinsic validation also uses GS9309–GS9313
 in this block.
 
 | ID | Severity | Description |
@@ -528,6 +528,7 @@ in this block.
 | GS9310 | Error | An `@If` annotation has an invalid target or predicate, or more than one `@If` applies to the same owner. Predicates accept only `@defined("NAME")`, Boolean literals, `!`, `&&`, `\|\|`, and parentheses. |
 | GS9311 | Error | An `@defined` expression does not have exactly one literal string containing a valid conditional symbol name. |
 | GS9312 | Error | An invalid conditional symbol name was supplied. The compiler descriptor defaults to Error; command-line `/define:` validation reports it as Warning and ignores that entry. A missing overall `/define:` value remains an error. |
+| GS9313 | Error | Invalid `@ObliviousMetadata` annotation. Use it once, without arguments or a target specifier, on a by-value, statically non-null reference property or indexer. Do not combine it with `@Oblivious` on the same declaration. |
 
 ### Source-generator host diagnostics (GS9200–GS9219)
 
@@ -1468,7 +1469,7 @@ blanket-rejection at GS0211 has been retired.
 | ID | Severity | Description | Example trigger |
 |----|----------|------------------------------|-----------------|
 | GS0322 | Error | `@DllImport` requires a non-empty library name as its first positional argument. | `@DllImport func F() int32;` — missing the library name. |
-| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` is not marshallable in v1. |
+| GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` needs an explicit supported runtime-marshalling descriptor. |
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
 | GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
 | GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
@@ -1907,9 +1908,10 @@ continue to apply for the surrounding signature.
 | GS0346 | Error | `@StructLayout(LayoutKind.{value})` is not supported; v1 accepts only `LayoutKind.Sequential` and `LayoutKind.Explicit`. `LayoutKind.Auto` is rejected because the CLR may reorder fields, breaking ABI. |
 | GS0347 | Error | Field `{field}` of explicit-layout struct `{type}` is missing a `@FieldOffset(N)` annotation; every field of an `Explicit`-layout type must carry one. |
 | GS0348 | Error | `@FieldOffset` on field `{field}` of `{type}` is only valid inside an `Explicit`-layout type; declare `@StructLayout(LayoutKind.Explicit)` on the enclosing struct or drop the annotation. |
-| GS0349 | Error | Type `{type}` is not blittable and cannot appear in a P/Invoke signature without per-field `@MarshalAs` (deferred); rewrite the type to use blittable fields only. |
+| GS0349 | Error | Type `{type}` does not have a supported P/Invoke layout. Use a blittable layout or a formatted value type with supported field representations for this signature position. |
 | GS0350 | Error | `@FieldOffset({value})` value is not a valid non-negative `int32`. |
 | GS0351 | Error | Class `{type}` cannot be used as the return type of a P/Invoke function; return a struct or `nint` instead. |
+| GS0710 | Warning | `DisableRuntimeMarshalling` ignores the indicated field's `@MarshalAs` descriptor. The call uses the unmanaged layout of the field. |
 
 Cause/fix:
 
@@ -1929,7 +1931,11 @@ Cause/fix:
   type is blittable iff every field is a primitive integer / float, a
   pointer (`*T`), or a blittable nested struct. `bool`, `char`,
   `string`, `decimal`, slices, sequences, and unannotated classes are
-  non-blittable. Fields with `@MarshalAs` are conservatively treated as non-blittable; formatted aggregate runtime marshalling is not yet supported.
+  non-blittable. With runtime marshalling enabled, `@DllImport` supports
+  formatted struct parameters with selected `bool` and `char` representations
+  and inline `ByValTStr` strings. A flat struct with one `bool` field marked
+  `U1` or one inline string can also be returned. This does not extend
+  `@LibraryImport` or unmanaged callback signatures.
 - **GS0350** — `@FieldOffset` accepts a non-negative `int32` literal
   (typically `0`, `4`, `8`, …); other forms (negative, non-integer,
   expression) are rejected.
@@ -1940,6 +1946,14 @@ Cause/fix:
   managed side.
 
 ## P/Invoke `ref` / `out` / `in` parameter diagnostic (GS0352)
+
+With assembly-level `@assembly: DisableRuntimeMarshalling`, P/Invoke cannot
+use any `ref`, `out`, or `in` parameter (GS0352), even with a blittable
+pointee. The compiler also rejects signatures that require managed
+marshalling (GS0323), options such as `SetLastError: true` (GS0326), and
+parameter or return `@MarshalAs` conversions (GS0360). For `@LibraryImport`,
+the existing UTF-8 and UTF-16 wrappers pass native pointers, so their
+string parameters and returns do not require CLR runtime marshalling.
 
 G# now accepts `ref T`, `out T`, and `in T`
 parameters on a `@DllImport` or `@LibraryImport` declaration, provided
@@ -2461,6 +2475,7 @@ above retain their longer explanations and examples.
 | GS0655 | Error | A `@ComImport` class or interface lacks `@Guid`. | Add a `@Guid` annotation to the declaration. |
 | GS0656 | Error | A `@ComImport` class declares an explicit base class. | Remove the base class; interfaces may still be implemented. |
 | GS0657 | Warning | An argument to a `ref readonly` parameter is passed without an `in` or `ref` modifier. | Pass an addressable variable with `in` or `ref`, or accept the temporary. |
+| GS0658 | Error | The visible surface of a used library requires `System.Private.CoreLib`, but the compilation supplies only a reference core library. | Compile the library against the reference pack or pass the implementation assemblies to the compilation. |
 | GS0700 | Error | A parameter has a compiler-reserved `@RequiresLocation`, `@IsReadOnly`, or `@ScopedRef` attribute. | Remove the attribute and use the appropriate parameter modifier. |
 | GS0701 | Error | A `stackalloc` appears in a `catch` filter, a `catch` body or a `finally` body of the same function. The CLR does not allow `localloc` in a filter or handler block (C# CS0255). | Allocate before the `try`, or move the work into a separate function or lambda. |
 | GS0702 | Warning | An `if`, `else`, `for`, `while`, `catch`, or `finally` statement block contains neither code nor a comment. | Add the missing code, or put a comment inside the braces that explains why the block does nothing. |
@@ -2469,7 +2484,8 @@ above retain their longer explanations and examples.
 | GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
 | GS0699 | Error | An interface event has an explicit interface qualifier, or an accessor list that does not contain exactly one `add` and one `remove`, each with a body (for example a missing body, a duplicate `add`, or a `raise` accessor). | Remove the explicit interface qualifier. Declare exactly one `add` and one `remove`, each with a body, or omit the accessor list. |
-| GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage.  | |
+| GS0499 | Error | A member assignment or nested initializer targets a struct value without writable storage. This includes a setter on an unwrapped nullable struct. | Copy the value to a `var`, change it, and assign it back. |
+| GS0707 | Warning | A member may change a struct stored in a `let` receiver. The change is lost in a copy today, or a later version will run the member on a copy. | Use `var` to keep changes. |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |
 | GS0505 | Error | Historical nullable-iterator specialization diagnostic. Unsupported source annotations now report GS0641. | |

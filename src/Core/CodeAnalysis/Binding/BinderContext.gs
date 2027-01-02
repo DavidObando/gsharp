@@ -33,6 +33,7 @@ import System.Reflection
 internal class BinderContext {
     internal var RecordAttributeApplication((BoundAttribute) -> void)?
     internal var RecordUseSiteSelection((TextLocation, object?, string?, bool) -> void)?
+    internal var ReportIncompatibleCoreUse((TextLocation, object?) -> bool)?
     internal var CompleteUseSiteExpression((SyntaxNode, BoundExpression) -> void)?
     internal var RecordImplicitUseSiteExpression((SyntaxNode, BoundExpression) -> void)?
 

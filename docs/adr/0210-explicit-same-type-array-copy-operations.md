@@ -2,12 +2,16 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-23
-- **Phase**: Production design approved; F1-F4 implementation and certification pending.
-  No shipped compiler, runtime, translator or SDK-pin change.
+- **Phase**: Production design approved; F1 and the F2a CLR-copy foundation are
+  implemented. Remaining F2-F4 production work, release adoption and
+  certification are pending. Ordinary source `[N]T` lowering is unchanged.
 - **Issue**: [#5208](https://github.com/DavidObando/gsharp/issues/5208),
   evaluation follow-up [#5221](https://github.com/DavidObando/gsharp/issues/5221),
   executable feasibility [#5224](https://github.com/DavidObando/gsharp/issues/5224),
   part of [#4333](https://github.com/DavidObando/gsharp/issues/4333)
+- **Implementation**: F1 [#5240](https://github.com/DavidObando/gsharp/pull/5240),
+  with tracking issue [#5236](https://github.com/DavidObando/gsharp/issues/5236)
+  closed; F2a [#5327](https://github.com/DavidObando/gsharp/pull/5327)
 - **Related**: [ADR-0191](0191-go-to-gsharp-migration-tool.md) sections 1.1,
   6.1, 7 and 12,
   [ADR-0190](0190-native-slices-and-clr-array-interoperability.md),
@@ -32,9 +36,11 @@ The [approval record](https://github.com/DavidObando/gsharp/issues/5208#issuecom
 states the accepted scope and boundaries. Acceptance covers section 9,
 not the historical explicit-copy alternatives in sections 1-7.
 
-**Approved design is not implemented or verified behavior.**
-Current `[N]T` lowering stays unchanged until the separate F1-F4 gates close.
-Release version/date, publication and N-1 pin changes remain separate.
+**The approved ABI is partially implemented, not enabled for ordinary source.**
+F1's canonical runtime definitions and import validation landed in #5240.
+F2a's typed CLR-copy foundation landed separately. Current `[N]T` lowering
+stays unchanged until the remaining F2-F4 rollout gates close.
+Release adoption, default-lowering activation and Go-family admission remain separate.
 
 ## Context
 
@@ -703,7 +709,8 @@ latency or throughput claim and measured none.
 
 This section records the evaluation, not language rules.
 Sections 1-7 describe the reference-array baseline and explicit operations.
-Section 9 resolves the accepted production design; implementation remains pending.
+Section 9 resolves the accepted production design. F1 and F2a are implemented;
+the remaining F2-F4 production and rollout work remains pending.
 
 #### Evidence and compatibility scope
 
@@ -1152,9 +1159,10 @@ explicit capability revision, not edits to `V1` or automatic element adapters.
 Do not publish another owner assembly or move definitions by type forwarding
 in v1. Keep old definitions available when introducing a new ABI.
 
-F1 (#5236) defines the canonical owner as
+F1, implemented in #5240 and tracked to completion in #5236, defines the
+canonical owner as
 `Gsharp.Runtime.Values, Version=<SDK assembly version>, Culture=neutral, PublicKeyToken=null`
-(matching the compiler's own assembly version — originally `0.5.0.0`, now `0.6.0.0`),
+(matching the compiler's own assembly version — originally `0.5.0.0`, now `0.7.0.0`),
 with default sequential packing and no explicit layout size. The runtime
 advertises `AssemblyMetadata("GSharp.FixedArrayAbi", "1")`; a producer
 explicitly claiming fixed shapes advertises
@@ -1234,7 +1242,7 @@ not only the interface's type arguments.
 Different nullability paths to one fixed-bearing CLR interface are ambiguous;
 the importer must not choose a path by traversal order. Unmarked ordinary CLR
 contracts keep their existing treatment. These readers do not grant raw
-carriers source-level fixed-array authority or complete the remaining F1 gates.
+carriers source-level fixed-array authority or complete the remaining F2-F4 gates.
 
 Distinct lengths and invariant generic instantiations remain distinct.
 Aliases of the same source shape share `C(T,N)`; this does not merge distinct
@@ -1408,7 +1416,7 @@ bounded PR slices and closure gates:
 
 | Slice | Scope and required evidence |
 | --- | --- |
-| F1: canonical ABI/import | Add the three runtime definitions and capability/import model, without changing ordinary `[N]T` lowering. Use pinned released G# only. Independent gsc/C# producers and consumers must exchange invariant generic shapes through real implementation/ref contracts. Test malformed trees, lookalikes, missing capabilities, reexports, duplicate owners, compatible version skew and load contexts. Freeze exact ABI metadata and deterministic bytes. |
+| F1: canonical ABI/import | **Implemented in #5240; #5236 is closed.** The three runtime definitions and capability/import model land without changing ordinary `[N]T` lowering. Independent gsc/C# producers and consumers exchange invariant generic shapes through real implementation/ref contracts. Malformed trees, lookalikes, missing capabilities, reexports, duplicate owners, compatible version skew and load contexts have product-driver coverage. |
 | F2: value lowering, explicit bridges and defaults | Complete the value/store matrix before rollout. Independently usable runtime/emitter foundations may land without changing source defaults; do not add an unused feature profile or legacy mode. No source adoption or public default switch. Cover every length 0-32, boundary failures, numeric/reference/nullable/enum/struct/open-generic elements, nested carriers, containing aggregates, collections, boxing and checked CLR copies. Reject larger lengths and invalid layouts. Include required-handle/default/nullability cases. |
 | F3: retained locations and slice composition | Add view operations/types using existing promotion/location machinery. Cover early borrows/captures, escape/GC, parent replacement/swap, nested fields/arrays/slices, pure paths, permissions, owner rebinding/growth, overlap, effectful indexing and suspension rejection. Unknown origins stay rejected. |
 | F4: tooling and breaking rollout | Complete structural equality, import/IDE/formatter/debugger displays, migration diagnostics/fixes and reference/spec examples. Close all F1-F3 gates before enabling the new default. The maintainer chooses the breaking release; publish, pin in a separate clean-build PR, then adopt in repository source. |
@@ -1435,9 +1443,11 @@ Run JIT and NativeAOT on the release's
 supported architectures, deterministic repeated builds and public/ref
 round trips. Measure large/open/nested value costs and GC-containing layouts;
 do not infer allocation or latency from inline fields.
-If a verifier, runtime or pinned-compiler limitation blocks a slice, keep
-that slice unshipped and report it. Do not add a source exclusion, change
-the SDK pin or use an unreleased compiler to bypass it.
+If a product verifier or runtime limitation blocks a slice, keep that slice
+unshipped and report it. For an independently reproduced external .NET verifier
+defect, continue only under an explicitly approved finite certificate, preserve
+the raw result and retain the upstream risk. Do not add a source exclusion,
+change the SDK pin or use an unreleased compiler to bypass either case.
 
 At design approval, the evidence was **only** section 8/#5225: 33 integer lengths, selected
 reference/open/nested shapes, implementation/ref exchange, explicit retained
@@ -1450,7 +1460,7 @@ are implementation acceptance tests, not facts a design edit can establish.
 Go-family admission and audio workload acceptance remain ADR-0191 gates;
 M0 still reports `migrationReady: false`.
 
-F1 implementation and evidence are tracked separately in #5236. The
+F1 implementation and evidence landed in #5240; #5236 is closed. The
 interface/constraint readers have discriminating product-driver witnesses.
 The pinned 0.5.212 compiler also publishes and runs the production carriers
 under actual macOS arm64 NativeAOT: all 33 lengths, independent invariant
@@ -1490,10 +1500,13 @@ fixed views/promotion, equality/protocol admission or breaking rollout is ready.
 Before the exception approval below, these witnesses did not close the full-runtime gate: ILVerify 10.0.8
 reports the same two `ReturnPtrToStack` diagnostics in existing native-slice
 `AsSpan` methods in both the changed SDK runtime and published 0.5.212 runtime.
-The separate P2 tracking issue is [#5244](https://github.com/DavidObando/gsharp/issues/5244),
-with an exact published-binary reproduction and upstream provenance.
+Closed issue [#5244](https://github.com/DavidObando/gsharp/issues/5244)
+records the accepted G#-local decision, exact published-binary reproduction
+and upstream provenance.
 The [permanent upstream reproducer](https://github.com/dotnet/runtime/issues/129030#issuecomment-6389023342)
 also contrasts safe CLR span/ref-struct identity returns with an ordinary struct control.
+The defect is in the shared .NET ILVerifier and can affect any .NET language.
+G# treats it as an externality risk rather than a G# product defect.
 
 On October 24, 2026, the maintainer explicitly approved a narrow
 verification/certification exception for
@@ -1558,9 +1571,11 @@ tool/reference/process failures remain failures.
 JIT, alias/default/range/readonly/escaped-GC and applicable NativeAOT
 witnesses remain required independently.
 
-Keep #5244 and upstream tracking open.
-When a corrected released verifier is separately approved and pinned,
-rerun the full unsuppressed runtime and the positive/negative witnesses.
+#5244 is closed as not planned because no G#-specific correction is
+scheduled. Keep the upstream
+[dotnet/runtime issue](https://github.com/dotnet/runtime/issues/129030) as the
+external risk record. If a corrected released verifier is later approved and
+pinned, rerun the full unsuppressed runtime and the positive/negative witnesses.
 Remove this certificate when those methods verify without it.
 This exception does not certify unmeasured release targets, enable ordinary
 fixed-value lowering, choose a release or authorize publication.
@@ -1592,7 +1607,8 @@ The release number/date remains a maintainer choice.
 
 ## Consequences
 
-For the accepted production design (section 9), pending implementation:
+For the accepted production design (section 9), F1 and F2a are implemented.
+Remaining F2-F4 consequences and gates include:
 
 - Ordinary CLR value copying works through unknown generic code without
   frontend copy hooks. Shared owner definitions preserve invariant identity.

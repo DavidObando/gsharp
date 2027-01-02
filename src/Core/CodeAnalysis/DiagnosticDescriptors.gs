@@ -44,6 +44,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Warning,
         "An argument to a 'ref readonly' parameter should be passed with 'in' or 'ref'."
     )
+    internal let IncompatibleCoreLibrary DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0658",
+        DiagnosticSeverity.Error,
+        "Library '{0}' was compiled against '{1}', which is not supplied by the compilation's references. Compile the library against the reference pack or pass the implementation assemblies."
+    )
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0649",
         DiagnosticSeverity.Error,
@@ -1217,7 +1222,7 @@ internal shared class DiagnosticDescriptors {
     internal let PInvokeUnsupportedMarshallingType DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0323",
         DiagnosticSeverity.Error,
-        "Type '{0}' is not supported for P/Invoke marshalling in v1."
+        "Type '{0}' is not supported for P/Invoke marshalling{1}."
     )
     internal let PInvokeMustNotHaveBody DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0324",
@@ -1342,7 +1347,12 @@ internal shared class DiagnosticDescriptors {
     internal let PInvokeNonBlittableType DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0349",
         DiagnosticSeverity.Error,
-        "Type '{0}' is not blittable and cannot appear in a P/Invoke signature in v1; declare it with '@StructLayout(LayoutKind.Sequential)' (or 'Explicit') and ensure every field has a blittable type."
+        "Type '{0}' does not have a supported P/Invoke layout: {1}."
+    )
+    internal let PInvokeIgnoredFieldMarshalAs DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0710",
+        DiagnosticSeverity.Warning,
+        "DisableRuntimeMarshalling ignores the MarshalAs descriptor on field '{1}' of '{0}'."
     )
     internal let FieldOffsetInvalidValue DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0350",
@@ -1357,7 +1367,7 @@ internal shared class DiagnosticDescriptors {
     internal let PInvokeNonBlittableByRefPointee DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0352",
         DiagnosticSeverity.Error,
-        "'ref'/'out'/'in' parameter '{0}' requires a blittable pointee; '{1}' is not blittable. Use a blittable primitive (e.g. 'int32', 'int64', 'nint'), or a struct annotated with '@StructLayout(LayoutKind.Sequential)'."
+        "'ref'/'out'/'in' parameter '{0}' {1}"
     )
     internal let PInvokeDelegateMissingUnmanagedFunctionPointer DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0353",
@@ -2196,9 +2206,9 @@ internal shared class DiagnosticDescriptors {
     )
 
     // C# spells the same rule CS0155. G# and C# throw only exceptions, but IL can
-    // throw any object. C# assemblies wrap such an object in a
-    // RuntimeWrappedException (WrapNonExceptionThrows); G# assemblies do not, so
-    // no G# handler catches it.
+    // throw any object. By default, the handlers of C# and G# assemblies get such
+    // an object in a RuntimeWrappedException (WrapNonExceptionThrows), so only a
+    // clause of that type or of a base of it catches it.
     internal let CatchTypeNotException DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0706",
         DiagnosticSeverity.Error,
@@ -2618,6 +2628,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Invalid conditional symbol name '{0}'."
     )
+    internal let ObliviousMetadataAnnotationInvalid DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9313",
+        DiagnosticSeverity.Error,
+        "'@ObliviousMetadata' {0}."
+    )
     internal let SourceGeneratorExecutionFailure DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9996",
         DiagnosticSeverity.Error,
@@ -2764,6 +2779,11 @@ internal shared class DiagnosticDescriptors {
         "GS0704",
         DiagnosticSeverity.Error,
         "Cannot supply a zero value for imported struct '{0}': collection field '{1}' requires a compiler-generated zero constructor. Use 'var x = {0}{{}}' when the struct has no 'init()' of its own, or initialize it explicitly. If the library was built with an older compiler, rebuild it."
+    )
+    internal let MutationOfLetReceiver DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0707",
+        DiagnosticSeverity.Warning,
+        "Member '{0}' {1} its receiver. {2} Use 'var' to keep changes."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",

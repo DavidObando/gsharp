@@ -2095,6 +2095,10 @@ internal partial class ExpressionBinder {
         result = nil
         noApplicableOverload = false
         boundArgumentsOnFailure = default(ImmutableArray[BoundExpression])
+        if binderCtx.ReportIncompatibleCoreUse?(syntax.Identifier.Location, clrType) == true {
+            result = BoundErrorExpression(syntax)
+            return true
+        }
         if clrType.IsAbstract || clrType.IsInterface {
             return false
         }
@@ -2496,27 +2500,38 @@ internal partial class ExpressionBinder {
                     Conversion.HasCheckedReferenceConversion(boundArguments[0].Type, constructedType()) ||
                         Conversion.HasCheckedUnboxingConversion(boundArguments[0].Type, constructedType()) ||
                         Conversion.Classify(boundArguments[0].Type, constructedType()).Exists
-                ) &&
-                ResolveConstructor(false).Best is {} rejectedConstructor {
-                // Erasure can identify a constructor for diagnostics, not make it applicable.
-                if !TryReportClrConstructorArgumentTypeMismatch(
-                    syntax,
-                    []ConstructorInfo{rejectedConstructor},
-                    argumentNames,
-                    boundArguments,
-                    openGenericDefinition,
-                    symbolicTypeArgs
                 ) {
-                    ReportNoApplicableClrConstructor(
-                        syntax,
-                        clrType.Name,
+                let rejectedConstructors = if ResolveConstructor(false).Best is {} erased {
+                    []ConstructorInfo{erased}
+                } else {
+                    FindIncompatibleSymbolicConstructors(
                         constructedType(),
-                        boundArguments.ToImmutable(),
-                        []ConstructorInfo{rejectedConstructor}
+                        ctors,
+                        boundArguments[0].Type,
+                        argumentNames
                     )
                 }
-                result = BoundErrorExpression(syntax)
-                return true
+                if rejectedConstructors.Length > 0 {
+                    // A matching constructor shape owns the call even when its substituted argument does not fit.
+                    if !TryReportClrConstructorArgumentTypeMismatch(
+                        syntax,
+                        rejectedConstructors,
+                        argumentNames,
+                        boundArguments,
+                        openGenericDefinition,
+                        symbolicTypeArgs
+                    ) {
+                        ReportNoApplicableClrConstructor(
+                            syntax,
+                            clrType.Name,
+                            constructedType(),
+                            boundArguments.ToImmutable(),
+                            rejectedConstructors
+                        )
+                    }
+                    result = BoundErrorExpression(syntax)
+                    return true
+                }
             }
         }
         if bestCtor == nil {
@@ -2857,6 +2872,46 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    private func FindIncompatibleSymbolicConstructors(
+        receiver TypeSymbol,
+        constructors IReadOnlyList[ConstructorInfo],
+        argument TypeSymbol,
+        argumentNames ImmutableArray[string]
+    ) []ConstructorInfo {
+        if !Conversion.NeedsSymbolicNominalProof(receiver) || !Conversion.NeedsSymbolicNominalProof(argument) {
+            return []ConstructorInfo{}
+        }
+        return constructors
+            .Where(
+                (candidate ConstructorInfo) -> {
+                    if !TryMatchClrCandidateArity(
+                        candidate,
+                        1,
+                        argumentNames,
+                        !argumentNames.IsDefault,
+                        out var mapping,
+                        out var expanded,
+                        out _
+                    ) ||
+                        expanded {
+                        return false
+                    }
+                    let target = MemberLookup.GetClrMethodParameterTypeSymbol(receiver, candidate, mapping?[0] ?? 0)
+                    let relatedShape = Conversion.ShareImportedGenericDefinition(argument, target) ||
+                        (
+                            MemberLookup
+                                .GetProjectionReceiverImportedType(target)
+                                ?.OpenDefinition is {} targetDefinition &&
+                                MemberLookup
+                                    .EnumerateConstructedTypeArgumentsThroughHierarchy(argument, targetDefinition)
+                                    .Any()
+                        )
+                    return relatedShape && !Conversion.ClassifyNonStructural(argument, target).IsImplicit
+                }
+            )
+            .ToArray()
+    }
+
     private func TryReportClrConstructorArgumentTypeMismatch(
         syntax CallExpressionSyntax,
         constructors IReadOnlyList[ConstructorInfo],
@@ -2872,6 +2927,11 @@ internal partial class ExpressionBinder {
         if candidates.Length != 1 {
             return false
         }
+        let symbolicDeclaringType = ResolveSymbolicClrConstructorType(
+            candidates[0].DeclaringType,
+            openGenericDefinition,
+            symbolicTypeArguments
+        )
         let parameters = candidates[0].GetParameters()
         for var index = 0; index < boundArguments.Count; index++ {
             let name string? = if argumentNames.IsDefault { default(string?) } else { argumentNames[index] }
@@ -2883,9 +2943,13 @@ internal partial class ExpressionBinder {
             if parameter.ParameterType.IsByRef {
                 continue
             }
-            // The parameter's bare shape: this only diagnoses a failed
-            // overload resolution, which compared erased shapes.
-            let expectedType = ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape()
+            let expectedType = (
+                if symbolicDeclaringType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(symbolicDeclaringType, candidates[0], parameterIndex)
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameter)
+                }
+            ).StripToBareShape()
             let actualType = boundArguments[index].Type
             if actualType == TypeSymbol.Error {
                 continue
@@ -2895,11 +2959,6 @@ internal partial class ExpressionBinder {
                 for ctor in constructors {
                     ctorCandidates.Add(ctor)
                 }
-                let symbolicDeclaringType = ResolveSymbolicClrConstructorType(
-                    candidates[0].DeclaringType,
-                    openGenericDefinition,
-                    symbolicTypeArguments
-                )
                 Diagnostics.ReportWrongArgumentType(
                     syntax.Arguments[index].Location,
                     parameter.Name ?? "value",

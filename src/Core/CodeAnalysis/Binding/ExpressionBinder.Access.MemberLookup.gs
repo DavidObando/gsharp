@@ -1442,6 +1442,17 @@ internal partial class ExpressionBinder {
                         )
                     }
                     if fld != nil {
+                        if fld.FieldType.IsByRef {
+                            return BindImportedRefField(
+                                ne,
+                                Invariant.Required(
+                                    receiver,
+                                    "an instance field has a receiver",
+                                    expression: "receiver"
+                                ),
+                                fld
+                            )
+                        }
                         let fieldType = NormalizeImportedSemanticAggregate(
                             MemberLookup.GetClrFieldTypeSymbol(clrInstanceReceiverType, fld),
                             fld
@@ -1552,6 +1563,10 @@ internal partial class ExpressionBinder {
                         return arrayMethodGroup
                     }
                     return BindExtensionMethodGroupOrError(receiver, ne, receiverSyntax, receiverStart)
+                } else if receiver != nil &&
+                    receiver.Type is DelegateTypeSymbol sourceDelegate &&
+                    ne.IdentifierToken.ValueText == "Invoke" {
+                    return BindSourceDelegateInvokeGroup(receiver, sourceDelegate, ne)
                 } else if receiver != nil && receiver.Type is TypeParameterSymbol tpRecv {
                     // Issue #1235: a value whose static type is a type parameter
                     // constrained to a class (or interface) exposes that
@@ -1574,6 +1589,26 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
         }
+    }
+
+    /// Binds `value.Invoke` on a source-declared delegate as a method group over the value (issue #7283).
+    /// A source delegate has no CLR type at bind time, so reflection cannot find the method.
+    /// As in C#, the new delegate's target is the delegate value at the time of the reference.
+    private func BindSourceDelegateInvokeGroup(
+        receiver BoundExpression,
+        delegateType DelegateTypeSymbol,
+        name NameExpressionSyntax
+    ) BoundExpression {
+        let invoke = FunctionSymbol(
+            "Invoke",
+            delegateType.Parameters,
+            delegateType.ReturnType,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public,
+            receiverType: cast[TypeSymbol?](delegateType)
+        ){IsSourceDelegateInvoke = true}
+        return BoundMethodGroupExpression(name, receiver, invoke, delegateType.EquivalentFunctionType)
     }
 
     private func TryBindNullableInstanceMember(
@@ -1914,7 +1949,7 @@ internal partial class ExpressionBinder {
         if propertyType is not StructSymbol targetStruct {
             return false
         }
-        if compoundSyntax.IsIncrementDecrement && !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
+        if !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
             return false
         }
         let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(compoundSyntax.OperatorToken.Kind)
@@ -1949,6 +1984,15 @@ internal partial class ExpressionBinder {
                 HasInPlaceCompoundAssignmentOperator(prop, propDeclaringType, receiverType, compoundSyntax) ||
                     CanWriteSourceProperty(prop, propDeclaringType, receiverType, receiver)
             )
+    }
+
+    private func BindImportedRefField(syntax SyntaxNode, receiver BoundExpression, field FieldInfo) BoundExpression {
+        let fieldType = MemberLookup.GetClrFieldTypeSymbol(receiver.Type, field)
+        if fieldType is not ByRefTypeSymbol {
+            Diagnostics.ReportManagedReference(syntax.Location, "cannot import ref field '${field.Name}'")
+            return BoundErrorExpression(syntax)
+        }
+        return BoundDereferenceExpression(syntax, BoundClrPropertyAccessExpression(nil, receiver, field, fieldType))
     }
 
     private func SatisfiesSourceFieldAccess(
@@ -3810,6 +3854,9 @@ internal partial class ExpressionBinder {
                     )
                 }
                 if selectedMultiArgClrIndexRead is {} clrRead {
+                    if ReportTemporaryStructSetter(boundReceiver, diagnosticLocation, "this[]") {
+                        return BoundErrorExpression.WithFailedOperands(boundReceiver, newValue)
+                    }
                     let allowProt = IsFamilyAccessibleClrMember(clrRead.Indexer.DeclaringType, clrRead.Target)
                     if GetVisibleSetter(clrRead.Indexer, fromDerivedType: allowProt) == nil {
                         if GetVisibleSetter(clrRead.Indexer, fromDerivedType: true) != nil &&
@@ -4205,15 +4252,17 @@ internal partial class ExpressionBinder {
         receiverCapabilitySource BoundExpression? = nil,
         capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
-        return BindIndexedAssignmentToVariableCore(
+        let assignment = BindIndexedAssignmentToVariableCore(
             variable,
             indexSyntax,
             valueSyntax,
             boundValueOverride: nil,
             diagnosticLocation,
+            out var receiver,
             receiverCapabilitySource: receiverCapabilitySource,
             capturedReceiverAddress: capturedReceiverAddress
         )
+        return CheckIndexedSetterReceiver(assignment, receiver, diagnosticLocation)
     }
 
     private func BindIndexedAssignmentToVariableWithBoundValue(
@@ -4226,17 +4275,42 @@ internal partial class ExpressionBinder {
         boundCountedOffsetOverride BoundExpression? = nil,
         capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
-        return BindIndexedAssignmentToVariableCore(
+        let assignment = BindIndexedAssignmentToVariableCore(
             variable,
             indexSyntax,
             valueSyntax: nil,
             boundValueOverride: boundValue,
             diagnosticLocation,
+            out var receiver,
             boundIndexOverride,
             receiverCapabilitySource,
             boundCountedOffsetOverride,
             capturedReceiverAddress
         )
+        return CheckIndexedSetterReceiver(assignment, receiver, diagnosticLocation)
+    }
+
+    private func CheckIndexedSetterReceiver(
+        operation BoundExpression,
+        receiver BoundExpression,
+        location TextLocation
+    ) BoundExpression {
+        return if UsesIndexerSetter(operation) && ReportTemporaryStructSetter(receiver, location, "this[]") {
+            BoundErrorExpression.WithFailedOperands(receiver, operation)
+        } else {
+            operation
+        }
+    }
+
+    private func UsesIndexerSetter(operation BoundExpression) bool -> switch operation {
+        case write is BoundClrIndexAssignmentExpression: write.Indexer.SetMethod != nil
+        case call is BoundUserInstanceCallExpression: call.Method.Name.StartsWith("set_", StringComparison.Ordinal)
+        case block is BoundBlockExpression: UsesIndexerSetter(block.Expression) ||
+            (
+                block.Statements.LastOrDefault() is BoundExpressionStatement statement &&
+                    UsesIndexerSetter(statement.Expression)
+            )
+        default: false
     }
 
     private func BindIndexedAssignmentToVariableCore(
@@ -4245,6 +4319,7 @@ internal partial class ExpressionBinder {
         valueSyntax ExpressionSyntax?,
         boundValueOverride BoundExpression?,
         diagnosticLocation TextLocation,
+        out checkedReceiver BoundExpression,
         boundIndexOverride BoundExpression? = nil,
         receiverCapabilitySource BoundExpression? = nil,
         boundCountedOffsetOverride BoundExpression? = nil,
@@ -4271,8 +4346,8 @@ internal partial class ExpressionBinder {
         if PrefixBindingContext.Current != nil {
             PrefixRetarget.NoteIndexTarget(indexSyntax.Parent ?? indexSyntax, targetType)
         }
-        let permissionReceiver = receiverCapabilitySource ?? target
-        let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(permissionReceiver)
+        checkedReceiver = receiverCapabilitySource ?? target
+        let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(checkedReceiver)
         let hasNarrowedTarget = target is not BoundVariableExpression targetVariable ||
             targetVariable.NarrowedType != nil
         if GetRectangularArrayTypeForBinding(targetType) is {} rectangularTarget {
@@ -6917,13 +6992,20 @@ internal partial class ExpressionBinder {
                     ViewIndexerReceiver(effectiveTarget, readView, targetLocation),
                     readIndexer,
                     readSubstitution,
-                    (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
-                        indexLocation,
-                        resolvedReadArguments[i],
-                        parameterType,
-                        readIndexer!!.Parameters[i],
-                        i + 1
-                    ),
+                    (i int32, parameterType TypeSymbol) -> {
+                        let parameter = readIndexer!!.Parameters[i]
+                        return if parameter.IsVariadic {
+                            PackUserIndexerArguments(indexSyntax, resolvedReadArguments, i, parameter, parameterType)
+                        } else {
+                            conversions.BindCallArgumentWithRefKind(
+                                indexLocation,
+                                resolvedReadArguments[i],
+                                parameterType,
+                                parameter,
+                                i + 1
+                            )
+                        }
+                    },
                     targetLocation,
                     writtenArgumentCount: 1,
                     receiverTypeOverride: effectiveTarget.Type,
@@ -7651,9 +7733,16 @@ internal partial class ExpressionBinder {
         return if forReceiverCall {
             RefCapabilities.IsReadOnlyCallReceiverStorage(receiver)
         } else {
-            RefCapabilities.IsReadOnlyStorage(receiver)
+            !IsByValueParameter(receiver) && RefCapabilities.IsReadOnlyStorage(receiver)
         }
     }
+
+    // A by-value parameter has a readonly name, but its own storage.
+    // A simple indexed write changes that storage, so a compound write must change it too.
+    private func IsByValueParameter(receiver BoundExpression) bool ->
+    receiver is BoundVariableExpression variable &&
+        variable.NarrowedType == nil &&
+        variable.Variable is ParameterSymbol{RefKind: RefKind.None}
 
     /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
     /// snapshots reference receivers, uses runtime reference/value capture for unconstrained/interface
@@ -10450,12 +10539,17 @@ internal partial class ExpressionBinder {
                     u.Indexer,
                     u.Sub,
                     (i int32, parameterType TypeSymbol) -> {
-                        let argExpr = RebindSingleUserIndexerArgument(idxArgs[i], singleIndexSyntax, parameterType)
+                        let parameter = u.Indexer.Parameters[i]
+                        let argExpr = if parameter.IsVariadic {
+                            idxArgs[i]
+                        } else {
+                            RebindSingleUserIndexerArgument(idxArgs[i], singleIndexSyntax, parameterType)
+                        }
                         return BindConstrainedUserIndexerArgument(
                             indexLocation,
                             argExpr,
                             singleIndexSyntax,
-                            u.Indexer.Parameters[i],
+                            parameter,
                             parameterType,
                             i
                         )
@@ -10710,7 +10804,7 @@ internal partial class ExpressionBinder {
                 default(TypeSymbol?)
             }
             let parameterType = SubstituteIndexerType(userIndexer.Parameters[0].Type, writeSubstitution)
-            let argExpr = if wasSingle {
+            let argExpr = if wasSingle && !userIndexer.Parameters[0].IsVariadic {
                 RebindSingleUserIndexerArgument(resolvedWriteArguments[0], indexSyntax, parameterType)
             } else {
                 resolvedWriteArguments[0]
@@ -11148,6 +11242,9 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(rawSyntax)
             }
+        }
+        if parameter.IsVariadic {
+            return PackUserIndexerArguments(rawSyntax, ImmutableArray.Create(argExpr), 0, parameter, parameterType)
         }
         return conversions.BindCallArgumentWithRefKind(location, argExpr, parameterType, parameter, argumentIndex + 1)
     }
@@ -14201,7 +14298,7 @@ internal partial class ExpressionBinder {
             return WithCompatibleReturn(implicitMatch)
         }
 
-        private func TryFindExplicitMethodImplInterfaceTarget(
+        internal func TryFindExplicitMethodImplInterfaceTarget(
             receiverClrType Type,
             declaredInterfaceType Type,
             selected MethodInfo
@@ -14256,7 +14353,7 @@ internal partial class ExpressionBinder {
             return nil
         }
 
-        private func IsImplicitClrInterfaceImplementation(
+        internal func IsImplicitClrInterfaceImplementation(
             interfaceType Type,
             receiverClrType Type,
             selected MethodInfo,

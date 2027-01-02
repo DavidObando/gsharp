@@ -79,7 +79,11 @@ partial class Binder {
                     existingMethods
                 )
                 if symbol != nil {
-                    binder.declarations.ValidateInteropFunction(symbol, BlittableDetector())
+                    binder.declarations.ValidateInteropFunction(
+                        symbol,
+                        BlittableDetector(),
+                        KnownAttributes.HasDisableRuntimeMarshalling(baseScope.AssemblyAttributes)
+                    )
                 }
                 binder.declarations.BindPendingParameterDefaultValues()
                 binder.declarations.CheckPendingAttributeUsage()
@@ -144,7 +148,11 @@ partial class Binder {
                     }
                 }
                 if declared != nil {
-                    binder.declarations.ValidateInteropFunction(declared, BlittableDetector())
+                    binder.declarations.ValidateInteropFunction(
+                        declared,
+                        BlittableDetector(),
+                        KnownAttributes.HasDisableRuntimeMarshalling(baseScope.AssemblyAttributes)
+                    )
                 }
             } finally {
                 recordedFailedCalls = CallCandidateRecorder.EndBody(failedCallsScope)
@@ -360,22 +368,17 @@ partial class DeclarationBinder {
                 }
                 if !isStatic && structSymbol.BaseClass != nil && !methodSyntax.IsOverride {
                     let baseOverloads = structSymbol.BaseClass!!.GetMethodsIncludingInherited(methodName)
-                    let baseTypeArgSubst = BuildBaseTypeArgumentSubstitution(structSymbol)
                     for shadowed in baseOverloads {
                         if !shadowed.IsOpen {
                             continue
                         }
-                        let shadowedTypeArgSubst = WithMethodTypeParameterSubstitution(
-                            baseTypeArgSubst,
+                        if MatchesBaseMethod(
+                            structSymbol,
                             shadowed,
-                            methodTypeParameters
-                        )
-                        if SignaturesMatch(
-                            shadowed,
+                            methodTypeParameters,
                             methodParameters,
                             returnType,
                             methodReturnRefKind,
-                            shadowedTypeArgSubst,
                             methodIsAsync,
                             methodIsAsyncVoid
                         ) {

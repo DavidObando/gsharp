@@ -4968,7 +4968,7 @@ internal class MemberLookup {
                         typeof(object)
                     return true
                 }
-                case InterfaceSymbol {
+                case InterfaceSymbol, DelegateTypeSymbol {
                     erased = typeof(object)
                     return true
                 }
@@ -6422,7 +6422,7 @@ internal class MemberLookup {
             ) {
                 return metadataParamType
             }
-            let closedParameter = closedIndexer.GetIndexParameters()[parameterIndex]
+            let closedParameter = ClrNullability.GetIndexerParameter(closedIndexer, parameterIndex)
             if GetProjectionReceiverImportedType(targetType) is ImportedTypeSymbol imported &&
                 TryGetSymbolicDeclaringContext(
                     imported,
@@ -6432,9 +6432,8 @@ internal class MemberLookup {
                 ) &&
                 openDefinition != nil {
                 let openIndexer = FindOpenIndexerDefinition(openDefinition, closedIndexer)
-                let openParameters []?ParameterInfo = openIndexer?.GetIndexParameters()
-                if openParameters != nil && parameterIndex < openParameters.Length {
-                    let openParameter = openParameters[parameterIndex]
+                if openIndexer != nil {
+                    let openParameter = ClrNullability.GetIndexerParameter(openIndexer, parameterIndex)
                     let mapped = TupleElementNamesReader.ApplyNames(
                         NullableFlagsBuilder.MergeDeclarationNullability(
                             MapOpenClrTypeToSymbolic(
@@ -6443,7 +6442,7 @@ internal class MemberLookup {
                                 declaringTypeArguments
                             ),
                             openParameter.ParameterType,
-                            ClrNullability.ReadNullableFlags(openParameter, openIndexer)
+                            ClrNullability.ReadNullableFlags(openParameter, openParameter.Member)
                         ),
                         openParameter,
                         openParameter.ParameterType
@@ -6454,14 +6453,6 @@ internal class MemberLookup {
                         mapped
                     }
                 }
-            }
-            let closedParameterType = closedParameter.ParameterType
-            if closedParameterType.IsConstructedGenericType {
-                return ImportedTypeSymbol.GetConstructed(
-                    closedParameterType,
-                    closedParameterType.GetGenericTypeDefinition(),
-                    closedParameterType.GetGenericArguments().Select(TypeSymbol.FromClrType).ToImmutableArray()
-                )
             }
             return ClrNullability.GetParameterTypeSymbol(closedParameter)
         }
@@ -6644,6 +6635,14 @@ internal class MemberLookup {
         /// @returns Field type with receiver generic-argument nullability.
         @NullabilityFunnel
         internal func GetClrFieldTypeSymbol(targetType TypeSymbol, closedField FieldInfo) TypeSymbol {
+            // The tuple symbol holds the element types. The closed `ValueTuple` field does not hold their nullability.
+            if targetType.UnwrapAnyNullability() is TupleTypeSymbol tuple {
+                for var i = 0; i < Math.Min(tuple.Arity, 7); i++ {
+                    if string.Equals(closedField.Name, "Item${i + 1}", StringComparison.Ordinal) {
+                        return tuple.ElementTypes[i]
+                    }
+                }
+            }
             if MemberLookupHandleQueries.TryGetMetadataFieldTypeSymbol(
                 targetType,
                 closedField,
@@ -6663,6 +6662,9 @@ internal class MemberLookup {
                 openDefinition != nil {
                 let openField FieldInfo? = openDefinition.GetField(closedField.Name, AllFields)
                 if openField != nil {
+                    if openField.FieldType.IsByRef {
+                        return GetClrMemberValueTypeSymbol(openField, openDefinition, declaringTypeArguments)
+                    }
                     let mapped = MapOpenClrTypeToSymbolic(
                         ClrNullability.GetSignatureType(openField),
                         openDefinition,
@@ -9559,11 +9561,9 @@ internal class MemberLookup {
                     if concrete == nil {
                         return contextObject
                     }
-                    return if concrete.Assembly == typeof(object).Assembly && concrete.FullName is {} fullName {
-                        contextObject.Assembly.GetType(fullName, throwOnError: false) ?? concrete
-                    } else {
-                        concrete
-                    }
+                    // Issue #7265: a constructed host type (the backing of
+                    // `map[string, []int32]`) must move part by part.
+                    return ClrTypeUtilities.RemapHostCoreTypeToContext(concrete, contextObject) ?? concrete
                 }
             }
         }

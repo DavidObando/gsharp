@@ -77,10 +77,8 @@ async func getVal() Color1785? {
 let opt = getVal().Result
 let r = opt ?? Color1785.Red
 Console.WriteLine(r)`
-        // G# has no user-defined enum ToString override here, so
-        // Console.WriteLine prints the underlying int32 value (Green = 1).
         let output = CompileAndRun(source)
-        Assert.Equal("1${Environment.NewLine}", output)
+        Assert.Equal("Green${Environment.NewLine}", output)
     }
 
     @Fact

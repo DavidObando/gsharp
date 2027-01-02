@@ -7,10 +7,43 @@ package GSharp.Compiler.Tests
 import GSharp.Tests
 import System
 import System.IO
+import System.Linq
 import System.Reflection
 import Xunit
 
 class ManagedReferenceConstructorContractTests {
+    @Fact
+    func ImportedBaseOutArgumentAssignsTheConstructorParameterAfterTheCall() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let api = fixture.CompileCSharpAgainst(`namespace RefBases;
+public class OutBase<T> {
+    protected OutBase(out T seed, T value) => seed = value;
+}`, "OutBase7145", ReferenceClosure.RefPackAssemblies())
+        let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + api}).ToArray()
+        let source = `import RefBases
+import System
+class OutForward : OutBase[int32] {
+    init(out seed int32) : base(out seed, 42) { Console.WriteLine(seed) }
+}
+var seed int32
+let result = OutForward(out seed)
+Console.WriteLine(seed)
+`
+        let program = fixture.Compile(source, "OutBaseForwarder", true, references)
+        IlVerifier.Verify(program, []string{api})
+        Assert.Equal("42\n42\n", fixture.Run(program))
+
+        let (code, diagnostics) = fixture.TryCompile(
+            source.Replace("base(out seed, 42)", "base(out seed, seed)"),
+            "OutBaseReadTooEarly",
+            true,
+            references
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,43,4,47): error GS0239:", diagnostics, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", diagnostics, StringComparison.Ordinal)
+    }
+
     @Theory
     @InlineData("class Holder(scoped Value managed[int32]) { }")
     @InlineData("class Holder(scoped Value managed[int32]?) { }")

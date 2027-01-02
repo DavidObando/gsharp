@@ -82,7 +82,7 @@ class CSharpTypeMapper {
     /// Issue #2292: a shape already declared by an EARLIER file sharing this
     /// mapper's (cref:anonymousTypeRegistry) is intentionally NOT
     /// re-added here (see (cref:GetOrCreateAnonymousDataClass)) so the
-    /// data class is declared exactly once per package, in the first file
+    /// data class is declared exactly once per assembly, in the first unit
     /// that needed it, instead of once per file (which would itself be a
     /// GS0102 duplicate-declaration collision even for an IDENTICAL shape).
     private let pendingAnonymousDataClasses List[TypeDeclaration] = List[TypeDeclaration]()
@@ -91,6 +91,8 @@ class CSharpTypeMapper {
     // document re-translated for ADR-0192 pair reconciliation declares each
     // of its shapes exactly once.
     private let declaredAnonymousShapes HashSet[string] = HashSet[string](StringComparer.Ordinal)
+
+    internal var AnonymousOutputPackage string = ""
 
     private let anonymousShapeContracts ObliviousNullabilityAnalyzer
         .ScopedCompilationCache[
@@ -192,8 +194,8 @@ class CSharpTypeMapper {
 
     /// Initializes a new instance of the (cref:CSharpTypeMapper) class
     /// sharing [`anonymousTypeRegistry`](paramref) with every other
-    /// mapper translating a document into the same G# package (issue #2292).
-    /// @param anonymousTypeRegistry The package-scoped registry of already-synthesized anonymous-type
+    /// mapper translating a unit of the same assembly.
+    /// @param anonymousTypeRegistry The assembly-scoped registry of already-synthesized anonymous-type
     /// shapes.
     convenience init(anonymousTypeRegistry AnonymousTypeRegistry) {
         init(anonymousTypeRegistry, nil)
@@ -784,6 +786,9 @@ class CSharpTypeMapper {
             }
             AddImportedNamespace(import_.Name)
         }
+        for importedNamespace in importedNamespaces {
+            this.explicitImportedNamespaces.Add(importedNamespace)
+        }
         // Analyzer rewrites can synthesize imports from member/attribute
         // shapes that carry no mapped G# type symbol in the C# syntax. Reserve
         // every possible mapped target namespace up front so alias allocation
@@ -1024,6 +1029,7 @@ class CSharpTypeMapper {
     internal func MergeScopeReservationsFrom(other CSharpTypeMapper) {
         this.reservedImportedNamespaces.UnionWith(other.reservedImportedNamespaces)
         this.reservedImportedTypeNames.UnionWith(other.reservedImportedTypeNames)
+        this.explicitImportedNamespaces.UnionWith(other.explicitImportedNamespaces)
         for pair in other.reservedTypeAliases {
             if !this.reservedTypeAliases.TryGetValue(pair.Key, out var targets) {
                 targets = HashSet[string](StringComparer.Ordinal)
@@ -1116,6 +1122,43 @@ class CSharpTypeMapper {
                 ) &&
                     names.GetName(symbol) == name
             )
+    }
+
+    internal func MapQualifiedTypeReceiver(
+        type INamedTypeSymbol,
+        context TranslationContext,
+        location Location
+    ) GTypeReference? {
+        let simpleName = this.Names(context).GetName(type)
+        if simpleName != nil &&
+            !type.IsGenericType &&
+            this.HasVisibleCallableOrValueName(simpleName, context, location, this.Names(context)) {
+            return NamedTypeReference(
+                this.GetOrCreateImportedTypeAlias(
+                    type,
+                    context,
+                    location,
+                    reuseOnly: false,
+                    precomputedTarget: this.QualifiedAliasTarget(type)
+                )
+            )
+        }
+        return this.Map(type, context, location)
+    }
+
+    private let explicitImportedNamespaces HashSet[INamespaceSymbol] = HashSet[INamespaceSymbol](
+        SymbolEqualityComparer.Default
+    )
+
+    internal func HasConflictingImportedStaticMember(typeName string, memberName string) bool {
+        if !this.reservedImportedTypeNames.Contains(typeName) {
+            return false
+        }
+        return this.explicitImportedNamespaces.Any(
+            (namespace_ INamespaceSymbol) -> namespace_
+                .GetTypeMembers(typeName)
+                .Any((type INamedTypeSymbol) -> type.GetMembers(memberName).Any((member ISymbol) -> member.IsStatic))
+        )
     }
 
     internal func GetOrCreateImportedTypeAlias(
@@ -1515,7 +1558,7 @@ class CSharpTypeMapper {
         let hasContractVariant = nullability.Contains('?') || nullability.Contains('@')
         let shapeKey = AnonymousShapeKey(properties) +
             (if hasContractVariant { "#nullable:" + nullability } else { "" })
-        // A shape synthesized by an earlier file in the same package is reused
+        // A shape synthesized by an earlier unit in the assembly is reused
         // without redeclaration. A new shape gets the same deterministic name
         // in every document or project that translates it (#2598).
         //
@@ -1525,9 +1568,13 @@ class CSharpTypeMapper {
         // declare it again when it is re-translated — once per translation.
         if this.anonymousTypeRegistry.TryGetExisting(shapeKey, out var existing) &&
             (
-                !this.anonymousTypeRegistry.IsOwnedBy(shapeKey, context.FilePath) ||
+                !this.anonymousTypeRegistry.IsOwnedBy(shapeKey, context.FilePath, this.AnonymousOutputPackage) ||
                     this.declaredAnonymousShapes.Contains(shapeKey)
             ) {
+            if this.anonymousRegistrationSuppression == 0 &&
+                this.anonymousTypeRegistry.NeedsUnnamedDeclaration(shapeKey, this.AnonymousOutputPackage) {
+                this.anonymousTypeRegistry.MarkSharedDeclaration(existing.Name)
+            }
             return (existing, properties, mappedPropertyTypes)
         }
         let syntheticName = AnonymousTypeRegistry.SyntheticName(shapeKey, properties.Count)
@@ -1603,13 +1650,75 @@ class CSharpTypeMapper {
             }
         )
         let reference = NamedTypeReference(syntheticName)
-        this.anonymousTypeRegistry.Register(shapeKey, reference, context.FilePath)
+        this.anonymousTypeRegistry.Register(shapeKey, reference, context.FilePath, this.AnonymousOutputPackage)
+        if this.AnonymousOutputPackage.Length > 0 {
+            this.anonymousTypeRegistry.RecordCompanionProperties(syntheticName, properties, location)
+        }
         if hasContractVariant {
             this.anonymousTypeRegistry.RegisterContractVariant(reference)
         }
         this.declaredAnonymousShapes.Add(shapeKey)
         this.pendingAnonymousDataClasses.Add(declaration)
         return (reference, properties, mappedPropertyTypes)
+    }
+
+    internal func QualifySharedAnonymousDeclaration(
+        declaration TypeDeclaration,
+        context TranslationContext
+    ) TypeDeclaration {
+        let (properties, location) = this.anonymousTypeRegistry.GetCompanionProperties(declaration.Name)
+        let qualify = func(symbol INamedTypeSymbol, mapped NamedTypeReference) GTypeReference {
+            if symbol.IsAnonymousType || MapPredefinedName(symbol.SpecialType) != nil {
+                return mapped
+            }
+            if mapped.ContainingType != nil {
+                return NamedTypeReference(
+                    this.Names(context).GetName(symbol),
+                    mapped.TypeArguments,
+                    mapped.ContainingType
+                )
+            }
+            if !IsLiftedNestedDelegate(symbol) && HasGenericContainingType(symbol) {
+                return NamedTypeReference(
+                    this.Names(context).GetName(symbol),
+                    mapped.TypeArguments,
+                    this.MapDestinationSafeType(symbol.ContainingType, context, location)
+                )
+            }
+            let name = if symbol.ContainingType == nil && symbol.ContainingNamespace.IsGlobalNamespace {
+                this.Names(context).GetName(symbol)
+            } else {
+                this.RenderDestinationSafeTypeName(symbol, context, location)
+            }
+            return NamedTypeReference(name, mapped.TypeArguments)
+        }
+        let parameters = declaration
+            .PrimaryConstructorParameters!!
+            .Select(
+                (parameter Cs2Gs.CodeModel.Ast.Parameter, index int32) -> Cs2Gs
+                    .CodeModel
+                    .Ast
+                    .Parameter(
+                        parameter.Name,
+                        MergeAnonymousNullability(
+                            parameter.Type,
+                            TranslationContext.GetRawCSharpPropertyType(
+                                properties[index],
+                                RawRoslynTypeReason.InteropMetadata
+                            ),
+                            qualify
+                        )
+                    )
+            )
+            .ToList()
+        return TypeDeclaration(
+            declaration.Kind,
+            declaration.Name,
+            primaryConstructorParameters: parameters,
+            members: declaration.Members,
+            visibility: declaration.Visibility,
+            attributes: declaration.Attributes
+        )
     }
 
     internal func GetAnonymousPropertyType(
@@ -6396,7 +6505,11 @@ class CSharpTypeMapper {
             return children
         }
 
-        private func MergeAnonymousNullability(mapped GTypeReference, symbol ITypeSymbol?) GTypeReference {
+        private func MergeAnonymousNullability(
+            mapped GTypeReference,
+            symbol ITypeSymbol?,
+            qualify((INamedTypeSymbol, NamedTypeReference) -> GTypeReference)? = nil
+        ) GTypeReference {
             var symbol = symbol
             let nullableValueWrapper = symbol is INamedTypeSymbol{
                 OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T},
@@ -6409,17 +6522,76 @@ class CSharpTypeMapper {
                 symbol = nullableValue.TypeArguments[0]
             }
             let nullable = mapped.IsNullable ||
-                nullableValueWrapper ||
+                qualify == nil &&
                 (
-                    NullabilityImportAdapter.IsDeclaredNullable(symbol) &&
-                        CanAnnotateTypeParameterNullableInGSharp(symbol)
+                    nullableValueWrapper ||
+                        (
+                            NullabilityImportAdapter.IsDeclaredNullable(symbol) &&
+                                CanAnnotateTypeParameterNullableInGSharp(symbol)
+                        )
                 )
             var merged GTypeReference
             if symbol is IArrayTypeSymbol arraySymbol && mapped is ArrayTypeReference array {
                 merged = ArrayTypeReference(
-                    MergeAnonymousNullability(array.ElementType, arraySymbol.ElementType),
+                    MergeAnonymousNullability(array.ElementType, arraySymbol.ElementType, qualify),
                     array.Rank
                 )
+            } else if qualify != nil &&
+                symbol is IPointerTypeSymbol pointerSymbol &&
+                mapped is PointerTypeReference pointer {
+                merged = PointerTypeReference(
+                    MergeAnonymousNullability(pointer.ElementType, pointerSymbol.PointedAtType, qualify)
+                )
+            } else if qualify != nil &&
+                symbol is INamedTypeSymbol{TypeArguments: {Length: 1} arguments} &&
+                mapped is ManagedReferenceTypeReference managed {
+                merged = ManagedReferenceTypeReference(
+                    MergeAnonymousNullability(managed.ElementType, arguments[0], qualify),
+                    managed.IsReadOnly
+                )
+            } else if qualify != nil &&
+                symbol is INamedTypeSymbol{TypeArguments: {Length: 1} sliceArguments} &&
+                mapped is NativeSliceTypeReference slice {
+                merged = NativeSliceTypeReference(
+                    MergeAnonymousNullability(slice.ElementType, sliceArguments[0], qualify),
+                    slice.IsReadOnly
+                )
+            } else if qualify != nil &&
+                symbol is IFunctionPointerTypeSymbol pointerSignature &&
+                mapped is FunctionPointerTypeReference function &&
+                function.ParameterTypes.Count == pointerSignature.Signature.Parameters.Length {
+                let signature = pointerSignature.Signature
+                let parameters = function
+                    .ParameterTypes
+                    .Select(
+                        (parameter GTypeReference, index int32) -> MergeAnonymousNullability(
+                            parameter,
+                            TranslationContext.GetRawCSharpParameterType(
+                                signature.Parameters[index],
+                                RawRoslynTypeReason.InteropMetadata
+                            ),
+                            qualify
+                        )
+                    )
+                    .ToList()
+                let result = if function.ReturnType is {} resultType {
+                    MergeAnonymousNullability(
+                        resultType,
+                        TranslationContext.GetRawCSharpReturnType(signature, RawRoslynTypeReason.InteropMetadata),
+                        qualify
+                    )
+                } else {
+                    default(GTypeReference?)
+                }
+                merged = if function.IsUnmanagedExtended {
+                    cast[GTypeReference](
+                        FunctionPointerTypeReference(function.UnmanagedConventions, parameters, result)
+                    )
+                } else {
+                    cast[GTypeReference](
+                        FunctionPointerTypeReference(function.IsManaged, function.CallingConvention, parameters, result)
+                    )
+                }
             } else if symbol is INamedTypeSymbol{IsTupleType: true} tupleSymbol &&
                 mapped is TupleTypeReference tuple &&
                 tupleSymbol.TupleElements.Length == tuple.ElementTypes.Count {
@@ -6429,7 +6601,8 @@ class CSharpTypeMapper {
                         .Select(
                             (element IFieldSymbol, index int32) -> MergeAnonymousNullability(
                                 tuple.ElementTypes[index],
-                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata)
+                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata),
+                                qualify
                             )
                         )
                         .ToList(),
@@ -6439,23 +6612,29 @@ class CSharpTypeMapper {
                 mapped is ArrowTypeReference arrow &&
                 invoke.Parameters.Length == arrow.ParameterTypes.Count &&
                 (if invoke.ReturnsVoid { arrow.ReturnTypes.Count == 0 } else { arrow.ReturnTypes.Count == 1 }) {
-                merged = MergeAnonymousDelegateNullability(arrow, invoke)
+                merged = MergeAnonymousDelegateNullability(arrow, invoke, qualify)
             } else if symbol is INamedTypeSymbol namedSymbol &&
                 mapped is NamedTypeReference named &&
                 namedSymbol.TypeArguments.Length == named.TypeArguments.Count {
-                merged = NamedTypeReference(
+                let namedResult = NamedTypeReference(
                     named.Name,
                     namedSymbol
                         .TypeArguments
                         .Select(
                             (argument ITypeSymbol, index int32) -> MergeAnonymousNullability(
                                 named.TypeArguments[index],
-                                argument
+                                argument,
+                                qualify
                             )
                         )
                         .ToList(),
-                    MergeAnonymousContainingType(named, namedSymbol)
+                    MergeAnonymousContainingType(named, namedSymbol, qualify)
                 )
+                merged = if qualify == nil {
+                    cast[GTypeReference](namedResult)
+                } else {
+                    qualify(namedSymbol, namedResult)
+                }
             } else {
                 merged = mapped
             }
@@ -6464,28 +6643,29 @@ class CSharpTypeMapper {
 
         private func MergeAnonymousContainingType(
             mapped NamedTypeReference,
-            symbol INamedTypeSymbol
+            symbol INamedTypeSymbol,
+            qualify((INamedTypeSymbol, NamedTypeReference) -> GTypeReference)?
         ) GTypeReference? -> if symbol.ContainingType != nil &&
             mapped.ContainingType != nil {
-            MergeAnonymousNullability(mapped.ContainingType, symbol.ContainingType)
+            MergeAnonymousNullability(mapped.ContainingType, symbol.ContainingType, qualify)
         } else {
             mapped.ContainingType
         }
 
         private func MergeAnonymousDelegateNullability(
             arrow ArrowTypeReference,
-            invoke IMethodSymbol
+            invoke IMethodSymbol,
+            qualify((INamedTypeSymbol, NamedTypeReference) -> GTypeReference)? = nil
         ) ArrowTypeReference {
+            var sourceReturn = TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.InteropMetadata)
+            if qualify != nil && arrow.IsAsync && sourceReturn is INamedTypeSymbol{TypeArguments: {Length: 1} result} {
+                sourceReturn = result[0]
+            }
             let returnTypes = if invoke.ReturnsVoid {
                 arrow.ReturnTypes
             } else {
                 cast[IReadOnlyList[GTypeReference]](
-                    []GTypeReference{
-                        MergeAnonymousNullability(
-                            arrow.ReturnTypes[0],
-                            TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.InteropMetadata)
-                        )
-                    }
+                    []GTypeReference{MergeAnonymousNullability(arrow.ReturnTypes[0], sourceReturn, qualify)}
                 )
             }
             return ArrowTypeReference(
@@ -6494,7 +6674,11 @@ class CSharpTypeMapper {
                     .Select(
                         (parameter IParameterSymbol, index int32) -> MergeAnonymousNullability(
                             arrow.ParameterTypes[index],
-                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
+                            TranslationContext.GetRawCSharpParameterType(
+                                parameter,
+                                RawRoslynTypeReason.InteropMetadata
+                            ),
+                            qualify
                         )
                     )
                     .ToList(),
@@ -6503,19 +6687,122 @@ class CSharpTypeMapper {
             )
         }
 
+        internal func IsExpressionTreeType(type ITypeSymbol?) bool -> type is INamedTypeSymbol converted &&
+            converted.IsGenericType &&
+            converted.OriginalDefinition.MetadataName == "Expression`1" &&
+            converted.ContainingNamespace?.ToDisplayString() == "System.Linq.Expressions" &&
+            converted.TypeArguments.Length == 1 &&
+            converted.TypeArguments[0].TypeKind == TypeKind.Delegate
+
+        internal func QueryUsesQuotedScope(body QueryBodySyntax, model Microsoft.CodeAnalysis.SemanticModel) bool {
+            for clause in body.Clauses {
+                if clause is (LetClauseSyntax or FromClauseSyntax or JoinClauseSyntax) &&
+                    model.GetQueryClauseInfo(clause).OperationInfo.Symbol is IMethodSymbol op &&
+                    op.Parameters.Any(
+                        (parameter IParameterSymbol) -> IsExpressionTreeType(
+                            TranslationContext.GetRawCSharpParameterType(
+                                parameter,
+                                RawRoslynTypeReason.OverloadResolution
+                            )
+                        )
+                    ) {
+                    return true
+                }
+            }
+            return body.Continuation is {} continuation && QueryUsesQuotedScope(continuation.Body, model)
+        }
+
+        internal func IsQueryableQueryClause(
+            clause QueryClauseSyntax,
+            model Microsoft.CodeAnalysis.SemanticModel
+        ) bool -> model
+            .GetQueryClauseInfo(clause)
+            .OperationInfo
+            .Symbol is IMethodSymbol method &&
+            SymbolEqualityComparer.Default.Equals(
+                method.ContainingType,
+                model.Compilation.GetTypeByMetadataName("System.Linq.Queryable")
+            )
+
+        internal func QuotedLetReadIsGuarded(
+            read Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            model Microsoft.CodeAnalysis.SemanticModel
+        ) bool {
+            var read = read
+            while read is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parentheses {
+                read = parentheses.Expression
+            }
+            if read is not IdentifierNameSyntax ||
+                model.GetNullableContext(read.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) ||
+                model.GetSymbolInfo(read).Symbol is not IRangeVariableSymbol rangeVariable ||
+                rangeVariable.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not LetClauseSyntax binding ||
+                binding.Parent is not QueryBodySyntax body ||
+                body.Continuation != nil ||
+                binding.Span.End > read.SpanStart ||
+                !body.Span.Contains(read.Span) ||
+                !IsQueryableQueryClause(binding, model) {
+                return false
+            }
+            if QuotedLetReadIsGuarded(binding.Expression, model) {
+                return true
+            }
+            for clause in body.Clauses {
+                if clause is WhereClauseSyntax where &&
+                    binding.Span.End <= where.SpanStart &&
+                    where.Span.End <= read.SpanStart &&
+                    IsQueryableQueryClause(where, model) &&
+                    model.GetOperation(where.Condition) is IBinaryOperation{
+                        OperatorKind: BinaryOperatorKind.NotEquals
+                    } test {
+                    let method = test.OperatorMethod
+                    if (method == nil || method.ContainingType.SpecialType == SpecialType.System_String) &&
+                        (
+                            GuardComparesRangeWithNull(test.LeftOperand, test.RightOperand, rangeVariable) ||
+                                GuardComparesRangeWithNull(test.RightOperand, test.LeftOperand, rangeVariable)
+                        ) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private func GuardComparesRangeWithNull(
+            candidate IOperation,
+            other IOperation,
+            rangeVariable IRangeVariableSymbol
+        ) bool {
+            return other.ConstantValue.HasValue &&
+                other.ConstantValue.Value == nil &&
+                candidate.SemanticModel is {} model &&
+                candidate.Syntax is IdentifierNameSyntax identifier &&
+                SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier).Symbol, rangeVariable)
+        }
+
         private func AnonymousInitializerAcceptsNil(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             model Microsoft.CodeAnalysis.SemanticModel
         ) bool {
             var expression = expression
-            expression = if expression is Microsoft
-                .CodeAnalysis
-                .CSharp
-                .Syntax
-                .ParenthesizedExpressionSyntax parenthesized {
-                parenthesized.Expression
-            } else {
-                expression
+            if QuotedLetReadIsGuarded(expression, model) {
+                return false
+            }
+            while true {
+                if expression is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
+                    expression = parenthesized.Expression
+                } else if expression is IdentifierNameSyntax &&
+                    model.GetSymbolInfo(expression).Symbol is IRangeVariableSymbol rangeVariable &&
+                    rangeVariable.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is LetClauseSyntax binding &&
+                    binding.SyntaxTree == expression.SyntaxTree &&
+                    binding.Span.End <= expression.SpanStart &&
+                    !model.GetNullableContext(expression.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) &&
+                    binding.FirstAncestorOrSelf[QueryExpressionSyntax]() is {} query &&
+                    query.Body.Continuation == nil &&
+                    IsQueryableQueryClause(binding, model) {
+                    expression = binding.Expression
+                } else {
+                    break
+                }
             }
             return ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(expression, model) ||
                 expression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) ||
@@ -6576,10 +6863,30 @@ class AnonymousTypeRegistry {
         StringComparer.Ordinal
     )
 
-    // The document (file path) that first declared each shape.
-    private let ownerByShape Dictionary[string, string] = Dictionary[string, string](StringComparer.Ordinal)
+    private let ownerByShape Dictionary[string, (FilePath string?, Package string)] =
+    Dictionary[string, (FilePath string?, Package string)](StringComparer.Ordinal)
     // Outer shapes must retain the actual contracts of generated types they contain.
     private let contractVariants HashSet[string] = HashSet[string](StringComparer.Ordinal)
+    private let sharedDeclarations HashSet[string] = HashSet[string](StringComparer.Ordinal)
+    private let companionProperties Dictionary[string, (IReadOnlyList[IPropertySymbol], Location?)] =
+    Dictionary[string, (IReadOnlyList[IPropertySymbol], Location?)](StringComparer.Ordinal)
+
+    internal func RecordCompanionProperties(
+        name string,
+        properties IReadOnlyList[IPropertySymbol],
+        location Location?
+    ) {
+        this.companionProperties[name] = (properties, location)
+    }
+
+    internal func GetCompanionProperties(name string)(IReadOnlyList[IPropertySymbol], Location?) ->
+    this.companionProperties[name]
+
+    internal func MarkSharedDeclaration(name string) {
+        this.sharedDeclarations.Add(name)
+    }
+
+    internal func IsSharedDeclaration(name string) bool -> this.sharedDeclarations.Contains(name)
 
     internal func IsContractVariant(name string) bool -> this.contractVariants.Contains(name)
 
@@ -6594,10 +6901,11 @@ class AnonymousTypeRegistry {
     /// @param shapeKey The structural shape key.
     /// @param existing The reused reference, when found.
     /// @returns `true` when a data class already exists for this shape.
-    func TryGetExisting(shapeKey string, out existing NamedTypeReference) bool -> this.byShape.TryGetValue(
-        shapeKey,
-        out existing
-    )
+    func TryGetExisting(shapeKey string, out existing NamedTypeReference) bool ->
+    this.byShape.TryGetValue(shapeKey, out existing)
+
+    internal func NeedsUnnamedDeclaration(shapeKey string, package_ string) bool ->
+    this.ownerByShape.TryGetValue(shapeKey, out var owner) && owner.Package.Length > 0 && owner.Package != package_
 
     /// Records that [`shapeKey`](paramref) now resolves to
     /// [`reference`](paramref), so any later file sharing this registry
@@ -6606,11 +6914,10 @@ class AnonymousTypeRegistry {
     /// @param shapeKey The structural shape key.
     /// @param reference The synthesized data class's type reference.
     /// @param ownerFilePath The document that declares the data class.
-    func Register(shapeKey string, reference NamedTypeReference, ownerFilePath string?) {
+    /// @param package_ The G# package that owns the declaration.
+    func Register(shapeKey string, reference NamedTypeReference, ownerFilePath string?, package_ string) {
         this.byShape[shapeKey] = reference
-        if ownerFilePath != nil {
-            this.ownerByShape.TryAdd(shapeKey, ownerFilePath)
-        }
+        this.ownerByShape.TryAdd(shapeKey, (ownerFilePath, package_))
     }
 
     /// Whether [`filePath`](paramref) is the document that first declared
@@ -6619,9 +6926,11 @@ class AnonymousTypeRegistry {
     /// @param shapeKey The structural shape key.
     /// @param filePath The document being translated.
     /// @returns `true` for the owning document.
-    func IsOwnedBy(shapeKey string, filePath string?) bool -> filePath != nil &&
+    /// @param package_ The package of the translated unit.
+    func IsOwnedBy(shapeKey string, filePath string?, package_ string) bool -> filePath != nil &&
         this.ownerByShape.TryGetValue(shapeKey, out var owner) &&
-        string.Equals(owner, filePath, StringComparison.Ordinal)
+        owner.Package == package_ &&
+        string.Equals(owner.FilePath, filePath, StringComparison.Ordinal)
 
     shared {
         /// Produces a deterministic synthetic name from the complete ordered shape.

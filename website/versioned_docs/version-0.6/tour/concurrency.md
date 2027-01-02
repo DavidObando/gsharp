@@ -124,6 +124,6 @@ func Main() {
 
 ## Channels and goroutines
 
-G# also offers a Go-flavored layer — `go`, `chan[T]` (with `in` / `out` handles), `select`, `ch.Close()`, and `for v in ch` — as part of the language, no import required. See [Extensions: Go-flavored concurrency](../extensions/go-concurrency) for the full surface.
+G# also offers a Go-flavored layer — `go`, `chan[T]` (with `in` / `out` handles), `select`, `ch.Close()`, and `for v in ch` — as part of the language, no import required. See [Concurrency](../guide/concurrency.md) for the full surface.
 
 Next: [Tour: .NET interop](dotnet-interop.md).

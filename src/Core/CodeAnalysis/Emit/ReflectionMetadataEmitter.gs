@@ -1082,11 +1082,9 @@ internal class ReflectionMetadataEmitter {
             this.emitCtx,
             this.cache,
             this.wellKnown,
-            (fn FunctionSymbol, fnBody BoundBlockStatement, fnIsEntryPoint bool) -> this.functions.EmitFunction(
-                fn,
-                fnBody,
-                fnIsEntryPoint
-            ),
+            (fn FunctionSymbol, fnBody BoundBlockStatement, fnIsEntryPoint bool, obliviousPropertyGetter bool?) -> this
+                .functions
+                .EmitFunction(fn, fnBody, fnIsEntryPoint, obliviousPropertyGetter: obliviousPropertyGetter),
             this.signatures.EncodeTypeSymbol,
             this.customAttrEncoder.NextParameterHandle,
             this.memberRefs.GetTypeReference,
@@ -1097,6 +1095,7 @@ internal class ReflectionMetadataEmitter {
             this.customAttrEncoder.EmitMethodNullability,
             this.customAttrEncoder.EmitTupleElementNamesAttribute,
             this.customAttrEncoder.EmitUserAttributes,
+            this.customAttrEncoder.EmitVariadicParameterAttribute,
             (handle EntityHandle) -> this.customAttrEncoder.EmitStringAttribute(
                 handle,
                 "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute",

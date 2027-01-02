@@ -1522,6 +1522,9 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillNullCoalesce(binary BoundBinaryExpression) BoundSpillSequenceExpression {
+            if binary.Left is BoundLiteralExpression{Type: var leftType} && leftType == TypeSymbol.Null {
+                return SpillExpression(binary.Right)
+            }
             let locals = ImmutableArray.CreateBuilder[LocalVariableSymbol]()
             let sideEffects = ImmutableArray.CreateBuilder[BoundStatement]()
             let spilledLeft = SpillExpression(binary.Left)
@@ -1635,6 +1638,7 @@ shared class SpillSequenceSpiller {
             ){
                 StaticGenericOwnerType = call.StaticGenericOwnerType,
                 StaticGenericInterfaceOwnerType = call.StaticGenericInterfaceOwnerType,
+                IsUserConversion = call.IsUserConversion,
                 MethodTypeArguments = call.MethodTypeArguments
             }
             return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
@@ -4311,6 +4315,16 @@ shared class SpillSequenceSpiller {
             return BoundVariableExpression(nil, temp)
         }
 
+        internal func SpillConstructorArguments(arguments ImmutableArray[BoundExpression])(
+            Prelude BoundBlockStatement,
+            Arguments ImmutableArray[BoundExpression]
+        ) {
+            let (locals, effects, values) = SpillArgumentList(arguments)
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            FlushSideEffects(locals.ToImmutable(), effects.ToImmutable(), statements)
+            return (BoundBlockStatement(nil, statements.ToImmutable()), values.ToImmutable())
+        }
+
         private func MakeLabel() BoundLabel {
             return BoundLabel("<>spill_label${spillOrdinal++}")
         }
@@ -4484,13 +4498,19 @@ shared class SpillSequenceSpiller {
             private func FlushSideEffects(
                 spill BoundSpillSequenceExpression,
                 builder ImmutableArray[BoundStatement].Builder
+            ) -> FlushSideEffects(spill.Locals, spill.SideEffects, builder)
+
+            private func FlushSideEffects(
+                locals ImmutableArray[LocalVariableSymbol],
+                effects ImmutableArray[BoundStatement],
+                builder ImmutableArray[BoundStatement].Builder
             ) {
                 // Emit variable declarations for the spill locals (they need IL slots).
-                for local in spill.Locals {
+                for local in locals {
                     // Only emit a declaration if the local isn't already declared as part
                     // of the side-effects (the await spill already uses BoundVariableDeclaration).
                     var alreadyDeclared = false
-                    for stmt in spill.SideEffects {
+                    for stmt in effects {
                         if stmt is BoundVariableDeclaration decl && decl.Variable == local {
                             alreadyDeclared = true
                             break
@@ -4500,9 +4520,7 @@ shared class SpillSequenceSpiller {
                         builder.Add(BoundVariableDeclaration(nil, local, BoundDefaultExpression(nil, local.Type)))
                     }
                 }
-                for stmt in spill.SideEffects {
-                    builder.Add(stmt)
-                }
+                builder.AddRange(effects)
             }
         }
     }
@@ -4568,6 +4586,11 @@ shared class SpillSequenceSpiller {
         }
         return result
     }
+
+    internal func RewriteConstructorArguments(arguments ImmutableArray[BoundExpression])(
+        Prelude BoundBlockStatement,
+        Arguments ImmutableArray[BoundExpression]
+    ) -> Spiller(includeControlFlowInBlockExpressions: true).SpillConstructorArguments(arguments)
 
     /// Issues #6885/#6886: the single placement decision for `stackalloc`,
     /// taken once per lowered body. Every node that

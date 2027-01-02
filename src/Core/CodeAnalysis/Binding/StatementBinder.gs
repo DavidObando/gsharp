@@ -206,7 +206,11 @@ internal partial class StatementBinder {
         CompilerEventSource.Log.Count("binder.statements")
         // ADR-0169: guarantee the dispatch-level anchor so semantic-model and
         // analyzer queries can resolve this statement by its syntax.
-        let result = BindStatementCore(syntax)
+        let result = if DiscoverLoopCaptures(syntax) is {} facts {
+            BindLoopWithCaptureFacts(syntax, facts)
+        } else {
+            BindStatementCore(syntax)
+        }
         result?.AnchorSyntax(syntax)
         return result
     }
@@ -361,6 +365,11 @@ internal partial class StatementBinder {
                 // a C# `#nullable disable` / `#nullable enable` region inside a
                 // method body. Read by ObliviousScope from the block's span.
                 ObliviousScope.Validate(annotation, syntax.Annotations, Diagnostics)
+            } else if ObliviousScope.IsMetadataAnnotation(annotation) {
+                Diagnostics.ReportObliviousMetadataAnnotationInvalid(
+                    annotation.AtToken.Location,
+                    "is only valid on properties and indexers"
+                )
             } else {
                 Diagnostics.ReportAnnotationsNotAllowedOnStatement(annotation.AtToken.Location)
             }

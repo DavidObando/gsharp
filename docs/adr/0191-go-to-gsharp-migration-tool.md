@@ -186,8 +186,8 @@ Reject a proposal that merely exports Go implementation bookkeeping.
 | Priority / semantic need | Existing reusable basis and remaining gap | Candidate design and decision gate | Intended application idiom |
 | --- | --- | --- | --- |
 | A: immutable arbitrary bytes | ADR-0204's core, UTF-8 conversion, scalar iteration and code-point collection APIs are implemented in-tree; native slices/arrays alone do not supply immutable ownership | Accepted [ADR-0204](0204-immutable-bytestring-values.md); release, separate verified pin movement and Go family admission remain distinct gates; section 6.2 | A byte-string type, ordinary operations and explicit text conversion, not string-runtime calls |
-| A: interface values and receiver copies | Nominal interfaces, `adapt`, rich objects and managed locations provide slots, forwarding and storage. They do not select original Go dynamic identity, typed presence or Go call-copy semantics | Proposed [ADR-0205](0205-native-protocols-with-type-preserving-values.md) recommends native protocols, ordinary receivers and stable typed witnesses. ADR-0206 is withdrawn; Go call copies remain a separate frontend proof, not a new native receiver requirement. No design acceptance or implementation is implied | Typed method calls and paired capability tests/views; hidden witness metadata |
-| B: fixed value arrays and addressable aggregates | Structs copy values; native slices/ref indexers preserve locations. Existing `[N]T` remains CLR-array-backed and keeps its source length identity and sharing | Accepted [ADR-0210](0210-explicit-same-type-array-copy-operations.md) section 9 selects SDK-owned CLR values for lengths 0-32, checked copying interop and separately retained fixed views. Implementation and production evidence are pending; fixture feasibility is not implementation. Explicit copies remain the historical alternative, not the first implementation step. Audio storage is a separate gate | Ordinary value operations only after the approved implementation, release and separate pin; ordinary indexed writes, no `Array2F64.Get/Set` calls |
+| A: interface values and receiver copies | Nominal interfaces, `adapt`, rich objects and managed locations provide slots, forwarding and storage. They do not select original Go dynamic identity, typed presence or Go call-copy semantics | Accepted [ADR-0205](0205-native-protocols-with-type-preserving-values.md) defines native protocols; its bounded core is implemented. Broader storage, generic/ref, typed-nil, separate-compilation and Go correspondence proofs remain independent. ADR-0206 is withdrawn; Go call copies remain a separate frontend proof, not a new native receiver requirement | Typed method calls and paired capability tests/views; hidden witness metadata |
+| B: fixed value arrays and addressable aggregates | Structs copy values; native slices/ref indexers preserve locations. Existing `[N]T` remains CLR-array-backed and keeps its source length identity and sharing | Accepted [ADR-0210](0210-explicit-same-type-array-copy-operations.md) section 9 selects SDK-owned CLR values for lengths 0-32. F1 canonical ABI/import support and the F2a typed CLR-copy foundation are implemented; ordinary source lowering, F2-F3 location/value completion, F4 rollout and production release adoption remain pending. Audio storage and Go admission are separate gates | Ordinary source value operations only after the remaining lowering, rollout, release and separate pin gates; ordinary indexed writes, no `Array2F64.Get/Set` calls |
 | B: slices, arithmetic and evaluation | Native `slice[T]`, nullable descriptors, concrete integers, factories, managed refs and capture cells already exist | First prove ordinary lowering. Where repeated source-width checks or nil/evaluation scaffolding obscure code, evaluate general checked-index/conversion or sequencing facilities in separate ADRs. Do not add a Go slice/index wrapper or resurrect `make` | `slice[T].Create`, ordinary indexing and clear, minimal evaluation temporaries |
 | C: faults, defer/recover, maps and iterator effects | Existing exceptions/control flow, native defer and collections supply mechanisms, not automatic Go equivalence | Separate semantic studies: reusable cleanup/unwinding or control-effect capabilities where justified; exact Go recovery eligibility, panic payload/version and map rules remain explicit mappings | Structured control flow and typed errors, not hand-expanded state/dispatch protocols |
 | C: concurrency and suspension boundaries | Native goroutines, channels, select and suspension already supply the base | Map launch/lifetime/failure and callable boundaries, then prove channel/memory contracts. Propose only demonstrated reusable gaps; section 6.3 | Native concurrency idioms, no replacement scheduler |
@@ -907,18 +907,25 @@ flat-array/array-field lowering profile. Its section 8 evaluates making
 existing `[N]T` a value and records #5225's fixture-only feasibility evidence.
 Section 9 now selects that production recommendation: one frozen SDK-owned
 compositional ABI for lengths 0-32, ordinary value/store boundaries, checked
-copying bridges and separate owner-retaining fixed views. The broader element
-domain, complete production lowering, promotion and release-target certification remain unproved.
+copying bridges and separate owner-retaining fixed views. F1 implements the
+canonical owner, capability/import validation and implementation/reference
+witnesses. The F2a foundation supplies typed CLR-copy services for all 33
+lengths. The broader element domain, ordinary source lowering, promotion,
+retained views and release-target certification remain unproved.
 The maintainer approved the production contract on October 23, 2026.
 The small direct syntax footprint is not implementation evidence.
 Compiler-directed copies over `T[]` do not solve uninformed CLR generic or
-array-field struct copies. Implementation, certification and a breaking release
-remain pending; `.copy()` is not a prerequisite implementation.
-ADR-0210 F1 separately records product import and host NativeAOT witnesses.
+array-field struct copies. The remaining F2-F4 implementation, certification
+and breaking rollout remain pending; `.copy()` is not a prerequisite
+implementation. ADR-0210 F1 records completed product import and host
+NativeAOT witnesses.
 The maintainer approved a finite verification exception on October 24, 2026,
 for the two existing native-slice `AsSpan` false positives tracked by
-[#5244](https://github.com/DavidObando/gsharp/issues/5244) and
+closed issue [#5244](https://github.com/DavidObando/gsharp/issues/5244) and
 [dotnet/runtime#129030](https://github.com/dotnet/runtime/issues/129030).
+The false positives are an external .NET ILVerifier limitation that affects
+all .NET languages and is not a G# compiler or runtime defect. G# accepts it as
+an externality risk under the finite certificate policy.
 The full verifier still runs; exact signature/closure certificates and raw
 reporting replace neither safety witnesses nor unmeasured target evidence.
 Success under that exception is not strict unsuppressed ILVerify success.
@@ -1015,24 +1022,22 @@ The differences are specific, not a claim that G# cannot model Go:
 | Copy on each value-receiver call | Native struct adapters own one mutable field; repeated calls mutate that field. Go value receivers need a fresh call copy, even when selected through a pointer. Ordinary struct instance calls must continue to mutate addressable storage. |
 | Equality, hashing and assertions | Wrapper reference equality and nominal CLR tests do not implement dynamic Go comparability, copy-returning assertions or type switches. Type evidence and operation policies are needed, not necessarily a public runtime envelope. |
 
-**Selected direction:** design reusable native protocols before admitting this
-family. Proposed ADR-0205 recommends `protocol`, statically proved
-`let p MyProtocol = x`, ordinary extensions as typed-witness candidates, and
-paired `is`/`as` views. This is proposed syntax, not an available feature or
-accepted ABI. Handwritten heterogeneous messages retaining concrete evidence
+**Selected direction:** build on accepted native protocols before admitting
+this family. ADR-0205's bounded core is implemented: nongeneric `protocol`
+declarations, `let p MyProtocol = x`, ordinary extension witnesses and paired
+`is`/`as` views are available for admitted closed-class and exact-struct
+shapes. Handwritten heterogeneous messages retaining concrete evidence
 motivate that work independently of Go. Native struct conversion copies once;
 ordinary instance mutation persists in the saved copy. By-value extensions keep
 their existing copying semantics. Class conversion retains the evaluated object,
-not the source variable. Copied-protocol ownership remains an acceptance choice.
-Typed presence must distinguish absence from a present nullable payload.
-No native copy-per-call/reset policy follows from Go translation.
+not the source variable.
 
-The dedicated Proposed [ADR-0205](0205-native-protocols-with-type-preserving-values.md)
-compares the source/backend candidates below. It separates bounded finite
-evidence proofs from intended retroactive conformance, including future consumer
-protocols and separate-library coherence. Missing evidence cannot mean false.
-Its merge does not accept new semantics, implement this execution contract or
-admit a Go family.
+The accepted [ADR-0205](0205-native-protocols-with-type-preserving-values.md)
+still leaves generic/ref/rich slots, typed nil, retained writable locations,
+separate-compilation ABI/coherence and broader extraction open. Copied-protocol
+ownership and typed presence remain obligations for those broader cases.
+Missing evidence cannot mean false, and the implemented core does not yet admit
+a Go family. No native copy-per-call/reset policy follows from Go translation.
 [Withdrawn ADR-0206](0206-explicit-snapshot-and-selected-location-receivers.md)
 is historical context, not a receiver-mode acceptance dependency. Independent
 trials already fit ordinary forwarding/local copies. Necessary protocol storage
@@ -1648,7 +1653,7 @@ authorizes unreleased language use in repository source.
 | Milestone | Semantic completion | Performance readiness |
 | --- | --- | --- |
 | M0: typed inventory (implemented) | Active versus ignored/test/native/embed inputs and relevant module/package edges have reproducible hashes, typed facts and classified gaps. Loader failures reproduce as incomplete inventory. Schema/profile v1 and offline analysis validation landed in #4562. No emitted/runtime semantic witnesses or `migrationReady=true` claim. | Record reproducible inventory measurements and prerequisite profiles with honest unsupported cases. Performance is evidence, not a condition for completing inventory. |
-| Capability design and release (proposed, independent tracks) | Resolve byte strings, native protocols and array operations/value implementation (Accepted ADR-0210) through dedicated ADRs and clean-output proofs. Protocol storage/location questions stay in ADR-0205; withdrawn ADR-0206 imposes no receiver-mode gate. Study control effects and concurrency on their own merits. Preserve existing native/CLR behavior until the approved implementation and breaking rollout gates close; implement/release selected capabilities before dependent source uses them. A decision to retain a blocker is valid; a rushed wrapper ABI is not required. | Representation probes and handwritten same-runtime controls inform choices. No design approval implies a speed claim or substitutes for #4513 workload policy. |
+| Capability design and release (independent tracks) | Bytestring and the bounded native-protocol core are implemented under accepted ADR-0204 and ADR-0205. ADR-0210 F1 and the F2a copy foundation are implemented, while ordinary fixed-array source lowering, retained locations and breaking rollout remain open. Study control effects and concurrency on their own merits. Preserve existing native/CLR behavior until the approved rollout gates close; release selected capabilities before dependent source uses them. A decision to retain a blocker is valid; a rushed wrapper ABI is not required. | Representation probes and handwritten same-runtime controls inform choices. No design approval or prerequisite implementation implies a speed claim, default lowering or Go admission. The #4513 workload policy remains separate. |
 | M1: capability-backed semantic corpus (proposed) | Bank `m1-text-values-v1` when its chosen facilities meet both fidelity and output gates; admit interface/location/capture, value-array and other families independently as their designs mature. Each needs unchanged Go, JIT/AOT, ADR-0154 discrimination, deterministic text/maps, all four stages and rejected-neighbor witnesses. Unused concurrency/control effects are not prerequisites, but no schedule forces the text corpus ahead of their design. | Preserve prerequisite evidence and applicable steady-state/adapter/#4511/#4512 gates. A text fixture does not claim readiness for an unused interface, array or concurrent workload. |
 | M2: real leaf packages | `internal/fuzzy`, then `internal/tomlutil`, then `internal/deeplink` are banked separately only when each complete selected test variant/closure and paired behavior pass. Required iterator, shared-capture, wrapping, byte-limit and rejection semantics remain blockers until admitted. | Each selected package closure passes approved JIT and AOT latency/allocation budgets against package-specific same-runtime controls. |
 | M3: offline audio fixtures | Source-attributed EQ/gapless and alias-sensitive ring-buffer fixtures preserve mutation, frame-copy independence, numerical/state/chunk behavior and avoid devices/network. Extracted fixtures do not mark the full `player` or Beep closure green. | The measured workload meets approved JIT/AOT latency and allocation budgets with no per-frame boxing/inner arrays, hidden slice copies, or avoidable per-sample conversion/location creation. |
@@ -1673,11 +1678,11 @@ The following decisions need separate approval and evidence:
 | Text/value design and corpus | Resolve the byte/value capabilities and review realistic output before implementing section 6.1's allowlist. Then pin released compiler/runtime contracts and exact support artifacts and pass the independent matrix. No product implementation is approved by a docs check or compelled by a first-witness schedule. |
 | Reusable bytestring | ADR-0204 is Accepted, with core/text/scalar/code-point APIs implemented in-tree. Release, separate verified N-1 pin movement, remaining witness certification and Go admission are independent gates. This ADR does not accept a migration mapping or change CLR `string`. |
 | Native integration | Implement the separate execution-contract handshake and demanded probes from section 7 without changing M0. Missing capabilities block only dependent families; never substitute copying arrays, unknown byrefs or reflection proxies. |
-| Protocol values and ordinary receivers | Proposed ADR-0205 covers native declarations/conversions, retroactive typed witnesses, paired is/as, one-time shallow copies, persistent instance mutation and open ownership/location-view decisions. ADR-0206 is Withdrawn, not an acceptance gate. Go call-copy and pointer mappings need independent proof without changing native receiver semantics. No public `GoInterface` or universal tag layout is mandated. |
+| Protocol values and ordinary receivers | Accepted ADR-0205 covers native declarations/conversions, retroactive typed witnesses, paired is/as, one-time shallow copies and persistent instance mutation; its bounded core is implemented. Broader generic/ref, typed-nil, storage, separate-compilation and Go call-copy mappings still need independent proof. ADR-0206 is Withdrawn, not an acceptance gate. No public `GoInterface` or universal tag layout is mandated. |
 | CLR and separate-library boundary | Specify explicit conversion, wrapper identity, round trips, public ABI, package privacy and cross-unit type evidence before exposing interface values or distributing package assemblies. Unknown imported types stay blocked; ordinary BCL interop must not change. |
 | Maps and control effects | Design readable eager defer, direct recovery, panic payloads, map behavior and iterator nonlocal control flow. Evaluate reusable language support separately from Go-specific policy. Minimal internal fault transport and named results do not complete these contracts. |
 | Performance budgets | Carry the approved prerequisite control-relative threshold and integrated #4511/#4512 allocation ceilings forward, then approve representative M2-M5 profile budgets. The current spike does not approve universal application limits. |
-| Fixed value arrays | Accepted ADR-0210 section 9 selects SDK-owned values for lengths 0-32, explicit CLR copying bridges, retained fixed views and CLR-comparer equality. The maintainer approved all four concrete choices; F1-F4 define the ABI/import, lowering, location and rollout slices. Implementation/certification, release and separate N-1 pin movement precede source adoption. Go equality, named identity, pointers and audio remain separate proof gates. Approval does not change existing `[N]T` lowering, allocation inference or ADR-0190. |
+| Fixed value arrays | Accepted ADR-0210 section 9 selects SDK-owned values for lengths 0-32, explicit CLR copying bridges, retained fixed views and CLR-comparer equality. F1 ABI/import support and the F2a typed CLR-copy foundation are implemented. Remaining F2 value lowering, F3 locations, F4 rollout and final certification, release and source-adoption gates precede default source use. Go equality, named identity, pointers and audio remain separate proof gates. Existing `[N]T` lowering, allocation inference and ADR-0190 are unchanged. |
 | Numeric/index/evaluation ergonomics | Prove concrete-width operations and native nullable slices first. If exact checks obscure the algorithm, design additive reusable operations with explicit semantics; no universal Go integer/index wrapper or revived `make`. |
 | Concurrency closure | Preserve section 6.3's native basis and launch/lifetime/failure rationale. Map suspension across functions, delegates, interfaces and callbacks, plus channel/select/memory behavior. Propose additive capability changes only for demonstrated gaps; no new scheduler is implied. |
 | Platform/dependency rollout | Approve each third-party closure, native ABI and redistribution scope, then record measured operational budgets and platform oracle availability. No estimate in this ADR substitutes for that audit. |

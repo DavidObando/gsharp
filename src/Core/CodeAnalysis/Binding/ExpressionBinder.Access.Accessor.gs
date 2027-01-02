@@ -2886,6 +2886,12 @@ internal partial class ExpressionBinder {
             case ne is NameExpressionSyntax {
                 let memberName = ne.IdentifierToken.ValueText
                 if enumSymbol.TryGetMember(memberName, out var member) {
+                    if binderCtx.ReportIncompatibleCoreUse?(
+                        qualifierSyntax?.Location ?? ne.Location,
+                        enumSymbol
+                    ) == true {
+                        return BoundErrorExpression(ne)
+                    }
                     // Issue #188 / #175: every read of an `@Obsolete` enum
                     // member surfaces GS0204 at the member-identifier
                     // location (e.g. `Color.Red`).

@@ -8,6 +8,8 @@ import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import System
 import System.Linq
 import Xunit
@@ -18,6 +20,49 @@ import Xunit
 /// (cref:TranslationDiagnostic) (mirroring the existing
 /// `protected internal` mapping at `MapVisibility`).
 open class Issue1741SilentDivergenceTests {
+    @Fact
+    func ProtectedInternalVirtualMethodReportsCrossAssemblyOverrideLoss() {
+        const baseSource = `public abstract class Service {
+    protected internal virtual int M() => 1;
+    protected internal virtual int P => 2;
+    protected internal virtual int this[int i] => i;
+}`
+        const derivedSource = `public sealed class Client : Service {
+    protected override int M() => 3;
+    protected override int P => 4;
+    protected override int this[int i] => i + 1;
+}`
+        let (_, baseContext) = Translate(baseSource)
+        Assert.DoesNotContain(baseContext.Diagnostics, (d TranslationDiagnostic) -> d.IsUnsupported)
+        let lib = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("Library.cs", baseSource)},
+            assemblyName: "Library7046"
+        )
+        let app = CSharpProjectLoader.LoadInMemory(
+            [](string, string){("Client.cs", derivedSource)},
+            CSharpProjectLoader.RuntimeReferences().Append(lib.Compilation.ToMetadataReference()).ToArray(),
+            assemblyName: "Client7046"
+        )
+        Assert.True(app.BoundWithoutErrors)
+        let doc = Assert.Single(app.Documents)
+        let context = TranslationContext(
+            app.Compilation,
+            doc.SemanticModel,
+            doc.FilePath,
+            repositoryCompilations: []CSharpCompilation{app.Compilation, lib.Compilation}
+        )
+        CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        let diagnostics = context
+            .Diagnostics
+            .Where((d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PROTECTED-INTERNAL-OVERRIDE")
+            .ToArray()
+        Assert.Equal(
+            []int32{1, 2, 3},
+            diagnostics.Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line).ToArray()
+        )
+        Assert.All(diagnostics, (d TranslationDiagnostic) -> Assert.True(d.IsUnsupported))
+    }
+
     /// An accessor-level accessibility modifier (`{ get; private set; }`)
     /// must remain on the translated accessor.
     @Fact

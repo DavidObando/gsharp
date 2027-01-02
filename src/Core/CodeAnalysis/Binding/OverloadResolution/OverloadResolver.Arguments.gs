@@ -1615,7 +1615,7 @@ internal partial class OverloadResolver {
         internal func PackOrPassThroughVariadicArguments(
             conversions ConversionClassifier,
             diagnostics DiagnosticBag,
-            callSyntax SyntaxNode,
+            callSyntax SyntaxNode?,
             boundArguments ImmutableArray[BoundExpression],
             fixedCount int32,
             carrierType TypeSymbol,
@@ -1900,7 +1900,7 @@ internal partial class OverloadResolver {
             }
         }
 
-        private func PreserveMappedArgumentEvaluationOrder(
+        internal func PreserveMappedArgumentEvaluationOrder(
             parameterOrderedArguments ImmutableArray[BoundExpression],
             sourceToParameterMapping ImmutableArray[int32],
             parameterOffset int32 = 0

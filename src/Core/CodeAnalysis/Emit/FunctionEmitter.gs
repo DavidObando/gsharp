@@ -300,7 +300,8 @@ internal class FunctionEmitter {
         body BoundBlockStatement,
         isEntryPoint bool,
         isSynthesizedEntryPointStub bool = false,
-        isInterfaceImplementation bool = false
+        isInterfaceImplementation bool = false,
+        obliviousPropertyGetter bool? = nil
     ) MethodDefinitionHandle {
         using let _ = this.remaps.PushLambdaMethodRemap(function)
         // ADR-0086 / issue #727 + ADR-0092 / issue #758: P/Invoke functions
@@ -355,7 +356,8 @@ internal class FunctionEmitter {
             bodySelection.AsyncPlan,
             bodySelection.RuntimeAsyncPlan,
             isEntryPoint,
-            isSynthesizedEntryPointStub
+            isSynthesizedEntryPointStub,
+            obliviousPropertyGetter
         )
         let handle = this.EmitMethodDefinition(
             function,
@@ -760,7 +762,8 @@ internal class FunctionEmitter {
         asyncPlan AsyncStateMachinePlan?,
         runtimeAsyncPlan RuntimeAsyncMethodPlan?,
         isEntryPoint bool,
-        isSynthesizedEntryPointStub bool
+        isSynthesizedEntryPointStub bool,
+        obliviousPropertyGetter bool?
     ) FunctionParameterMetadata {
         // Issue #170 / ADR-0047 §3: emit a Parameter row per source parameter
         // so we can attach a CustomAttribute to each one. The first emitted
@@ -806,7 +809,7 @@ internal class FunctionEmitter {
         // Pick a method-level NullableContextAttribute the way Roslyn does
         // (see MethodNullabilityPlan): the most compact metadata shape C#
         // emits for the same source.
-        let nullability = if runtimeAsyncPlan != nil && !isSynthesizedEntryPointStub {
+        let signatureNullability = if runtimeAsyncPlan != nil && !isSynthesizedEntryPointStub {
             MethodNullabilityPlan.ForParameters(
                 this.outer.GetAsyncReturnNullableFlags(runtimeAsyncPlan),
                 rowParameters,
@@ -821,6 +824,7 @@ internal class FunctionEmitter {
                 function.TypeParameters
             )
         }
+        let nullability = signatureNullability.WithObliviousPropertyValue(obliviousPropertyGetter)
         // ADR-0172 Phase B: a tuple-typed return with declared element names
         // also needs the sequence-0 Param row to carry
         // [TupleElementNamesAttribute]. The flattened array for an async
@@ -870,13 +874,7 @@ internal class FunctionEmitter {
             // non-array collection carrier (`...List[T]`,
             // `...ReadOnlySpan[T]`, …) instead stamps C#13's
             // [ParamCollectionAttribute], matching `params X<T>`.
-            if p.IsVariadic {
-                if VariadicCarriers.GetCarrierKind(p.Type) == VariadicCarriers.CarrierKind.Array {
-                    this.outer.customAttrEncoder.EmitParamArrayAttributeOnParameter(paramHandle)
-                } else {
-                    this.outer.customAttrEncoder.EmitParamCollectionAttributeOnParameter(paramHandle)
-                }
-            }
+            this.outer.customAttrEncoder.EmitVariadicParameterAttribute(paramHandle, p)
             paramHandles.Add((p, paramHandle))
         }
         return FunctionParameterMetadata(firstParamHandle, returnParamHandle, paramHandles, nullability)
@@ -1228,7 +1226,7 @@ internal class FunctionEmitter {
         // the function's parameter list.
         let stringParamIndices = List[int32]()
         for var i = 0; i < function.Parameters.Length; i++ {
-            if function.Parameters[i].Type == TypeSymbol.String {
+            if pInvoke.UsesGeneratedStringMarshalling(function.Parameters[i].Type) {
                 stringParamIndices.Add(i)
             }
         }
@@ -1350,7 +1348,7 @@ internal class FunctionEmitter {
         BlobEncoder(innerSigBlob).MethodSignature(isInstanceMethod: false).Parameters(
             function.Parameters.Length,
             (r ReturnTypeEncoder) -> {
-                if function.Type == TypeSymbol.String {
+                if pInvoke.UsesGeneratedStringMarshalling(function.Type) {
                     // ADR-0092 §2 — a `string` return is marshalled by the
                     // outer stub. The PreserveSig/blittable inner returns the
                     // raw native pointer as IntPtr (symmetric to the IntPtr
@@ -1364,7 +1362,7 @@ internal class FunctionEmitter {
             (ps ParametersEncoder) -> {
                 for p in function.Parameters {
                     let slot = ps.AddParameter().Type(isByRef: p.RefKind != RefKind.None)
-                    if p.Type == TypeSymbol.String {
+                    if pInvoke.UsesGeneratedStringMarshalling(p.Type) {
                         // Marshal-as-IntPtr — the blittable form the
                         // outer stub passes after explicit marshalling.
                         slot.IntPtr()
@@ -1483,13 +1481,12 @@ internal class FunctionEmitter {
         // null / IntPtr.Zero respectively, so the stub does not need null
         // guards.
         let marshalType = typeof(Marshal)
-        let isUtf16 = Invariant
-            .Required(
-                function.PInvokeMetadata,
-                "a LibraryImport function has P/Invoke metadata",
-                expression: "function.PInvokeMetadata"
-            )
-            .StringMarshalling == StringMarshalling.Utf16
+        let metadata = Invariant.Required(
+            function.PInvokeMetadata,
+            "a LibraryImport function has P/Invoke metadata",
+            expression: "function.PInvokeMetadata"
+        )
+        let isUtf16 = metadata.StringMarshalling == StringMarshalling.Utf16
         var convertRef = default(MemberReferenceHandle)
         var freeRef = default(MemberReferenceHandle)
         if stringParamIndices.Count > 0 {
@@ -1507,7 +1504,7 @@ internal class FunctionEmitter {
         // returned native buffer is NON-OWNING (the native side owns it, e.g.
         // `getenv`), so the stub never frees it — see the ADR-0092
         // return-marshalling table.
-        let returnIsString = function.Type == TypeSymbol.String
+        let returnIsString = metadata.UsesGeneratedStringMarshalling(function.Type)
         var ptrToStringRef = default(MemberReferenceHandle)
         if returnIsString {
             let ptrToStringName = if isUtf16 { "PtrToStringUni" } else { "PtrToStringUTF8" }

@@ -575,10 +575,18 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// supported marshalling table (ADR-0086 §2 / issue #727).
     /// @param location The offending type-clause location.
     /// @param typeName The display name of the unsupported type.
-    func ReportPInvokeUnsupportedMarshallingType(location TextLocation, typeName string) -> Report(
+    func ReportPInvokeUnsupportedMarshallingType(location TextLocation, typeName string) ->
+    ReportPInvokeUnsupportedMarshallingType(location, typeName, runtimeMarshallingDisabled: false)
+
+    internal func ReportPInvokeUnsupportedMarshallingType(
+        location TextLocation,
+        typeName string,
+        runtimeMarshallingDisabled bool
+    ) -> Report(
         location,
         DiagnosticDescriptors.PInvokeUnsupportedMarshallingType,
-        typeName
+        typeName,
+        if runtimeMarshallingDisabled { " with DisableRuntimeMarshalling" } else { " in v1" }
     )
 
     /// Reports GS0324 when a function carries `@DllImport` but also has a
@@ -742,11 +750,21 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// `Explicit`) and ensure every field has a blittable type.
     /// @param location The offending type-clause location.
     /// @param typeName The display name of the offending type.
-    func ReportPInvokeNonBlittableType(location TextLocation, typeName string) -> Report(
+    func ReportPInvokeNonBlittableType(location TextLocation, typeName string) ->
+    ReportPInvokeNonBlittableType(location, typeName, "use a blittable Sequential or Explicit layout")
+
+    internal func ReportPInvokeNonBlittableType(location TextLocation, typeName string, reason string) -> Report(
         location,
         DiagnosticDescriptors.PInvokeNonBlittableType,
-        typeName
+        typeName,
+        reason
     )
+
+    internal func ReportPInvokeIgnoredFieldMarshalAs(
+        location TextLocation,
+        typeName string,
+        fieldName string
+    ) -> Report(location, DiagnosticDescriptors.PInvokeIgnoredFieldMarshalAs, typeName, fieldName)
 
     /// ADR-0093 / issue #759: GS0350 — the integer argument of
     /// `@FieldOffset(N)` is not a non-negative `int32` constant.
@@ -805,7 +823,28 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         parameterName string,
         pointeeTypeName string
-    ) -> Report(location, DiagnosticDescriptors.PInvokeNonBlittableByRefPointee, parameterName, pointeeTypeName)
+    ) -> ReportPInvokeNonBlittableByRefPointee(
+        location,
+        parameterName,
+        pointeeTypeName,
+        runtimeMarshallingDisabled: false
+    )
+
+    internal func ReportPInvokeNonBlittableByRefPointee(
+        location TextLocation,
+        parameterName string,
+        pointeeTypeName string,
+        runtimeMarshallingDisabled bool
+    ) -> Report(
+        location,
+        DiagnosticDescriptors.PInvokeNonBlittableByRefPointee,
+        parameterName,
+        if runtimeMarshallingDisabled {
+            "is not permitted with DisableRuntimeMarshalling."
+        } else {
+            "requires a blittable pointee; '$pointeeTypeName' is not blittable. Use a blittable primitive (e.g. 'int32', 'int64', 'nint'), or a struct annotated with '@StructLayout(LayoutKind.Sequential)'."
+        }
+    )
 
     /// ADR-0095 / issue #761: GS0353 — a delegate-typed parameter on a
     /// P/Invoke declaration is missing the
