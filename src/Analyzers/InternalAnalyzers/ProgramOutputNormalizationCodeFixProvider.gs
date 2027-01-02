@@ -6,13 +6,15 @@ package GSharp.InternalAnalyzers
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.CodeFixes
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Collections.Immutable
 import System.Linq
 
 /// Fixes GSA0011: wraps the program output in `ProgramOutput.Text(...)`
-/// where the file is in or imports `GSharp.Tests` and the compilation has
-/// that helper, and appends `.ReplaceLineEndings("\n")` otherwise.
+/// where the file is in or imports `GSharp.Tests`, and in the qualified
+/// `GSharp.Tests.ProgramOutput.Text(...)` otherwise. A compilation without
+/// that helper gets no fix: its project has to link the helper first.
 @GSharpCodeFixProvider
 class ProgramOutputNormalizationCodeFixProvider : GSharpCodeFixProvider {
     const EquivalenceKey string = "GSA0011.NormalizeProgramOutput"
@@ -35,27 +37,44 @@ class ProgramOutputNormalizationCodeFixProvider : GSharpCodeFixProvider {
         if output == nil {
             return
         }
-        let helperInScope = SeesHelperPackage(context.Tree.Root) &&
-            !context.SemanticModel.LookupSymbols(span.Start, "ProgramOutput", context.CancellationToken).IsEmpty
+        let helperType = context.Compilation.GetTypeByMetadataName(
+            HelperPackage + "." + HelperName,
+            context.CancellationToken
+        )
+        if helperType == nil || !helperType.GetMembers().Any((m Symbol) -> m.Name == "Text") {
+            return
+        }
+        let helper = if SeesHelperPackage(context.Tree.Root) && ShortNameIsHelper(context, span.Start) {
+            "ProgramOutput.Text"
+        } else {
+            HelperPackage + ".ProgramOutput.Text"
+        }
         context.RegisterFix(
-            if helperInScope { "Wrap in ProgramOutput.Text(...)" } else { "Append .ReplaceLineEndings(\"\\n\")" },
+            "Wrap in $helper(...)",
             EquivalenceKey,
             Applicability.MachineApplicable,
             func(editor SyntaxEditor) {
-                let text = editor.OriginalText(output)
-                if helperInScope {
-                    editor.ReplaceNode(output, "ProgramOutput.Text($text)")
-                } else if output is NameExpressionSyntax || output is AccessorExpressionSyntax {
-                    editor.ReplaceNode(output, text + ".ReplaceLineEndings(\"\\n\")")
-                } else {
-                    editor.ReplaceNode(output, "($text).ReplaceLineEndings(\"\\n\")")
-                }
+                editor.ReplaceNode(output, "$helper(${editor.OriginalText(output)})")
             }
         )
     }
 
     shared {
         private const HelperPackage string = "GSharp.Tests"
+
+        private const HelperName string = "ProgramOutput"
+
+        /// Whether `ProgramOutput` at [`position`](paramref) is a type, not a local, a member or an alias of
+        /// another type, and no other package declares a type of that name. The qualified name is right in every other case.
+        private func ShortNameIsHelper(context CodeFixContext, position int32) bool {
+            let visible = context.SemanticModel.LookupSymbols(position, HelperName, context.CancellationToken)
+            let globals = context.Compilation.GlobalScope
+            return visible.All((s Symbol) -> s is TypeSymbol && s.ContainingType == nil && s.Name == HelperName) &&
+                globals.Structs.Count((s StructSymbol) -> s.Name == HelperName) == 1 &&
+                !globals.Interfaces.Any((s InterfaceSymbol) -> s.Name == HelperName) &&
+                !globals.Enums.Any((s EnumSymbol) -> s.Name == HelperName) &&
+                !globals.Delegates.Any((s DelegateTypeSymbol) -> s.Name == HelperName)
+        }
 
         /// Whether the file is in, or imports, `ProgramOutput`'s package.
         private func SeesHelperPackage(root CompilationUnitSyntax) bool {

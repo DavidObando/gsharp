@@ -183,9 +183,11 @@ namespace Cs2GsAnalyzerRefTestGenerators
 }
 `
             let tree = CSharpSyntaxTree.ParseText(Source, CSharpParseOptions(LanguageVersion.Latest))
-            let references = RuntimeReferencePaths()
-                .Select((p string) -> cast[MetadataReference](MetadataReference.CreateFromFile(p)))
-                .ToList()
+            let references = HostRuntime.MetadataReferences(
+                typeof(IIncrementalGenerator).Assembly.Location,
+                typeof(CSharpSyntaxTree).Assembly.Location,
+                typeof(ClassDeclarationSyntax).Assembly.Location
+            )
             let compilation = CSharpCompilation.Create(
                 "Cs2GsAnalyzerRefTestGenerators",
                 []SyntaxTree{tree},
@@ -208,14 +210,6 @@ namespace Cs2GsAnalyzerRefTestGenerators
             }
             return path
         }
-
-        private func RuntimeReferencePaths() []string -> HostRuntime
-            .Assemblies()
-            .Append(typeof(IIncrementalGenerator).Assembly.Location)
-            .Append(typeof(CSharpSyntaxTree).Assembly.Location)
-            .Append(typeof(ClassDeclarationSyntax).Assembly.Location)
-            .Distinct()
-            .ToArray()
     }
 
     shared {

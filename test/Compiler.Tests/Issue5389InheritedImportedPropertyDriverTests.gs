@@ -571,20 +571,9 @@ namespace Admission5262 {
         }
 
         private func Verify(directory string, target string, references []string) {
-            let arguments = List[string]{
-                "tool",
-                "run",
-                "ilverify",
-                "--",
-                Path.Combine(directory, target),
-                "-s",
-                "System.Private.CoreLib"
-            }
-            for reference in references {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = Run(directory, arguments)
+            using let command = IlVerifyCommand(Path.Combine(directory, target), references)
+            File.WriteAllLines(Path.Combine(directory, target + ".ilverify"), command.Arguments)
+            let result = Run(directory, command.DotnetArguments)
             Assert.True(result.Code == 0, Encoding.UTF8.GetString(result.Output) + result.Error)
             Assert.Empty(result.Error)
         }

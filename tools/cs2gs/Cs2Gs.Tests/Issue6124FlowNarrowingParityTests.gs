@@ -72,7 +72,7 @@ public class Probe {
                 Assert.Contains("sourceType!!.Length", printed, StringComparison.Ordinal)
             },
             verifyAssembly: (assembly string) -> {
-                Issue5585ReadonlyNullArgumentTests.VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
             },
             expectedOutput: "True|False|True|True|False|True"
         )
@@ -250,7 +250,7 @@ public class Probe {
                 Assert.DoesNotContain("!!", printed, StringComparison.Ordinal)
             },
             verifyAssembly: (assembly string) -> {
-                Issue5585ReadonlyNullArgumentTests.VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
             },
             expectedOutput: "True|True|True|True|True|True|True|True|True|True|True|True|True|True|True|True"
         )
@@ -309,7 +309,7 @@ public class Probe {
                 Assert.Contains("this.entryType!!.Length", printed, StringComparison.Ordinal)
             },
             verifyAssembly: (assembly string) -> {
-                Issue5585ReadonlyNullArgumentTests.VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
             },
             expectedOutput: "True|False|True|0"
         )
@@ -392,7 +392,7 @@ public class Probe {
                 Assert.DoesNotContain("!!", printed, StringComparison.Ordinal)
             },
             verifyAssembly: (assembly string) -> {
-                Issue5585ReadonlyNullArgumentTests.VerifyStrictIL(assembly)
+                StrictIlVerifier.Verify(assembly)
             },
             expectedOutput: "True|3|True|3|3|3"
         )

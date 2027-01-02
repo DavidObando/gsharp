@@ -10,3 +10,4 @@ GSA0008 | GSharp.InternalAnalyzers | Warning | Query nullability through TypeSym
 GSA0009 | GSharp.InternalAnalyzers | Warning | Route translator nullability reads and decisions through NullabilityImportAdapter
 GSA0010 | GSharp.InternalAnalyzers | Warning | Route translator type reads through EffectiveTypeResolver or audited raw-type escape hatches
 GSA0011 | GSharp.InternalAnalyzers | Warning | Normalize program output before comparing it with a newline literal
+GSA0012 | GSharp.InternalAnalyzers | Warning | Write newlines in the text of tests as '\n'

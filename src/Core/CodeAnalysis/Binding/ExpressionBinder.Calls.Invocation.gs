@@ -633,6 +633,7 @@ internal partial class ExpressionBinder {
                 }
             }
         }
+        let callableOwner TypeSymbol = BoundingClassOf(receiver) ?? receiver.Type
         let extensionCandidates = $scope.TryLookupExtensionFunctions(receiver.Type, methodName)
         let hasUserExtensions = !extensionCandidates.IsDefaultOrEmpty
         let hasAnyExtensions = hasUserExtensions ||
@@ -686,10 +687,10 @@ internal partial class ExpressionBinder {
             }
             if !allowMixedInStorage &&
                 ce.TypeArgumentList == nil &&
-                (receiver.Type is StructSymbol || receiver.Type is InterfaceSymbol) {
+                (callableOwner is StructSymbol || callableOwner is InterfaceSymbol) {
                 if TryResolveDeferredLambdaTargetFromCallableMember(
                     receiver,
-                    receiver.Type,
+                    callableOwner,
                     methodName,
                     ce,
                     boundArgsImmutable,
@@ -817,8 +818,8 @@ internal partial class ExpressionBinder {
             }
         }
         if deferredIndices.Count > 0 && instanceCandidates.IsDefaultOrEmpty && !hasAnyExtensions {
-            let receiverStruct = receiver.Type as StructSymbol
-            if (receiverStruct != nil || receiver.Type is InterfaceSymbol) &&
+            let receiverStruct = callableOwner as StructSymbol
+            if (receiverStruct != nil || callableOwner is InterfaceSymbol) &&
                 (
                     (
                         receiverStruct != nil &&
@@ -827,13 +828,26 @@ internal partial class ExpressionBinder {
                                 .Any((current StructSymbol) -> current.TryGetField(methodName, out _))
                     ) ||
                         (
-                            TypeMemberModel.TryGetPropertyWithOwner(receiver.Type, methodName, out var prop, out _) &&
+                            TypeMemberModel.TryGetPropertyWithOwner(callableOwner, methodName, out var prop, out _) &&
                                 prop != nil &&
                                 prop.HasGetter
                         )
                 ) {
                 deferredIndices.Clear()
             }
+        }
+    }
+
+    /// Gets the source class that bounds the type parameter of a receiver. Its callable members and its imported
+    /// base keep the order that they have for a receiver of the class itself.
+    /// @param receiver The bound receiver, or `nil`.
+    /// @returns The class, or `nil` when the receiver has another type or can be `nil`.
+    private func BoundingClassOf(receiver BoundExpression?) StructSymbol? {
+        return if receiver?.Type is TypeParameterSymbol bounded &&
+            HasProvenNonNullTypeParameterReceiver(receiver, bounded) {
+            bounded.UnwrappedClassConstraintStruct
+        } else {
+            nil
         }
     }
 
@@ -4609,7 +4623,7 @@ internal partial class ExpressionBinder {
             (
                 recvType is TypeParameterSymbol tpRecv &&
                     HasProvenNonNullTypeParameterReceiver(receiver, tpRecv) &&
-                    (tpRecv.InterfaceConstraint != nil || tpRecv.ClassConstraint is StructSymbol)
+                    (tpRecv.InterfaceConstraint != nil || tpRecv.UnwrappedClassConstraintStruct != nil)
             ) {
             var instanceMethods = MemberLookup.CollectSourceInstanceMethods(recvType, methodName)
             if recvType is InterfaceSymbol ifaceRecv && IsInsideSameInterface(ifaceRecv.Definition ?? ifaceRecv) {
@@ -5527,8 +5541,7 @@ internal partial class ExpressionBinder {
             if receiver != nil &&
                 receiver.Type is TypeParameterSymbol tpClassRecv &&
                 HasProvenNonNullTypeParameterReceiver(receiver, tpClassRecv) {
-                let tpClassConstraint StructSymbol? = tpClassRecv.ClassConstraint as StructSymbol
-                if tpClassConstraint != nil {
+                if tpClassRecv.UnwrappedClassConstraintStruct != nil {
                     let tpClassOverloads = MemberLookup.CollectSourceInstanceMethods(tpClassRecv, methodName)
                     if tpClassOverloads.Length > 0 &&
                         TryBindSourceInstanceOverloads(
@@ -5616,13 +5629,14 @@ internal partial class ExpressionBinder {
                     return defaultIfaceCallResult
                 }
             }
+            let boundClass = BoundingClassOf(receiver)
             // Issues #527, #2925, and #3523: source struct/class and interface
             // callable members are invokable before their CLR types exist.
             if receiver != nil &&
-                (receiver.Type is StructSymbol or InterfaceSymbol) &&
+                (boundClass != nil || receiver.Type is StructSymbol or InterfaceSymbol) &&
                 TryBindUserCallableMemberInvocation(
                     receiver,
-                    receiver.Type,
+                    boundClass ?? receiver.Type,
                     methodName,
                     arguments,
                     ce,
@@ -5727,6 +5741,22 @@ internal partial class ExpressionBinder {
                 ) {
                     return inheritedDelegateCall
                 }
+            }
+            if boundClass != nil &&
+                TryBindImportedInterfaceOrConstraintCall(
+                    receiver!!,
+                    receiver!!.Type as TypeParameterSymbol,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    out var boundBaseCall,
+                    explicitTypeArgs: explicitTypeArgs,
+                    typeArgSymbols: typeArgSymbols,
+                    hasUnresolvedTypeArguments: hasUnresolvedTypeArguments,
+                    boundClass: boundClass
+                ) {
+                return boundBaseCall
             }
             // Issue #1218: an enum value is a CLR value type whose base chain is
             // System.Enum -> System.ValueType -> System.Object. Its inherited
@@ -8375,10 +8405,11 @@ internal partial class ExpressionBinder {
                     Diagnostics.TruncateTo(diagnosticMark)
                 }
             }
-            if (underlyingType is StructSymbol || underlyingType is InterfaceSymbol) &&
+            let boundClass = (underlyingType as TypeParameterSymbol)?.UnwrappedClassConstraintStruct
+            if (boundClass != nil || underlyingType is StructSymbol || underlyingType is InterfaceSymbol) &&
                 TryBindUserCallableMemberInvocation(
                     narrowedReceiver,
-                    underlyingType,
+                    boundClass ?? underlyingType,
                     methodName,
                     arguments,
                     ce,
@@ -8425,6 +8456,21 @@ internal partial class ExpressionBinder {
                         IsFamilyAccessibleClrMember(inheritedBaseClr, receiver)
                 ) {
                 return Succeeded(inheritedCall)
+            }
+            if boundClass != nil &&
+                TryBindImportedInterfaceOrConstraintCall(
+                    narrowedReceiver,
+                    underlyingType as TypeParameterSymbol,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    out var boundBaseCall,
+                    explicitTypeArgs: explicitTypeArgs,
+                    typeArgSymbols: typeArgSymbols,
+                    boundClass: boundClass
+                ) {
+                return Succeeded(boundBaseCall)
             }
             if underlyingType is EnumSymbol &&
                 TryBindInheritedClrInstanceCall(
@@ -9026,7 +9072,7 @@ internal partial class ExpressionBinder {
         }
         if receiverType is TypeParameterSymbol tp {
             if MemberLookupHandleQueries.TryGetReflectionType(
-                tp.ClrInterfaceConstraint ?? tp.ClassConstraint,
+                tp.ClrInterfaceConstraint ?? tp.ImportedClassConstraint,
                 $scope.References,
                 out var constraintClr,
                 allowSymbolicErasure: true

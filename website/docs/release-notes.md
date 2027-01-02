@@ -10,11 +10,53 @@ G# is pre-1.0 and evolving rapidly. Each release below summarizes the user-facin
 
 ## Reading these notes
 
-The published **0.6** documentation snapshot and all current installation/download examples target **0.6.385**. Older **0.4** and **0.3** snapshots retain their own commands. Select **Next** only for development features.
+The published **0.7** documentation snapshot and all current installation/download examples target **0.7.78**. Older **0.4** and **0.3** snapshots retain their own commands. Select **Next** only for development features.
 
 ## Unreleased
 
 In-development changes on `main` are tracked directly through [merged pull requests](https://github.com/DavidObando/gsharp/pulls?q=is%3Apr+is%3Amerged) and [GitHub Releases](https://github.com/DavidObando/gsharp/releases). Editorial highlights for each release are generated automatically when a tag is published.
+
+## 0.7.78 (January 2, 2027)
+
+This snapshot is grounded in [`v0.7.78`](https://github.com/DavidObando/gsharp/releases/tag/v0.7.78), commit `5dc34fa294a939465e5a90687bd90c52d87546ab`, published January 2, 2027 at 04:58:01 UTC.
+
+### Breaking changes
+
+- Emit oblivious property metadata without changing source types
+- Preserve nominal array and constructor selection
+- Use accessor nullable context for imported index parameters
+- Keep symbolic generic arguments in expression-tree lambda probes
+- Preserve return-only borrows through out parameters
+- Reject temporary struct setters and warn on let receiver mutations
+- Apply typed nil capture effects throughout loops
+- Check inferred nullable receivers in disabled files
+- Prefer compatible stored delegates over object in imported overloads
+- Preserve guarded query and local list result types in cs2gs
+- Reject writes through copied nullable struct receivers
+- Fix awaited coalescing and constructor, event, and delegate interop
+- fix: prefer Task for nil results in imported async overloads
+- Prefer reusable stored delegates with closed framework arguments
+- Keep compound indexer writes through by-value parameters
+- Check arithmetic at the result width of small integers
+- Preserve C# receiver, getter, and explicit conversion semantics
+- Preserve conditional out joins and diagnose nested quoted delegates
+- Preserve anonymous identity and qualified delegate migration
+- feat(interop): support verified formatted aggregate marshalling
+- Reject incompatible core library references at use sites
+- Preserve struct reads, enum behavior, and quoted conversions in cs2gs
+
+### Highlights
+
+- perf(gsgen): skip invocation witnesses for audited generators
+- Avoid a crash in imported generic nil-lambda probes
+- Reject borrows of implicit in temporaries outside their blocks
+- Emit verifiable IL for nil coalescing into tuples
+- Fix argument binding and out assignment in imported base constructors
+- fix: support enum and explicitly marshalled object P/Invoke signatures
+- fix(gsgen): preserve constructed types in typeof attribute arguments
+- fix: reject P/Invoke conversions with runtime marshalling disabled
+
+Full categorized changelog: [GitHub Release `v0.7.78`](https://github.com/DavidObando/gsharp/releases/tag/v0.7.78).
 
 ## 0.6.385 (December 31, 2026)
 

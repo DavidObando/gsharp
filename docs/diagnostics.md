@@ -447,7 +447,7 @@ Issue #1655: the IDs below used to collide with earlier, unrelated diagnostics (
 | GS0423 | Error | Type does not implement a usable `GetEnumerator()` method and cannot be iterated with `for ... in`. | `for x in 42 { }` where `42`'s type has no usable `GetEnumerator()`. Previously misfiled under GS0268. |
 | GS0424 | Error | A ref-kind modifier (`ref`/`out`/`in`) is not legal on a primary-constructor parameter. | `class Vec(ref x int32) { }` — primary-constructor parameters materialize fields, and the CLR cannot store a managed pointer in a field. Previously misfiled under GS0241. |
 
-### Pointer / by-ref diagnostics (GS9001–GS9011)
+### Pointer / by-ref diagnostics (GS9001–GS9012)
 
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
@@ -489,6 +489,7 @@ Issue #1655: the IDs below used to collide with earlier, unrelated diagnostics (
 | GS9009 | Error | Readonly storage cannot be passed to a writable `ref` or `out` parameter. | An imported `ref`/`out` parameter receives the readonly address `in view`. |
 | GS9010 | Error | A `ref`/`out`/`in` parameter of the enclosing function cannot be captured by a closure because the closure may outlive the caller's argument. | `func Foo(ref x int32) { let Bad = func(a int32) int32 { x = x + 1; return a } }` — `Bad` captures the `ref` parameter `x`. |
 | GS9011 | Error | A `ref`/`var ref` LOCAL alias of the enclosing function cannot be captured by a closure because the closure may outlive the storage it aliases. | `func Foo() { var arr = []int32{1}; var ref alias = arr[0]; var f = func() { alias = alias + 1 } }` — `f` captures the ref-alias local `alias`. |
+| GS9012 | Error | A closure in a struct method changes the struct, but it works on a copy of `this`, so the change is lost. | `let f = () -> { n += 1 }` inside a struct method |
 
 ### Reference closure diagnostics (GS9100)
 
@@ -1165,8 +1166,8 @@ ADR-0086 / issue #727 introduces `@DllImport`-annotated function declarations wh
 | GS0322 | Error | `@DllImport` requires a non-empty library name as its first positional argument. | `@DllImport func F() int32;` — missing the library name. |
 | GS0323 | Error | P/Invoke parameter or return type `{type}` is not in the supported marshalling table. | `@DllImport("libc") func F(o Object) int32;` — `Object` needs an explicit supported runtime-marshalling descriptor. |
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
-| GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
-| GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
+| GS0325 | Error | Function `{name}` has no body; only functions annotated with `@DllImport`, `@LibraryImport`, or `@UnsafeAccessor` may use a `;` body marker. | `func F() int32;` with none of these attributes. |
+| GS0326 | Error | `@DllImport`, `@LibraryImport`, or `@UnsafeAccessor` (the attribute actually used) is not supported on this function shape (`{reason}`). For `@UnsafeAccessor` the function must be static, non-async, body-less, not an interface member, and not also a P/Invoke. | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
 | GS0327 | Error | `@DllImport` or `@StructLayout` `CharSet` value `{value}` is not recognised; valid values are `CharSet.Ansi`, `CharSet.Unicode`, `CharSet.Auto`, and `CharSet.None`. | `@DllImport("libc", CharSet: "Utf8")`. |
 | GS0328 | Error | `@DllImport` `CallingConvention` value `{value}` is not recognised; valid values are `CallingConvention.Winapi`, `Cdecl`, `StdCall`, `ThisCall`, and `FastCall`. | `@DllImport("libc", CallingConvention: "MyCall")`. |
 | GS0329 | Error | `@DllImport` `EntryPoint` must be a non-empty string. | `@DllImport("libc", EntryPoint: "")`. |

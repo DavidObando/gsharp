@@ -735,7 +735,7 @@ open class IlVerifierTests {
             Assert.NotEqual(outPath, assemblyPath)
             IlVerifier.VerifyCore(
                 "dotnet",
-                IlVerifier.DotnetToolRunArguments,
+                IlVerifyCommand.LocalTool,
                 assemblyPath,
                 []string{typeof(object).Assembly.Location},
                 ignoredErrorCodes: nil,
@@ -768,7 +768,7 @@ open class IlVerifierTests {
             Assert.True(references.Sum((path string) -> path.Length) > CommandLineLimit)
             IlVerifier.VerifyCore(
                 "dotnet",
-                IlVerifier.DotnetToolRunArguments,
+                IlVerifyCommand.LocalTool,
                 assembly,
                 references,
                 ignoredErrorCodes: nil,
@@ -1052,10 +1052,10 @@ public static class Holder
     }
 
     @Fact
-    func TryProbe_LargeStdoutAndStderr_DrainsBothPipes() {
+    func ProbeFailure_LargeStdoutAndStderr_DrainsBothPipes() {
         const OutputLength = 128 * 1024
-        Assert.True(
-            IlVerifier.TryProbe(
+        Assert.Null(
+            IlVerifier.ProbeFailure(
                 CreateChildProcess(
                     "[Console]::Out.Write('o' * $OutputLength); [Console]::Error.Write('e' * $OutputLength)",
                     "awk 'BEGIN { for (i = 0; i < $OutputLength; i++) printf \"o\" }'; " +
@@ -1064,6 +1064,24 @@ public static class Holder
                 timeoutMilliseconds: 10_000
             )
         )
+    }
+
+    @Fact
+    func ProbeFailure_GivesTheExitCodeAndTheOutput() {
+        let failure = IlVerifier.ProbeFailure(
+            CreateChildProcess(
+                "[Console]::Out.WriteLine('Install the SDK.'); [Console]::Error.WriteLine('No compatible SDK.'); exit 155",
+                "echo 'Install the SDK.'; echo 'No compatible SDK.' >&2; exit 155"
+            )
+        )
+        Assert.EndsWith(" ended with exit code 155:\nNo compatible SDK.\nInstall the SDK.", failure)
+    }
+
+    @Fact
+    func ProbeFailure_GivesTheReasonWhyAProgramDoesNotStart() {
+        let failure = IlVerifier.ProbeFailure(ProcessStartInfo("gsharp-missing-program", []string{"--version"}))
+        Assert.StartsWith("`gsharp-missing-program --version` in '' failed: ", failure)
+        Assert.Contains("process 'gsharp-missing-program'", failure)
     }
 
     @Fact
@@ -1259,24 +1277,14 @@ public class P { public static int Apply<T>(T w,int a,int b) where T:IAdd => T.A
         }
 
         private func StaticInterfaceReport(dll string) string {
-            let startInfo = ProcessStartInfo("dotnet"){
+            let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
+            using let command = IlVerifyCommand(dll, []string{Path.Combine(runtime, "*.dll")})
+            let startInfo = ProcessStartInfo("dotnet", command.DotnetArguments){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                UseShellExecute = false
+                UseShellExecute = false,
+                WorkingDirectory = IlVerifier.FindRepoRoot()
             }
-            for arg in[]string{
-                "tool",
-                "run",
-                "ilverify",
-                dll,
-                "-s",
-                "System.Private.CoreLib",
-                "-r",
-                Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            } {
-                startInfo.ArgumentList.Add(arg)
-            }
-            startInfo.WorkingDirectory = IlVerifier.FindRepoRoot()
             let result = IlVerifier.RunProcess(startInfo, dll, 300_000)
             Assert.Equal(2, result.ExitCode)
             Assert.True(string.IsNullOrWhiteSpace(result.Stderr), result.Stderr)

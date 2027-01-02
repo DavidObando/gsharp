@@ -11,7 +11,6 @@ import Cs2Gs.Translator.Loading
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
-import System.Collections.Generic
 import System.IO
 import System.Linq
 import System.Reflection
@@ -101,9 +100,7 @@ class Issue4679NestedImportedDelegateIdentityTranslationTests {
         expected string
     ) {
         let compiler string? = LocalFunctionHoistTranslationTests.FindCompiler()
-        let repoRoot = GsharpTestProjectRunner.FindRepoRoot()!!
         Assert.NotNull(compiler)
-        Assert.NotNull(repoRoot)
         Assert.NotEqual("1", Environment.GetEnvironmentVariable(IlVerifyRunner.SkipEnvVar))
         this.output.WriteLine("Loaded mapper SHA256=" + Hash(typeof(CSharpTypeMapper).Assembly.Location))
         this.output.WriteLine(
@@ -162,7 +159,7 @@ class Issue4679NestedImportedDelegateIdentityTranslationTests {
             CompileCSharp(callerPath, NativeConsumer(qualifiedType, factory, expected), contractsPath, translatedPath)
             let assemblies []string = []string{contractsPath, translatedPath, callerPath}
             for assembly in assemblies {
-                this.VerifyStrictly(repoRoot, assembly, assemblies)
+                this.output.WriteLine(StrictIlVerifier.VerifyWith(assembly, assemblies))
             }
             let loadContext = AssemblyLoadContext("Issue4679-" + Guid.NewGuid().ToString("N"), isCollectible: true)
             try {
@@ -186,22 +183,6 @@ class Issue4679NestedImportedDelegateIdentityTranslationTests {
         } finally {
             Directory.Delete(directory, recursive: true)
         }
-    }
-
-    private func VerifyStrictly(repoRoot string, path string, assemblies IReadOnlyList[string]) {
-        let arguments = List[string]{"tool", "run", "ilverify", path, "-s", "System.Private.CoreLib", "--verbose"}
-        for reference in Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .Concat(assemblies) {
-            arguments.Add("-r")
-            arguments.Add(reference)
-        }
-        let result = ProcessRunner.Run("dotnet", arguments, workingDirectory: repoRoot)
-        this.output.WriteLine("STRICT UNSUPPRESSED ILVerify " + Path.GetFileName(path) + ":\n" + result.Output)
-        Assert.False(result.TimedOut, result.Output)
-        Assert.True(result.ExitCode == 0, result.Output)
-        Assert.Contains("All Classes and Methods", result.Output, StringComparison.Ordinal)
-        Assert.DoesNotContain("[IL]: Error", result.Output, StringComparison.Ordinal)
     }
 
     shared {

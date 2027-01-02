@@ -5246,6 +5246,7 @@ partial class CSharpToGSharpTranslator {
                         )
                         return nil
                     }
+                    this.ReportSkippedIndexParameter(indexAccess.ArgumentList)
                     // The constructed property symbol carries the indexer's
                     // nullable substitution (`TValue` -> `object?`); type info
                     // for the implicit access can lose that annotation.

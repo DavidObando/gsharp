@@ -4074,6 +4074,7 @@ type sealed class GSharp.Core.CodeAnalysis.DiagnosticBag : System.Object, System
   method public Void ReportStaticVirtualMemberNotFoundOnTypeParameter(GSharp.Core.CodeAnalysis.Text.TextLocation location, String typeParameterName, String memberName)
   method public Void ReportStructCannotHaveBaseClass(GSharp.Core.CodeAnalysis.Text.TextLocation location, String structName, String baseTypeName)
   method public Void ReportStructLayoutInvalidLayoutKind(GSharp.Core.CodeAnalysis.Text.TextLocation location, String value)
+  method public Void ReportStructReceiverCopyWrite(GSharp.Core.CodeAnalysis.Text.TextLocation location)
   method public Void ReportStructuralAdaptation(GSharp.Core.CodeAnalysis.Text.TextLocation location, String sourceType, String targetType, String reason)
   method public Void ReportStructuralProjectionFailure(GSharp.Core.CodeAnalysis.Text.TextLocation location, GSharp.Core.CodeAnalysis.Symbols.TypeSymbol fromType, GSharp.Core.CodeAnalysis.Symbols.TypeSymbol toType, String reason)
   method public Void ReportSuppressDiagnosticInvalidId(GSharp.Core.CodeAnalysis.Text.TextLocation location, String text)
@@ -5015,6 +5016,7 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.FunctionSymbol : GSharp.Core.
   method public Boolean get_IsAsyncOrSuspending()
   method public Boolean get_IsAsyncVoid()
   method public Boolean get_IsExtension()
+  method public Boolean get_IsExtern()
   method public Boolean get_IsGeneric()
   method public Boolean get_IsInitOnlySetter()
   method public Boolean get_IsInstanceMethod()
@@ -5027,6 +5029,7 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.FunctionSymbol : GSharp.Core.
   method public Boolean get_IsSuspending()
   method public Boolean get_IsTopLevelEntryPoint()
   method public Boolean get_IsUnsafe()
+  method public Boolean get_IsUnsafeAccessor()
   method public GSharp.Core.CodeAnalysis.Binding.RefKind get_ReturnRefKind()
   method public GSharp.Core.CodeAnalysis.Symbols.Accessibility get_Accessibility()
   method public GSharp.Core.CodeAnalysis.Symbols.FunctionSymbol get_ExplicitInterfaceMember()
@@ -5102,6 +5105,7 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.FunctionSymbol : GSharp.Core.
   property public Boolean IsAsyncOrSuspending { get; }
   property public Boolean IsAsyncVoid { get; set; }
   property public Boolean IsExtension { get; set; }
+  property public Boolean IsExtern { get; }
   property public Boolean IsGeneric { get; }
   property public Boolean IsInitOnlySetter { get; set; }
   property public Boolean IsInstanceMethod { get; }
@@ -5114,6 +5118,7 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.FunctionSymbol : GSharp.Core.
   property public Boolean IsSuspending { get; }
   property public Boolean IsTopLevelEntryPoint { get; set; }
   property public Boolean IsUnsafe { get; set; }
+  property public Boolean IsUnsafeAccessor { get; }
   property public GSharp.Core.CodeAnalysis.Binding.RefKind ReturnRefKind { get; set; }
   property public GSharp.Core.CodeAnalysis.Symbols.Accessibility Accessibility { get; }
   property public GSharp.Core.CodeAnalysis.Symbols.FunctionSymbol ExplicitInterfaceMember { get; set; }

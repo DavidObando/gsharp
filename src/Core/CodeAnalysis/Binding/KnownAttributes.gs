@@ -1781,6 +1781,32 @@ internal shared class KnownAttributes {
         return nil
     }
 
+    /// ADR-0248 / issue #7304: returns `true` when [`attributeType`](paramref)
+    /// is (cref:System.Runtime.CompilerServices.UnsafeAccessorAttribute) from a platform assembly.
+    /// The runtime supplies the body of such a method, so a user type with the same name must not match.
+    func IsUnsafeAccessorType(attributeType TypeSymbol?) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(UnsafeAccessorAttribute),
+        requireRuntimeIdentity: true
+    )
+
+    /// Finds the first `@UnsafeAccessor(...)` attribute on
+    /// [`attributes`](paramref), or `null` when none is present (ADR-0248).
+    /// @param attributes The attributes attached to a function symbol.
+    /// @returns The matching attribute, or `null`.
+    func FindUnsafeAccessor(attributes ImmutableArray[BoundAttribute]) BoundAttribute? {
+        if attributes.IsDefaultOrEmpty {
+            return nil
+        }
+        for attr in attributes {
+            if IsUnsafeAccessorType(attr.AttributeType) {
+                return attr
+            }
+        }
+        return nil
+    }
+
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Runtime.InteropServices.UnmanagedFunctionPointerAttribute).
     /// ADR-0095 / issue #761: delegate types passed to native callbacks

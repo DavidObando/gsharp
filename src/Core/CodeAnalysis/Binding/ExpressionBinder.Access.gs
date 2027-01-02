@@ -212,6 +212,19 @@ internal partial class ExpressionBinder {
         } else {
             TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
         }
+        // `Ui.Refresh(x)` can name a member of a source type `Ui` beside the imported type `Lib.Ui.Refresh`. The fields
+        // of the type of the first name can have the other names. The called name can be a source type itself.
+        // The prefix can also name an imported type `A.Foo` beside a type `Bar` of a namespace `A.Foo`: then `Bar` is a
+        // member of the type, such as a static method, an inherited one, an extension or a nested type.
+        let memberMayFollow = $scope.TryResolveType(namespacePrefix, out _) ||
+            []string{namespacePrefix.Split('.')[0], typeSimpleName}.Any(
+                (name string) -> TryLookupSourceTypeWithImportPrecedence(
+                    name,
+                    preferredArity: -1,
+                    declaration: nil,
+                    out _
+                )
+            )
         let diagnosticMark = Diagnostics.Count
         let entryNarrowing = CaptureNarrowingBindSnapshot()
         let useSiteMark = binderCtx.PendingUseSites.Count
@@ -237,7 +250,8 @@ internal partial class ExpressionBinder {
                     noApplicableOverload,
                     boundArguments,
                     &result,
-                    constructedTarget
+                    constructedTarget,
+                    memberMayFollow
                 )
             // Issue #3821: the shared failure helper only commits to the
             // no-applicable-overload diagnostic when the call carries an explicit
@@ -268,11 +282,12 @@ internal partial class ExpressionBinder {
         } finally {
             CallCandidateRecorder.End(frame)
         }
+        // Each nested call that fails is bound twice, so there is a second try only when another member can follow.
         if Diagnostics.HasErrorSince(diagnosticMark) &&
+            memberMayFollow &&
             TryBindProgramCallAfterImport(
                 syntax,
                 terminalCall,
-                namespacePrefix,
                 diagnosticMark,
                 entryNarrowing,
                 useSiteMark,
@@ -302,7 +317,6 @@ internal partial class ExpressionBinder {
     /// they reject the call too, the errors of the import stay the only ones.
     /// @param syntax The accessor expression that holds the call.
     /// @param call The rejected call.
-    /// @param prefix The dotted name in front of the called name.
     /// @param mark The number of diagnostics before the import was tried.
     /// @param entryNarrowing The narrowing state before the import was tried.
     /// @param useSiteMark The number of queued uses before the import was tried.
@@ -311,30 +325,12 @@ internal partial class ExpressionBinder {
     private func TryBindProgramCallAfterImport(
         syntax AccessorExpressionSyntax,
         call CallExpressionSyntax,
-        prefix string,
         mark int32,
         entryNarrowing StatementBinder.NarrowingBindSnapshot,
         useSiteMark int32,
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
-        // Each nested call that fails is bound twice, so there is a second try only when the prefix is a type, or when
-        // the program declares a type of its first name, whose fields can have the other names, or of the called name.
-        if !$scope.TryResolveType(prefix, out _) &&
-            !TryLookupSourceTypeWithImportPrecedence(
-                prefix.Split('.')[0],
-                preferredArity: -1,
-                syntax.LeftPart,
-                out _
-            ) &&
-            !TryLookupSourceTypeWithImportPrecedence(
-                call.Identifier.ValueText,
-                preferredArity: -1,
-                declaration: nil,
-                out _
-            ) {
-            return false
-        }
         let importErrors = Diagnostics.VisibleSince(mark)
         // An ambiguous name is reported once for each place, so a second try would not report it again.
         if importErrors.Any((error Diagnostic) -> error.Id == DiagnosticDescriptors.AmbiguousImportedTypeReference.Id) {

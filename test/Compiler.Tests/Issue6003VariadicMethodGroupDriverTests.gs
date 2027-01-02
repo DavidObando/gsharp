@@ -254,14 +254,10 @@ let callback (List[string]) -> int32 = Count
             Assert.Empty(result.Error)
             let image = Path.Combine(directory, "Consumer.dll")
             Assert.True(File.Exists(image))
-            let verify = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
             let references = HostRuntime.Assemblies()
             Assert.NotEmpty(references)
-            for reference in references {
-                verify.Add("-r")
-                verify.Add(reference)
-            }
-            let verified = Run(verify)
+            using let verify = IlVerifyCommand(image, references)
+            let verified = Run(verify.DotnetArguments)
             Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Bytes) + verified.Error)
             Assert.Empty(verified.Error)
             let executed = Run([]string{image})

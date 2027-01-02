@@ -438,7 +438,7 @@ internal sealed class GlobalScopeTreeIndex {
                 if fn.Declaration is {} decl && seenFunctions.Add(fn) {
                     let bucket = getBucket(decl.SyntaxTree)
                     bucket.Functions.Add(fn)
-                    if !fn.IsPInvoke && decl.Body != nil {
+                    if !fn.IsExtern && decl.Body != nil {
                         bucket.AddBodyFunction(fn)
                     }
                 }

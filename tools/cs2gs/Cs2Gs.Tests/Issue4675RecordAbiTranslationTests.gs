@@ -21,7 +21,6 @@ import Xunit
 import GSharpCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
 import GSharpSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import GSharp.Core.CodeAnalysis
-import System.Collections.Generic
 import System.Text
 import System.Text.Json
 
@@ -1111,30 +1110,7 @@ func Main() { System.Console.WriteLine(Item.Run()) }
                 )
                 Assert.True(compile.ExitCode == 0, compile.Output)
                 Assert.True(File.Exists(dll), compile.Output)
-                let repo = GsharpTestProjectRunner.FindRepoRoot()!!
-                Assert.NotNull(repo)
-                let runtime string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
-                let verifierArguments = []string{
-                    "tool",
-                    "run",
-                    "ilverify",
-                    "--",
-                    dll,
-                    "-s",
-                    "System.Private.CoreLib",
-                    "-r",
-                    baselinePath
-                }
-                    .Concat(
-                        Directory.EnumerateFiles(runtime!!, "*.dll").SelectMany(
-                            func(path string) IEnumerable[string] {
-                                return []string{"-r", path}
-                            }
-                        )
-                    )
-                    .ToArray()
-                let verified = ProcessRunner.Run("dotnet", verifierArguments, repo)
-                Assert.True(verified.ExitCode == 0, verified.Output)
+                StrictIlVerifier.VerifyWith(dll, baselinePath)
                 File.WriteAllText(
                     Path.ChangeExtension(dll, ".runtimeconfig.json"),
                     JsonSerializer.Serialize(

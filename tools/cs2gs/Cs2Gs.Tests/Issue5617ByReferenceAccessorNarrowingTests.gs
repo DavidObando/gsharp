@@ -6013,15 +6013,7 @@ public class Demo
                     )
                 }
                 if strictIl {
-                    let verify = List[string]{"tool", "run", "ilverify", dllPath, "-s", "System.Private.CoreLib"}
-                    for reference in Directory
-                        .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                        .Concat(verifyReferences) {
-                        verify.Add("-r")
-                        verify.Add(reference)
-                    }
-                    let (verifyExit, verifyOutput) = RunDotnet(verify.ToArray())
-                    Assert.True(verifyExit == 0, verifyOutput)
+                    StrictIlVerifier.VerifyWith(dllPath, verifyReferences.ToArray())
                 }
                 // A `!!` on the by-reference read where gsc keeps the fact is GS0536.
                 let lines = printed.Replace("\r\n", "\n").Split('\n')

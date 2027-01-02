@@ -105,7 +105,8 @@
     </Task>
   </UsingTask>
 
-  <Target Name="GsharpPackCompilerRids" AfterTargets="Build" Condition=" '$(GsharpCompilerPackRid)' == '' ">
+  <!-- GsharpSkipReadyToRunRestore=true restores without the packs that this target needs (src/Compiler/Compiler.gsproj). -->
+  <Target Name="GsharpPackCompilerRids" AfterTargets="Build" Condition=" '$(GsharpCompilerPackRid)' == '' and '$(GsharpSkipReadyToRunRestore)' != 'true' ">
     <ItemGroup>
       <_GsharpCompilerPackRid Include="$(GsharpCompilerPackRuntimeIdentifiers)" />
     </ItemGroup>

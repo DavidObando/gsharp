@@ -1121,12 +1121,12 @@ public static class NativeConsumer
                     CSharpParseOptions(LanguageVersion.Latest),
                     path: "Producer.cs"
                 )
-                let references = HostRuntime.Assemblies().Append(runtime).ToArray()
+                let references = HostRuntime.AssembliesWith(runtime)
                 Assert.NotEmpty(references)
                 let compilation = CSharpCompilation.Create(
                     Path.GetFileNameWithoutExtension(native.AssemblyPath),
                     []SyntaxTree{tree},
-                    references.Select((path string) -> MetadataReference.CreateFromFile(path)),
+                    HostRuntime.MetadataReferences(references),
                     CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
                 )
                 Assert.DoesNotContain(

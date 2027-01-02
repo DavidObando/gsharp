@@ -383,7 +383,7 @@ internal shared class SuspensionInference {
             function.IsOpen ||
             function.IsOverride ||
             function.IsAbstract ||
-            function.IsPInvoke ||
+            function.IsExtern ||
             function.IsUnsafe ||
             function.IsSpecialName ||
             function.OverriddenMethod != nil ||

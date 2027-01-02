@@ -1182,6 +1182,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         refKindKeyword string
     ) -> Report(location, DiagnosticDescriptors.RefParameterCannotBeCaptured, parameterName, refKindKeyword)
 
+    /// GS9012 / issue #7344: a closure changes its copy of a struct method's receiver.
+    /// @param location The text location of the write.
+    func ReportStructReceiverCopyWrite(location TextLocation) -> Report(
+        location,
+        DiagnosticDescriptors.StructReceiverCopyWrite
+    )
+
     /// GS9011 / issue #4271: a `ref`/`var ref` LOCAL alias of the enclosing
     /// function was captured by a closure (lambda or local function). Like the
     /// GS9010 ref-parameter capture, this is unsound — the alias's slot holds a

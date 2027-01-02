@@ -2229,9 +2229,8 @@ internal partial class ExpressionBinder {
                 HasWritableOrEventUnderlyingMember(narrowedReceiver, tpIface, memberName, kind, compoundSyntax) {
                 return true
             }
-            let tpImportedConstraint TypeSymbol? = tpSym.ClrInterfaceConstraint ?? tpSym.ClassConstraint
+            let tpImportedConstraint TypeSymbol? = tpSym.ClrInterfaceConstraint ?? tpSym.ImportedClassConstraint
             if tpImportedConstraint != nil &&
-                !(tpImportedConstraint is StructSymbol) &&
                 MemberLookupHandleQueries.GetReflectionTypeOrNull(
                     tpImportedConstraint,
                     $scope.References,
@@ -12652,7 +12651,7 @@ internal partial class ExpressionBinder {
                 return ApplyMemberNarrowing(BoundPropertyAccessExpression(nil, receiver, propDeclaringType, prop))
             }
         }
-        let importedClassConstraint TypeSymbol? = tpRecv.ClassConstraint
+        let importedClassConstraint TypeSymbol? = tpRecv.ImportedClassConstraint
         let importedClass Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
             importedClassConstraint,
             $scope.References,

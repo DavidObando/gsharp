@@ -264,6 +264,8 @@ packages when `CS2GS_TEST_SOURCE_ROOT` is an unbuilt C# source checkout (restore
 package resolution, without a C# build).
 The source checkout can stay read-only. The helpers stage packages in
 `AppContext.BaseDirectory/.cs2gs-local-feed` and use that same feed in generated compilation and test NuGet configuration.
+Generated projects use the .NET SDK that the `global.json` of the source checkout pins. Where only the SDK of the
+G# checkout is installed, set `CS2GS_TEST_CHECKOUT_SDK=1` to use the pin of that checkout instead.
 
 ## Rollback
 
