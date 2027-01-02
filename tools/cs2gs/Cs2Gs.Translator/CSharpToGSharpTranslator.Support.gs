@@ -30,7 +30,7 @@ partial class CSharpToGSharpTranslator {
                 FieldsAsPrimaryParameters = HashSet[string]()
                 PropertiesAsPrimaryParameters = HashSet[IPropertySymbol](SymbolEqualityComparer.Default)
                 FieldInitializers = Dictionary[string, GExpression]()
-                SettableParameters = List[(Index int32, SetterVisibility Visibility)]()
+                DeclaredProperties = Dictionary[ISymbol, PropertyDeclaration](SymbolEqualityComparer.Default)
                 ResidualInitStatements = List[GStatement]()
                 InstanceSynthHelpers = List[MethodDeclaration]()
                 StaticSynthHelpers = List[MethodDeclaration]()
@@ -64,9 +64,9 @@ partial class CSharpToGSharpTranslator {
                 init;
             }
 
-            /// Gets the lifted primary-constructor parameters of a `record struct`
-            /// whose C# member stays writable (issue #7424), by position.
-            prop SettableParameters List[(Index int32, SetterVisibility Visibility)] {
+            /// Gets the properties that replace, at their C# position, the members
+            /// that a `record struct` constructor assigns (issues #7424, #7464).
+            prop DeclaredProperties Dictionary[ISymbol, PropertyDeclaration] {
                 get;
                 init;
             }

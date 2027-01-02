@@ -95,27 +95,19 @@ namespace Demo
     /// Where a writable member would run differently from C#, the lifted members
     /// stay init-only, and a later write does not compile.
     @Theory
-    @InlineData("public int Y { get; set; } int x; public int X { get => x; set => x = value * 10; }")
-    @InlineData("public int Y { get; set; } public Counter X;")
-    @InlineData("public int Y { get; set; } public int X;")
     @InlineData("public int Y { get; set; } public readonly int X;")
-    @InlineData("public int Y { get; set; } private int X;")
-    @InlineData("public int Y { get; set; } internal int X { get; set; }")
-    @InlineData("public int X { get; set; } public int Y { get; set; }")
-    @InlineData("public int Z => 1; public int Y { get; set; } public int X { get; set; }")
+    @InlineData("public int Y { get; set; } public int X;")
     func UnsafeLiftedMembersStayInitOnly(members string) {
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", `
 namespace Demo
 {
-    public struct Counter { public int N; public void Inc() { N++; } }
-
     public record struct P
     {
         ` + members + `
-        public P(int y, TYPE x) { Y = y; X = x; }
+        public P(int y, int x) { Y = y; X = x; }
     }
 }
-`.Replace("TYPE", if members.Contains("public Counter X") { "Counter" } else { "int" }))})
+`)})
         Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -123,7 +115,6 @@ namespace Demo
 
         Assert.Contains("data struct P(", printed, StringComparison.Ordinal)
         let declaration = printed.Substring(printed.IndexOf("data struct P("))
-        Assert.DoesNotContain("init;", declaration, StringComparison.Ordinal)
         Assert.DoesNotContain("set;", declaration, StringComparison.Ordinal)
     }
 

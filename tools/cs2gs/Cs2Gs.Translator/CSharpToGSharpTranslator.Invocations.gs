@@ -4563,12 +4563,155 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let loweredArguments = this.NormalizeLoweredConstructorArguments(creationNode, ctorSymbol, arguments)
-            return this.TryInstantiateStructConstructorPlan(
+            if !this.TryInstantiateStructConstructorPlan(
                 plan,
                 loweredArguments,
                 out fieldInitializers,
                 out unsupportedReason
+            ) {
+                return false
+            }
+            if !valueType!!.IsRecord {
+                return true
+            }
+            return this.CheckRecordStructLiteral(
+                creationNode,
+                valueType!!,
+                plan!!,
+                out usesCallablePrimaryConstructor,
+                out unsupportedReason
             )
+        }
+
+        // Issues #7459, #7464: a struct literal sets the primary-constructor members
+        // first, and then the other members in the listed order. The C# constructor
+        // runs its statements in order, after every argument was evaluated in order.
+        private func CheckRecordStructLiteral(
+            creationNode BaseObjectCreationExpressionSyntax,
+            valueType INamedTypeSymbol,
+            plan StructConstructorPlan,
+            out usesCallablePrimaryConstructor bool,
+            out unsupportedReason string?
+        ) bool {
+            usesCallablePrimaryConstructor = false
+            unsupportedReason = nil
+            let constructor = plan.Constructor!!
+            let definition = valueType.OriginalDefinition
+            let targets = plan
+                .Initializations
+                .Select(
+                    (initialization StructMemberInitialization) -> (
+                        Member: definition.GetMembers(initialization.MemberName!!).First(),
+                        Ordinal: initialization.ParameterOrdinal
+                    )
+                )
+                .ToList()
+            // Only a lifted constructor makes primary-constructor members.
+            let lifted = GetPrimaryConstructorParameterList(definition) == nil &&
+                definition.InstanceConstructors.Count((c IMethodSymbol) -> !c.DeclaringSyntaxReferences.IsEmpty) == 1 &&
+                targets.All(
+                    (target(Member ISymbol, Ordinal int32?)) -> target.Ordinal != nil || target.Member is IFieldSymbol
+                )
+            let anyDeclared = targets.Any(
+                (target(Member ISymbol, Ordinal int32?)) -> target.Ordinal != nil &&
+                    this.NeedsDeclaredForm(target.Member)
+            )
+            let primary = HashSet[int32]()
+            if lifted {
+                for target in targets {
+                    if target.Ordinal != nil && this.IsPrimaryLiftMember(target.Member, anyDeclared) {
+                        primary.Add(target.Ordinal!!)
+                    }
+                }
+            }
+            let syntaxArguments = creationNode.ArgumentList?.Arguments ??
+                default(Microsoft.CodeAnalysis.SeparatedSyntaxList[ArgumentSyntax])
+            let argumentOrdinals = List[int32]()
+            var inOrder = true
+            for argument in syntaxArguments {
+                if argument.NameColon == nil {
+                    argumentOrdinals.Add(argumentOrdinals.Count)
+                } else {
+                    inOrder = false
+                    let named = argument.NameColon!!.Name.Identifier.ValueText
+                    argumentOrdinals.Add(constructor.Parameters.First((p IParameterSymbol) -> p.Name == named).Ordinal)
+                }
+            }
+            // A setter with a body can read the other members. Each one must run after
+            // the same members as in the C# constructor. The literal sets the fixed
+            // values of the type first, then the primary-constructor members, then the
+            // other members in argument order, then the other fixed values.
+            let literalOrder = List[int32]()
+            if plan.FixedInitializersAreDeclaredOnType {
+                for var i = 0; i < targets.Count; i++ {
+                    if targets[i].Ordinal == nil {
+                        literalOrder.Add(i)
+                    }
+                }
+            }
+            let ordinals = argumentOrdinals
+                .Concat(Enumerable.Range(0, constructor.Parameters.Length).Except(argumentOrdinals))
+                .ToList()
+            for isPrimary in[]bool{true, false} {
+                for ordinal in ordinals {
+                    if primary.Contains(ordinal) == isPrimary {
+                        for var i = 0; i < targets.Count; i++ {
+                            if targets[i].Ordinal == ordinal {
+                                literalOrder.Add(i)
+                            }
+                        }
+                    }
+                }
+            }
+            for var i = 0; i < targets.Count; i++ {
+                if targets[i].Ordinal == nil && !plan.FixedInitializersAreDeclaredOnType {
+                    literalOrder.Add(i)
+                }
+            }
+            for var i = 0; i < targets.Count; i++ {
+                if targets[i].Member is not IPropertySymbol property || this.IsEmittedAsAutoProperty(property) {
+                    continue
+                }
+                let before = literalOrder.TakeWhile((index int32) -> index != i).ToList()
+                if before.Count != i || before.Any((index int32) -> index > i) {
+                    unsupportedReason = "a struct literal cannot run the property setters of this struct constructor in " +
+                        "the order of its statements (issue #7459)."
+                    return false
+                }
+            }
+            // The literal evaluates the primary-constructor members first.
+            var declaredSeen = false
+            var declaredHasEffect = false
+            var position = 0
+            for argument in syntaxArguments {
+                let ordinal = argumentOrdinals[position++]
+                // A constant gives the same value at any time.
+                if this.context.SemanticModel.GetConstantValue(argument.Expression).HasValue {
+                    continue
+                }
+                let hasEffect = this.ContainsPotentialSideEffect(argument.Expression)
+                if !primary.Contains(ordinal) {
+                    declaredSeen = true
+                    declaredHasEffect = declaredHasEffect || hasEffect
+                } else if declaredSeen && (declaredHasEffect || hasEffect) {
+                    unsupportedReason = "a struct literal sets the primary-constructor members first, which would " +
+                        "evaluate the constructor arguments in a different order (issue #7464)."
+                    return false
+                }
+            }
+            // A struct literal of another assembly cannot assign a primary-constructor
+            // member that is not public, so call the primary constructor.
+            usesCallablePrimaryConstructor = inOrder &&
+                creationNode.Initializer == nil &&
+                primary.Count == constructor.Parameters.Length &&
+                syntaxArguments.Count == constructor.Parameters.Length &&
+                !object.ReferenceEquals(this.context.SourceCompilation(constructor), this.context.Compilation) &&
+                targets.Any(
+                    (target(Member ISymbol, Ordinal int32?)) -> target
+                        .Member
+                        .DeclaredAccessibility != Accessibility.Public
+                )
+            return true
         }
 
         private func NormalizeLoweredConstructorArguments(
