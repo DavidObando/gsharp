@@ -913,6 +913,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         let Owner CSharpCompilation
         let Symbol ISymbol
         var Seed bool
+        var UncheckedSeed bool
         var ResultSeed bool
         var Nullable bool
         var Promoted bool
@@ -2681,6 +2682,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             if !object.ReferenceEquals(template.Owner, owner) &&
                 (
                     template.Seed ||
+                        template.UncheckedSeed ||
                         template.ResultSeed ||
                         template.Sources.Count != 0 ||
                         template.TupleSources.Count != 0
@@ -2689,6 +2691,82 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         return summary
+    }
+
+    // #7457: annotated code must not observe the new nullable result. The translator would assert it
+    // in a non-null slot, where C# passes the null on. Such a method keeps its declared type.
+    private func ApplyUncheckedSeeds(graph ReturnContractGraph, owners List[CSharpCompilation]) {
+        if !graph.OrderedNodes.Any((node ReturnContractNode) -> node.UncheckedSeed) {
+            return
+        }
+        let names = HashSet[string](
+            graph.OrderedNodes.Select((node ReturnContractNode) -> node.Symbol.Name),
+            StringComparer.Ordinal
+        )
+        let observed = HashSet[ISymbol](SymbolEqualityComparer.Default)
+        let pending = Queue[ISymbol]()
+        for owner in owners {
+            for root in TranslationContext.GetEffectiveSyntaxRoots(owner) {
+                let model = TranslationContext.GetEffectiveSemanticModel(owner, root.SyntaxTree)
+                for name in TranslationContext.GetEffectiveNodes(root, owner).OfType[SimpleNameSyntax]() {
+                    if !names.Contains(name.Identifier.ValueText) {
+                        continue
+                    }
+                    let symbol = model.GetSymbolInfo(name).Symbol
+                    if symbol != nil &&
+                        (
+                            model.GetNullableContext(name.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) ||
+                                FillsAnnotatedSlot(name, model)
+                        ) &&
+                        TryGetSourceMember(owner, symbol, out _, out var source) &&
+                        observed.Add(source!!) {
+                        pending.Enqueue(source!!)
+                    }
+                }
+            }
+        }
+        while pending.Count != 0 {
+            if graph.Nodes.TryGetValue(pending.Dequeue(), out var node) {
+                for item in node.Sources {
+                    if TryGetSourceMember(item.Owner, item.Symbol, out _, out var source) && observed.Add(source!!) {
+                        pending.Enqueue(source!!)
+                    }
+                }
+            }
+        }
+        for node in graph.OrderedNodes {
+            if node.UncheckedSeed && !observed.Contains(node.Symbol) {
+                node.Seed = true
+            }
+        }
+    }
+
+    // Whether oblivious code passes or assigns this value to a slot that is declared non-null.
+    private func FillsAnnotatedSlot(name SimpleNameSyntax, model SemanticModel) bool {
+        var value ExpressionSyntax = name
+        while value.Parent is ExpressionSyntax parent &&
+            (
+                parent is ParenthesizedExpressionSyntax ||
+                    parent is MemberAccessExpressionSyntax member &&
+                    member.Name == value ||
+                    parent is InvocationExpressionSyntax call &&
+                    call.Expression == value
+            ) {
+            value = parent
+        }
+        let slot ITypeSymbol? = switch value.Parent {
+            case argument is ArgumentSyntax: SymbolDeclaredType(
+                (model.GetOperation(argument) as IArgumentOperation)?.Parameter
+            )
+            case assignment is AssignmentExpressionSyntax when assignment.Right == value: SymbolDeclaredType(
+                model.GetSymbolInfo(assignment.Left).Symbol
+            )
+            default: default(ITypeSymbol?)
+        }
+        return slot != nil &&
+            slot.IsReferenceType &&
+            !NullabilityImportAdapter.IsDeclaredOblivious(slot) &&
+            !NullabilityImportAdapter.IsDeclaredNullable(slot)
     }
 
     private func ComputeReturnContracts(compilation Compilation) ReturnContractGraph {
@@ -2728,6 +2806,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     if nodes.TryGetValue(template.Symbol, out var existing) {
                         targetNode = existing
                         targetNode.Seed |= template.Seed
+                        targetNode.UncheckedSeed |= template.UncheckedSeed
                         targetNode.ResultSeed |= template.ResultSeed
                     } else {
                         targetNode = ReturnContractNode(
@@ -2737,6 +2816,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                             template.CanBeNullable
                         )
                         targetNode.ResultSeed = template.ResultSeed
+                        targetNode.UncheckedSeed = template.UncheckedSeed
                         nodes.Add(template.Symbol, targetNode)
                         valueNodes.Add(targetNode)
                     }
@@ -2745,6 +2825,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     if graph.TupleNodes.TryGetValue(tupleKey, out var existingTuple) {
                         targetNode = existingTuple
                         targetNode.Seed |= template.Seed
+                        targetNode.UncheckedSeed |= template.UncheckedSeed
                         targetNode.ResultSeed |= template.ResultSeed
                     } else {
                         targetNode = ReturnContractNode(
@@ -2777,6 +2858,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
         }
+        ApplyUncheckedSeeds(graph, activeOwners)
         let fixedReturns = HashSet[ReturnContractNode]()
         let fixedQueue = Queue[ReturnContractNode]()
         for node in valueNodes {
@@ -3510,6 +3592,17 @@ internal shared class ObliviousNullabilityAnalyzer {
             !flowNotNull &&
             IsDirectlyNullable(expression, model) {
             node.Seed = true
+        }
+        // #7457: C# does not check an oblivious return annotation, so a returned null can decide it.
+        // A disabled compilation keeps the decision in the taint graph.
+        if node.Symbol is IMethodSymbol &&
+            node.TuplePath.Length == 0 &&
+            node.Owner.Options.NullableContextOptions != NullableContextOptions.Disable &&
+            NullabilityImportAdapter.IsDeclaredOblivious(SymbolDeclaredType(node.Symbol)) &&
+            node.CanBeNullable &&
+            !flowNotNull &&
+            IsDirectlyNullable(expression, model) {
+            node.UncheckedSeed = true
         }
         if node.Symbol is IPropertySymbol property && ImplementsBaseOrInterfaceMember(property) {
             return
