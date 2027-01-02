@@ -9519,9 +9519,10 @@ internal class MemberLookup {
                     }
                 }
                 case imp is ImportedTypeSymbol when imp.OpenDefinition != nil && !imp.TypeArguments.IsDefaultOrEmpty {
+                    let openDefinition = MoveDefinitionToContext(imp.OpenDefinition, contextObject)
                     return TryBuildErasedClosedGeneric(
-                        imp.OpenDefinition,
-                        imp.OpenDefinition.GetGenericArguments(),
+                        openDefinition,
+                        openDefinition.GetGenericArguments(),
                         imp.TypeArguments,
                         contextObject
                     )
@@ -9559,12 +9560,67 @@ internal class MemberLookup {
                         allowSymbolicErasure: true
                     )
                     if concrete == nil {
-                        return contextObject
+                        return ProjectNativeShapeToErasedClr(symbolicArg, contextObject) ?? contextObject
                     }
                     // Issue #7265: a constructed host type (the backing of
                     // `map[string, []int32]`) must move part by part.
                     return ClrTypeUtilities.RemapHostCoreTypeToContext(concrete, contextObject) ?? concrete
                 }
+            }
+        }
+
+        /// Issue #7175: a native map, slice, array, channel or sequence over source
+        /// types has no CLR type. A delegate parameter needs its
+        /// constructed shape, not `object`, to accept an untyped lambda.
+        /// @param symbolicArg The symbolic type argument.
+        /// @param contextObject The `object` placeholder resolved in the target context.
+        /// @returns The erased CLR shape, or `null` for any other type.
+        private func ProjectNativeShapeToErasedClr(symbolicArg TypeSymbol, contextObject Type) Type? {
+            let shape = symbolicArg.StripToBareShape()
+            if shape is not MapTypeSymbol &&
+                shape is not SliceTypeSymbol &&
+                shape is not ArrayTypeSymbol &&
+                shape is not RectangularArrayTypeSymbol &&
+                shape is not ChannelTypeSymbol &&
+                shape is not SequenceTypeSymbol &&
+                shape is not AsyncSequenceTypeSymbol {
+                return nil
+            }
+            // A function over source types does not yet keep its shape at emit.
+            if NamesFunctionType(shape) || !TryProjectErasedClrType(shape, out var erased) {
+                return nil
+            }
+            return ClrTypeUtilities.RemapHostCoreTypeToContext(erased, contextObject)
+        }
+
+        private func NamesFunctionType(type TypeSymbol) bool -> switch type.StripToBareShape() {
+            case FunctionTypeSymbol: true
+            case m is MapTypeSymbol: NamesFunctionType(m.KeyType) || NamesFunctionType(m.ValueType)
+            case s is SliceTypeSymbol: NamesFunctionType(s.ElementType)
+            case a is ArrayTypeSymbol: NamesFunctionType(a.ElementType)
+            case r is RectangularArrayTypeSymbol: NamesFunctionType(r.ElementType)
+            case c is ChannelTypeSymbol: NamesFunctionType(c.ElementType)
+            case q is SequenceTypeSymbol: NamesFunctionType(q.ElementType)
+            case aq is AsyncSequenceTypeSymbol: NamesFunctionType(aq.ElementType)
+            default: false
+        }
+
+        // Issue #7175: a supertype of a map over type parameters can name a host
+        // definition, such as `KeyValuePair<,>`. It cannot close over the types of
+        // the references, so the argument collapsed to `object`.
+        private func MoveDefinitionToContext(openDefinition Type, contextObject Type) Type {
+            if !openDefinition.IsRuntimeProvidedType() ||
+                contextObject.IsRuntimeProvidedType() ||
+                MapTypeSymbol.GetReferenceProjector(contextObject.Assembly) is not{} project {
+                return openDefinition
+            }
+            try {
+                return project(openDefinition) ?? openDefinition
+            } catch (e Exception) when e is ArgumentException ||
+                e is InvalidOperationException ||
+                e is NotSupportedException ||
+                e is TypeLoadException {
+                return openDefinition
             }
         }
 
