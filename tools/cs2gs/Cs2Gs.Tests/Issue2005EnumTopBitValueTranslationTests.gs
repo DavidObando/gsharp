@@ -226,10 +226,7 @@ namespace Demo
         let context = TranslationContext(compilation, document.SemanticModel, document.FilePath)
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         let stdout = CompileAndRun(printed, "C.Run()")
-        Assert.Equal(
-            "overflow\n4294967295\n4294967295\n4294967295\noverflow",
-            stdout.Replace("\r\n", "\n").Trim()
-        )
+        Assert.Equal("overflow\n4294967295\n4294967295\n4294967295\noverflow", stdout.Replace("\r\n", "\n").Trim())
     }
 
     @Fact
