@@ -5178,6 +5178,47 @@ internal class ConversionClassifier {
         return false
     }
 
+    /// Issue #7336: an argument whose type has no type parameter, such as `object`, has a target
+    /// with the same nil. A parameter of that type needs no conversion, so the `??` gets the
+    /// target here, where the argument is bound.
+    /// @param syntax The syntax that [`value`](paramref) was bound from.
+    /// @param value The bound expression.
+    /// @returns The argument with the nil of its target, or [`value`](paramref) unchanged.
+    internal func RetargetArgumentDefault(syntax ExpressionSyntax, value BoundExpression) BoundExpression {
+        if value is not BoundBinaryExpression &&
+            value is not BoundConditionalExpression &&
+            value is not BoundBlockExpression &&
+            value is not BoundSwitchExpression {
+            return value
+        }
+        if value.Type == TypeSymbol.Error ||
+            value.Type == TypeSymbol.Void ||
+            TypeSymbol.ContainsTypeParameter(value.Type) ||
+            !IsArgumentSyntax(syntax) {
+            return value
+        }
+        return RetargetSiblingDefault(value, value.Type) ?? value
+    }
+
+    private func IsArgumentSyntax(syntax ExpressionSyntax) bool {
+        var parent = syntax.Parent
+        if parent is NamedArgumentExpressionSyntax {
+            parent = parent.Parent
+        }
+        return switch parent {
+            case CallExpressionSyntax: true
+            case BaseInterfaceCallExpressionSyntax: true
+            // The only expression children of these declarations are base constructor arguments.
+            case ConstructorDeclarationSyntax: true
+            case StructDeclarationSyntax: true
+            case AnonymousClassExpressionSyntax: true
+            case IndexAssignmentExpressionSyntax: true
+            case MemberIndexAssignmentExpressionSyntax: true
+            case index is IndexExpressionSyntax: !object.ReferenceEquals(index.Target, syntax)
+            default: false
+        }
+    }
+
     /// Issue #7336: `(c ? default : v) ?? w` without a target types `default` from `v`. When `v`
     /// has a type parameter type, that is a zero for a value type argument, but a target such as
     /// `object` makes it nil. This pushes such a target into the bound `??`, as if its operands were
@@ -5228,6 +5269,26 @@ internal class ConversionClassifier {
                     whenTrue ?? ConvertOperand(conditional.WhenTrue, target),
                     whenFalse ?? ConvertOperand(conditional.WhenFalse, target),
                     target
+                )
+            }
+            // A `??` that converts its left operand is already a temporary and a conditional. The nil
+            // test there reads the unconverted value, so rebuild it from its two operands.
+            case block is BoundBlockExpression when block.IsConvertedCoalesce {
+                let saved = cast[BoundVariableDeclaration](block.Statements[0])
+                let branch = cast[BoundConditionalExpression](block.Expression)
+                let nilable = MakeNilable(target)
+                let newLeft = RetargetSiblingDefault(saved.Initializer!!, nilable, true)
+                let newRight = RetargetSiblingDefault(branch.WhenFalse, target, true)
+                if newLeft == nil && newRight == nil {
+                    return nil
+                }
+                let left = newLeft ?? ConvertOperand(saved.Initializer!!, nilable)
+                let right = newRight ?? ConvertOperand(branch.WhenFalse, target)
+                return BoundBinaryExpression(
+                    block.Syntax,
+                    left,
+                    BoundBinaryOperator.MakeNullCoalesce(left.Type, right.Type, target),
+                    right
                 )
             }
             case block is BoundBlockExpression when !block.IsSyntheticCapture {
