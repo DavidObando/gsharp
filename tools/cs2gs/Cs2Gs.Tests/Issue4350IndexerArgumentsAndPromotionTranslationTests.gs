@@ -150,21 +150,14 @@ namespace Corpus.Issue4350
     }
 
     @Fact
-    func ReorderedNamedIndexArguments_ReportUnsupported() {
-        // Review finding: `grid[fromEnd: true, row: 1]` binds by name; printing
-        // it positionally would swap the parameters, so it is reported.
-        let project = CSharpProjectLoader.LoadInMemory(
-            [](string, string){("Source.cs", GridSource("grid[fromEnd: true, row: 1]"))}
-        )
-        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
-        let document = Assert.Single(project.Documents)
-        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-        let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
-        Assert.Contains(
-            context.Diagnostics,
-            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported &&
-                d.Message!!.Contains("out of parameter order", StringComparison.Ordinal)
-        )
+    func ReorderedConstantNamedIndexArguments_PrintInParameterOrder() {
+        // `grid[fromEnd: true, row: 1]` binds by name. Constants can change position without locals.
+        let printed = Render(GridSource("grid[fromEnd: true, row: 1]"))
+        Assert.Contains("grid[1, true]", printed, StringComparison.Ordinal)
+        Assert.True(TranslationTestValidation.AssertBinds(printed)!!.Success)
+        let result = EmittedOracle.Evaluate(printed + Environment.NewLine + "Probe.Run()")
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(5, result.Value)
     }
 
     shared {
