@@ -4684,10 +4684,14 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             // A member that is not a primary-constructor parameter is assigned from
-            // outside the type.
+            // outside the type, except a fixed value that the type declares.
             if targets.Any(
                 (target(Member ISymbol, Ordinal int32?)) -> !(
-                    target.Ordinal != nil && primary.Contains(target.Ordinal!!)
+                    if target.Ordinal == nil {
+                        plan.FixedInitializersAreDeclaredOnType
+                    } else {
+                        primary.Contains(target.Ordinal!!)
+                    }
                 ) &&
                     !this
                         .context

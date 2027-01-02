@@ -193,6 +193,14 @@ public record struct U
     public string S => p.Equals(default(Pos)) ? "zero" : "set";
 }
 
+public record struct F
+{
+    private int k;
+    public int X;
+    public F(int x) { X = x; k = 7; }
+    public int K => k;
+}
+
 public static class Program
 {
     static Inner Make() => new Inner { V = 3 };
@@ -203,9 +211,10 @@ public static class Program
         var t = new T(Make(), n);
         Console.WriteLine($"{t.I.V} {t.H}");
         Console.WriteLine(new U(new Pos()).S);
+        Console.WriteLine(new F(1).K + new F(2).X);
     }
 }
-`, "3 5\nzero\n")
+`, "3 5\nzero\n9\n")
     }
 
     /// C# code of another project constructs these types by the primary
