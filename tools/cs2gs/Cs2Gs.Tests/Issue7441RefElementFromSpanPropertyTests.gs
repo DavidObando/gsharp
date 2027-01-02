@@ -8,7 +8,7 @@ import Xunit
 
 /// A `ref` return of a span element compiles when the span is a property and the index has a side effect.
 class Issue7441RefElementFromSpanPropertyTests {
-    // strictIl is false: ILVerify rejects a `return ref` through a span (dotnet/runtime#129030).
+    // strictIl is false: ILVerify reports ReturnPtrToStack in `get_B`, the getter that returns the span.
     @Fact
     func RefReturn() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`

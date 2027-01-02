@@ -42,12 +42,34 @@ var answer = Run()`)
         Assert.Equal(42, result.ReadGlobals()["answer"])
     }
 
+    @Fact
+    func SpanFromAnImportedClassMember_RefReturn_Compiles() {
+        let result = EmittedOracle.Evaluate(`import System
+import System.Buffers
+
+func First(w ArrayBufferWriter[int32]) ref readonly int32 {
+    return ref w.WrittenSpan[0]
+}
+func Run() int32 {
+    var writer = ArrayBufferWriter[int32]()
+    writer.GetSpan(1)[0] = 7
+    writer.Advance(1)
+    let ref readonly alias = First(writer)
+    return alias
+}
+var answer = Run()`)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal(7, result.ReadGlobals()["answer"])
+    }
+
     @Theory
     @InlineData("var x = 0\n    return ref FromRef(ref x)[0]")
     @InlineData("var x = 0\n    var s = FromRef(ref x)\n    return ref s[0]")
     @InlineData("var s Span[int32] = stackalloc [4]int32\n    return ref s[0]")
     @InlineData("var o = Holder{}\n    return ref o.Own()[0]")
     @InlineData("var v = Virtual()\n    return ref v.Get()[0]")
+    @InlineData("var s Span[int32] = stackalloc [4]int32\n    return ref Owner().Pass(s)[0]")
+    @InlineData("var x = 0\n    return ref Owner().Wrap(ref x)[0]")
     func SpanThatCanCarryALocalOrIsUnverified_RefReturn_ReportsGS0254(body string) {
         let result = EmittedOracle.Evaluate(`import System
 import System.Runtime.InteropServices
@@ -60,6 +82,10 @@ struct Holder {
 }
 open class Virtual {
     open func Get() Span[int32] -> Span[int32]([]int32{1})
+}
+class Owner {
+    func Pass(s Span[int32]) Span[int32] -> s
+    func Wrap(ref v int32) Span[int32] -> MemoryMarshal.CreateSpan[int32](ref v, 1)
 }
 func FromRef(ref v int32) Span[int32] -> MemoryMarshal.CreateSpan[int32](ref v, 1)
 func Bad() ref int32 {
