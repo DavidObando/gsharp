@@ -68,4 +68,67 @@ public static class Demo {
         Assert.Contains("Nil() (() -> void)? ->", translated)
         Assert.Contains("Some() () -> void ->", translated)
     }
+
+    @Fact
+    func LambdasLocalFunctionsAndImportedDelegatesKeepNull() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System;
+using System.Linq;
+public delegate string Text();
+public static class Demo {
+    static string Take(Func<string> make) => make() ?? "nil";
+    public static string Run() {
+        string Local() => null;
+        Func<string> lambda = () => null;
+        Func<int, string> block = x => { if (x > 0) return null; return "b"; };
+        Text named = () => null;
+        var selected = new[] { 1 }.Select(x => (string)null).First();
+        return "" + (Local() == null) + (lambda() == null) + (block(1) == null) + (named() == null)
+            + (selected == null) + Take(() => null) + Take(Local);
+    }
+}
+`, expectedOutput: "TrueTrueTrueTrueTruenilnil", strictIl: true)
+    }
+
+    @Fact
+    func AnAnnotatedCallerStoresTheNullResult() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+using System;
+public static class Source {
+    public static Action Nil() => null;
+}
+#nullable enable
+public static class Demo {
+    public static string Run() {
+        Action a = Source.Nil();
+        return "" + (a == null);
+    }
+}
+`, expectedOutput: "True", strictIl: true)
+        Assert.DoesNotContain("!!", translated)
+    }
+
+    /// Guard: an override cannot widen the result that its base declares.
+    @Fact
+    func AnOverrideKeepsTheBaseContract() {
+        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public abstract class Base {
+    public abstract string Name();
+}
+public interface IName {
+    string Name();
+}
+#nullable disable
+public class Derived : Base, IName {
+    public override string Name() => "d";
+}
+public static class Demo {
+    public static string Run() => new Derived().Name();
+}
+`, expectedOutput: "d", strictIl: true)
+        Assert.DoesNotContain("string?", translated)
+    }
 }
