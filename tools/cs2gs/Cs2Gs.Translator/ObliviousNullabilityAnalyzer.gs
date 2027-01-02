@@ -3505,7 +3505,14 @@ internal shared class ObliviousNullabilityAnalyzer {
             IsDirectlyNullable(expression, model) {
             node.ResultSeed = true
         }
-        if (node.Symbol is not IMethodSymbol || node.TuplePath.Length != 0) &&
+        // #7457: C# does not check an oblivious return annotation, so a returned null decides it.
+        // A disabled compilation keeps the decision in the taint graph.
+        if (
+            node.Symbol is not IMethodSymbol ||
+                node.TuplePath.Length != 0 ||
+                node.Owner.Options.NullableContextOptions != NullableContextOptions.Disable &&
+                NullabilityImportAdapter.IsDeclaredOblivious(SymbolDeclaredType(node.Symbol))
+        ) &&
             node.CanBeNullable &&
             !flowNotNull &&
             IsDirectlyNullable(expression, model) {
