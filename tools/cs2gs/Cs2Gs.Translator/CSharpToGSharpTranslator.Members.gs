@@ -948,6 +948,53 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        // A delegate result or an element of a constructed argument can be nil in forms that only its
+        // contents show. Keep the nullable storage there, unless the declared view is necessary without it.
+        private func TakesValueProducedByArgument(
+            invocation InvocationExpressionSyntax,
+            call IInvocationOperation,
+            typeParameter ITypeParameterSymbol
+        ) bool {
+            let method = call.TargetMethod.OriginalDefinition
+            let warningsEnabled = this
+                .context
+                .SemanticModel
+                .GetNullableContext(invocation.SpanStart)
+                .HasFlag(NullableContext.WarningsEnabled)
+            if !typeParameter.ConstraintTypes.IsEmpty ||
+                NeedsDeclaredEventRefView(
+                    method,
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.SyntaxDispatch),
+                    typeParameter
+                ) ||
+                !warningsEnabled &&
+                method.Parameters.Any(
+                    (output IParameterSymbol) -> output.RefKind == RefKind.Out &&
+                        TypeContainsTypeParameter(
+                            TranslationContext.GetRawCSharpParameterType(output, RawRoslynTypeReason.SyntaxDispatch),
+                            typeParameter
+                        )
+                ) {
+                return false
+            }
+            for input in method.Parameters {
+                var type ITypeSymbol? = TranslationContext.GetRawCSharpParameterType(
+                    input,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                if input.RefKind == RefKind.Out || SymbolEqualityComparer.Default.Equals(type, typeParameter) {
+                    continue
+                }
+                if type is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} {
+                    type = TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.SyntaxDispatch)
+                }
+                if type != nil && TypeContainsTypeParameter(type, typeParameter) {
+                    return true
+                }
+            }
+            return false
+        }
+
         // `var` makes an `out T` local nullable in C#, so its uses already carry `!!`. Where the nullable
         // storage satisfies the method, keep it: a view would make each of those assertions redundant.
         private func LeavesNullableOutValue(
@@ -1008,6 +1055,7 @@ partial class CSharpToGSharpTranslator {
                     TranslationContext.GetRawCSharpEventType(event_, RawRoslynTypeReason.SyntaxDispatch)
                 ) ||
                 this.BindsNilableValue(call, typeParameter) ||
+                this.TakesValueProducedByArgument(invocation, call, typeParameter) ||
                 this.LeavesNullableOutValue(invocation, call, typeParameter) ||
                 this.FindEventAtomicBridge() is not{} bridge ||
                 this.MapDeclaredEventType(event_, expression.GetLocation()) is not{} type {

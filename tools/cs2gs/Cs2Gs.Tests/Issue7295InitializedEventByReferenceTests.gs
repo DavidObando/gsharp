@@ -157,4 +157,38 @@ public static class Demo {
 }
 `.Replace("DIRECTIVE", directive), expectedOutput: ":True:TrueTrue", strictIl: true)
     }
+
+    /// A delegate or array argument can supply nil to the type parameter in forms that only its contents show.
+    @Theory
+    @InlineData("#nullable disable")
+    @InlineData("#nullable enable warnings")
+    @InlineData("#nullable enable")
+    func AValueProducedForTheSameTypeParameterKeepsTheNullableStorage(directive string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable disable
+DIRECTIVE
+using System;
+public sealed class Source {
+    public event Action A = delegate { };
+    public event Action B = delegate { };
+    public event Action C = delegate { };
+    public event Action D = delegate { };
+    static void R<T>(ref T a, Func<T> f) => a = f();
+    static void Last<T>(ref T a, params T[] rest) => a = rest[rest.Length - 1];
+    static bool IsNil<T>(ref T? x) where T : Delegate => x == null;
+    public string Run() {
+        R(ref A, () => null);
+        R(ref B, () => { return null; });
+        R(ref C, Nil);
+        Last(ref D, null, null);
+        return "" + IsNil(ref A) + IsNil(ref B) + IsNil(ref C) + IsNil(ref D);
+    }
+#nullable enable
+    static Action? Nil() => null;
+}
+public static class Demo {
+    public static string Run() => new Source().Run();
+}
+`.Replace("DIRECTIVE", directive), expectedOutput: "TrueTrueTrueTrue", strictIl: true)
+    }
 }
