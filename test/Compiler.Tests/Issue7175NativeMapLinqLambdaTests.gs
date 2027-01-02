@@ -45,6 +45,8 @@ let grids = map[string, [,]S]{"a": [1, 5]S}
 Console.WriteLine(grids.Where((kv) -> true).Select((kv) -> kv.Value.Length).Sum())
 let sequences = map[string, sequence[C]]{"a": []C{C{Number: 6}}}
 Console.WriteLine(sequences.Where((kv) -> true).Select((kv) -> kv.Value.Count()).Sum())
+let asyncs = map[string, async sequence[C]]{}
+Console.WriteLine(asyncs.Where((kv) -> true).Count())
 let enums = map[E, []E]{E.B: []E{E.B}}
 Console.WriteLine(enums.Where((kv) -> kv.Key == E.B).Select((kv) -> kv.Value[0]).Single())
 
@@ -54,7 +56,7 @@ Console.WriteLine(Values(map[string, int32]{"a": 1, "b": 2}))
 Console.WriteLine(Keys(map[string, C]{"abc": C{}}))
 `, "NestedMapLinq7175", true, fixture.ReferencePackArguments(true))
             IlVerifier.Verify(dll)
-            Assert.Equal("1\n2\n3\n4\n5\n1\nB\n2\n3\n", fixture.Run(dll))
+            Assert.Equal("1\n2\n3\n4\n5\n1\n0\nB\n2\n3\n", fixture.Run(dll))
         } finally {
             Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
         }
