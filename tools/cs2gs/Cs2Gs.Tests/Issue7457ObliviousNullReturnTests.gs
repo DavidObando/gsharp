@@ -4,6 +4,11 @@
 
 package Cs2Gs.Tests
 
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import Xunit
 
 /// Issue #7457: a method that returns null in an oblivious region declares a nullable result.
@@ -91,22 +96,50 @@ public static class Demo {
 `, expectedOutput: "TrueTrueTrueTrueTruenilnil", strictIl: true)
     }
 
-    @Fact
-    func AnAnnotatedCallerStoresTheNullResult() {
-        let translated = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+    /// A result that annotated code reads keeps its type, so no assertion can throw where C# does not.
+    /// The translation does not compile (GS0155), as before #7457.
+    @Theory
+    @InlineData("l.Add(Source.Text());")
+    @InlineData("var s = Source.Text(); l.Add(s);")
+    @InlineData("l.Add(Source.Forward());")
+    @InlineData("l.Add(Source.Stored);")
+    @InlineData("Source.Fill();")
+    func AResultThatAnnotatedCodeReadsIsNotAsserted(use string) {
+        let source = `
 #nullable disable
-using System;
+using System.Collections.Generic;
 public static class Source {
-    public static Action Nil() => null;
+    public static string Text() => null;
+    public static string Forward() => Text();
+    public static string Stored = Text();
+    public static void Fill() => Annotated.Items.Add(Text());
 }
 #nullable enable
+public static class Annotated {
+    public static List<string> Items = new List<string>();
+}
 public static class Demo {
-    public static string Run() {
-        Action a = Source.Nil();
-        return "" + (a == null);
+    public static int Run() {
+        var l = new List<string>();
+        USE
+        return l.Count;
     }
 }
-`, expectedOutput: "True", strictIl: true)
+`.Replace("USE", use)
+        let tree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest), path: "Snippet.cs")
+        let compilation = CSharpCompilation.Create(
+            "Snippet",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let model = compilation.GetSemanticModel(tree)
+        let document = LoadedDocument("Snippet.cs", tree, model)
+        let context = TranslationContext(compilation, model, document.FilePath)
+        let translated = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains("func Text() string ->", translated)
         Assert.DoesNotContain("!!", translated)
     }
 
