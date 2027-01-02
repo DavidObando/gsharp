@@ -2636,21 +2636,15 @@ partial class CSharpToGSharpTranslator {
                 if target.DeclaredAccessibility != Accessibility.Public {
                     return false
                 }
-                // The lift drops the accessors of a property that has them (#7459).
-                if target is IPropertySymbol property && !this.IsEmittedAsAutoProperty(property) {
+                // A field becomes a property, which returns a copy. C# code can hold a
+                // reference to the field: a mutating call on a struct (#7460), or an
+                // argument that is passed to an `in` parameter without a modifier.
+                if target is not IPropertySymbol property {
                     return false
                 }
-                // A property returns a copy of a struct, so a call that mutates a
-                // field would be lost (#7460).
-                if target is IFieldSymbol{IsReadOnly: false} field {
-                    let type = TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.SyntaxDispatch)
-                    if !type.IsReferenceType &&
-                        !type.IsReadOnly &&
-                        type.SpecialType == SpecialType.None &&
-                        type.TypeKind != TypeKind.Enum &&
-                        type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T {
-                        return false
-                    }
+                // The lift drops the accessors of a property that has them (#7459).
+                if !this.IsEmittedAsAutoProperty(property) {
+                    return false
                 }
             }
             // `ToString` prints the lifted members first, in parameter order.
@@ -2916,21 +2910,13 @@ partial class CSharpToGSharpTranslator {
                 )
                 // Issue #7424: only a `record struct` lift reaches the writable
                 // case, because classes and plain structs do not lift.
-                if isRecordStructLift && !symbol.IsReadOnly {
-                    var setter ISymbol? = nil
-                    if target.Property == nil {
-                        if targetSymbol is IFieldSymbol{IsReadOnly: false} field {
-                            setter = field
-                        }
-                    } else if target.Property!!.SetMethod is {IsInitOnly: false} accessor &&
-                        this.IsEmittedAsAutoProperty(target.Property!!) {
-                        setter = accessor
-                    }
-                    if setter != nil {
-                        settableParameters.Add(
-                            (primaryParameters.Count - 1, this.MapVisibility(setter, this.context, source))
-                        )
-                    }
+                if isRecordStructLift &&
+                    !symbol.IsReadOnly &&
+                    target.Property?.SetMethod is {IsInitOnly: false} setter &&
+                    this.IsEmittedAsAutoProperty(target.Property!!) {
+                    settableParameters.Add(
+                        (primaryParameters.Count - 1, this.MapVisibility(setter, this.context, source))
+                    )
                 }
                 liftedTargets.Add(targetSymbol!!)
                 if target.Property != nil {

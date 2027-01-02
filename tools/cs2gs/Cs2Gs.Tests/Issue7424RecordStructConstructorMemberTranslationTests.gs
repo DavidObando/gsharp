@@ -10,8 +10,8 @@ import System.Diagnostics
 import System.IO
 import Xunit
 
-/// Issue #7424: C# lets later code write a settable property or a field that the
-/// explicit constructor of a `record struct` assigns. The translated G# must let it too.
+/// Issue #7424: C# lets later code write a settable property that the explicit
+/// constructor of a `record struct` assigns. The translated G# must let it too.
 class Issue7424RecordStructConstructorMemberTranslationTests {
     @Fact
     func ConstructorAssignedRecordStructMembersStayWritableAndRunLikeCSharp() {
@@ -24,7 +24,7 @@ namespace Demo
     {
         public int X { get; set; }
         public string Name { get; private set; }
-        public int Total;
+        public int Total { get; set; }
         public P(int x, string name, int total) { X = x; Name = name; Total = total; }
         public void Bump() { Name += "!"; }
         public int Sum => X + Total;
@@ -40,7 +40,7 @@ namespace Demo
     {
         public int A { get; }
         public int B { get; set; }
-        public readonly int C;
+        public int C { get; }
         public int D { get; init; }
         public Mixed(int a, int b, int c, int d) { A = a; B = b; C = c; D = d; }
     }
@@ -97,6 +97,8 @@ namespace Demo
     @Theory
     @InlineData("public int Y { get; set; } int x; public int X { get => x; set => x = value * 10; }")
     @InlineData("public int Y { get; set; } public Counter X;")
+    @InlineData("public int Y { get; set; } public int X;")
+    @InlineData("public int Y { get; set; } public readonly int X;")
     @InlineData("public int Y { get; set; } private int X;")
     @InlineData("public int Y { get; set; } internal int X { get; set; }")
     @InlineData("public int X { get; set; } public int Y { get; set; }")
@@ -123,6 +125,42 @@ namespace Demo
         let declaration = printed.Substring(printed.IndexOf("data struct P("))
         Assert.DoesNotContain("init;", declaration, StringComparison.Ordinal)
         Assert.DoesNotContain("set;", declaration, StringComparison.Ordinal)
+    }
+
+    /// C# passes a field to an `in` parameter by reference without a modifier, so
+    /// `Obs` prints 9. A property would pass a copy and print 1.
+    @Fact
+    func LiftedFieldThatCanPassByReferenceStaysInitOnly() {
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", `
+using System;
+
+namespace Demo
+{
+    public record struct P
+    {
+        public int X;
+        public P(int x) { X = x; }
+    }
+
+    public static class Program
+    {
+        static void Obs(in int v, ref P p) { p.X = 9; Console.WriteLine(v); }
+
+        public static void Main()
+        {
+            var p = new P(1);
+            Obs(p.X, ref p);
+        }
+    }
+}
+`)})
+        Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+
+        Assert.Contains("data struct P(", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("set;", printed, StringComparison.Ordinal)
     }
 
     shared {
