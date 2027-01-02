@@ -1331,6 +1331,7 @@ internal partial class OverloadResolver {
                     conversion.IsChecked
                 )
                 result.IsPatternInputConversion = conversion.IsPatternInputConversion
+                result.IsAuthored = conversion.IsAuthored
                 return result
             }
             if expression is BoundClrConstructorCallExpression constructor && constructor.Arguments.Length == 1 {

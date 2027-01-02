@@ -140,7 +140,9 @@ func Main() {
     S[Func[bool, string, object, object]]("condref", condref)
     var held = "a"
     let captured Expression[Func[object?]] = () -> H.O(object(held))
-    Console.WriteLine(captured.Body)
+    S[Func[object?]]("captured", captured)
+    let wide Expression[Func[int32, object?]] = (n int32) -> H.O(checked(object(n)))
+    S[Func[int32, object?]]("checkedbox", wide)
 }
 `, "ExpressionTreeShapes", true)
         IlVerifier.Verify(program)
@@ -181,7 +183,8 @@ func Main() {
                 "optcast: Call(Convert<Object>(Param(String)),)\n" +
                 "nestednil: Const(null,Object)\n" +
                 "condref: Cond<Object>(Param(Object),Convert<Object>(Param(String)))\n" +
-                "O(Convert(value(Repro.<>__Box_held_1).Value, Object))\n",
+                "captured: Call(Convert<Object>(MemberAccess<String>),)\n" +
+                "checkedbox: Call(Convert<Object>(Param(Int32)),)\n",
             fixture.Run(program)
         )
     }
