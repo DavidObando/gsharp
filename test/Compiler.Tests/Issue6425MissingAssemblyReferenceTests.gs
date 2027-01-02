@@ -512,6 +512,10 @@ public shared class P {
     @InlineData("public func Use(value (OpenDerivedOptions) -> LeafDerivedOptions) int32 -> ResultHost.PickInt(value)")
     @InlineData("public func Use(value () -> LeafDerivedOptions) int32 -> ResultHost.PickInt(value)")
     @InlineData("public func Use(value () -> int32, host IndexHost) int32 -> host[value]")
+    @InlineData(
+        "public func Use[T LeafDerivedOptions](value () -> IEnumerable[T]) int32 -> ResultHost.OnlyOpenSeq(value)"
+    )
+    @InlineData("public func Use(value () -> LeafDerivedOptions?) int32 -> ResultHost.OnlyOpen(value)")
     func FunctionValue_WithDecidedResult_Compiles(declaration string) {
         AssertCompiles(declaration)
     }
