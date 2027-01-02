@@ -208,13 +208,14 @@ internal class ConversionClassifier {
             returns.ReturnExpressions.All(
                 (value BoundExpression) -> this.ClassifyArgumentConversion(value, target.ReturnType).IsImplicit ||
                     ExpressionBinder.IsImplicitConstantNarrowingArgument(value, target.ReturnType) ||
+                    value is BoundSwitchExpression &&
                     ExpressionBinder.ClassifyUnifiedBranchyArgumentForClr(value, target.ReturnType, this) !=
                 ClrOverloadResolution.ImplicitConversionKind.None
             )
     }
 
     /// Whether the returns of a literal convert to the result of the target only by value: a constant that fits a
-    /// narrower integer type, also as a branch of `switch` or `if`. The natural result type has no such conversion.
+    /// narrower integer type, also as an arm of a `switch`. The natural result type has no such conversion.
     internal func HasNarrowedLambdaReturns(
         literal BoundFunctionLiteralExpression,
         natural FunctionTypeSymbol,

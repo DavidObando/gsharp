@@ -2134,7 +2134,7 @@ internal partial class ExpressionBinder {
         }
     }
 
-    /// Binds a lambda with a branchy body, such as a `switch`, so that each branch takes the result of the target.
+    /// Binds a lambda with a `switch` body so that each arm takes the result of the target.
     /// A `return` value does this already. Only the call that has chosen its target asks for it: an overload must not
     /// become applicable by it.
     private func BindLambdaWithTargetTypedBody(
@@ -4171,13 +4171,14 @@ internal partial class ExpressionBinder {
     )
 
     shared {
-        /// Whether the body of a lambda is a single branchy expression, such as a `switch`.
-        internal func HasBranchyBody(body ExpressionSyntax) bool {
+        /// Whether the body of a lambda is a single `switch` expression. An `if` body is not one: it keeps the overload
+        /// that its natural type selects.
+        internal func HasSwitchBody(body ExpressionSyntax) bool {
             var branch = body
             while branch is ParenthesizedExpressionSyntax parenthesized {
                 branch = parenthesized.Expression
             }
-            return IsTargetTypedBranchyArgumentSyntax(branch)
+            return branch is SwitchExpressionSyntax
         }
 
         /// Issue #5635: gets a value indicating whether [`syntax`](paramref) is a block value, also in parentheses or

@@ -11,8 +11,7 @@ import Xunit
 
 /// Issue #7285: a lambda result converts to the result that explicit type arguments give an imported delegate.
 /// @remarks Each expected output is the output of the C# form of the program (Roslyn, net10.0). C# rejects each
-/// rejected call too. One row differs: C# rejects the ternary form (CS0266), but a G# `if` expression takes the
-/// target type, as it does in a `return`.
+/// rejected call too.
 open class Issue7285ExplicitDelegateResultTests {
     const Library string = `
 using System;
@@ -31,7 +30,6 @@ public static class G {
     @InlineData("G.Z[uint8](() -> 7)")
     @InlineData("G.X[int32, uint8](3, (x int32) -> 7)")
     @InlineData("G.A[int32, uint8](3, (x int32) -> switch x { case 3: 7 default: 8 })")
-    @InlineData("G.A[int32, uint8](3, (x int32) -> if x == 3 { 7 } else { 8 })")
     @InlineData("G.A[int32, uint8](3, (x int32) -> (switch x { case 3: 7 default: 8 }))")
     func ExplicitImportedDelegate_ConvertsTheLiteralResult(call string) {
         AssertPrints("Console.WriteLine($call)", "7\n")
@@ -41,6 +39,12 @@ public static class G {
     @Fact
     func BranchyBody_PrefersTheExplicitResultToAWiderOne() {
         AssertPrints("Console.WriteLine(G.P[int32, uint8](3, (x int32) -> switch x { case 3: 7 default: 8 }))", "R\n")
+    }
+
+    /// An `if` body does not become applicable by its constants. C# picks `long` for the ternary form too.
+    @Fact
+    func IfBody_KeepsTheWiderOverload() {
+        AssertPrints("Console.WriteLine(G.P[int32, uint8](3, (x int32) -> if x == 3 { 7 } else { 8 }))", "long\n")
     }
 
     /// A constant in an expression tree has the result type, as in C#. No `Convert` node surrounds it.
