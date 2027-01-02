@@ -193,6 +193,15 @@ literal would run member initializers that C# skips, the translation starts
 from `default(T)` and applies the member writes. This also skips boxing,
 nullable wrapping, and user-defined conversions of primary parameters.
 
+An instance call or indexer read snapshots a struct read from its class's
+by-value auto-property before arguments can replace it. The snapshot local
+takes the camel-case member name, such as `current` for `Current`. If that
+name is a keyword or appears in the receiver expression, the local adds
+`Value`, such as `currentValue`. If neither name is usable, cs2gs reports the
+receiver as unsupported. Field and local receivers that are C# variables
+retain storage semantics. The defensive copies for get-only or init-only
+properties, and for `Deconstruct` on a property value, use the same names.
+
 Calls and initializers pin an integer constant to the C# parameter type
 when a narrower G# overload could change selection, including where a different
 argument makes the narrower overload competitive. If the other call arguments

@@ -2016,7 +2016,7 @@ partial class CSharpToGSharpTranslator {
                 MayTranslateAsConstrainedStorage(
                     this.context.SemanticModel.GetOperation(Unparenthesize(receiverSyntax) ?? receiverSyntax)
                 ) {
-                value = this.CopyConstrainedReceiver(value)
+                value = this.CopyConstrainedReceiver(value, Unparenthesize(receiverSyntax) ?? receiverSyntax)
             }
             if method != nil &&
                 this.UsesRecordDeconstructionAdapter(method, receiverType) &&
