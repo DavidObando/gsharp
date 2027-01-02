@@ -88,6 +88,8 @@ internal class JsonSliceContracts {
 
     // An init-only member is set by a call to a generated '@UnsafeAccessor' function, not by an assignment (#7420).
     // The setter passes it the adapted value, so its parameter takes the member's element type too.
+    // A '[]T' parameter of a generic accessor cannot: its CLR signature must match the declaring type's.
+    // There, view the value with the erased type at the call.
     private func AdaptAccessor(
         model SemanticModel,
         initializer InitializerExpressionSyntax,
@@ -106,7 +108,14 @@ internal class JsonSliceContracts {
                 accessor.Parameters[1].DeclaringSyntaxReferences.Length == 1 &&
                 accessor.Parameters[1].DeclaringSyntaxReferences[0].GetSyntax() is ParameterSyntax parameter &&
                 parameter.Type?.DescendantNodesAndSelf().OfType[ArrayTypeSyntax]().FirstOrDefault() is {} array {
-                edits[array] = argument
+                if SymbolEqualityComparer.Default.Equals(accessor.OriginalDefinition.Parameters[1].Type, erased) {
+                    edits[array] = argument
+                } else {
+                    let value = call.ArgumentList.Arguments[1].Expression
+                    edits[value] = SyntaxFactory.ParseExpression(
+                        "(${erased.ToDisplayString(typeFormat)})(object)${value}"
+                    )
+                }
             }
         }
     }

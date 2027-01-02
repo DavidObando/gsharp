@@ -51,10 +51,21 @@ class MixedSlices {
     prop D []?string? { get; init; }
 }
 
+// A generic accessor keeps the declaring type's '[]T' signature (#7420).
+class Box[T class] {
+    prop A []T? { get; init; }
+}
+
+class Plain[T] {
+    prop A []T { get; init; }
+}
+
 @JsonSerializable(typeof(InitOnly))
 @JsonSerializable(typeof(Positional))
 @JsonSerializable(typeof(LoneSlice))
 @JsonSerializable(typeof(MixedSlices))
+@JsonSerializable(typeof(Box[string]))
+@JsonSerializable(typeof(Plain[string?]))
 partial class ReproContext : JsonSerializerContext {
 }
 
@@ -77,6 +88,12 @@ func Main() {
     let mixedInfo = ReproContext.Default.MixedSlices
     let mixed = "{\"A\":[null],\"B\":[\"b\"],\"C\":[null],\"D\":[null]}"
     Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize(mixed, mixedInfo)!!, mixedInfo))
+
+    let boxInfo = ReproContext.Default.BoxString
+    Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize("{\"A\":[null,\"x\"]}", boxInfo)!!, boxInfo))
+
+    let plainInfo = ReproContext.Default.PlainString
+    Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize("{\"A\":[null,\"y\"]}", plainInfo)!!, plainInfo))
 }
 SOURCE
 
@@ -85,5 +102,7 @@ output=$(dotnet run --project InitOnly.gsproj -c Release --no-build --no-restore
 expected='{"Name":"a","Count":1}'$'\n''b|2'$'\n''{"Name":"c","Count":3}'$'\n''d|4'
 expected+=$'\n''{"A":[null,"x"]}'
 expected+=$'\n''{"A":[null],"B":["b"],"C":[null],"D":[null]}'
+expected+=$'\n''{"A":[null,"x"]}'
+expected+=$'\n''{"A":[null,"y"]}'
 [[ "$output" == "$expected" ]] || { printf 'Unexpected JSON output:\n%s\n' "$output"; exit 1; }
 echo 'Generated JSON context round-tripped init-only properties and positional data class parameters.'
