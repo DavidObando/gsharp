@@ -5,35 +5,56 @@
 package GSharp.Compiler.Tests
 
 import System
+import System.Linq
 import Xunit
 
 /// Issue #7475: an imported extension's `this` parameter accepts only a receiver
 /// that converts to it implicitly, also when the receiver's CLR shape is erased.
 class Issue7475ErasedExtensionReceiverTests {
     @Theory
-    @InlineData("map[string, () -> S]{}", "Functions", "GS0159")
-    @InlineData("map[string, () -> C]{}", "Functions", "GS0159")
-    @InlineData("List[S]()", "Objects", "GS0159")
-    @InlineData("map[string, () -> S]{}", "GenericKey", "GS0156")
-    @InlineData("map[S, []C]{}", "GenericKeyArrays", "GS0156")
-    func AReceiverThatOnlyTheErasureAcceptsIsACompileError(receiver string, method string, code string) {
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = fixture.CompileCSharp(Library, "Receivers7475")
-        let (exitCode, output) = fixture.TryCompile(
-            Prelude + "let value = " + receiver + "\nConsole.WriteLine(value." + method + "())\n",
-            "Rejected7475",
-            true,
-            "/r:" + library
-        )
-        Assert.NotEqual(0, exitCode)
-        Assert.Contains(code, output)
+    @InlineData("handles")
+    @InlineData("mlc")
+    func AReceiverThatOnlyTheErasureAcceptsIsACompileError(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let library = fixture.CompileCSharp(Library, "Receivers7475", true)
+            let references = fixture.ReferencePackArguments(true).Append("/r:" + library).ToArray()
+            let cases = [](string, string){
+                ("map[string, () -> S]{}.Functions()", "GS0159"),
+                ("map[string, () -> C]{}.Functions()", "GS0159"),
+                ("List[S]().Objects()", "GS0159"),
+                ("map[string, () -> S]{}.BlockMethod()", "GS0159"),
+                ("map[string, () -> S]{}.GenericKey()", "GS0156"),
+                ("map[S, []C]{}.GenericKeyArrays()", "GS0156"),
+                ("List[S]().Concat([]object{})", "GS0156")
+            }
+            for (call, code) in cases {
+                let (exitCode, output) = fixture.TryCompile(
+                    Prelude + "Console.WriteLine(" + call + ")\n",
+                    "Rejected7475",
+                    true,
+                    references
+                )
+                Assert.True(exitCode != 0 && output.Contains(code), call + ": " + output)
+            }
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
     }
 
-    @Fact
-    func AReceiverThatConvertsImplicitlyStillBinds() {
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = fixture.CompileCSharp(Library, "Receivers7475")
-        let dll = fixture.Compile(Prelude + `Console.WriteLine(List[C]{C()}.Objects())
+    @Theory
+    @InlineData("handles")
+    @InlineData("mlc")
+    func AReceiverThatConvertsImplicitlyStillBinds(mode string) {
+        let previous = Environment.GetEnvironmentVariable("GSHARP_METADATA_MODEL")
+        try {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", mode)
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let library = fixture.CompileCSharp(Library, "Receivers7475", true)
+            let references = fixture.ReferencePackArguments(true).Append("/r:" + library).ToArray()
+            let dll = fixture.Compile(Prelude + `Console.WriteLine(List[C]{C()}.Objects())
 Console.WriteLine([]C{C()}.Array())
 Console.WriteLine(List[[]C]{[]C{C()}}.Arrays())
 Console.WriteLine(List[() -> C]{() -> C()}.Results())
@@ -41,15 +62,20 @@ Console.WriteLine(map[C, object]{C(): 1}.GenericKey2())
 Console.WriteLine(map[S, []object]{S{}: []object{1}}.GenericKeyArrays())
 Console.WriteLine(List[S]{S{}}.Pick())
 Console.WriteLine(List[C]{C()}.Pick())
-`, "Accepted7475", true, "/r:" + library)
-        IlVerifier.Verify(dll, []string{library})
-        Assert.Equal("1\n1\n1\n1\n1\n1\nobject\nsequence\n", fixture.Run(dll))
+Console.WriteLine(List[S]{S{}}.Concat([]S{S{}}).Count())
+`, "Accepted7475", true, references)
+            IlVerifier.Verify(dll, []string{library})
+            Assert.Equal("1\n1\n1\n1\n1\n1\nobject\nsequence\n2\n", fixture.Run(dll))
+        } finally {
+            Environment.SetEnvironmentVariable("GSHARP_METADATA_MODEL", previous)
+        }
     }
 
     shared {
         private const Prelude string = `package P
 import System
 import System.Collections.Generic
+import System.Linq
 import Receivers
 
 struct S {
@@ -74,6 +100,10 @@ public static class Api
     public static int GenericKey<K>(this IEnumerable<KeyValuePair<K, Func<object>>> s) => s.Count();
     public static int GenericKey2<K>(this IEnumerable<KeyValuePair<K, object>> s) => s.Count();
     public static int GenericKeyArrays<K>(this IEnumerable<KeyValuePair<K, object[]>> s) => s.Count();
+    extension(IEnumerable<KeyValuePair<string, Func<object>>> s)
+    {
+        public int BlockMethod() => s.Count();
+    }
     public static string Pick(this object s) => "object";
     public static string Pick(this IEnumerable<object> s) => "sequence";
 }`

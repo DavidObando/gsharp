@@ -3508,7 +3508,8 @@ internal partial class ExpressionBinder {
         if FindErasedGenericReceiverMismatch(
             receiver.Type,
             best,
-            extensionTypeArgSymbolsForCall
+            extensionTypeArgSymbolsForCall,
+            hasExplicitTypeArgs: explicitTypeArgs != nil
         ) is {} realReceiverType {
             // Report directly: the refusal must not depend on what a conversion binder accepts.
             if Conversion.ClassifyNonStructural(receiver.Type, realReceiverType).Exists {
