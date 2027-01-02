@@ -11,6 +11,7 @@ import System.Reflection.Metadata
 import System.Runtime.InteropServices
 import System.Security.Cryptography
 import System.Text
+import System.Text.RegularExpressions
 import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator.Coverage
@@ -1542,22 +1543,49 @@ class CSharpTypeMapper {
             )
             .ToList()
         mappedPropertyTypes = this.MergeAnonymousShapeContracts(properties, mappedPropertyTypes, context)
+        // Issue #7270: a property type that names a type parameter is not in scope
+        // at the top-level declaration. Such a property gets its own type parameter
+        // of the data class, as in a Roslyn anonymous type.
+        let isOpenProperty = properties
+            .Select(
+                (property IPropertySymbol) -> MentionsTypeParameter(
+                    TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata)
+                )
+            )
+            .ToList()
         // Different emitted contracts need different declarations, without exposing model-domain identity in names.
+        // An open property has no contract here: each use supplies its type argument.
         let nullability = string.Join(
             "|",
             mappedPropertyTypes.Select(
-                (type GTypeReference, index int32) -> AnonymousOutputContractKey(
-                    type,
-                    this.anonymousTypeRegistry,
-                    TranslationContext.GetRawCSharpPropertyType(properties[index], RawRoslynTypeReason.InteropMetadata),
-                    context.Compilation,
-                    this.inspectionAnonymousContractVariants
-                )
+                (type GTypeReference, index int32) -> if isOpenProperty[index] {
+                    ""
+                } else {
+                    AnonymousOutputContractKey(
+                        type,
+                        this.anonymousTypeRegistry,
+                        TranslationContext.GetRawCSharpPropertyType(
+                            properties[index],
+                            RawRoslynTypeReason.InteropMetadata
+                        ),
+                        context.Compilation,
+                        this.inspectionAnonymousContractVariants
+                    )
+                }
             )
         )
         let hasContractVariant = nullability.Contains('?') || nullability.Contains('@')
-        let shapeKey = AnonymousShapeKey(properties) +
+        let shapeKey = (
+            if isOpenProperty.Contains(true) {
+                AnonymousOpenShapeKey(properties, isOpenProperty)
+            } else {
+                AnonymousShapeKey(properties)
+            }
+        ) +
             (if hasContractVariant { "#nullable:" + nullability } else { "" })
+        let typeArguments = mappedPropertyTypes
+            .Where((type GTypeReference, index int32) -> isOpenProperty[index])
+            .ToList()
         // A shape synthesized by an earlier unit in the assembly is reused
         // without redeclaration. A new shape gets the same deterministic name
         // in every document or project that translates it (#2598).
@@ -1575,15 +1603,21 @@ class CSharpTypeMapper {
                 this.anonymousTypeRegistry.NeedsUnnamedDeclaration(shapeKey, this.AnonymousOutputPackage) {
                 this.anonymousTypeRegistry.MarkSharedDeclaration(existing.Name)
             }
-            return (existing, properties, mappedPropertyTypes)
+            let reused = if typeArguments.Count == 0 {
+                existing
+            } else {
+                NamedTypeReference(existing.Name, typeArguments)
+            }
+            return (reused, properties, mappedPropertyTypes)
         }
         let syntheticName = AnonymousTypeRegistry.SyntheticName(shapeKey, properties.Count)
         if this.anonymousRegistrationSuppression != 0 {
             if hasContractVariant {
                 this.inspectionAnonymousContractVariants?.Add(syntheticName)
             }
-            return (NamedTypeReference(syntheticName), properties, mappedPropertyTypes)
+            return (NamedTypeReference(syntheticName, typeArguments), properties, mappedPropertyTypes)
         }
+        let typeParameterNames = OpenAnonymousTypeParameterNames(properties, isOpenProperty, mappedPropertyTypes)
         let parameters = properties
             .Select(
                 (property IPropertySymbol, index int32) -> Cs2Gs
@@ -1591,7 +1625,11 @@ class CSharpTypeMapper {
                     .Ast
                     .Parameter(
                         this.Names(context).GetName(property, IdentifierNameContext.Parameter),
-                        mappedPropertyTypes!![index]
+                        if typeParameterNames[index] is {} typeParameterName {
+                            cast[GTypeReference](NamedTypeReference(typeParameterName))
+                        } else {
+                            mappedPropertyTypes!![index]
+                        }
                     )
             )
             .ToList()
@@ -1636,6 +1674,7 @@ class CSharpTypeMapper {
         let declaration = TypeDeclaration(
             TypeDeclarationKind.DataClass,
             syntheticName,
+            typeParameters: typeParameterNames.OfType[string]().Select((name string) -> TypeParameter(name)).ToList(),
             primaryConstructorParameters: parameters,
             members: []GMember{toStringMethod},
             visibility: Visibility.Internal,
@@ -1659,7 +1698,8 @@ class CSharpTypeMapper {
         }
         this.declaredAnonymousShapes.Add(shapeKey)
         this.pendingAnonymousDataClasses.Add(declaration)
-        return (reference, properties, mappedPropertyTypes)
+        let used = if typeArguments.Count == 0 { reference } else { NamedTypeReference(syntheticName, typeArguments) }
+        return (used, properties, mappedPropertyTypes)
     }
 
     internal func QualifySharedAnonymousDeclaration(
@@ -1695,25 +1735,32 @@ class CSharpTypeMapper {
         let parameters = declaration
             .PrimaryConstructorParameters!!
             .Select(
-                (parameter Cs2Gs.CodeModel.Ast.Parameter, index int32) -> Cs2Gs
-                    .CodeModel
-                    .Ast
-                    .Parameter(
-                        parameter.Name,
-                        MergeAnonymousNullability(
-                            parameter.Type,
-                            TranslationContext.GetRawCSharpPropertyType(
-                                properties[index],
-                                RawRoslynTypeReason.InteropMetadata
-                            ),
-                            qualify
+                (parameter Cs2Gs.CodeModel.Ast.Parameter, index int32) -> if MentionsTypeParameter(
+                    TranslationContext.GetRawCSharpPropertyType(properties[index], RawRoslynTypeReason.InteropMetadata)
+                ) {
+                    parameter
+                } else {
+                    Cs2Gs
+                        .CodeModel
+                        .Ast
+                        .Parameter(
+                            parameter.Name,
+                            MergeAnonymousNullability(
+                                parameter.Type,
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    properties[index],
+                                    RawRoslynTypeReason.InteropMetadata
+                                ),
+                                qualify
+                            )
                         )
-                    )
+                }
             )
             .ToList()
         return TypeDeclaration(
             declaration.Kind,
             declaration.Name,
+            typeParameters: declaration.TypeParameters,
             primaryConstructorParameters: parameters,
             members: declaration.Members,
             visibility: declaration.Visibility,
@@ -6327,6 +6374,84 @@ class CSharpTypeMapper {
                         .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
             )
         )
+
+        private func MentionsTypeParameter(type ITypeSymbol?) bool -> switch type {
+            case _ is ITypeParameterSymbol: true
+            case array is IArrayTypeSymbol: MentionsTypeParameter(array.ElementType)
+            case named is INamedTypeSymbol: (
+                named.IsAnonymousType &&
+                    named
+                        .GetMembers()
+                        .OfType[IPropertySymbol]()
+                        .Any(
+                            (property IPropertySymbol) -> MentionsTypeParameter(
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    property,
+                                    RawRoslynTypeReason.InteropMetadata
+                                )
+                            )
+                        )
+            ) ||
+                named.TypeArguments.Any((argument ITypeSymbol) -> MentionsTypeParameter(argument)) ||
+                MentionsTypeParameter(named.ContainingType)
+            default: false
+        }
+
+        // Open properties use a placeholder, so every method or type that creates
+        // the same member names shares one generic declaration.
+        private func AnonymousOpenShapeKey(
+            properties IReadOnlyList[IPropertySymbol],
+            isOpenProperty IReadOnlyList[bool]
+        ) string -> string
+            .Join(
+                "|",
+                properties.Select(
+                    (property IPropertySymbol, index int32) -> property.Name +
+                        ":" +
+                        (
+                            if isOpenProperty[index] {
+                                "*"
+                            } else {
+                                TranslationContext
+                                    .GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata)
+                                    .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                            }
+                        )
+                )
+            )
+
+        // Each name is `T` plus the property name. It must not hide a member name
+        // or a type that a closed property of the same declaration names.
+        private func OpenAnonymousTypeParameterNames(
+            properties IReadOnlyList[IPropertySymbol],
+            isOpenProperty IReadOnlyList[bool],
+            mappedPropertyTypes IReadOnlyList[GTypeReference]
+        ) IReadOnlyList[string?] {
+            let closedTypes = string.Join(
+                " ",
+                mappedPropertyTypes
+                    .Where((type GTypeReference, index int32) -> !isOpenProperty[index])
+                    .Select((type GTypeReference) -> GSharpPrinter.RenderTypeReference(type))
+            )
+            let used = HashSet[string](
+                properties.Select((property IPropertySymbol) -> property.Name),
+                StringComparer.Ordinal
+            )
+            let names = List[string?]()
+            for var index = 0; index < properties.Count; index++ {
+                var name string? = nil
+                if isOpenProperty[index] {
+                    var candidate = "T" + properties[index].Name
+                    while used.Contains(candidate) || Regex.IsMatch(closedTypes, "\\b" + candidate + "\\b") {
+                        candidate += "_"
+                    }
+                    used.Add(candidate)
+                    name = candidate
+                }
+                names.Add(name)
+            }
+            return names
+        }
 
         private func AnonymousIncomingContractKey(
             type GTypeReference,
