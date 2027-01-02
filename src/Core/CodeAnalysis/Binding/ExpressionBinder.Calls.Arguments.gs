@@ -3268,7 +3268,7 @@ internal partial class ExpressionBinder {
         let argumentErasedMismatchCheck = MakeErasedArgumentMismatchCheck(arguments, argumentOffset: 1)
         let ExtensionErasedMismatchCheck = func(index int32, target Type) bool {
             return if index == 0 {
-                IsErasedArgumentApplicabilityMismatch(receiver.Type, target)
+                IsErasedReceiverApplicabilityMismatch(receiver.Type, target)
             } else {
                 argumentErasedMismatchCheck?(index, target) == true
             }
@@ -3503,6 +3503,21 @@ internal partial class ExpressionBinder {
                     ImmutableArray.CreateRange[TypeSymbol?](typeArgSymbols)
                 }
             )
+        }
+        // Issue #7475: refuse a receiver that matched the generic `this` parameter only by erasure.
+        if FindErasedGenericReceiverMismatch(
+            receiver.Type,
+            best,
+            extensionTypeArgSymbolsForCall
+        ) is {} realReceiverType {
+            // Report directly: the refusal must not depend on what a conversion binder accepts.
+            if Conversion.ClassifyNonStructural(receiver.Type, realReceiverType).Exists {
+                Diagnostics.ReportCannotConvertImplicitly(ce.Location, receiver.Type, realReceiverType)
+            } else {
+                Diagnostics.ReportCannotConvert(ce.Location, receiver.Type, realReceiverType)
+            }
+            result = BoundErrorExpression(ce)
+            return true
         }
         if deferUnsafeSpanReceiver &&
             VariadicCarriers.GetImplicitArraySpanOperand(

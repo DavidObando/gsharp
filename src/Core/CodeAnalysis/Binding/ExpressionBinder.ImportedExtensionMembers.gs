@@ -4752,7 +4752,7 @@ internal partial class ExpressionBinder {
                 ),
                 constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(boundIndices, argumentOffset: 1),
                 erasedArgumentMismatchCheck: (index int32, targetClr Type) -> if index == 0 {
-                    IsErasedArgumentApplicabilityMismatch(receiverType, targetClr)
+                    IsErasedReceiverApplicabilityMismatch(receiverType, targetClr)
                 } else {
                     IsErasedArgumentApplicabilityMismatch(boundIndices[index - 1].Type, targetClr)
                 },
@@ -4881,7 +4881,7 @@ internal partial class ExpressionBinder {
                                 .IsImplicit
                     ),
                 erasedArgumentMismatchCheck: (index int32, target Type) -> index == 0 &&
-                    IsErasedArgumentApplicabilityMismatch(receiverType, target),
+                    IsErasedReceiverApplicabilityMismatch(receiverType, target),
                 symbolicArgTypes: symbolicArgs,
                 symbolicArgumentConversionClassifier: receiverClassifier,
                 trailingParameterCountToIgnore: trailingIgnored
@@ -5311,7 +5311,7 @@ internal partial class ExpressionBinder {
                             ClrTypeUtilities.IsAssignableByName(pattern, targetClrType)
                     )
             ) &&
-                !IsErasedArgumentApplicabilityMismatch(targetType, pattern, requireImplicit: true) {
+                !IsErasedReceiverApplicabilityMismatch(targetType, pattern) {
                 closedReceiverClr = pattern
                 return true
             }
