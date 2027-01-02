@@ -108,6 +108,71 @@ namespace Demo
         )
     }
 
+    /// Issue #7381: a checked cast to a `uint` enum accepts the C# uint range, and
+    /// throws outside it.
+    @Fact
+    func CheckedCastToUintEnum_AcceptsTheUintRangeAndThrowsOutsideIt() {
+        const Source = `
+using System;
+
+namespace Demo
+{
+    public enum U : uint { One = 1, High = 4000000000U }
+    public enum Other : uint { High = 4000000000U }
+    public enum Signed { Negative = -1, Positive = 1 }
+
+    public static class C
+    {
+        private const U Stored = checked((U)4000000000L);
+
+        private static void Show(Func<U> producer)
+        {
+            try { Console.WriteLine(unchecked((long)(uint)producer())); }
+            catch (OverflowException) { Console.WriteLine("overflow"); }
+        }
+
+        public static void Run()
+        {
+            long large = 4000000000L;
+            uint unsigned = 4000000000U;
+            double real = 4000000000d;
+            ulong tooLarge = 5000000000UL;
+            int negative = -1;
+            Signed signed = Signed.Negative;
+            long? some = large;
+            long? none = null;
+            Show(() => checked((U)4000000000L));
+            Show(() => Stored);
+            Show(() => checked((U)large));
+            Show(() => checked((U)unsigned));
+            Show(() => checked((U)real));
+            Show(() => checked((U)Other.High));
+            Show(() => checked((U)Signed.Positive));
+            Show(() => checked((U)1));
+            Show(() => checked((U)tooLarge));
+            Show(() => checked((U)negative));
+            Show(() => checked((U)signed));
+            checked
+            {
+                U? lifted = (U?)some;
+                U? empty = (U?)none;
+                Console.WriteLine(unchecked((long)(uint)lifted.Value));
+                Console.WriteLine(empty.HasValue);
+                Console.WriteLine(unchecked((long)(uint)(U)some));
+            }
+        }
+    }
+}
+`
+        let printed = TranslateAndValidate(Source)
+        let stdout = CompileAndRun(printed, "C.Run()")
+        Assert.Equal(
+            "4000000000\n4000000000\n4000000000\n4000000000\n4000000000\n4000000000\n1\n1\n" +
+                "overflow\noverflow\noverflow\n4000000000\nFalse\n4000000000",
+            stdout.Replace("\r\n", "\n").Trim()
+        )
+    }
+
     @Fact
     func NullableUintEnumCast_ToNonNullable_WorksInExpressionTreesAndAfterNullTests() {
         const Source = `
