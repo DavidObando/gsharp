@@ -6324,6 +6324,84 @@ internal partial class ExpressionBinder {
             }
         }
 
+        /// Issue #7475: the form of the check for an imported extension's `this` parameter.
+        /// C# converts a receiver only implicitly, so an explicit conversion does not make the
+        /// candidate applicable. Without this, a `map[string, () -> S]` reached a
+        /// `KeyValuePair<string, Func<object>>` sequence and threw at run time.
+        /// @param receiverType The receiver's real (symbolic) type.
+        /// @param clrParameterType The candidate's closed `this` parameter type.
+        /// @returns True when the erased match is spurious.
+        internal func IsErasedReceiverApplicabilityMismatch(
+            receiverType TypeSymbol?,
+            clrParameterType Type?
+        ) bool -> IsErasedArgumentApplicabilityMismatch(receiverType, clrParameterType, isReceiver: true)
+
+        /// Issue #7475: a generic `this` parameter is an erased slot, which the check above
+        /// exempts. Inference over erased types can still accept a receiver that does not convert to
+        /// the parameter, as with `KeyValuePair<K, Func<object>>`, `(T, T)` or
+        /// `Concat[T](IEnumerable<T>, IEnumerable<T>)`. This method compares the receiver with the
+        /// parameter after inference.
+        /// @param receiverType The receiver's real (symbolic) type.
+        /// @param method The selected extension method.
+        /// @param symbolicTypeArgs The inferred symbolic method type arguments.
+        /// @returns The real `this` parameter type that the receiver does not convert to, or `null`.
+        internal func FindErasedGenericReceiverMismatch(
+            receiverType TypeSymbol,
+            method MethodInfo,
+            symbolicTypeArgs ImmutableArray[TypeSymbol?]
+        ) TypeSymbol? {
+            if !method.IsGenericMethod ||
+                (
+                    !TypeSymbol.ContainsTypeParameter(receiverType) &&
+                        !TypeSymbol.ContainsSameCompilationUserType(receiverType)
+                ) {
+                return nil
+            }
+            // Inference records a symbol only where the closed CLR type argument is not the real one.
+            let typeArguments = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(method, symbolicTypeArgs)
+            if typeArguments.IsDefaultOrEmpty {
+                return nil
+            }
+            let openMethod = if method.IsGenericMethodDefinition { method } else { method.GetGenericMethodDefinition() }
+            let parameters = openMethod.GetParameters()
+            // A `this` parameter that names no method type parameter is not an erased slot.
+            if parameters.Length == 0 ||
+                parameters[0].ParameterType.IsByRef ||
+                !parameters[0].ParameterType.ContainsGenericParameters {
+                return nil
+            }
+            let realParameter TypeSymbol? = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                parameters[0],
+                openDefinition: nil,
+                typeArguments: ImmutableArray[TypeSymbol].Empty,
+                openMethod: openMethod,
+                methodTypeArguments: typeArguments
+            )
+            return if realParameter == nil ||
+                object.ReferenceEquals(realParameter, TypeSymbol.Error) ||
+                ReceiverOrArgumentApplies(receiverType, realParameter, isReceiver: true) {
+                nil
+            } else {
+                realParameter
+            }
+        }
+
+        private func ReceiverOrArgumentApplies(sourceType TypeSymbol, targetType TypeSymbol, isReceiver bool) bool {
+            let conversion = Conversion.ClassifyNonStructural(sourceType, targetType)
+            let applies = if isReceiver {
+                // CLR array covariance is explicit in G#, but C# converts it implicitly.
+                conversion.IsImplicit || Conversion.IsCovariantArrayUpcast(sourceType, targetType)
+            } else {
+                conversion.Exists
+            }
+            return applies ||
+                isReceiver &&
+                VariadicCarriers.GetImplicitArraySpanOperand(sourceType, targetType) != nil ||
+                Conversion.HasClrArgumentRuntimeRelation(sourceType, targetType) ||
+                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) ||
+                Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)
+        }
+
         /// Issue #3989: whether [`sourceType`](paramref) reached
         /// [`clrParameterType`](paramref) only because its own CLR projection
         /// was erased, with no conversion between the real types to emit.
@@ -6333,7 +6411,7 @@ internal partial class ExpressionBinder {
         internal func IsErasedArgumentApplicabilityMismatch(
             sourceType TypeSymbol?,
             clrParameterType Type?,
-            requireImplicit bool = false
+            isReceiver bool = false
         ) bool {
             if sourceType == nil ||
                 clrParameterType == nil ||
@@ -6444,12 +6522,7 @@ internal partial class ExpressionBinder {
             // Do not mistake an inner-nullability-only difference for a runtime erasure mismatch;
             // `symbolicArgumentConversionClassifier` and `BindClrParameterConversions` validate
             // inner nullability against the real explicit/inferred type arguments.
-            let conversion = Conversion.ClassifyNonStructural(sourceType, targetType)
-            let applies = if requireImplicit { conversion.IsImplicit } else { conversion.Exists }
-            return !applies &&
-                !Conversion.HasClrArgumentRuntimeRelation(sourceType, targetType) &&
-                !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) &&
-                !Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)
+            return !ReceiverOrArgumentApplies(sourceType, targetType, isReceiver)
         }
 
         /// Issue #3989 / #4006: whether [`type`](paramref) carries one of
