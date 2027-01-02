@@ -1,6 +1,6 @@
 # ADR-0248: Runtime-implemented UnsafeAccessor declarations
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-31
 - **Phase**: Compiler/runtime interoperability
 - **Related**: #7304
