@@ -13,6 +13,7 @@ import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator.Loading
 import CSharpConditionalExpressionSyntax = Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax
+import GSharpIdentifierNameContext = GSharp.Core.CodeAnalysis.Syntax.IdentifierNameContext
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
@@ -4163,6 +4164,7 @@ partial class CSharpToGSharpTranslator {
                     arguments,
                     out var constructorFields,
                     out var usesCallablePrimaryConstructor,
+                    out var primaryArguments,
                     out structUnsupportedReason
                 )
                 if builtStructFields && !usesCallablePrimaryConstructor {
@@ -4182,6 +4184,16 @@ partial class CSharpToGSharpTranslator {
                             this.context.ReportUnsupported(initializer, message)
                         } else {
                             constructorFields!!.AddRange(initializerFields)
+                        }
+                    }
+                    // A lifted constructor has primary-constructor members. Call that
+                    // constructor, and assign the other members in the suffix.
+                    if primaryArguments != nil {
+                        let construction = BuildConstruction(type, primaryArguments)
+                        return if constructorFields!!.Count == 0 {
+                            construction
+                        } else {
+                            ObjectCreationInitializerExpression(construction, constructorFields!!)
                         }
                     }
                     return CompositeLiteralExpression(type, constructorFields)
@@ -4520,9 +4532,11 @@ partial class CSharpToGSharpTranslator {
             arguments IReadOnlyList[GExpression],
             out fieldInitializers List[FieldInitializer]?,
             out usesCallablePrimaryConstructor bool,
+            out primaryArguments IReadOnlyList[GExpression]?,
             out unsupportedReason string?
         ) bool {
             fieldInitializers = nil
+            primaryArguments = nil
             usesCallablePrimaryConstructor = false
             let ctorSymbol IMethodSymbol? = this.context.GetSymbolInfo(creationNode).Symbol as IMethodSymbol
             if ctorSymbol == nil {
@@ -4563,13 +4577,345 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let loweredArguments = this.NormalizeLoweredConstructorArguments(creationNode, ctorSymbol, arguments)
-            return this.TryInstantiateStructConstructorPlan(
+            if !this.TryInstantiateStructConstructorPlan(
                 plan,
                 loweredArguments,
                 out fieldInitializers,
                 out unsupportedReason
-            )
+            ) {
+                return false
+            }
+            if !valueType!!.IsRecord {
+                return true
+            }
+            if !this.CheckRecordStructLiteral(
+                creationNode,
+                valueType!!,
+                plan!!,
+                out var primaryNames,
+                out unsupportedReason
+            ) {
+                return false
+            }
+            if primaryNames!!.Count > 0 {
+                // The first fields come from the arguments, one for each. Named
+                // arguments keep the C# evaluation order where it is not the
+                // parameter order.
+                let calls = List[GExpression]()
+                var previous = -1
+                var named = false
+                for var i = 0; i < loweredArguments.Count; i++ {
+                    let ordinal = loweredArguments[i].ParameterOrdinal
+                    if primaryNames!!.ContainsKey(ordinal) {
+                        named = named || ordinal < previous
+                        previous = ordinal
+                    }
+                }
+                let suffix = List[FieldInitializer]()
+                for var i = 0; i < fieldInitializers!!.Count; i++ {
+                    var ordinal = -1
+                    if i < loweredArguments.Count {
+                        ordinal = loweredArguments[i].ParameterOrdinal
+                    }
+                    if !primaryNames!!.TryGetValue(ordinal, out var name) {
+                        suffix.Add(fieldInitializers!![i])
+                    } else if named {
+                        calls.Add(NamedArgumentExpression(name, fieldInitializers!![i].Value))
+                    } else {
+                        calls.Add(fieldInitializers!![i].Value)
+                    }
+                }
+                primaryArguments = calls
+                fieldInitializers = suffix
+            }
+            return true
         }
+
+        // Issues #7459, #7464: a struct literal sets the primary-constructor members
+        // first, and then the other members in the listed order. The C# constructor
+        // runs its statements in order, after every argument was evaluated in order.
+        private func CheckRecordStructLiteral(
+            creationNode BaseObjectCreationExpressionSyntax,
+            valueType INamedTypeSymbol,
+            plan StructConstructorPlan,
+            out primaryNames Dictionary[int32, string]?,
+            out unsupportedReason string?
+        ) bool {
+            primaryNames = Dictionary[int32, string]()
+            unsupportedReason = nil
+            let constructor = plan.Constructor!!
+            let definition = valueType.OriginalDefinition
+            let targets = plan
+                .Initializations
+                .Select(
+                    (initialization StructMemberInitialization) -> (
+                        Member: definition.GetMembers(initialization.MemberName!!).First(),
+                        Ordinal: initialization.ParameterOrdinal
+                    )
+                )
+                .ToList()
+            // Only a lifted constructor makes primary-constructor members.
+            let primary = HashSet[int32]()
+            if GetPrimaryConstructorParameterList(definition) == nil &&
+                definition.InstanceConstructors.Count((c IMethodSymbol) -> !c.DeclaringSyntaxReferences.IsEmpty) == 1 &&
+                constructor.DeclaringSyntaxReferences.Length == 1 &&
+                constructor.DeclaringSyntaxReferences[0].GetSyntax() is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConstructorDeclarationSyntax source &&
+                this.MatchConstructorLift(source, definition) is {} match {
+                let lifting = match.Constructor.Parameters
+                let members = lifting
+                    .Select(
+                        (parameter IParameterSymbol) -> definition.GetMembers(match.Targets[parameter].Name).First()
+                    )
+                    .ToList()
+                let anyDeclared = members.Any((member ISymbol) -> this.NeedsDeclaredForm(member))
+                for var i = 0; i < members.Count; i++ {
+                    if this.IsPrimaryLiftMember(members[i], anyDeclared) {
+                        primary.Add(i)
+                        primaryNames!![i] = this.EmittedName(
+                            members[i],
+                            match.Targets[lifting[i]].Name,
+                            GSharpIdentifierNameContext.Parameter
+                        )!!
+                    }
+                }
+            }
+            // A member that is not a primary-constructor parameter is assigned from
+            // outside the type, except a fixed value that the type declares.
+            if targets.Any(
+                (target(Member ISymbol, Ordinal int32?)) -> !(
+                    if target.Ordinal == nil {
+                        plan.FixedInitializersAreDeclaredOnType
+                    } else {
+                        primary.Contains(target.Ordinal!!)
+                    }
+                ) &&
+                    !this
+                        .context
+                        .SemanticModel
+                        .IsAccessible(
+                            creationNode.SpanStart,
+                            (target.Member as IPropertySymbol)?.SetMethod ?? target.Member
+                        )
+            ) {
+                unsupportedReason = "this construction would assign a member of the struct that is not accessible here " +
+                    "(GS0472, issue #7459)."
+                return false
+            }
+            let syntaxArguments = creationNode.ArgumentList?.Arguments ??
+                default(Microsoft.CodeAnalysis.SeparatedSyntaxList[ArgumentSyntax])
+            let argumentOrdinals = List[int32]()
+            for argument in syntaxArguments {
+                if argument.NameColon == nil {
+                    argumentOrdinals.Add(argumentOrdinals.Count)
+                } else {
+                    let named = argument.NameColon!!.Name.Identifier.ValueText
+                    argumentOrdinals.Add(constructor.Parameters.First((p IParameterSymbol) -> p.Name == named).Ordinal)
+                }
+            }
+            // A setter with a body can read the other members. Each one must run after
+            // the same members as in the C# constructor. The literal sets the fixed
+            // values of the type first, then the primary-constructor members, then the
+            // other members in argument order, then the other fixed values.
+            let literalOrder = List[int32]()
+            if plan.FixedInitializersAreDeclaredOnType {
+                for var i = 0; i < targets.Count; i++ {
+                    if targets[i].Ordinal == nil {
+                        literalOrder.Add(i)
+                    }
+                }
+            }
+            let ordinals = argumentOrdinals
+                .Concat(Enumerable.Range(0, constructor.Parameters.Length).Except(argumentOrdinals))
+                .ToList()
+            for isPrimary in[]bool{true, false} {
+                for ordinal in ordinals {
+                    if primary.Contains(ordinal) == isPrimary {
+                        for var i = 0; i < targets.Count; i++ {
+                            if targets[i].Ordinal == ordinal {
+                                literalOrder.Add(i)
+                            }
+                        }
+                    }
+                }
+            }
+            for var i = 0; i < targets.Count; i++ {
+                if targets[i].Ordinal == nil && !plan.FixedInitializersAreDeclaredOnType {
+                    literalOrder.Add(i)
+                }
+            }
+            for var i = 0; i < targets.Count; i++ {
+                if targets[i].Member is not IPropertySymbol property || this.IsEmittedAsAutoProperty(property) {
+                    continue
+                }
+                let before = literalOrder.TakeWhile((index int32) -> index != i).ToList()
+                if before.Count != i || before.Any((index int32) -> index > i) {
+                    unsupportedReason = "a struct literal cannot run the property setters of this struct constructor in " +
+                        "the order of its statements (issue #7459)."
+                    return false
+                }
+            }
+            // C# evaluates every argument before the constructor runs. The literal
+            // evaluates the primary-constructor members first, and runs a setter
+            // before it evaluates the next member.
+            let declared = List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            var setterArgumentSeen = false
+            var position = 0
+            for argument in syntaxArguments {
+                let ordinal = argumentOrdinals[position++]
+                var value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = argument.Expression
+                // A constant gives the same value at any time.
+                if this.context.SemanticModel.GetConstantValue(value!!).HasValue {
+                    value = nil
+                }
+                if !primary.Contains(ordinal) {
+                    if setterArgumentSeen && value != nil && !this.IsInert(value) {
+                        unsupportedReason = "a struct literal runs a property setter of this struct before it " +
+                            "evaluates a later constructor argument (issue #7459)."
+                        return false
+                    }
+                    if value != nil {
+                        declared.Add(value)
+                    }
+                    setterArgumentSeen = setterArgumentSeen ||
+                        targets.Any(
+                            (target(Member ISymbol, Ordinal int32?)) -> target.Ordinal == ordinal &&
+                                target.Member is IPropertySymbol property &&
+                                !this.IsEmittedAsAutoProperty(property)
+                        )
+                } else if value != nil &&
+                    declared.Any(
+                        (earlier Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> !this.CanSwapEvaluation(
+                            earlier,
+                            value!!
+                        )
+                    ) {
+                    unsupportedReason = "a struct literal sets the primary-constructor members first, which would " +
+                        "evaluate the constructor arguments in a different order (issue #7464)."
+                    return false
+                }
+            }
+            return true
+        }
+
+        // Two expressions can swap places when neither can run code, or when one of
+        // them cannot be affected by the code that the other runs.
+        private func CanSwapEvaluation(
+            first Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            second Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool -> (this.RunsNoCode(first) && this.RunsNoCode(second)) ||
+            (this.IsInert(first) && !this.MentionsValueOf(second, first)) ||
+            (this.IsInert(second) && !this.MentionsValueOf(first, second))
+
+        // A read of a local, of a parameter or of an instance field, or a value that
+        // needs no read. Object creation, operators, indexers, properties and
+        // user-defined conversions can all run code.
+        private func RunsNoCode(expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
+            if this.context.SemanticModel.GetConversion(expression).IsUserDefined {
+                return false
+            }
+            if expression is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax ||
+                expression is ThisExpressionSyntax ||
+                expression is Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax ||
+                this.context.SemanticModel.GetConstantValue(expression).HasValue {
+                return true
+            }
+            if expression is MemberAccessExpressionSyntax access {
+                return this.context.GetSymbolInfo(access).Symbol is IFieldSymbol{IsStatic: false} &&
+                    this.RunsNoCode(access.Expression)
+            }
+            if expression is not IdentifierNameSyntax {
+                return false
+            }
+            let symbol = this.context.GetSymbolInfo(expression).Symbol
+            return symbol is ILocalSymbol{IsRef: false} ||
+                symbol is IParameterSymbol{RefKind: RefKind.None} ||
+                symbol is IFieldSymbol{IsStatic: false}
+        }
+
+        // A value that no other code can change: `default`, or a local or a value
+        // parameter that nothing changes behind the back of another expression.
+        private func IsInert(expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
+            if this.context.SemanticModel.GetConversion(expression).IsUserDefined {
+                return false
+            }
+            if expression is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax ||
+                expression is Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax {
+                return true
+            }
+            if expression is not IdentifierNameSyntax {
+                return false
+            }
+            let symbol = this.context.GetSymbolInfo(expression).Symbol
+            if !(symbol is ILocalSymbol{IsRef: false} || symbol is IParameterSymbol{RefKind: RefKind.None}) {
+                return false
+            }
+            // Top-level statements share their locals across the whole file.
+            var enclosing Microsoft
+                .CodeAnalysis
+                .SyntaxNode? = expression
+                .Ancestors()
+                .LastOrDefault(
+                    (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberDeclarationSyntax &&
+                        node is not BaseNamespaceDeclarationSyntax &&
+                        node is not BaseTypeDeclarationSyntax
+                )
+            if enclosing is Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax {
+                enclosing = enclosing.Parent
+            }
+            // A primary-constructor parameter is declared outside, and methods share it.
+            if enclosing == nil ||
+                !symbol!!.DeclaringSyntaxReferences.All(
+                    (reference SyntaxReference) -> reference.SyntaxTree == enclosing!!.SyntaxTree &&
+                        enclosing!!.Span.Contains(reference.Span)
+                ) {
+                return false
+            }
+            for name in enclosing.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if name.Identifier.ValueText == symbol!!.Name &&
+                    SymbolEqualityComparer.Default.Equals(this.context.GetSymbolInfo(name).Symbol, symbol) &&
+                    (
+                        // A `ref` local, a `ref` argument or an address can change it later.
+                        (
+                            name.Parent is ArgumentSyntax argument &&
+                                !argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None)
+                        ) ||
+                            name
+                                .Ancestors()
+                                .Any(
+                                    (node Microsoft.CodeAnalysis.SyntaxNode) -> node is RefExpressionSyntax ||
+                                        node.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddressOfExpression)
+                                ) ||
+                            name
+                                .Ancestors()
+                                .Any(
+                                    (
+                                        node Microsoft.CodeAnalysis.SyntaxNode
+                                    ) -> node is AnonymousFunctionExpressionSyntax ||
+                                        node is LocalFunctionStatementSyntax
+                                )
+                    ) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func MentionsValueOf(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            local Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool -> this.Mentions(expression, this.context.GetSymbolInfo(local).Symbol!!)
+
+        private func Mentions(node Microsoft.CodeAnalysis.SyntaxNode, symbol ISymbol) bool -> node
+            .DescendantNodesAndSelf()
+            .OfType[IdentifierNameSyntax]()
+            .Any(
+                (name IdentifierNameSyntax) -> name.Identifier.ValueText == symbol.Name &&
+                    SymbolEqualityComparer.Default.Equals(this.context.GetSymbolInfo(name).Symbol, symbol)
+            )
 
         private func NormalizeLoweredConstructorArguments(
             creationNode BaseObjectCreationExpressionSyntax,

@@ -30,7 +30,7 @@ partial class CSharpToGSharpTranslator {
                 FieldsAsPrimaryParameters = HashSet[string]()
                 PropertiesAsPrimaryParameters = HashSet[IPropertySymbol](SymbolEqualityComparer.Default)
                 FieldInitializers = Dictionary[string, GExpression]()
-                SettableParameters = List[(Index int32, SetterVisibility Visibility)]()
+                DeclaredProperties = Dictionary[ISymbol, PropertyDeclaration](SymbolEqualityComparer.Default)
                 ResidualInitStatements = List[GStatement]()
                 InstanceSynthHelpers = List[MethodDeclaration]()
                 StaticSynthHelpers = List[MethodDeclaration]()
@@ -64,9 +64,9 @@ partial class CSharpToGSharpTranslator {
                 init;
             }
 
-            /// Gets the lifted primary-constructor parameters of a `record struct`
-            /// whose C# member stays writable (issue #7424), by position.
-            prop SettableParameters List[(Index int32, SetterVisibility Visibility)] {
+            /// Gets the properties that replace, at their C# position, the members
+            /// that a `record struct` constructor assigns (issues #7424, #7464).
+            prop DeclaredProperties Dictionary[ISymbol, PropertyDeclaration] {
                 get;
                 init;
             }
@@ -98,6 +98,38 @@ partial class CSharpToGSharpTranslator {
 
             shared {
                 let None ConstructorLift = ConstructorLift()
+            }
+        }
+
+        /// What the constructor lift found in a `record struct` constructor: the member
+        /// that each parameter is assigned to, and the other assignments in order.
+        private class ConstructorLiftMatch {
+            init(
+                constructor IMethodSymbol,
+                declaration ConstructorDeclarationSyntax,
+                targets Dictionary[IParameterSymbol, (Name string, Type ITypeSymbol, Property IPropertySymbol?)],
+                fixedAssignments List[(Name string, Assignment AssignmentExpressionSyntax, IsResidual bool)]
+            ) {
+                this.Constructor = constructor
+                this.Declaration = declaration
+                this.Targets = targets
+                this.FixedAssignments = fixedAssignments
+            }
+
+            prop Constructor IMethodSymbol {
+                get;
+            }
+
+            prop Declaration ConstructorDeclarationSyntax {
+                get;
+            }
+
+            prop Targets Dictionary[IParameterSymbol, (Name string, Type ITypeSymbol, Property IPropertySymbol?)] {
+                get;
+            }
+
+            prop FixedAssignments List[(Name string, Assignment AssignmentExpressionSyntax, IsResidual bool)] {
+                get;
             }
         }
 

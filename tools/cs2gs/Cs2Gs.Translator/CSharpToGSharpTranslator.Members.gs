@@ -205,6 +205,12 @@ partial class CSharpToGSharpTranslator {
                         this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
                     }
+                    if propertySymbol != nil &&
+                        lift.DeclaredProperties.TryGetValue(propertySymbol, out var declaredProperty) {
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
+                        yield (declaredProperty, false)
+                        break
+                    }
                     if propertySymbol != nil && lift.PropertiesAsPrimaryParameters.Contains(propertySymbol) {
                         this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
@@ -1404,6 +1410,10 @@ partial class CSharpToGSharpTranslator {
         ] {
             for declarator in field.Declaration.Variables {
                 let symbol IFieldSymbol? = this.context.GetDeclaredSymbol(declarator) as IFieldSymbol
+                if symbol != nil && lift.DeclaredProperties.TryGetValue(symbol, out var declaredProperty) {
+                    yield (declaredProperty, false)
+                    continue
+                }
                 // T2: a field that became a primary-constructor parameter is no
                 // longer a standalone member (the parameter declares the field).
                 if lift.FieldsAsPrimaryParameters.Contains(declarator.Identifier.ValueText) {
