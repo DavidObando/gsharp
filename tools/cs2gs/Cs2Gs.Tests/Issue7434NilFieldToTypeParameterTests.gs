@@ -69,4 +69,33 @@ public static class Demo {
 }
 `.Replace("DIRECTIVE", directive), expectedOutput: "TrueTrueTrue", strictIl: false)
     }
+
+    /// Guard: a used result and a non-null partner keep the storage types that compile.
+    @Fact
+    func APromotedValueThatIsNotNilStillCompiles() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable warnings
+using System;
+using System.Threading;
+public sealed class Source {
+    Action g = null;
+    public event Action A = delegate { };
+    string trace = "";
+    static T Id<T>(T x) => x;
+    static void Same<T>(T a, T b) { }
+    public string Run() {
+        g = () => trace += "g";
+        Id(g)();
+        var old = Interlocked.Exchange(ref A, g);
+        old();
+        Same(g, new Action(() => { }));
+        A();
+        return trace;
+    }
+}
+public static class Demo {
+    public static string Run() => new Source().Run();
+}
+`, expectedOutput: "gg", strictIl: false)
+    }
 }
