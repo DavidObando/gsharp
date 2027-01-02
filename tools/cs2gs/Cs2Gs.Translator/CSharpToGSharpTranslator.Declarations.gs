@@ -2308,6 +2308,9 @@ partial class CSharpToGSharpTranslator {
                 typeScopeAttached: otherParts == nil || otherParts.Count == 0,
                 mergedParts: otherParts != nil
             )
+            if kind == TypeDeclarationKind.DataStruct && symbol != nil && primaryCtor != nil {
+                primaryCtor = this.DeclareSettablePositionalProperties(node, symbol, primaryCtor, members)
+            }
             let attributes = this.MapAttributes(mergedAttributeLists)
             let translated = TypeDeclaration(
                 kind!!,
@@ -2546,6 +2549,82 @@ partial class CSharpToGSharpTranslator {
                 this.state.PendingStaticSynthHelpers?.AddRange(lift.StaticSynthHelpers)
             }
             return lift
+        }
+
+        // Issue #7423: a positional property of a C# `record struct` that is not
+        // `readonly` has a `set` accessor. The property that G# synthesizes from a
+        // primary-constructor parameter is init-only (GS0372). An explicit
+        // auto-property of the same name replaces it, and the parameter still
+        // initializes it. All replacements go first, in parameter order, to keep
+        // the C# member order in `ToString`.
+        private func DeclareSettablePositionalProperties(
+            node TypeDeclarationSyntax,
+            symbol INamedTypeSymbol,
+            parameters IReadOnlyList[Parameter],
+            members List[GMember]
+        ) IReadOnlyList[Parameter] {
+            if !symbol.IsRecord ||
+                symbol.IsReadOnly ||
+                node.ParameterList == nil ||
+                node.ParameterList!!.Parameters.Count != parameters.Count {
+                return parameters
+            }
+            let updated = List[Parameter](parameters)
+            var position = 0
+            for var index = 0; index < parameters.Count; index++ {
+                let name = node.ParameterList!!.Parameters[index].Identifier.ValueText
+                // A member that the source declares keeps its own translation.
+                let isSynthesized = symbol
+                    .GetMembers(name)
+                    .OfType[IPropertySymbol]()
+                    .Any(
+                        (property IPropertySymbol) -> property.DeclaringSyntaxReferences.Any(
+                            (reference SyntaxReference) -> reference.GetSyntax() is Microsoft
+                                .CodeAnalysis
+                                .CSharp
+                                .Syntax
+                                .ParameterSyntax
+                        )
+                    )
+                if !isSynthesized {
+                    continue
+                }
+                let parameter = parameters[index]
+                // The replacement drops the parameter's `property:` attributes, so
+                // they move to the replacement.
+                updated[index] = Parameter(
+                    parameter.Name,
+                    parameter.Type,
+                    parameter.IsVariadic,
+                    parameter.RefKind,
+                    parameter.DefaultValue,
+                    parameter.Attributes.Where((attribute AttributeUse) -> attribute.Target != "property").ToList()
+                )
+                // A `...T` parameter stores an array, and a `...List[T]` parameter
+                // stores the list. The recorded storage type covers both.
+                var storageType = parameter.Type
+                if this.context.GetDeclaredSymbol(node.ParameterList!!.Parameters[index]) is IParameterSymbol source &&
+                    this.effectiveTypes.TryGetEmittedParameterType(source, out var emitted) {
+                    storageType = emitted
+                }
+                members.Insert(
+                    position,
+                    PropertyDeclaration(
+                        parameter.Name,
+                        storageType,
+                        []PropertyAccessor{
+                            PropertyAccessor(Cs2Gs.CodeModel.Ast.AccessorKind.Get),
+                            PropertyAccessor(Cs2Gs.CodeModel.Ast.AccessorKind.Set)
+                        },
+                        attributes: parameter
+                            .Attributes
+                            .Where((attribute AttributeUse) -> attribute.Target == "property")
+                            .ToList()
+                    )
+                )
+                position++
+            }
+            return updated
         }
 
         private func AnalyzeConstructorLift(
