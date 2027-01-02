@@ -1370,6 +1370,21 @@ shared class ClrTypeUtilities {
                 return open_.MakeGenericType(remappedArguments)
             }
         }
+        // Issue #7265: the reference pack declares a definition such as
+        // `Dictionary<,>` or `Channel<>` outside the assembly of `object`.
+        // The resolver that loaded the context finds it there.
+        if type.IsConstructedGenericType &&
+            type.IsRuntimeProvidedType() &&
+            MapTypeSymbol.GetReferenceProjector(contextObject.Assembly) is {} project {
+            try {
+                return project(type) ?? type
+            } catch (e Exception) when e is ArgumentException ||
+                e is InvalidOperationException ||
+                e is NotSupportedException ||
+                e is TypeLoadException {
+                return type
+            }
+        }
         if object.ReferenceEquals(type.Assembly, typeof(object).Assembly) {
             return if type.FullName is {} fullName {
                 contextObject.Assembly.GetType(fullName, throwOnError: false) ?? type

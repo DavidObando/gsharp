@@ -556,7 +556,12 @@ internal partial class MethodBodyEmitter {
             expression: "methodGroup.Function"
         )
         var ftnToken EntityHandle
-        if methodGroup.Receiver?.Type is StructSymbol receiverStruct && function.ReceiverType is StructSymbol {
+        if function.IsSourceDelegateInvoke {
+            ftnToken = this
+                .outer
+                .userTokens
+                .ResolveDelegateInvokeToken(cast[DelegateTypeSymbol](methodGroup.Receiver!!.Type))
+        } else if methodGroup.Receiver?.Type is StructSymbol receiverStruct && function.ReceiverType is StructSymbol {
             let owner = ResolveUserInstanceMethodOwner(receiverStruct, function)
             ftnToken = this.outer.userTokens.ResolveUserInstanceMethodToken(owner, function)
         } else if this.outer.cache.FunctionHandles.TryGetValue(function, out var staticHandle) ||
@@ -608,7 +613,12 @@ internal partial class MethodBodyEmitter {
             // `ldvirtftn` so the delegate invokes the concrete implementation.
             // Non-virtual / sealed methods use `ldftn` directly.
             if !methodGroup.ForceNonVirtualDispatch &&
-                (function.IsOpen || function.IsOverride || methodGroup.Receiver!!.Type is InterfaceSymbol) {
+                (
+                    function.IsOpen ||
+                        function.IsOverride ||
+                        function.IsSourceDelegateInvoke ||
+                        methodGroup.Receiver!!.Type is InterfaceSymbol
+                ) {
                 this.il.OpCode(ILOpCode.Dup)
                 this.il.OpCode(ILOpCode.Ldvirtftn)
                 this.il.Token(ftnToken)

@@ -143,7 +143,7 @@ the same run with `actions/download-artifact@v5` and builds nothing.
 | `publish-nuget-compiler` | ubuntu | `publish-verify` | none | `release-publish.py nuget-push --group compiler`: the six RID packages, then `check-rid-packages.py --wait-minutes 30`. |
 | `publish-nuget-sdk` | ubuntu | `publish-verify`, `publish-nuget-compiler` | none | `check-rid-packages.py` (no wait) as a precondition, then `nuget-push --group sdk`: `Gsharp.NET.Sdk` and the remaining packages with their `.snupkg`, then `check-rid-packages.py --require-sdk --wait-minutes 15`. |
 | `publish-vscode-marketplace` | ubuntu | `publish-verify`, `publish-nuget-sdk` | `contents: read`, `id-token: write` | `marketplace-version gsharplang.vscode-gsharp` skips an already published version. Otherwise runs pinned `@vscode/vsce@4.1.1 publish --packagePath ... --skip-duplicate --oidc` with npm install scripts disabled. The pre-release marker is already inside the VSIX (section 5). Queries again and fails when the version is still absent. |
-| `publish-visual-studio-marketplace` | windows | `publish-verify`, `publish-nuget-sdk`; `if: needs.publish-verify.outputs.prerelease != 'true'` (skipped for a prerelease tag, section 5) | `contents: read`, `id-token: write` | `marketplace-version gsharplang.GSharp-VisualStudio` skips an already published version. Otherwise runs pinned `VsixPublisher.exe publish -oidc`. Queries again. |
+| `publish-visual-studio-marketplace` | windows | `publish-verify`, `publish-nuget-sdk`; `if: needs.publish-verify.outputs.prerelease != 'true'` (skipped for a prerelease tag, section 5) | `contents: read`, `id-token: write` | `marketplace-version gsharplang.GSharp-VisualStudio` skips an already published version. Otherwise gets a short-lived credential with `build/get-marketplace-credential.ps1` and runs pinned `VsixPublisher.exe publish -personalAccessToken`. Queries again. |
 | `publish-finalize` | ubuntu | `publish-verify`, `publish-github-release`, `publish-vscode-marketplace`, `publish-visual-studio-marketplace`; `if: !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.publish-verify.result == 'success'` | `contents: write` | Requires `publish-github-release` and `publish-vscode-marketplace` to be `success`, and `publish-visual-studio-marketplace` to be `success`, or `skipped` while `prerelease` is `true` (a skipped VS Code job, or a skipped Visual Studio job on a release tag, means the SDK chain failed). Queries the flat container for the twelve packages, the VS Code Marketplace, the Visual Studio Marketplace (release only) and the release assets. When every required destination has the version: rewrites the marker-bounded "Publication notes" section of the release body (section 2) and runs `gh release edit --draft=false`. Else fails and names the destinations to re-run. Writes a summary table either way. |
 
 The dependency chain is: six RID packages, then the SDK and tools, then both
@@ -526,12 +526,16 @@ No question remains open.
   and no environment. Both pinned publishers request audience
   `marketplace.visualstudio.com` and do not fall back to a PAT. The Windows
   publisher comes from `Microsoft.VSSDK.BuildTools` 18.11.1034, the first stable
-  package whose `VsixPublisher.exe` declares `-oidc`. The VSIX project's pin is
+  package whose `VsixPublisher.exe` declares `-oidc`. Its own token exchange
+  sends no `api-version` and the Marketplace rejects it
+  (microsoft/vsmarketplace#2310), so `build/get-marketplace-credential.ps1`
+  does the exchange as `vsce` does and passes the short-lived credential with
+  `-personalAccessToken`. No token is stored. The VSIX project's pin is
   unchanged. `@vscode/vsce` 4.1.1 was released on 2026-11-12, requires Node 22+
   (CI uses 24), and publishes a prebuilt VSIX with its existing pre-release
   marker. It retains `--packagePath` and `--skip-duplicate`.
-- The normal CI packaging jobs verify the pinned tools' publish usage without
-  requesting a token. If a tag run cannot publish, check for missing
+- The normal CI packaging jobs verify the pinned tools' publish usage and the
+  exchange's requests (network replaced) without requesting a token. If a tag run cannot publish, check for missing
   `id-token: write`, a policy mismatch, or a token exchange failure before
   retrying. The Marketplace query still decides whether the upload succeeded,
   even when the publisher reports an error. Delete the `VSCE_PAT` secret after

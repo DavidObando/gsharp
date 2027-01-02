@@ -67,12 +67,30 @@ internal shared class DocumentationAttacher {
             }
             let candidate = declarations[declIndex]
             // The declaration must start on the line immediately following the block's last line.
-            let candidateLine = sourceText.GetLineIndex(candidate.Span.Start)
-            if candidateLine == block.LastLine + 1 {
+            if FollowsBlock(sourceText, candidate, block) {
                 result[candidate] = block.Text
             }
         }
         return result
+    }
+
+    /// Whether [`declaration`](paramref) starts on the line after [`block`](paramref).
+    /// The span of an `init` or `deinit` does not include its annotations.
+    /// Thus the line of the first annotation also counts (issue #7299).
+    /// @param sourceText The text of the tree.
+    /// @param declaration The next declaration after the block.
+    /// @param block The documentation block.
+    /// @returns `true` when the block documents the declaration.
+    internal func FollowsBlock(sourceText SourceText, declaration SyntaxNode, block DocBlock) bool {
+        let line = block.LastLine + 1
+        if sourceText.GetLineIndex(declaration.Span.Start) == line {
+            return true
+        }
+        return declaration is ConstructorDeclarationSyntax or
+            DeinitDeclarationSyntax &&
+            declaration is MemberSyntax member &&
+            !member.Annotations.IsEmpty &&
+            sourceText.GetLineIndex(member.Annotations[0].Span.Start) == line
     }
 
     internal func GetBlocks(tree SyntaxTree) ImmutableArray[DocBlock] {

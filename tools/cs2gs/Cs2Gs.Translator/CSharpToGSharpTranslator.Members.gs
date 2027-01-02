@@ -209,37 +209,6 @@ partial class CSharpToGSharpTranslator {
                         this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
                     }
-                    // Issue #2281: a non-constant-initializer auto-property lifted
-                    // to a body field (see PropertiesAsBodyFields) emits as a plain
-                    // `let Name Type = initializer` field rather than a primary-
-                    // constructor parameter or a G# `prop`.
-                    if propertySymbol != nil && lift.PropertiesAsBodyFields.Contains(propertySymbol) {
-                        let bodyFieldInit = lift.BodyFieldInitializers[propertySymbol]
-                        let bodyFieldType GTypeReference? = this.typeMapper.Map(
-                            TranslationContext.GetRawCSharpPropertyType(
-                                propertySymbol,
-                                RawRoslynTypeReason.SyntaxDispatch
-                            ),
-                            this.context,
-                            property.Identifier.GetLocation()
-                        )
-                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(
-                            propertySymbol,
-                            property,
-                            bodyFieldType
-                        )
-                        yield (
-                            FieldDeclaration(
-                                BindingKind.Let,
-                                this.EmittedName(propertySymbol, property.Identifier.ValueText),
-                                bodyFieldType,
-                                bodyFieldInit,
-                                Visibility.Public
-                            ),
-                            false
-                        )
-                        break
-                    }
                     if this.TryTranslateStaticInitializedAutoProperty(
                         property,
                         propertyAttributes,
@@ -951,6 +920,119 @@ partial class CSharpToGSharpTranslator {
             returns is not ITypeParameterSymbol &&
             TypeContainsTypeParameter(returns, parameter)
 
+        // Another argument that can be nil makes the type parameter nullable, as the event storage does.
+        private func BindsNilableValue(call IInvocationOperation, typeParameter ITypeParameterSymbol) bool {
+            for argument in call.Arguments {
+                let parameter = argument.Parameter?.OriginalDefinition
+                if parameter == nil ||
+                    parameter.RefKind == RefKind.Out ||
+                    !SymbolEqualityComparer.Default.Equals(
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
+                        typeParameter
+                    ) {
+                    continue
+                }
+                if argument.Syntax is ArgumentSyntax passed &&
+                    (
+                        IsNullOrSuppressedNull(passed.Expression) ||
+                            NullabilityImportAdapter.IsDeclaredNullable(
+                                this.context.GetRawCSharpExpressionType(
+                                    passed.Expression,
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                )
+                            )
+                    ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        // A delegate result or an element of a constructed argument can be nil in forms that only its
+        // contents show. Keep the nullable storage there, unless the declared view is necessary without it.
+        private func TakesValueProducedByArgument(
+            invocation InvocationExpressionSyntax,
+            call IInvocationOperation,
+            typeParameter ITypeParameterSymbol
+        ) bool {
+            let method = call.TargetMethod.OriginalDefinition
+            let warningsEnabled = this
+                .context
+                .SemanticModel
+                .GetNullableContext(invocation.SpanStart)
+                .HasFlag(NullableContext.WarningsEnabled)
+            if !typeParameter.ConstraintTypes.IsEmpty ||
+                NeedsDeclaredEventRefView(
+                    method,
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.SyntaxDispatch),
+                    typeParameter
+                ) ||
+                !warningsEnabled &&
+                method.Parameters.Any(
+                    (output IParameterSymbol) -> output.RefKind == RefKind.Out &&
+                        TypeContainsTypeParameter(
+                            TranslationContext.GetRawCSharpParameterType(output, RawRoslynTypeReason.SyntaxDispatch),
+                            typeParameter
+                        )
+                ) {
+                return false
+            }
+            for input in method.Parameters {
+                var type ITypeSymbol? = TranslationContext.GetRawCSharpParameterType(
+                    input,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                if input.RefKind == RefKind.Out || SymbolEqualityComparer.Default.Equals(type, typeParameter) {
+                    continue
+                }
+                if type is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} {
+                    type = TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.SyntaxDispatch)
+                }
+                if type != nil && TypeContainsTypeParameter(type, typeParameter) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        // `var` makes an `out T` local nullable in C#, so its uses already carry `!!`. Where the nullable
+        // storage satisfies the method, keep it: a view would make each of those assertions redundant.
+        private func LeavesNullableOutValue(
+            invocation InvocationExpressionSyntax,
+            call IInvocationOperation,
+            typeParameter ITypeParameterSymbol
+        ) bool {
+            let method = call.TargetMethod.OriginalDefinition
+            if !this
+                .context
+                .SemanticModel
+                .GetNullableContext(invocation.SpanStart)
+                .HasFlag(NullableContext.WarningsEnabled) ||
+                !typeParameter.ConstraintTypes.IsEmpty ||
+                NeedsDeclaredEventRefView(
+                    method,
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.SyntaxDispatch),
+                    typeParameter
+                ) {
+                return false
+            }
+            var bareOutput = false
+            for output in method.Parameters {
+                let type = TranslationContext.GetRawCSharpParameterType(output, RawRoslynTypeReason.SyntaxDispatch)
+                if output.RefKind != RefKind.Out || !TypeContainsTypeParameter(type, typeParameter) {
+                    continue
+                }
+                // A constructed type keeps the nullable argument inside it, where `!!` cannot reach.
+                if !SymbolEqualityComparer.Default.Equals(type, typeParameter) {
+                    return false
+                }
+                bareOutput = true
+            }
+            return bareOutput
+        }
+
+        // A by-reference argument that binds a type parameter of the method fixes that parameter.
+        // The nullable storage would fix it as nullable, so view the storage with the declared type.
         private func DeclareEventRefView(
             expression ExpressionSyntax,
             event_ IEventSymbol,
@@ -972,18 +1054,9 @@ partial class CSharpToGSharpTranslator {
                 NullabilityImportAdapter.IsDeclaredNullable(
                     TranslationContext.GetRawCSharpEventType(event_, RawRoslynTypeReason.SyntaxDispatch)
                 ) ||
-                !(
-                    NeedsDeclaredEventRefView(
-                        call.TargetMethod.OriginalDefinition,
-                        TranslationContext.GetRawCSharpReturnType(
-                            call.TargetMethod.OriginalDefinition,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        ),
-                        typeParameter
-                    ) ||
-                        this.NeedsEventOutViewWithoutFlowAnalysis(invocation, call, typeParameter)
-                )
-            ||
+                this.BindsNilableValue(call, typeParameter) ||
+                this.TakesValueProducedByArgument(invocation, call, typeParameter) ||
+                this.LeavesNullableOutValue(invocation, call, typeParameter) ||
                 this.FindEventAtomicBridge() is not{} bridge ||
                 this.MapDeclaredEventType(event_, expression.GetLocation()) is not{} type {
                 return storage
@@ -996,30 +1069,15 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        private func NeedsEventOutViewWithoutFlowAnalysis(
-            invocation InvocationExpressionSyntax,
-            call IInvocationOperation,
-            typeParameter ITypeParameterSymbol
-        ) bool ->
-        !this.context.SemanticModel.GetNullableContext(invocation.SpanStart).HasFlag(NullableContext.WarningsEnabled) &&
-            call
-                .TargetMethod
-                .OriginalDefinition
-                .Parameters
-                .Any(
-                    (output IParameterSymbol) -> output.RefKind == RefKind.Out &&
-                        TypeContainsTypeParameter(
-                            TranslationContext.GetRawCSharpParameterType(output, RawRoslynTypeReason.SyntaxDispatch),
-                            typeParameter
-                        )
-                )
-
         private func TranslateInitializedEventRead(
             expression ExpressionSyntax,
             event_ IEventSymbol,
             storage GExpression
         ) GExpression {
-            if IsWriteTarget(expression, includeAddress: true) {
+            // An explicit `in` argument is a reference to the storage too.
+            if IsWriteTarget(expression, includeAddress: true) ||
+                WalkUpParentheses(expression).Parent is ArgumentSyntax argument &&
+                argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword) {
                 if !IsWriteTarget(expression) &&
                     UsesSourceDelegateEventStorage(event_) &&
                     this.FindEventAtomicBridge() == nil {

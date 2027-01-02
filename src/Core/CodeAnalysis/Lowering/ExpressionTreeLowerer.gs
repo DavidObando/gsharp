@@ -576,20 +576,32 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         if unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion {
             return operand
         }
-        if unary.IsChecked &&
-            unary.Op.Kind == BoundUnaryOperatorKind.Negation &&
+        if (unary.Op.Kind == BoundUnaryOperatorKind.Negation || unary.Op.Kind == BoundUnaryOperatorKind.Identity) &&
             TryGetSubI4TreePromotion(unary.Type, out var promotedType) {
-            let negation = BoundClrStaticCallExpression(
+            let operationName = if unary.Op.Kind == BoundUnaryOperatorKind.Identity {
+                "UnaryPlus"
+            } else if unary.IsChecked {
+                "NegateChecked"
+            } else {
+                "Negate"
+            }
+            let operation = BoundClrStaticCallExpression(
                 unary.Syntax,
-                GetRequiredMethod(typeof(Expression), "NegateChecked", typeof(Expression)),
+                GetRequiredMethod(typeof(Expression), operationName, typeof(Expression)),
                 TypeSymbol.FromClrTypeWithoutNullability(typeof(UnaryExpression), NullabilityFreeReason.TypeLiteral),
-                ImmutableArray.Create[BoundExpression](BuildTreeNumericConversion(unary.Syntax, operand, promotedType))
+                ImmutableArray.Create[BoundExpression](
+                    BuildTreeNumericConversion(unary.Syntax, operand, promotedType, isChecked: unary.IsChecked)
+                )
             )
-            return BuildTreeNumericConversion(unary.Syntax, negation, unary.Type, isChecked: true)
+            return BuildTreeNumericConversion(unary.Syntax, operation, unary.Type, isChecked: unary.IsChecked)
         }
         let method = switch unary.Op.Kind {
             case BoundUnaryOperatorKind.Identity: GetRequiredMethod(typeof(Expression), "UnaryPlus", typeof(Expression))
-            case BoundUnaryOperatorKind.Negation: GetRequiredMethod(typeof(Expression), "Negate", typeof(Expression))
+            case BoundUnaryOperatorKind.Negation: GetRequiredMethod(
+                typeof(Expression),
+                if unary.IsChecked && IsCheckedArithmeticTreeType(unary.Type) { "NegateChecked" } else { "Negate" },
+                typeof(Expression)
+            )
             case BoundUnaryOperatorKind.LogicalNegation: GetRequiredMethod(
                 typeof(Expression),
                 "Not",
@@ -612,12 +624,13 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         binary BoundBinaryExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
-        if binary.IsChecked && TryGetSubI4TreePromotion(binary.Type, out var promotedType) {
+        if TryGetSubI4TreePromotion(binary.Type, out var promotedType) {
             let operationName string? = switch binary.Op.Kind {
-                case BoundBinaryOperatorKind.Sum: "AddChecked"
-                case BoundBinaryOperatorKind.Difference: "SubtractChecked"
-                case BoundBinaryOperatorKind.Product: "MultiplyChecked"
+                case BoundBinaryOperatorKind.Sum: if binary.IsChecked { "AddChecked" } else { "Add" }
+                case BoundBinaryOperatorKind.Difference: if binary.IsChecked { "SubtractChecked" } else { "Subtract" }
+                case BoundBinaryOperatorKind.Product: if binary.IsChecked { "MultiplyChecked" } else { "Multiply" }
                 case BoundBinaryOperatorKind.Quotient: "Divide"
+                case BoundBinaryOperatorKind.Remainder: "Modulo"
                 default: nil
             }
             if operationName != nil {
@@ -632,16 +645,18 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                         BuildTreeNumericConversion(
                             binary.Syntax,
                             this.TranslateExpression(binary.Left, parameterMap),
-                            promotedType
+                            promotedType,
+                            isChecked: binary.IsChecked
                         ),
                         BuildTreeNumericConversion(
                             binary.Syntax,
                             this.TranslateExpression(binary.Right, parameterMap),
-                            promotedType
+                            promotedType,
+                            isChecked: binary.IsChecked
                         )
                     )
                 )
-                return BuildTreeNumericConversion(binary.Syntax, operation, binary.Type, isChecked: true)
+                return BuildTreeNumericConversion(binary.Syntax, operation, binary.Type, isChecked: binary.IsChecked)
             }
         }
         if binary.Op.Kind == BoundBinaryOperatorKind.BitClear {
@@ -674,6 +689,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         }
         let leftExpr = UpcastToExpression(this.TranslateExpression(left, parameterMap))
         let rightExpr = UpcastToExpression(this.TranslateExpression(binary.Right, parameterMap))
+        // Issue #7309: these widths have their own checked factories. Sub-int32 types are promoted above.
+        let isOverflowChecked = binary.IsChecked && IsCheckedArithmeticTreeType(binary.Type)
         let method = switch binary.Op.Kind {
             case BoundBinaryOperatorKind.Sum when binary.Type == TypeSymbol.String: GetRequiredMethod(
                 typeof(Expression),
@@ -684,19 +701,19 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             )
             case BoundBinaryOperatorKind.Sum: GetRequiredMethod(
                 typeof(Expression),
-                "Add",
+                if isOverflowChecked { "AddChecked" } else { "Add" },
                 typeof(Expression),
                 typeof(Expression)
             )
             case BoundBinaryOperatorKind.Difference: GetRequiredMethod(
                 typeof(Expression),
-                "Subtract",
+                if isOverflowChecked { "SubtractChecked" } else { "Subtract" },
                 typeof(Expression),
                 typeof(Expression)
             )
             case BoundBinaryOperatorKind.Product: GetRequiredMethod(
                 typeof(Expression),
-                "Multiply",
+                if isOverflowChecked { "MultiplyChecked" } else { "Multiply" },
                 typeof(Expression),
                 typeof(Expression)
             )
@@ -822,6 +839,35 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             valueType == TypeSymbol.Int16 ||
             valueType == TypeSymbol.UInt16 ||
             valueType == TypeSymbol.Char
+    }
+
+    // Native integers are not here. `Expression.AddChecked` finds no operator for them.
+    private func IsCheckedArithmeticTreeType(type TypeSymbol) bool {
+        type.TryGetStatedNullableUnderlying(out var underlying)
+        let valueType = underlying ?? type
+        return valueType == TypeSymbol.Int32 ||
+            valueType == TypeSymbol.UInt32 ||
+            valueType == TypeSymbol.Int64 ||
+            valueType == TypeSymbol.UInt64
+    }
+
+    // Issue #7309: as C# does, use `ConvertChecked` for a conversion to an integer, `char` or enum from a
+    // different numeric type. C# uses `Convert` for native integers and `decimal`, also in `checked`.
+    private func IsOverflowCheckableConversion(source TypeSymbol, target TypeSymbol) bool {
+        source.TryGetStatedNullableUnderlying(out var sourceUnderlying)
+        let from = sourceUnderlying ?? source
+        target.TryGetStatedNullableUnderlying(out var targetUnderlying)
+        let to = targetUnderlying ?? target
+        if from == to {
+            return false
+        }
+        let fromStorage = EnumOperatorTable.GetUnderlyingType(from) ?? from
+        let toStorage = EnumOperatorTable.GetUnderlyingType(to) ?? to
+        let isFromNumeric = IsCheckedArithmeticTreeType(fromStorage) ||
+            TryGetSubI4TreePromotion(fromStorage, out _) ||
+            fromStorage == TypeSymbol.Float32 ||
+            fromStorage == TypeSymbol.Float64
+        return isFromNumeric && (IsCheckedArithmeticTreeType(toStorage) || TryGetSubI4TreePromotion(toStorage, out _))
     }
 
     private func BuildTreeNumericConversion(
@@ -1399,15 +1445,31 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         if ConstantExpressionEvaluator.TryFoldFloatingConstantConversionToLiteral(conversion, out var folded) {
             return this.TranslateExpression(folded, parameterMap)
         }
-        return BoundClrStaticCallExpression(
+        var operand = this.TranslateExpression(conversion.Expression, parameterMap)
+        var source = conversion.Expression.Type
+        if TryGetDecimalNativeCarrier(source, conversion.Type, out var carrier) {
+            operand = BuildTreeNumericConversion(conversion.Syntax, operand, carrier)
+            source = carrier
+        }
+        return BuildTreeNumericConversion(
             conversion.Syntax,
-            ExpressionConvertMethod,
-            TypeSymbol.FromClrTypeWithoutNullability(typeof(UnaryExpression), NullabilityFreeReason.TypeLiteral),
-            ImmutableArray.Create[BoundExpression](
-                UpcastToExpression(this.TranslateExpression(conversion.Expression, parameterMap)),
-                CreateTypeOf(conversion.Type)
-            )
+            operand,
+            conversion.Type,
+            isChecked: conversion.IsChecked && IsOverflowCheckableConversion(source, conversion.Type)
         )
+    }
+
+    // Issue #7287: `Expression.Convert` finds no operator between a native integer and `decimal`. As C# does,
+    // convert through the 64-bit integer of the same signedness.
+    private func TryGetDecimalNativeCarrier(source TypeSymbol, target TypeSymbol, out carrier TypeSymbol) bool {
+        let isLifted = source.TryGetStatedNullableUnderlying(out var sourceUnderlying)
+        let from = sourceUnderlying ?? source
+        target.TryGetStatedNullableUnderlying(out var targetUnderlying)
+        let to = targetUnderlying ?? target
+        let native = if to == TypeSymbol.Decimal { from } else if from == TypeSymbol.Decimal { to } else { nil }
+        let wide = if native == TypeSymbol.NUInt { TypeSymbol.UInt64 } else { TypeSymbol.Int64 }
+        carrier = if isLifted { NullableLifting.WrapValueTypeNullable(wide) } else { wide }
+        return native == TypeSymbol.NInt || native == TypeSymbol.NUInt
     }
 
     private func BuildUserDefinedConversionExpression(
