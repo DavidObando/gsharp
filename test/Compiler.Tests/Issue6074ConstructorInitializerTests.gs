@@ -11,9 +11,10 @@ class Issue6074ConstructorInitializerTests {
     @Fact
     func ImportedBaseRequiresAnAddressForRefArgument() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let api = fixture.CompileCSharp(
+        let api = fixture.CompileCSharpAgainst(
             "namespace RefBases; public class BRef { protected BRef(ref int v) { v += 5; } }",
-            "RefBase7146"
+            "RefBase7146",
+            ReferenceClosure.RefPackAssemblies()
         )
         let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + api}).ToArray()
         let source = `import RefBases
@@ -35,12 +36,12 @@ Console.WriteLine(x)
     @Fact
     func ImportedBasePassesObliviousParamsArrayWithoutExpanding() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let api = fixture.CompileCSharp(`#nullable disable
+        let api = fixture.CompileCSharpAgainst(`#nullable disable
 namespace RefBases;
 public class ParamsBase {
     protected ParamsBase(string prefix, params object[] data) { Result = prefix + data.Length; }
     public string Result { get; }
-}`, "ParamsBase7146")
+}`, "ParamsBase7146", ReferenceClosure.RefPackAssemblies())
         let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + api}).ToArray()
         let program = fixture.Compile(`import RefBases
 import System

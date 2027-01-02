@@ -20,6 +20,13 @@ import System.Globalization
 import System.Linq
 
 partial class CSharpToGSharpTranslator {
+    shared {
+        /// Issue #7020: id for a nested delegate argument of a quoted
+        /// expression that G# emits as a delegate constant. The warning form
+        /// is forwarded by the pipeline's Translate stage.
+        const QuotedDelegateDiagnosticId string = "CS2GS-QUOTED-DELEGATE"
+    }
+
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         private var patternSuppressionDeclarations List[GStatement]?
 
@@ -83,10 +90,73 @@ partial class CSharpToGSharpTranslator {
             return this.TranslateLambda(lambda, exactTargetInvoke)
         }
 
+        private func CapturesEnclosingQuotedParameter(lambda AnonymousFunctionExpressionSyntax) bool {
+            if this.context.SemanticModel.GetOperation(lambda) is not IAnonymousFunctionOperation nested {
+                return false
+            }
+            let treeParameters = HashSet[IParameterSymbol](SymbolEqualityComparer.Default)
+            for var ancestor = nested.Parent; ancestor != nil; ancestor = ancestor?.Parent {
+                if ancestor is IAnonymousFunctionOperation outer &&
+                    (
+                        outer.Syntax is AnonymousFunctionExpressionSyntax explicitLambda &&
+                            this.IsExpressionTreeLambda(explicitLambda) ||
+                            outer.Parent is IConversionOperation conversion &&
+                            IsExpressionTreeType(
+                                TranslationContext.GetRawCSharpOpType(
+                                    conversion,
+                                    RawRoslynTypeReason.CSharpConversionClassification
+                                )
+                            )
+                    ) {
+                    treeParameters.UnionWith(outer.Symbol.Parameters)
+                }
+            }
+            if treeParameters.Count == 0 {
+                return false
+            }
+            for reference in nested.DescendantsAndSelf().OfType[IParameterReferenceOperation]() {
+                if !treeParameters.Contains(reference.Parameter) {
+                    continue
+                }
+                for var parent = reference.Parent; parent != nil; parent = parent?.Parent {
+                    if parent is INameOfOperation {
+                        break
+                    }
+                    if object.ReferenceEquals(parent, nested) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         private func TranslateLambda(
             lambda AnonymousFunctionExpressionSyntax,
             exactTargetInvoke IMethodSymbol?
         ) GExpression {
+            if SkipValuePreservingParents(lambda)?.Parent is ArgumentSyntax &&
+                this
+                    .context
+                    .GetRawCSharpConvertedType(lambda, RawRoslynTypeReason.CSharpConversionClassification)
+                    ?.TypeKind == TypeKind.Delegate &&
+                (this.IsWithinExpressionTreeLambda(lambda) || this.IsWithinQuotedQueryClause(lambda)) {
+                if this.CapturesEnclosingQuotedParameter(lambda) {
+                    this.context.ReportUnsupported(
+                        lambda,
+                        "G# cannot quote a nested delegate that captures a parameter of the enclosing expression tree.",
+                        diagnosticId: QuotedDelegateDiagnosticId
+                    )
+                } else {
+                    this.context.Report(
+                        TranslationDiagnostic(
+                            lambda.Kind().ToString(),
+                            "G# emits this nested delegate argument as a delegate constant instead of a lambda node.",
+                            lambda.GetLocation(),
+                            TranslationSeverity.Warning
+                        ){DiagnosticId = QuotedDelegateDiagnosticId}
+                    )
+                }
+            }
             let parameters = List[Parameter]()
             let projectedParameters = List[IParameterSymbol]()
             let parameterList ParameterListSyntax? = switch lambda {
@@ -203,6 +273,9 @@ partial class CSharpToGSharpTranslator {
                     lambdaSymbol
                 )
             }
+            let explicitSelectorResult = this.ExplicitWidenedLocalListSelectorResult(lambda)
+            let useFunctionLiteral = exactTargetInvoke != nil || explicitSelectorResult != nil
+            exactReturnType = explicitSelectorResult ?? exactReturnType
             let hasUnderscoreParameter = (
                 lambda is SimpleLambdaExpressionSyntax simpleLambda &&
                     simpleLambda.Parameter.Identifier.ValueText == "_"
@@ -315,7 +388,7 @@ partial class CSharpToGSharpTranslator {
                         blockBody: translatedBlock,
                         isAsync: isAsync,
                         returnType: exactReturnType,
-                        isFunctionLiteral: exactTargetInvoke != nil
+                        isFunctionLiteral: useFunctionLiteral
                     )
                 }
                 // A void static-helper `?.` call needs a guarded statement, not
@@ -498,6 +571,10 @@ partial class CSharpToGSharpTranslator {
                             includePromotedValue: this.LambdaTargetIsTranslatedSourceOrSiblingSlot(lambda)
                         )
                     }
+                    if expressionBody is NonNullAssertionExpression &&
+                        bodyExpression is not PostfixUnaryExpressionSyntax {
+                        this.ReportFixedLocalListSelector(lambda, bodyExpression)
+                    }
                 } finally {
                     this.state.PendingSpillPrologue = savedSeam
                     this.state.FunctionArgumentOutDeclarations = savedOutDeclarations
@@ -509,7 +586,7 @@ partial class CSharpToGSharpTranslator {
                     IsMutationLambdaValue(expressionBody)
                 let hasParameterCell = this.HasSharedCaptureCellParameter(lambda)
                 if spillPrologue.Count == 0 && !hasParameterCell && !needsValueReturn {
-                    if exactTargetInvoke != nil {
+                    if useFunctionLiteral {
                         return LambdaExpression(
                             parameters,
                             blockBody: BlockStatement([]GStatement{ReturnStatement(expressionBody)}),
@@ -526,7 +603,7 @@ partial class CSharpToGSharpTranslator {
                     blockBody: this.WithParameterShadows(lambda, BlockStatement(bodyStatements)),
                     isAsync: isAsync,
                     returnType: exactReturnType,
-                    isFunctionLiteral: exactTargetInvoke != nil
+                    isFunctionLiteral: useFunctionLiteral
                 )
             } finally {
                 for projectedParameter in projectedParameters {
@@ -4030,7 +4107,10 @@ partial class CSharpToGSharpTranslator {
             let previousQueryNode QueryExpressionSyntax? = this.state.CurrentQueryNode
             let previousQuotedScope = this.state.CurrentQueryUsesQuotedScope
             this.state.CurrentQueryNode = query
-            this.state.CurrentQueryUsesQuotedScope = this.QueryUsesQuotedScope(query.Body)
+            this.state.CurrentQueryUsesQuotedScope = CSharpTypeMapper.QueryUsesQuotedScope(
+                query.Body,
+                this.context.SemanticModel
+            )
             try {
                 current = this.LowerQueryBody(query.Body, scope_, current)
             } finally {
@@ -4038,26 +4118,6 @@ partial class CSharpToGSharpTranslator {
                 this.state.CurrentQueryUsesQuotedScope = previousQuotedScope
             }
             return current
-        }
-
-        private func QueryUsesQuotedScope(body QueryBodySyntax) bool {
-            for clause in body.Clauses {
-                if clause is not(LetClauseSyntax or FromClauseSyntax or JoinClauseSyntax) {
-                    continue
-                }
-                if this.context.SemanticModel.GetQueryClauseInfo(clause).OperationInfo.Symbol is IMethodSymbol op &&
-                    op.Parameters.Any(
-                        (parameter IParameterSymbol) -> IsExpressionTreeType(
-                            TranslationContext.GetRawCSharpParameterType(
-                                parameter,
-                                RawRoslynTypeReason.OverloadResolution
-                            )
-                        )
-                    ) {
-                    return true
-                }
-            }
-            return body.Continuation is {} continuation && this.QueryUsesQuotedScope(continuation.Body)
         }
 
         // Determines a query range variable's element type. The emitted
@@ -4553,6 +4613,25 @@ partial class CSharpToGSharpTranslator {
                 out var effectiveLetType,
                 param
             )
+            let useQuotedLetContract = this.state.CurrentQueryUsesQuotedScope &&
+                this.state.CurrentQueryNode?.Body.Continuation == nil &&
+                CSharpTypeMapper.IsQueryableQueryClause($let, this.context.SemanticModel) &&
+                !this
+                    .context
+                    .SemanticModel
+                    .GetNullableContext($let.Expression.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled)
+            if useQuotedLetContract && effectiveLetType is {IsReferenceType: true} reference {
+                if CSharpTypeMapper.QuotedLetReadIsGuarded(
+                    Unparenthesize($let.Expression),
+                    this.context.SemanticModel
+                ) {
+                    effectiveLetType = NullabilityImportAdapter.WithDeclaredNonNull(reference)
+                } else if this.AnonymousInitializerAcceptsNil($let.Expression) ||
+                    this.IsNullablePromotedValue($let.Expression) {
+                    effectiveLetType = NullabilityImportAdapter.WithDeclaredNullable(reference)
+                }
+            }
             let letType GTypeReference? = if effectiveLetType is {} t {
                 this.typeMapper.Map(t, this.context, $let.GetLocation())
             } else {
@@ -4566,7 +4645,8 @@ partial class CSharpToGSharpTranslator {
                 letValue!!,
                 []Parameter{param},
                 prologue,
-                inferQuotedMemberType: effectiveLetType?.IsReferenceType == true
+                inferQuotedMemberType: effectiveLetType?.IsReferenceType == true &&
+                    (!useQuotedLetContract || letType?.IsNullable != true)
             )
             current = InvocationExpression(MemberAccessExpression(current, "Select"), List[GExpression]{lambda})
             $scope.Add(letBinding)

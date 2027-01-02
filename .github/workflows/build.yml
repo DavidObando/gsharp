@@ -1005,7 +1005,7 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Verify packaged Visual Studio publisher dependencies and OIDC option
+      - name: Verify packaged Visual Studio publisher dependencies and credential exchange
         shell: powershell
         run: ./build/test-vsix-publisher.ps1
 
@@ -1748,10 +1748,14 @@ jobs:
           $publisher = & ./build/get-vsix-publisher.ps1 `
             -Destination (Join-Path $env:RUNNER_TEMP "gsharp-vsix-publisher")
 
+          # VsixPublisher's own -oidc exchange is broken (microsoft/vsmarketplace#2310).
+          $manifest = Get-Content "$PWD\src\vs-gsharp\vs-publish.json" -Raw | ConvertFrom-Json
+          $credential = & ./build/get-marketplace-credential.ps1 -Publisher $manifest.publisher
+
           & $publisher publish `
             -payload "$PWD\vsix\GSharp.VisualStudio.vsix" `
             -publishManifest "$PWD\src\vs-gsharp\vs-publish.json" `
-            -oidc
+            -personalAccessToken $credential
           if ($LASTEXITCODE -ne 0) {
             # The upload may have been accepted before the client lost the answer; the query below decides.
             Write-Warning "VsixPublisher failed with exit code $LASTEXITCODE; the marketplace query below decides."

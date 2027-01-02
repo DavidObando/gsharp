@@ -27,7 +27,8 @@ internal class CSharpFixture : IDisposable {
         allowUnsafe bool = false,
         deterministic bool = false,
         optimizationLevel OptimizationLevel = OptimizationLevel.Release,
-        publicKey ImmutableArray[uint8] = default(ImmutableArray[uint8])
+        publicKey ImmutableArray[uint8] = default(ImmutableArray[uint8]),
+        frameworkReferences IEnumerable[MetadataReference]? = nil
     ) {
         DirectoryPath = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(DirectoryPath)
@@ -39,7 +40,9 @@ internal class CSharpFixture : IDisposable {
             let compilation = CSharpCompilation.Create(
                 Path.GetFileNameWithoutExtension(AssemblyPath),
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source, parseOptions)},
-                HostReferences.Concat(additionalReferences ?? Array.Empty[MetadataReference]()),
+                (frameworkReferences ?? HostReferences).Concat(
+                    additionalReferences ?? Array.Empty[MetadataReference]()
+                ),
                 CSharpCompilationOptions(
                     OutputKind.DynamicallyLinkedLibrary,
                     allowUnsafe: allowUnsafe,

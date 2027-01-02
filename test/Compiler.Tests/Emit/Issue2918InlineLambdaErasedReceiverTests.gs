@@ -1283,7 +1283,12 @@ public sealed class DelegateBox<T>
             let directory = CreateDirectory("Issue2918_")
             try {
                 let contractsPath = Path.Combine(directory, contractsAssemblyName + ".dll")
-                CompileCSharp(contractsSource, contractsPath, contractsAssemblyName)
+                let referencePack = if useRefPackReferences { RefPackReferences().ToArray() } else { []string{} }
+                if useRefPackReferences {
+                    CompileCSharpWithReferences(contractsSource, contractsPath, contractsAssemblyName, referencePack)
+                } else {
+                    CompileCSharp(contractsSource, contractsPath, contractsAssemblyName)
+                }
                 IlVerifier.Verify(contractsPath)
                 let sourcePath = Path.Combine(directory, "test.gs")
                 let assemblyPath = Path.Combine(directory, "test.dll")
@@ -1295,7 +1300,7 @@ public sealed class DelegateBox<T>
                     "/nowarn:GS9100"
                 }
                 if useRefPackReferences {
-                    args.AddRange(RefPackReferences().Select((reference string) -> ("/r:" + reference)))
+                    args.AddRange(referencePack.Select((reference string) -> ("/r:" + reference)))
                 }
                 args.Add("/r:" + contractsPath)
                 args.Add(sourcePath)
@@ -1507,18 +1512,25 @@ stderr:
             assemblyName string,
             additionalReferences ...string
         ) {
-            let syntaxTree = CSharpSyntaxTree.ParseText(source)
-            let references = (
+            let paths = (
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
                 .Where(File.Exists)
-                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
-                .Concat(
-                    additionalReferences.Select(
-                        (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-                    )
-                )
+                .Concat(additionalReferences)
+            CompileCSharpWithReferences(source, outputPath, assemblyName, paths)
+        }
+
+        private func CompileCSharpWithReferences(
+            source string,
+            outputPath string,
+            assemblyName string,
+            paths IEnumerable[string]
+        ) {
+            let syntaxTree = CSharpSyntaxTree.ParseText(source)
+            let references = paths.Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []SyntaxTree{syntaxTree},

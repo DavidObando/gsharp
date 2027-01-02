@@ -150,7 +150,10 @@ func F(x ColorK?, d ColorK) ColorK {
 Console.WriteLine(F(nil, ColorK.Blue))
 Console.WriteLine(F(ColorK.Red, ColorK.Blue))
 Console.WriteLine(F(ColorK.Green, ColorK.Blue))`
-        Assert.Equal("2${Environment.NewLine}0${Environment.NewLine}1${Environment.NewLine}", CompileAndRun(source))
+        Assert.Equal(
+            "Blue${Environment.NewLine}Red${Environment.NewLine}Green${Environment.NewLine}",
+            CompileAndRun(source)
+        )
     }
 
     @Fact

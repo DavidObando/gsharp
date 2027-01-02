@@ -39,7 +39,11 @@ Console.WriteLine(Fixed((x int32) -> List[int32]()))
     @Fact
     func ExplicitReferencesRejectInvalidReleasedNestedDelegateAdapter() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let library = fixture.CompileCSharp("namespace ApiContract; public class Value { }", "NestedDelegateContract")
+        let library = fixture.CompileCSharpAgainst(
+            "namespace ApiContract; public class Value { }",
+            "NestedDelegateContract",
+            ReferenceClosure.RefPackAssemblies()
+        )
         let references = fixture.ReferencePackArguments(true).Concat([]string{"/r:" + library}).ToArray()
         let program = fixture.Compile(`import System
 import System.Linq.Expressions

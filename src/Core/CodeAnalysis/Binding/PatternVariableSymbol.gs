@@ -14,7 +14,8 @@ import System.Collections.Generic
 /// `value is var captured`, `values is [..rest]`). The pattern assigns it exactly once, and the
 /// binder makes it visible only in regions the match dominates, so every read
 /// observes the assigned value. Closure lowering relies on that invariant to
-/// capture the variable by value instead of hoisting it into a heap cell.
+/// capture a reference-type variable by value. Other types get a heap cell,
+/// because a member write can change the value in place.
 internal class PatternVariableSymbol : LocalVariableSymbol {
     internal data class ScopeRegion(Owner SyntaxNode, Start int32, End int32) : IEquatable[ScopeRegion] { }
 

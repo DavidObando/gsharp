@@ -468,6 +468,10 @@ shared class ClrTypeUtilities {
         }
     }
 
+    /// Reads (cref:Type.IsClass), which loads the base type to rule out a value type. A type whose base type lives in an
+    /// unreferenced assembly is a class: a value type derives from `System.ValueType` or `System.Enum`, both in the core library.
+    internal func SafeIsClass(type Type?) bool -> type != nil && !type.IsInterface && !SafeIsValueType(type)
+
     /// Reads (cref:Type.GetGenericParameterConstraints), returning an empty array when a constraint assembly is unreferenced (#6425).
     internal func SafeGetGenericParameterConstraints(type Type?) []Type {
         if type == nil || !type.IsGenericParameter {
@@ -1364,6 +1368,21 @@ shared class ClrTypeUtilities {
                     remappedArguments[i] = RemapHostCoreTypeToContext(arguments[i], contextObject)!!
                 }
                 return open_.MakeGenericType(remappedArguments)
+            }
+        }
+        // Issue #7265: the reference pack declares a definition such as
+        // `Dictionary<,>` or `Channel<>` outside the assembly of `object`.
+        // The resolver that loaded the context finds it there.
+        if type.IsConstructedGenericType &&
+            type.IsRuntimeProvidedType() &&
+            MapTypeSymbol.GetReferenceProjector(contextObject.Assembly) is {} project {
+            try {
+                return project(type) ?? type
+            } catch (e Exception) when e is ArgumentException ||
+                e is InvalidOperationException ||
+                e is NotSupportedException ||
+                e is TypeLoadException {
+                return type
             }
         }
         if object.ReferenceEquals(type.Assembly, typeof(object).Assembly) {

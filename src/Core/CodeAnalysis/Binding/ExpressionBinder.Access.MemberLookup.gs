@@ -1563,6 +1563,10 @@ internal partial class ExpressionBinder {
                         return arrayMethodGroup
                     }
                     return BindExtensionMethodGroupOrError(receiver, ne, receiverSyntax, receiverStart)
+                } else if receiver != nil &&
+                    receiver.Type is DelegateTypeSymbol sourceDelegate &&
+                    ne.IdentifierToken.ValueText == "Invoke" {
+                    return BindSourceDelegateInvokeGroup(receiver, sourceDelegate, ne)
                 } else if receiver != nil && receiver.Type is TypeParameterSymbol tpRecv {
                     // Issue #1235: a value whose static type is a type parameter
                     // constrained to a class (or interface) exposes that
@@ -1585,6 +1589,26 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
         }
+    }
+
+    /// Binds `value.Invoke` on a source-declared delegate as a method group over the value (issue #7283).
+    /// A source delegate has no CLR type at bind time, so reflection cannot find the method.
+    /// As in C#, the new delegate's target is the delegate value at the time of the reference.
+    private func BindSourceDelegateInvokeGroup(
+        receiver BoundExpression,
+        delegateType DelegateTypeSymbol,
+        name NameExpressionSyntax
+    ) BoundExpression {
+        let invoke = FunctionSymbol(
+            "Invoke",
+            delegateType.Parameters,
+            delegateType.ReturnType,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public,
+            receiverType: cast[TypeSymbol?](delegateType)
+        ){IsSourceDelegateInvoke = true}
+        return BoundMethodGroupExpression(name, receiver, invoke, delegateType.EquivalentFunctionType)
     }
 
     private func TryBindNullableInstanceMember(
@@ -1925,7 +1949,7 @@ internal partial class ExpressionBinder {
         if propertyType is not StructSymbol targetStruct {
             return false
         }
-        if compoundSyntax.IsIncrementDecrement && !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
+        if !targetStruct.IsClass && prop.ReturnRefKind != RefKind.Ref {
             return false
         }
         let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(compoundSyntax.OperatorToken.Kind)
@@ -4234,10 +4258,11 @@ internal partial class ExpressionBinder {
             valueSyntax,
             boundValueOverride: nil,
             diagnosticLocation,
+            out var receiver,
             receiverCapabilitySource: receiverCapabilitySource,
             capturedReceiverAddress: capturedReceiverAddress
         )
-        return CheckIndexedSetterReceiver(assignment, receiverCapabilitySource, diagnosticLocation)
+        return CheckIndexedSetterReceiver(assignment, receiver, diagnosticLocation)
     }
 
     private func BindIndexedAssignmentToVariableWithBoundValue(
@@ -4256,22 +4281,21 @@ internal partial class ExpressionBinder {
             valueSyntax: nil,
             boundValueOverride: boundValue,
             diagnosticLocation,
+            out var receiver,
             boundIndexOverride,
             receiverCapabilitySource,
             boundCountedOffsetOverride,
             capturedReceiverAddress
         )
-        return CheckIndexedSetterReceiver(assignment, receiverCapabilitySource, diagnosticLocation)
+        return CheckIndexedSetterReceiver(assignment, receiver, diagnosticLocation)
     }
 
     private func CheckIndexedSetterReceiver(
         operation BoundExpression,
-        receiver BoundExpression?,
+        receiver BoundExpression,
         location TextLocation
     ) BoundExpression {
-        return if receiver != nil &&
-            UsesIndexerSetter(operation) &&
-            ReportTemporaryStructSetter(receiver, location, "this[]") {
+        return if UsesIndexerSetter(operation) && ReportTemporaryStructSetter(receiver, location, "this[]") {
             BoundErrorExpression.WithFailedOperands(receiver, operation)
         } else {
             operation
@@ -4295,6 +4319,7 @@ internal partial class ExpressionBinder {
         valueSyntax ExpressionSyntax?,
         boundValueOverride BoundExpression?,
         diagnosticLocation TextLocation,
+        out checkedReceiver BoundExpression,
         boundIndexOverride BoundExpression? = nil,
         receiverCapabilitySource BoundExpression? = nil,
         boundCountedOffsetOverride BoundExpression? = nil,
@@ -4321,8 +4346,8 @@ internal partial class ExpressionBinder {
         if PrefixBindingContext.Current != nil {
             PrefixRetarget.NoteIndexTarget(indexSyntax.Parent ?? indexSyntax, targetType)
         }
-        let permissionReceiver = receiverCapabilitySource ?? target
-        let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(permissionReceiver)
+        checkedReceiver = receiverCapabilitySource ?? target
+        let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(checkedReceiver)
         let hasNarrowedTarget = target is not BoundVariableExpression targetVariable ||
             targetVariable.NarrowedType != nil
         if GetRectangularArrayTypeForBinding(targetType) is {} rectangularTarget {
@@ -7708,9 +7733,16 @@ internal partial class ExpressionBinder {
         return if forReceiverCall {
             RefCapabilities.IsReadOnlyCallReceiverStorage(receiver)
         } else {
-            RefCapabilities.IsReadOnlyStorage(receiver)
+            !IsByValueParameter(receiver) && RefCapabilities.IsReadOnlyStorage(receiver)
         }
     }
+
+    // A by-value parameter has a readonly name, but its own storage.
+    // A simple indexed write changes that storage, so a compound write must change it too.
+    private func IsByValueParameter(receiver BoundExpression) bool ->
+    receiver is BoundVariableExpression variable &&
+        variable.NarrowedType == nil &&
+        variable.Variable is ParameterSymbol{RefKind: RefKind.None}
 
     /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
     /// snapshots reference receivers, uses runtime reference/value capture for unconstrained/interface

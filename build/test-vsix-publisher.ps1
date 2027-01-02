@@ -5,16 +5,43 @@ $resolver = Join-Path $PSScriptRoot "get-vsix-publisher.ps1"
 $publisher = . $resolver -Destination $destination
 $directory = Split-Path $publisher
 
+# The credential exchange, with the network replaced: a real exchange needs a tag run.
+$requests = New-Object System.Collections.ArrayList
+function Invoke-RestMethod {
+    param($Method, $Uri, $Headers, $ContentType, $Body)
+    [void]$requests.Add(@{ Method = $Method; Uri = $Uri; Headers = $Headers; Body = $Body })
+    if ($Method -eq "Get") { return @{ value = "fake-oidc" } }
+    return @{ credential = "fake-credential" }
+}
+$savedUrl = $env:ACTIONS_ID_TOKEN_REQUEST_URL
+$savedToken = $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN
+try {
+    $env:ACTIONS_ID_TOKEN_REQUEST_URL = "https://example.invalid/token?x=1"
+    $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = "fake-request-token"
+    $credential = & (Join-Path $PSScriptRoot "get-marketplace-credential.ps1") -Publisher "fake-publisher"
+} finally {
+    $env:ACTIONS_ID_TOKEN_REQUEST_URL = $savedUrl
+    $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = $savedToken
+    Remove-Item Function:\Invoke-RestMethod
+}
+if ($credential -ne "fake-credential" -or $requests.Count -ne 2 -or
+    $requests[0].Uri -ne "https://example.invalid/token?x=1&audience=marketplace.visualstudio.com" -or
+    $requests[1].Uri -ne "https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1" -or
+    $requests[1].Headers.Authorization -ne "FederatedToken fake-oidc" -or
+    $requests[1].Body -ne '{"publisherName":"fake-publisher"}') {
+    throw "The Marketplace credential exchange did not match the expected requests."
+}
+
 # With neither required path, the parser prints publish usage without attempting authentication.
 try {
     $ErrorActionPreference = "Continue"
-    $usage = (& $publisher publish -oidc 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+    $usage = (& $publisher publish -personalAccessToken unused 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
     $usageExit = $LASTEXITCODE
 } finally {
     $ErrorActionPreference = "Stop"
 }
-if ($usageExit -eq 0 -or $usage -notmatch '(?m)^\s+-oidc\s+' -or $usage -match '(?i)invalid argument.*oidc') {
-    throw "VsixPublisher did not list -oidc as a publish option in its usage: $usage"
+if ($usageExit -eq 0 -or $usage -notmatch '(?m)^\s+-personalAccessToken\s+' -or $usage -match '(?i)invalid argument.*personalAccessToken') {
+    throw "VsixPublisher did not list -personalAccessToken as a publish option in its usage: $usage"
 }
 
 $configPath = Join-Path $directory "VsixPublisher.exe.config"
