@@ -197,6 +197,113 @@ func Main() {
         Assert.Equal((line + line + line).ReplaceLineEndings(Environment.NewLine), output)
     }
 
+    /// The right operand already has the target type, so the `??` has it too and no conversion
+    /// is necessary. The target still decides the `default`.
+    @Fact
+    func RightOperandOfTheTargetType_TakesNilFromTheTarget() {
+        let source = `package P7336Identity
+import System
+import System.Collections.Generic
+data struct Point(X int32)
+func Show(x object) { Console.Write("${x};") }
+func Params(xs ...object) { for x in xs { Console.Write("${x};") } }
+class Box { init(x object) { Console.Write("${x};") } }
+class Index { prop this[k object] string { get { return "${k};" } } }
+class Writer { prop this[k object] string { get { return "" } set { Console.Write("${k};") } } }
+open class Base { init(x object) { Console.Write("${x};") } }
+class Derived[T] : Base {
+    init(c bool, v T, o object) : base((c ? default : v) ?? o) { }
+}
+class H[T] {
+    func Run(c bool, v T, o object) {
+        let r object = (c ? default : v) ?? o
+        Show(r)
+        Show((c ? default : v) ?? o)
+        Show(c ? (c ? default : v) ?? o : o)
+        Show((c ? default : v) ?? (o ?? o))
+        Show(((c ? default : v) ?? o) ?? o)
+        Show((switch c { case true: (c ? default : v) ?? o default: o }) ?? o)
+        Params((c ? default : v) ?? o)
+        Box((c ? default : v) ?? o)
+        Console.Write(Index()[(c ? default : v) ?? o])
+        let l = List[object]()
+        l.Add((c ? default : v) ?? o)
+        Show(l[0])
+        Console.Write((c ? default : v) ?? o)
+        Console.Write(";")
+        Show(x: (c ? default : v) ?? o)
+        Show((((c ? default : v) ?? o)))
+        let d = Dictionary[object, object]()
+        d[o] = "k"
+        d[v!!] = "z"
+        Console.Write("${d[(c ? default : v) ?? o]};")
+        let w = Writer()
+        w[(c ? default : v) ?? o] = "x"
+        let derived = Derived[T](c, v, o)
+        let typed = List[object](){(c ? default : v) ?? o}
+        Show(typed[0])
+        Console.WriteLine(";")
+    }
+}
+func Each[T](v T) {
+    H[T]().Run(true, v, "w")
+    H[T]().Run(false, v, "w")
+}
+func Main() {
+    Each[int32](2)
+    Each[string]("s")
+    Each[Point](Point(3))
+    Each[int32?](4)
+}`
+        var expected = ""
+        for value in[]string{"2", "s", "P", "4"} {
+            expected += "w;w;w;w;w;w;w;w;w;w;w;w;w;k;w;w;w;;\n"
+            expected += "$value;$value;w;$value;$value;w;$value;$value;$value;$value;$value;$value;$value;z;$value;$value;$value;;\n"
+        }
+        let output = CompileAndRun(source).Replace("Point(X=3)", "P").Replace("Point { X = 3 }", "P")
+        Assert.Equal(expected.ReplaceLineEndings(Environment.NewLine), output)
+    }
+
+    /// A local with an inferred type is not a target, so the `default` keeps the type of its sibling.
+    @Fact
+    func RightOperandOfAnObjectType_WithoutATarget_KeepsTheTypeOfTheSibling() {
+        let source = `package P7336Inferred
+import System
+class H[T] {
+    func Run(c bool, v T, o object) {
+        var r = (c ? default : v) ?? o
+        Console.Write("${r};")
+    }
+}
+func Main() {
+    H[int32]().Run(true, 2, 9)
+}`
+        Assert.Equal("0;", CompileAndRun(source))
+    }
+
+    /// The async rewrite rebuilds a block that holds an `await`. It must keep the marker.
+    @Fact
+    func AwaitInTheCoalesce_TakesNilFromTheTarget() {
+        let source = `package P7336Await
+import System
+import System.Threading.Tasks
+func Show(x object) { Console.Write("${x};") }
+class H[T] {
+    async func Go(c bool, v T, o object) {
+        Show((c ? default : v) ?? await Later[object](o))
+        Show((await Later[bool](c) ? default : v) ?? o)
+    }
+    async func Later[X](w X) X {
+        await Task.Yield()
+        return w
+    }
+}
+func Main() {
+    H[int32]().Go(true, 2, "w").Wait()
+}`
+        Assert.Equal("w;w;", CompileAndRun(source))
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_7336_exe_").FullName

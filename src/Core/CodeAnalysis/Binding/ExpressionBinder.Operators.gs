@@ -3261,7 +3261,7 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression.WithFailedOperands(left, right)
         }
         let branch = BoundConditionalExpression(nil, condition, converted, right, result)
-        return BoundBlockExpression(nil, statements.ToImmutable(), branch)
+        return BoundBlockExpression(nil, statements.ToImmutable(), branch){IsConvertedCoalesce = true}
     }
 
     /// Issue #2388: when a Stream C/D binary operator resolves against a

@@ -1642,7 +1642,10 @@ internal partial class ExpressionBinder {
             // Issue #2620: discard context must reach wrappers and tail-if arms,
             // not merely suppress the final void-result check.
             binderCtx.ExpectCallSyntax(syntax)
-            let result = BindExpressionWithConditionalElision(syntax, canBeVoid)
+            let result = conversions.RetargetArgumentDefault(
+                syntax,
+                BindExpressionWithConditionalElision(syntax, canBeVoid)
+            )
             binderCtx.CompleteCallSyntax(syntax, result)
             binderCtx.CompleteUseSiteExpression?(syntax, result)
             binderCtx.RecordCallArgument(syntax, result)

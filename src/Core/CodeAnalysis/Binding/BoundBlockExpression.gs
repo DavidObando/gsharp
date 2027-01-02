@@ -57,6 +57,13 @@ class BoundBlockExpression : BoundExpression {
         set;
     }
 
+    /// Gets or sets whether this block is a `??` that converts its left operand: one temporary
+    /// for that operand, then a conditional whose false branch is the right operand (#7336).
+    internal prop IsConvertedCoalesce bool {
+        get;
+        set;
+    }
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
