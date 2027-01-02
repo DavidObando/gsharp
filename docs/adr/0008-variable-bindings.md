@@ -7,6 +7,8 @@
 
 > **Note (ADR-0077, issue #717):** the `:=` short variable declaration described below was **removed** from the language. The parser now hard-rejects every occurrence of `:=` with diagnostic `GS0305` and a context-sensitive `let`/`var` (or `for … in …`, `case let v = <-ch`, etc.) migration suggestion. Use `let name = expr` (immutable) or `var name = expr` (mutable) at every binding site. The rest of this ADR is preserved as a historical record of the original decision.
 
+> **Note (ADR-0246, issue #6502):** [ADR-0246](0246-short-declaration-operators.md) accepts `:=` again as a short form of `var`, and adds `::` as a short form of `let`. It is not implemented yet.
+
 ## Context
 
 GSharp inherits Go's binding keywords: `var x = e` (mutable), `const x = e` (compile-time constant), `x := e` (short mutable declaration). Kotlin and Swift prefer a two-keyword split (`val`/`var`, `let`/`var`) to steer users toward immutability without a `const`-style compile-time requirement.
