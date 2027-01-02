@@ -80,7 +80,42 @@ internal class JsonSliceContracts {
                 let argument = SyntaxFactory.ParseTypeName(array.ElementType.ToDisplayString(typeFormat) + "[]")
                 edits[infoName.TypeArgumentList.Arguments[0]] = argument
                 edits[callName.TypeArgumentList.Arguments[0]] = argument
+                this.AdaptAccessor(model, initializer, method.TypeArguments[0], argument)
                 return
+            }
+        }
+    }
+
+    // An init-only member is set by a call to a generated '@UnsafeAccessor' function, not by an assignment (#7420).
+    // The setter passes it the adapted value, so its parameter takes the member's element type too.
+    // A '[]T' parameter of a generic accessor cannot: its CLR signature must match the declaring type's.
+    // There, view the value with the erased type at the call.
+    private func AdaptAccessor(
+        model SemanticModel,
+        initializer InitializerExpressionSyntax,
+        erased ITypeSymbol,
+        argument TypeSyntax
+    ) {
+        for entry in initializer.Expressions.OfType[AssignmentExpressionSyntax]() {
+            if entry.Left is IdentifierNameSyntax name &&
+                name.Identifier.ValueText == "Setter" &&
+                entry.Right is LambdaExpressionSyntax lambda &&
+                lambda.ExpressionBody is InvocationExpressionSyntax call &&
+                model.GetSymbolInfo(call).Symbol is IMethodSymbol accessor &&
+                accessor.IsExtern &&
+                accessor.Parameters.Length == 2 &&
+                SymbolEqualityComparer.Default.Equals(accessor.Parameters[1].Type, erased) &&
+                accessor.Parameters[1].DeclaringSyntaxReferences.Length == 1 &&
+                accessor.Parameters[1].DeclaringSyntaxReferences[0].GetSyntax() is ParameterSyntax parameter &&
+                parameter.Type?.DescendantNodesAndSelf().OfType[ArrayTypeSyntax]().FirstOrDefault() is {} array {
+                if SymbolEqualityComparer.Default.Equals(accessor.OriginalDefinition.Parameters[1].Type, erased) {
+                    edits[array] = argument
+                } else {
+                    let value = call.ArgumentList.Arguments[1].Expression
+                    edits[value] = SyntaxFactory.ParseExpression(
+                        "(${erased.ToDisplayString(typeFormat)})(object)${value}"
+                    )
+                }
             }
         }
     }
