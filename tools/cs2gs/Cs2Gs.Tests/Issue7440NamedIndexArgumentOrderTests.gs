@@ -156,6 +156,42 @@ public static class Demo {
         Assert.DoesNotContain("__", translated)
     }
 
+    @Theory
+    @InlineData("grid[b: F(2), a: (F(1))]", "12:ba")
+    @InlineData("grid[b: (F(2)), a: ((F(1)))]", "12:ba")
+    @InlineData("grid[b: y, a: (y = 3)]", "31:")
+    @InlineData("grid[b: y, a: y = 3]", "31:")
+    @InlineData("grid[b: y, a: y++]", "11:")
+    @InlineData("grid[b: (2), a: (F(1))]", "12:a")
+    @InlineData("rest[r: F(5), a: F(1)]", "15:ra")
+    @InlineData("rest[r: (F(5)), a: 1]", "15:r")
+    @InlineData("rest[a: F(1), r: F(5)]", "15:ar")
+    @InlineData("rest[a: F(1), F(5), F(6)]", "15:arr")
+    func WrappedAndParamsArgumentsKeepBindingAndOrder(access string, expected string) {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+public class Grid {
+    public int this[int a, int b] => a * 10 + b;
+}
+public class Rest {
+    public int this[int a, params int[] r] => a * 10 + r[0];
+}
+public class Owner {
+    string log = "";
+    int F(int value) { log += value == 1 ? "a" : "r"; if (value == 2) { log = log.Substring(0, log.Length - 1) + "b"; } return value; }
+    public string Run() {
+        var grid = new Grid();
+        var rest = new Rest();
+        var y = 1;
+        var result = ` + access + `;
+        return $"{result}:{log}";
+    }
+}
+public static class Demo {
+    public static string Run() => new Owner().Run();
+}
+`, expectedOutput: expected, strictIl: true)
+    }
+
     @Fact
     func ReorderedByReferenceIndexArgumentsAreReported() {
         AssertReported(`
@@ -174,6 +210,7 @@ public static class Demo {
 
     @Theory
     @InlineData("grid[b: 5]")
+    @InlineData("grid[b: (5)]")
     @InlineData("grid[c: 5, a: 1]")
     func NamedIndexArgumentThatSkipsAParameterIsReported(access string) {
         AssertReported(`
