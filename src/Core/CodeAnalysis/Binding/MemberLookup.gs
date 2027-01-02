@@ -8804,8 +8804,18 @@ internal class MemberLookup {
                 }
                 // Issue #7392: an erased map, slice or channel can name host types.
                 // The target definition accepts only types from its own context.
-                projectedArguments[i] = ClrTypeUtilities.RemapHostCoreTypeToContext(projectedArgument, contextObject) ??
-                    projectedArgument
+                // Leave a bare host type alone: `int32` is the erasure of a source
+                // enum, and a call that names the enum does not fit `List<int32>`.
+                projectedArguments[i] = projectedArgument
+                if projectedArgument.IsSameAs(typeof(object)) ||
+                    projectedArgument.IsConstructedGenericType ||
+                    projectedArgument.HasElementType {
+                    projectedArguments[i] = ClrTypeUtilities.RemapHostCoreTypeToContext(
+                        projectedArgument,
+                        contextObject
+                    ) ??
+                        projectedArgument
+                }
             }
             if ClrTypeUtilities.MakeGenericTypeIsRejectedAcrossContexts(targetOpenDefinition, projectedArguments) {
                 return false
