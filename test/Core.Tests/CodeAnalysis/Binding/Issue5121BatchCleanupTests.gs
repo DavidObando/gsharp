@@ -76,7 +76,7 @@ func Mid() int32 {
         for var i = 0; i < starts.Length; i++ {
             let start = starts[i]
             let end = ends[i]
-            let location = TextLocation(text, TextSpan.FromBounds(start, end))
+            var location = TextLocation(text, TextSpan.FromBounds(start, end))
             let lines = location.GetLineRange()
             Assert.Equal(location.StartLine, lines.StartLine)
             Assert.Equal(location.StartCharacter, lines.StartCharacter)

@@ -735,7 +735,7 @@ func Use() {
         let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
         Assert.Equal(1, report.ReboundBodyCount)
-        using let forkOverlay = fork.EnterSymbolOverlay()
+        using var forkOverlay = fork.EnterSymbolOverlay()
         Assert.True(Binder.HasStaleTreeBodiesForEmit(fork.PublishedBoundProgram!!))
         forkOverlay.Dispose()
 
@@ -883,7 +883,7 @@ func Use() {
             Deterministic = true
         }
         Assert.Empty(fork.GetDiagnostics())
-        using let forkOverlay = fork.EnterSymbolOverlay()
+        using var forkOverlay = fork.EnterSymbolOverlay()
         Assert.True(Binder.HasStaleTreeBodiesForEmit(fork.PublishedBoundProgram!!))
         forkOverlay.Dispose()
 
@@ -946,7 +946,7 @@ func Use() {
         let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
         Assert.Equal(1, report.ReboundBodyCount)
-        using let forkOverlay = fork.EnterSymbolOverlay()
+        using var forkOverlay = fork.EnterSymbolOverlay()
         Assert.True(Binder.HasStaleTreeBodiesForEmit(fork.PublishedBoundProgram!!))
         forkOverlay.Dispose()
 
@@ -1101,7 +1101,7 @@ func Use() {
         let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
         Assert.Equal(1, report.ReboundBodyCount)
-        using let forkOverlay = fork.EnterSymbolOverlay()
+        using var forkOverlay = fork.EnterSymbolOverlay()
         Assert.True(Binder.HasStaleTreeBodiesForEmit(fork.PublishedBoundProgram!!))
         forkOverlay.Dispose()
 
