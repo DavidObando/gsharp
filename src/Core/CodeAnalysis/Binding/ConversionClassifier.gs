@@ -5193,11 +5193,15 @@ internal class ConversionClassifier {
         }
         if value.Type == TypeSymbol.Error ||
             value.Type == TypeSymbol.Void ||
-            TypeSymbol.ContainsTypeParameter(value.Type) ||
-            !IsArgumentSyntax(syntax) {
+            TypeSymbol.ContainsTypeParameter(value.Type) {
             return value
         }
-        return RetargetSiblingDefault(value, value.Type) ?? value
+        // The parent lookup can build an index of the whole tree, so do it only for a match.
+        return if RetargetSiblingDefault(value, value.Type) is {} retargeted && IsArgumentSyntax(syntax) {
+            retargeted
+        } else {
+            value
+        }
     }
 
     private func IsArgumentSyntax(syntax ExpressionSyntax) bool {
@@ -5214,6 +5218,8 @@ internal class ConversionClassifier {
             case AnonymousClassExpressionSyntax: true
             case IndexAssignmentExpressionSyntax: true
             case MemberIndexAssignmentExpressionSyntax: true
+            // An element of a typed collection initializer is an argument of `Add` or of an indexer.
+            case element is CollectionElementSyntax: element.Parent is CollectionInitializerExpressionSyntax
             case index is IndexExpressionSyntax: !object.ReferenceEquals(index.Target, syntax)
             default: false
         }

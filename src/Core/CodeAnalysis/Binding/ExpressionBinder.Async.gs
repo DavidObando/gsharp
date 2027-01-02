@@ -1504,7 +1504,11 @@ internal partial class ExpressionBinder {
             block.Syntax,
             block.Statements,
             GetReadOnlyBranchStorage(block.Expression)
-        ){CapturedIndexExpression = block.CapturedIndexExpression, IsSyntheticCapture = block.IsSyntheticCapture}
+        ){
+            CapturedIndexExpression = block.CapturedIndexExpression,
+            IsSyntheticCapture = block.IsSyntheticCapture,
+            IsConvertedCoalesce = block.IsConvertedCoalesce
+        }
         case _ when RefCapabilities.IsConstantRead(branch): conversions
             .CreateImplicitInReference(branch, AddressedLeafStorageType(branch))
             .Operand

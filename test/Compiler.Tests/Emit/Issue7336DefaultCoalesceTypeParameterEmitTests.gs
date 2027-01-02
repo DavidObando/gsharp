@@ -240,6 +240,8 @@ class H[T] {
         let w = Writer()
         w[(c ? default : v) ?? o] = "x"
         let derived = Derived[T](c, v, o)
+        let typed = List[object](){(c ? default : v) ?? o}
+        Show(typed[0])
         Console.WriteLine(";")
     }
 }
@@ -255,8 +257,8 @@ func Main() {
 }`
         var expected = ""
         for value in[]string{"2", "s", "P", "4"} {
-            expected += "w;w;w;w;w;w;w;w;w;w;w;w;w;k;w;w;;\n"
-            expected += "$value;$value;w;$value;$value;w;$value;$value;$value;$value;$value;$value;$value;z;$value;$value;;\n"
+            expected += "w;w;w;w;w;w;w;w;w;w;w;w;w;k;w;w;w;;\n"
+            expected += "$value;$value;w;$value;$value;w;$value;$value;$value;$value;$value;$value;$value;z;$value;$value;$value;;\n"
         }
         let output = CompileAndRun(source).Replace("Point(X=3)", "P").Replace("Point { X = 3 }", "P")
         Assert.Equal(expected.ReplaceLineEndings(Environment.NewLine), output)
@@ -277,6 +279,29 @@ func Main() {
     H[int32]().Run(true, 2, 9)
 }`
         Assert.Equal("0;", CompileAndRun(source))
+    }
+
+    /// The async rewrite rebuilds a block that holds an `await`. It must keep the marker.
+    @Fact
+    func AwaitInTheCoalesce_TakesNilFromTheTarget() {
+        let source = `package P7336Await
+import System
+import System.Threading.Tasks
+func Show(x object) { Console.Write("${x};") }
+class H[T] {
+    async func Go(c bool, v T, o object) {
+        Show((c ? default : v) ?? await Later[object](o))
+        Show((await Later[bool](c) ? default : v) ?? o)
+    }
+    async func Later[X](w X) X {
+        await Task.Yield()
+        return w
+    }
+}
+func Main() {
+    H[int32]().Go(true, 2, "w").Wait()
+}`
+        Assert.Equal("w;w;", CompileAndRun(source))
     }
 
     shared {
