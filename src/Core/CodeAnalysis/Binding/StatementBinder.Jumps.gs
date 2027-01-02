@@ -8695,7 +8695,10 @@ internal partial class StatementBinder {
                         if hasUnsafePointerArgument {
                             return true
                         }
-                        var hasProvenSource = false
+                        // Issue #7441: a class receiver is a heap input that the caller holds. It proves
+                        // a source for a verified member that takes no other input.
+                        var hasProvenSource = callReceiver != nil &&
+                            Binder.IsReferenceTypeForConstraint(callReceiver.Type)
                         if callReceiver != nil && !Binder.IsReferenceTypeForConstraint(callReceiver.Type) {
                             if RefCapabilities.ReceiverContributesRefScope(expr, callReceiver) {
                                 if RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
