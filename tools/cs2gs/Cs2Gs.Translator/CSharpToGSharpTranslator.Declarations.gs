@@ -2714,14 +2714,11 @@ partial class CSharpToGSharpTranslator {
                     return switch member {
                         case used is IFieldSymbol: NeedsVariable(model, access)
                         case used is IPropertySymbol: used.GetMethod?.IsReadOnly != true
+                        // The methods of `Object` and `ValueType` do not change a struct
+                        // that does not override them.
                         case used is IMethodSymbol: !used.IsReadOnly &&
-                            !(
-                                this.context.GetRawCSharpExpressionType(
-                                    node,
-                                    RawRoslynTypeReason.SyntaxDispatch
-                                ) is ITypeParameterSymbol &&
-                                    used.ContainingType.SpecialType == SpecialType.System_Object
-                            )
+                            used.ContainingType.SpecialType != SpecialType.System_Object &&
+                            used.ContainingType.SpecialType != SpecialType.System_ValueType
                         default: true
                     }
                 }

@@ -4607,11 +4607,17 @@ partial class CSharpToGSharpTranslator {
                 )
                 .ToList()
             // Only a lifted constructor makes primary-constructor members.
-            let lifted = GetPrimaryConstructorParameterList(definition) == nil &&
+            var lifted = GetPrimaryConstructorParameterList(definition) == nil &&
                 definition.InstanceConstructors.Count((c IMethodSymbol) -> !c.DeclaringSyntaxReferences.IsEmpty) == 1 &&
                 targets.All(
                     (target(Member ISymbol, Ordinal int32?)) -> target.Ordinal != nil || target.Member is IFieldSymbol
                 )
+            for initialization in plan.Initializations {
+                if initialization.FixedExpression is {} fixedValue {
+                    using let fixedModelScope = this.context.UseSemanticModelFor(fixedValue.SyntaxTree)
+                    lifted = lifted && !this.ContainsPotentialSideEffect(fixedValue)
+                }
+            }
             let anyDeclared = targets.Any(
                 (target(Member ISymbol, Ordinal int32?)) -> target.Ordinal != nil &&
                     this.NeedsDeclaredForm(target.Member)
@@ -4679,21 +4685,41 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
             }
-            // The literal evaluates the primary-constructor members first.
-            var declaredSeen = false
-            var declaredHasEffect = false
+            // C# evaluates every argument before the constructor runs. The literal
+            // evaluates the primary-constructor members first, and runs a setter
+            // before it evaluates the next member.
+            let declared = List[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
+            var setterArgumentSeen = false
             var position = 0
             for argument in syntaxArguments {
                 let ordinal = argumentOrdinals[position++]
+                var value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? = argument.Expression
                 // A constant gives the same value at any time.
-                if this.context.SemanticModel.GetConstantValue(argument.Expression).HasValue {
-                    continue
+                if this.context.SemanticModel.GetConstantValue(value!!).HasValue {
+                    value = nil
                 }
-                let hasEffect = this.ContainsPotentialSideEffect(argument.Expression)
                 if !primary.Contains(ordinal) {
-                    declaredSeen = true
-                    declaredHasEffect = declaredHasEffect || hasEffect
-                } else if declaredSeen && (declaredHasEffect || hasEffect) {
+                    if setterArgumentSeen && value != nil && !this.IsUnsharedLocal(value) {
+                        unsupportedReason = "a struct literal runs a property setter of this struct before it " +
+                            "evaluates a later constructor argument (issue #7459)."
+                        return false
+                    }
+                    if value != nil {
+                        declared.Add(value)
+                    }
+                    setterArgumentSeen = setterArgumentSeen ||
+                        targets.Any(
+                            (target(Member ISymbol, Ordinal int32?)) -> target.Ordinal == ordinal &&
+                                target.Member is IPropertySymbol property &&
+                                !this.IsEmittedAsAutoProperty(property)
+                        )
+                } else if value != nil &&
+                    declared.Any(
+                        (earlier Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> !this.CanSwapEvaluation(
+                            earlier,
+                            value!!
+                        )
+                    ) {
                     unsupportedReason = "a struct literal sets the primary-constructor members first, which would " +
                         "evaluate the constructor arguments in a different order (issue #7464)."
                     return false
@@ -4713,6 +4739,54 @@ partial class CSharpToGSharpTranslator {
                 )
             return true
         }
+
+        private func CanSwapEvaluation(
+            first Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            second Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool -> (!this.ContainsPotentialSideEffect(first) && !this.ContainsPotentialSideEffect(second)) ||
+            (this.IsUnsharedLocal(first) && !this.MentionsValueOf(second, first)) ||
+            (this.IsUnsharedLocal(second) && !this.MentionsValueOf(first, second))
+
+        // Whether [`expression`](paramref) is a local or a value parameter that no
+        // lambda or local function can change behind the back of another expression.
+        private func IsUnsharedLocal(expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
+            if expression is not IdentifierNameSyntax {
+                return false
+            }
+            let symbol = this.context.GetSymbolInfo(expression).Symbol
+            let isLocal = symbol is ILocalSymbol{IsRef: false} || symbol is IParameterSymbol{RefKind: RefKind.None}
+            let enclosing Microsoft
+                .CodeAnalysis
+                .SyntaxNode? = expression
+                .Ancestors()
+                .LastOrDefault(
+                    (node Microsoft.CodeAnalysis.SyntaxNode) -> node is MemberDeclarationSyntax &&
+                        node is not BaseNamespaceDeclarationSyntax &&
+                        node is not BaseTypeDeclarationSyntax
+                )
+            return isLocal &&
+                enclosing != nil &&
+                !enclosing
+                    .DescendantNodes()
+                    .Where(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is AnonymousFunctionExpressionSyntax ||
+                            node is LocalFunctionStatementSyntax
+                    )
+                    .Any((closure Microsoft.CodeAnalysis.SyntaxNode) -> this.Mentions(closure, symbol!!))
+        }
+
+        private func MentionsValueOf(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            local Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool -> this.Mentions(expression, this.context.GetSymbolInfo(local).Symbol!!)
+
+        private func Mentions(node Microsoft.CodeAnalysis.SyntaxNode, symbol ISymbol) bool -> node
+            .DescendantNodesAndSelf()
+            .OfType[IdentifierNameSyntax]()
+            .Any(
+                (name IdentifierNameSyntax) -> name.Identifier.ValueText == symbol.Name &&
+                    SymbolEqualityComparer.Default.Equals(this.context.GetSymbolInfo(name).Symbol, symbol)
+            )
 
         private func NormalizeLoweredConstructorArguments(
             creationNode BaseObjectCreationExpressionSyntax,

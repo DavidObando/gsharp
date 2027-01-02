@@ -66,7 +66,8 @@ public record struct T
 {
     public Inner I;
     public int X { get; }
-    public T(Inner i, int x) { I = i; X = x; }
+    public int Y { get; set; }
+    public T(Inner i, int x, int y) { I = i; X = x; Y = y; }
 }
 
 public record struct Hidden
@@ -81,17 +82,18 @@ public static class Program
 {
     public static void Main()
     {
-        var t = new T(new Inner(), 3);
+        var t = new T(new Inner(), 3, 4);
         t.I.Mutate();
-        Console.WriteLine(t.I.V);
-        Console.WriteLine(t.Equals(new T(new Inner { V = 1 }, 3)));
+        t.Y = 7;
+        Console.WriteLine($"{t.I.V} {t.Y}");
+        Console.WriteLine(t.Equals(new T(new Inner { V = 1 }, 3, 7)));
         var h = Hidden.Make();
         h.Bump();
         Console.WriteLine(h.Bump());
         Console.WriteLine(h);
     }
 }
-`, "1\nTrue\n2\nHidden { }\n")
+`, "1 7\nTrue\n2\nHidden { }\n")
     }
 
     @Fact
@@ -128,6 +130,82 @@ public static class Program
     }
 }
 `, "P { Y = 5, H = 2 }\n5\nFalse\nId { V = a }\nb\n")
+    }
+
+    /// The members are declared at their C# position, so `ToString` keeps the
+    /// C# order.
+    @Fact
+    func ToStringKeepsTheDeclarationOrderOfWritableMembers() {
+        AssertRunsLikeCSharp(`
+using System;
+
+public record struct A
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public A(int y, int x) { Y = y; X = x; }
+}
+
+public record struct B
+{
+    public int Z => 1;
+    public int Y { get; set; }
+    public B(int y) { Y = y; }
+}
+
+public static class Program
+{
+    public static void Main()
+    {
+        var a = new A(1, 2);
+        a.X += 10;
+        Console.WriteLine(a);
+        var b = new B(3);
+        b.Y++;
+        Console.WriteLine(b);
+    }
+}
+`, "A { X = 12, Y = 1 }\nB { Z = 1, Y = 4 }\n")
+    }
+
+    /// These orders of arguments and members give the same result when the struct
+    /// literal sets the primary-constructor members first.
+    @Fact
+    func ConstructionThatAStructLiteralCanReplayStillCompiles() {
+        AssertRunsLikeCSharp(`
+using System;
+
+public struct Inner { public int V; }
+public struct Pos { public int X; }
+
+public record struct T
+{
+    public Inner I;
+    private int h;
+    public T(Inner i, int x) { I = i; h = x; }
+    public int H => h;
+}
+
+public record struct U
+{
+    private Pos p;
+    public U(Pos q) { p = q; }
+    public string S => p.Equals(default(Pos)) ? "zero" : "set";
+}
+
+public static class Program
+{
+    static Inner Make() => new Inner { V = 3 };
+
+    public static void Main()
+    {
+        int n = 5;
+        var t = new T(Make(), n);
+        Console.WriteLine($"{t.I.V} {t.H}");
+        Console.WriteLine(new U(new Pos()).S);
+    }
+}
+`, "3 5\nzero\n")
     }
 
     /// A private member stays a primary-constructor parameter. C# code of another
@@ -191,6 +269,11 @@ public static class Program
         "public Counter C; private int h; public P(Counter x, int y) { C = x; h = y; }",
         "new P(new Counter(), Next())",
         "#7464"
+    )
+    @InlineData(
+        "int a; int b; public int A { get => a; set => a = value; } public int B { get => b; set => b = value; } public P(int x, int y) { A = x; B = y; }",
+        "new P(Next(), Next())",
+        "#7459"
     )
     func ConstructorThatAStructLiteralCannotReplayIsReported(members string, creation string, issue string) {
         let source = `
