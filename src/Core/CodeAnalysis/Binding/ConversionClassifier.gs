@@ -207,9 +207,24 @@ internal class ConversionClassifier {
             returns.ReturnTypes.Count == returns.ReturnExpressions.Count &&
             returns.ReturnExpressions.All(
                 (value BoundExpression) -> this.ClassifyArgumentConversion(value, target.ReturnType).IsImplicit ||
-                    ExpressionBinder.IsImplicitConstantNarrowingArgument(value, target.ReturnType)
+                    ExpressionBinder.IsImplicitConstantNarrowingArgument(value, target.ReturnType) ||
+                    value is BoundSwitchExpression &&
+                    ExpressionBinder.ClassifyUnifiedBranchyArgumentForClr(value, target.ReturnType, this) !=
+                ClrOverloadResolution.ImplicitConversionKind.None
             )
     }
+
+    /// Whether the returns of a literal convert to the result of the target only by value: a constant that fits a
+    /// narrower integer type, also as an arm of a `switch`. The natural result type has no such conversion.
+    internal func HasNarrowedLambdaReturns(
+        literal BoundFunctionLiteralExpression,
+        natural FunctionTypeSymbol,
+        target FunctionTypeSymbol,
+        parameterType TypeSymbol
+    ) bool -> !Conversion
+        .ClassifyNonStructural(natural.ReturnType, target.ReturnType)
+        .IsImplicit &&
+        HasConvertibleBoundLambdaReturns(literal, natural, target, parameterType)
 
     internal func TryClassifyNilLambdaResult(
         lambda LambdaExpressionSyntax,
@@ -1622,6 +1637,12 @@ internal class ConversionClassifier {
                         sourceFunction.ReturnType,
                         expressionTreeTargetFunction.ReturnType
                     ) ||
+                        HasNarrowedLambdaReturns(
+                            expressionTreeLiteral,
+                            sourceFunction,
+                            expressionTreeTargetFunction,
+                            type!!
+                        ) ||
                         (
                             expressionTreeTargetFunction.ReturnType == TypeSymbol.Void &&
                                 sourceFunction.ReturnType != TypeSymbol.Void &&
@@ -3165,7 +3186,7 @@ internal class ConversionClassifier {
                             spanCall.ImplicitConversionOperand = argument
                         }
                         rebound = spanArgument
-                    } else if checkConstrainedNullableArguments &&
+                    } else if (checkConstrainedNullableArguments || IsDelegateInvoke(method)) &&
                         (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
                         !Conversion.Classify(argument.Type, unifiedBranchyTarget).IsImplicit {
                         rebound = BindConversion(rejectionLocation, argument, unifiedBranchyTarget)
@@ -5097,6 +5118,13 @@ internal class ConversionClassifier {
         }
         Diagnostics.ReportWrongArgumentType(location, parameterName, parameterType, storageType)
     }
+
+    // A delegate parameter states its nullability through the delegate type.
+    // Thus a delegate value rejects a nilable argument, as a G# function does (#7354).
+    // Direct calls to imported methods do not yet reject it (#7377).
+    private func IsDelegateInvoke(method MethodInfo?) bool -> method != nil &&
+        method.Name == "Invoke" &&
+        ClrTypeUtilities.IsDelegateType(method.DeclaringType)
 
     private func IsAddressOperandProvenNonNull(operand BoundExpression?) bool {
         var current = operand

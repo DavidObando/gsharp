@@ -53,9 +53,34 @@ class Constructed {
     }
 }
 
+// A get-only slice set through `init`, alone and beside a sibling that differs only in element nullability (#7360).
+class Lone {
+    prop A []string? { get; }
+
+    init(a []string?) {
+        A = a
+    }
+}
+
+class Mixed {
+    prop A []string? { get; }
+    prop B []uint16 { get; }
+    prop C []object { get; }
+    prop D []?object? { get; }
+
+    init(a []string?, b []uint16, c []object, d []?object?) {
+        A = a
+        B = b
+        C = c
+        D = d
+    }
+}
+
 @JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)
 @JsonSerializable(typeof(Holder))
 @JsonSerializable(typeof(Constructed))
+@JsonSerializable(typeof(Lone))
+@JsonSerializable(typeof(Mixed))
 @JsonSerializable(typeof(JsonElement))
 partial class HolderContext : JsonSerializerContext {}
 
@@ -71,6 +96,13 @@ func Main() {
     let constructedInfo = HolderContext.Default.Constructed
     let constructed = "{\"values\":{\"missing\":null},\"a\":[null],\"b\":[\"x\"]}"
     Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize(constructed, constructedInfo)!!, constructedInfo))
+
+    let loneInfo = HolderContext.Default.Lone
+    Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize("{\"a\":[null,\"x\"]}", loneInfo)!!, loneInfo))
+
+    let mixedInfo = HolderContext.Default.Mixed
+    let mixed = "{\"a\":[null],\"b\":[1],\"c\":[\"o\"],\"d\":[null]}"
+    Console.WriteLine(JsonSerializer.Serialize(JsonSerializer.Deserialize(mixed, mixedInfo)!!, mixedInfo))
 }
 SOURCE
 
@@ -84,5 +116,7 @@ output=$(dotnet run --project JsonNullableGenerics.gsproj -c Release --no-build 
 expected='{"values":{"missing":null},"plain":{"text":"g"},"byId":{"1":null},"nested":{"s":["a",null]},"a":[null],"b":["x"],"jagged":[[null]],"arrays":{"k":[null]}}'
 expected+=$'\n''{"values":null,"plain":null,"byId":null,"nested":null,"a":null,"b":null,"jagged":null,"arrays":null}'
 expected+=$'\n''{"values":{"missing":null},"a":[null],"b":["x"]}'
+expected+=$'\n''{"a":[null,"x"]}'
+expected+=$'\n''{"a":[null],"b":[1],"c":["o"],"d":[null]}'
 [[ "$output" == "$expected" ]] || { printf 'Unexpected JSON output:\n%s\n' "$output"; exit 1; }
 echo 'Generated JSON context round-tripped members that differ only in nested nullability.'

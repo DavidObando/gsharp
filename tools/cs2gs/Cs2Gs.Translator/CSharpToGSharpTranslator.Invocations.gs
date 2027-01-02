@@ -5795,8 +5795,8 @@ partial class CSharpToGSharpTranslator {
                 return DefaultValueExpression(effectiveCastTargetType)
             }
             var operand GExpression? = this.TranslateExpression(cast.Expression)
-            if this.TranslateNarrowEnumCast(cast, operand, sourceSymbol, targetSymbol) is {} narrowEnum {
-                return narrowEnum
+            if this.TranslateEnumCast(cast, operand, sourceSymbol, targetSymbol) is {} enumCast {
+                return enumCast
             }
             let conversion = if targetSymbol == nil {
                 default(Conversion)

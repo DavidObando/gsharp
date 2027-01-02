@@ -2096,6 +2096,9 @@ internal partial class ExpressionBinder {
         }
     }
 
+    /// The lambda body that takes the result type of its target. See (cref:BindLambdaWithTargetTypedBody).
+    private var targetTypedLambdaBody ExpressionSyntax? = nil
+
     /// ADR-0074 / issue #714: binds the body of an arrow lambda
     /// `(p T) -> body`. The body is either a single expression
     /// (returned as the lambda's value) or a brace-delimited block
@@ -2123,10 +2126,27 @@ internal partial class ExpressionBinder {
                 }
             )
         }
-        return if targetType == nil || !IsNestedLambdaExpression(bodySyntax) {
-            BindExpression(bodySyntax, canBeVoid: true)
-        } else {
+        return if targetType != nil &&
+            (IsNestedLambdaExpression(bodySyntax) || object.ReferenceEquals(bodySyntax, targetTypedLambdaBody)) {
             BindExpression(bodySyntax, targetType)
+        } else {
+            BindExpression(bodySyntax, canBeVoid: true)
+        }
+    }
+
+    /// Binds a lambda with a `switch` body so that each arm takes the result of the target.
+    /// A `return` value does this already. Only the call that has chosen its target asks for it: an overload must not
+    /// become applicable by it.
+    private func BindLambdaWithTargetTypedBody(
+        lambda LambdaExpressionSyntax,
+        target FunctionTypeSymbol?
+    ) BoundExpression {
+        let previous = targetTypedLambdaBody
+        targetTypedLambdaBody = lambda.Body
+        try {
+            return lambdas.BindLambdaExpression(lambda, target)
+        } finally {
+            targetTypedLambdaBody = previous
         }
     }
 
@@ -4158,11 +4178,19 @@ internal partial class ExpressionBinder {
     )
 
     shared {
+        /// Whether the body of a lambda is a single `switch` expression, also in parentheses or `checked`/`unchecked`.
+        /// An `if` body is not one: it keeps the overload that its natural type selects.
+        internal func HasSwitchBody(body ExpressionSyntax) bool -> UnwrapValueWrappers(body) is SwitchExpressionSyntax
+
         /// Issue #5635: gets a value indicating whether [`syntax`](paramref) is a block value, also in parentheses or
         /// `checked`/`unchecked`. These wrappers bind their operand as the value.
         /// @param syntax The value syntax.
         /// @returns `true` when the value is a block.
-        internal func IsBlockValueSyntax(syntax ExpressionSyntax) bool {
+        internal func IsBlockValueSyntax(syntax ExpressionSyntax) bool ->
+        UnwrapValueWrappers(syntax) is BlockExpressionSyntax
+
+        /// The operand inside the wrappers that bind their operand as the value: parentheses and `checked`/`unchecked`.
+        private func UnwrapValueWrappers(syntax ExpressionSyntax) ExpressionSyntax {
             var valueSyntax = syntax
             while valueSyntax is ParenthesizedExpressionSyntax || valueSyntax is CheckedExpressionSyntax {
                 valueSyntax = if valueSyntax is ParenthesizedExpressionSyntax parenthesized {
@@ -4171,7 +4199,7 @@ internal partial class ExpressionBinder {
                     cast[CheckedExpressionSyntax](valueSyntax).Expression
                 }
             }
-            return valueSyntax is BlockExpressionSyntax
+            return valueSyntax
         }
 
         private func IsPointerOffsetType(type TypeSymbol) bool -> type == TypeSymbol.Int8 ||
@@ -5588,7 +5616,7 @@ internal partial class ExpressionBinder {
                     sourceType is FunctionTypeSymbol naturalSignature &&
                     !FunctionTypeSymbol.IsVoidReturn(naturalSignature.ReturnType) &&
                     naturalSignature.ReturnType != TypeSymbol.Never &&
-                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(bareNativeTarget, out var fixedSignature) &&
                     !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                         naturalSignature.ReturnType,
                         fixedSignature.ReturnType

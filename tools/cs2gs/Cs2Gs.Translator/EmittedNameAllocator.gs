@@ -716,88 +716,9 @@ internal class EmittedNameAllocator {
                             .Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword)
                     )
                     .ToList()
-                if instanceConstructors.Count > 0 {
-                    if instanceConstructors.Count == 1 &&
-                        model.GetDeclaredSymbol(record) is INamedTypeSymbol{IsValueType: true} recordStruct {
-                        this.CollectRecordStructConstructorContexts(instanceConstructors[0], recordStruct, model)
-                    }
-                    continue
-                }
-                let candidates = record
-                    .Members
-                    .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]()
-                    .Where(
-                        (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> !property
-                            .Modifiers
-                            .Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword) &&
-                            property.ExpressionBody == nil &&
-                            property.AccessorList != nil &&
-                            property
-                                .AccessorList!!
-                                .Accessors
-                                .All(
-                                    (accessor AccessorDeclarationSyntax) -> accessor.Body == nil &&
-                                        accessor.ExpressionBody == nil
-                                ) &&
-                            property
-                                .AccessorList!!
-                                .Accessors
-                                .Any(
-                                    (accessor AccessorDeclarationSyntax) -> accessor.IsKind(
-                                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.GetAccessorDeclaration
-                                    )
-                                )
-                    )
-                    .Select(
-                        (property Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax) -> (
-                            Syntax: property,
-                            Symbol: model.GetDeclaredSymbol(property) as IPropertySymbol
-                        )
-                    )
-                    .Where(
-                        (
-                            candidate(
-                                Syntax Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax,
-                                Symbol IPropertySymbol
-                            )
-                        ) -> candidate.Item2 != nil
-                    )
-                    .ToList()
-                if candidates.Count == 0 ||
-                    candidates.Any(
-                        (
-                            candidate(
-                                Syntax Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax,
-                                Symbol IPropertySymbol
-                            )
-                        ) -> this
-                            .GetContractGroup(Canonical(candidate.Item2))
-                            .Count > 1
-                    ) {
-                    continue
-                }
-                var abort = false
-                let parameters = List[IPropertySymbol]()
-                for candidate in candidates {
-                    let property IPropertySymbol? = candidate.Item2
-                    if property!!.IsRequired || property!!.SetMethod?.IsInitOnly == true {
-                        continue
-                    }
-                    let nonConstantInitializer = candidate.Item1.Initializer != nil &&
-                        !model.GetConstantValue(candidate.Item1.Initializer!!.Value).HasValue
-                    if nonConstantInitializer {
-                        if property!!.ContainingType.IsValueType {
-                            abort = true
-                            break
-                        }
-                        continue
-                    }
-                    parameters.Add(property!!)
-                }
-                if !abort {
-                    for property in parameters {
-                        this.AddPrecomputedContext(property, GSharpIdentifierNameContext.Parameter)
-                    }
+                if instanceConstructors.Count == 1 &&
+                    model.GetDeclaredSymbol(record) is INamedTypeSymbol{IsValueType: true} recordStruct {
+                    this.CollectRecordStructConstructorContexts(instanceConstructors[0], recordStruct, model)
                 }
             }
         }

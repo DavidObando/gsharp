@@ -209,37 +209,6 @@ partial class CSharpToGSharpTranslator {
                         this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
                     }
-                    // Issue #2281: a non-constant-initializer auto-property lifted
-                    // to a body field (see PropertiesAsBodyFields) emits as a plain
-                    // `let Name Type = initializer` field rather than a primary-
-                    // constructor parameter or a G# `prop`.
-                    if propertySymbol != nil && lift.PropertiesAsBodyFields.Contains(propertySymbol) {
-                        let bodyFieldInit = lift.BodyFieldInitializers[propertySymbol]
-                        let bodyFieldType GTypeReference? = this.typeMapper.Map(
-                            TranslationContext.GetRawCSharpPropertyType(
-                                propertySymbol,
-                                RawRoslynTypeReason.SyntaxDispatch
-                            ),
-                            this.context,
-                            property.Identifier.GetLocation()
-                        )
-                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(
-                            propertySymbol,
-                            property,
-                            bodyFieldType
-                        )
-                        yield (
-                            FieldDeclaration(
-                                BindingKind.Let,
-                                this.EmittedName(propertySymbol, property.Identifier.ValueText),
-                                bodyFieldType,
-                                bodyFieldInit,
-                                Visibility.Public
-                            ),
-                            false
-                        )
-                        break
-                    }
                     if this.TryTranslateStaticInitializedAutoProperty(
                         property,
                         propertyAttributes,

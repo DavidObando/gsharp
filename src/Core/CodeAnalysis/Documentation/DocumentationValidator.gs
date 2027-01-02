@@ -358,9 +358,7 @@ shared class DocumentationValidator {
             if declIndex >= declarations.Count {
                 break
             }
-            let candidate = declarations[declIndex]
-            let candidateLine = tree.Text.GetLineIndex(candidate.Span.Start)
-            if candidateLine == block.LastLine + 1 {
+            if DocumentationAttacher.FollowsBlock(tree.Text, declarations[declIndex], block) {
                 attached[i] = true
             }
         }

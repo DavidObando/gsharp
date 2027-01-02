@@ -8275,7 +8275,11 @@ internal shared class ClrOverloadResolution {
                     // Resolve caller share the rule, while a plain string no
                     // longer reaches handler lowering and fails later as a
                     // misleading by-ref argument error.
-                    if interpolatedStringArgs != nil &&
+                    // A literal body that converts to the fixed result is not a constant-return form. Ask it first,
+                    // or the constant check below defers the only form of the candidate.
+                    if provenLambdaBody {
+                        conv = ImplicitConversionKind.DelegateReturnCovariance
+                    } else if interpolatedStringArgs != nil &&
                         i < interpolatedStringArgs.Count &&
                         interpolatedStringArgs[i] &&
                         InterpolatedStringHandlerInfo.IsHandlerType(paramTypes[i]) {
@@ -8362,8 +8366,6 @@ internal shared class ClrOverloadResolution {
                             symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability
                     ) &&
                         IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine) {
-                        conv = ImplicitConversionKind.DelegateReturnCovariance
-                    } else if provenLambdaBody {
                         conv = ImplicitConversionKind.DelegateReturnCovariance
                     } else if symbolicOpinion == ImplicitConversionKind.MixedNilLambdaApplicability {
                         conv = ImplicitConversionKind.MixedNilLambdaApplicability

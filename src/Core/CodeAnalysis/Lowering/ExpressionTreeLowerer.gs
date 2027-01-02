@@ -576,16 +576,24 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         if unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion {
             return operand
         }
-        if unary.IsChecked &&
-            unary.Op.Kind == BoundUnaryOperatorKind.Negation &&
+        if (unary.Op.Kind == BoundUnaryOperatorKind.Negation || unary.Op.Kind == BoundUnaryOperatorKind.Identity) &&
             TryGetSubI4TreePromotion(unary.Type, out var promotedType) {
-            let negation = BoundClrStaticCallExpression(
+            let operationName = if unary.Op.Kind == BoundUnaryOperatorKind.Identity {
+                "UnaryPlus"
+            } else if unary.IsChecked {
+                "NegateChecked"
+            } else {
+                "Negate"
+            }
+            let operation = BoundClrStaticCallExpression(
                 unary.Syntax,
-                GetRequiredMethod(typeof(Expression), "NegateChecked", typeof(Expression)),
+                GetRequiredMethod(typeof(Expression), operationName, typeof(Expression)),
                 TypeSymbol.FromClrTypeWithoutNullability(typeof(UnaryExpression), NullabilityFreeReason.TypeLiteral),
-                ImmutableArray.Create[BoundExpression](BuildTreeNumericConversion(unary.Syntax, operand, promotedType))
+                ImmutableArray.Create[BoundExpression](
+                    BuildTreeNumericConversion(unary.Syntax, operand, promotedType, isChecked: unary.IsChecked)
+                )
             )
-            return BuildTreeNumericConversion(unary.Syntax, negation, unary.Type, isChecked: true)
+            return BuildTreeNumericConversion(unary.Syntax, operation, unary.Type, isChecked: unary.IsChecked)
         }
         let method = switch unary.Op.Kind {
             case BoundUnaryOperatorKind.Identity: GetRequiredMethod(typeof(Expression), "UnaryPlus", typeof(Expression))
@@ -612,12 +620,13 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         binary BoundBinaryExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
-        if binary.IsChecked && TryGetSubI4TreePromotion(binary.Type, out var promotedType) {
+        if TryGetSubI4TreePromotion(binary.Type, out var promotedType) {
             let operationName string? = switch binary.Op.Kind {
-                case BoundBinaryOperatorKind.Sum: "AddChecked"
-                case BoundBinaryOperatorKind.Difference: "SubtractChecked"
-                case BoundBinaryOperatorKind.Product: "MultiplyChecked"
+                case BoundBinaryOperatorKind.Sum: if binary.IsChecked { "AddChecked" } else { "Add" }
+                case BoundBinaryOperatorKind.Difference: if binary.IsChecked { "SubtractChecked" } else { "Subtract" }
+                case BoundBinaryOperatorKind.Product: if binary.IsChecked { "MultiplyChecked" } else { "Multiply" }
                 case BoundBinaryOperatorKind.Quotient: "Divide"
+                case BoundBinaryOperatorKind.Remainder: "Modulo"
                 default: nil
             }
             if operationName != nil {
@@ -632,16 +641,18 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                         BuildTreeNumericConversion(
                             binary.Syntax,
                             this.TranslateExpression(binary.Left, parameterMap),
-                            promotedType
+                            promotedType,
+                            isChecked: binary.IsChecked
                         ),
                         BuildTreeNumericConversion(
                             binary.Syntax,
                             this.TranslateExpression(binary.Right, parameterMap),
-                            promotedType
+                            promotedType,
+                            isChecked: binary.IsChecked
                         )
                     )
                 )
-                return BuildTreeNumericConversion(binary.Syntax, operation, binary.Type, isChecked: true)
+                return BuildTreeNumericConversion(binary.Syntax, operation, binary.Type, isChecked: binary.IsChecked)
             }
         }
         if binary.Op.Kind == BoundBinaryOperatorKind.BitClear {
