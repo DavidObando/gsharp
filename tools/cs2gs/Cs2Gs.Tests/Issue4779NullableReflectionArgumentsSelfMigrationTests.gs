@@ -307,24 +307,19 @@ public class LocalFunctionHoistTranslationTests
                     this.output.WriteLine("Actual project Roslyn native build succeeded: " + native)
                 }
             }
-            let productReferences = []string{
+            let references = HostRuntime.AssembliesWith(
                 typeof(CSharpCompilation).Assembly.Location,
                 typeof(Compilation).Assembly.Location,
                 typeof(CSharpProjectLoader).Assembly.Location,
                 typeof(CSharpToGSharpTranslator).Assembly.Location,
                 typeof(GSharpPrinter).Assembly.Location,
                 typeof(ProcessRunner).Assembly.Location,
-                typeof(TypeSymbol).Assembly.Location
-            }
-            let references = HostRuntime
-                .Assemblies()
-                .Concat(productReferences)
-                .Append(typeof(Assert).Assembly.Location)
-                .Append(typeof(FactAttribute).Assembly.Location)
-                .Append(typeof(ITestOutputHelper).Assembly.Location)
-                .Append(native)
-                .Distinct()
-                .ToArray()
+                typeof(TypeSymbol).Assembly.Location,
+                typeof(Assert).Assembly.Location,
+                typeof(FactAttribute).Assembly.Location,
+                typeof(ITestOutputHelper).Assembly.Location,
+                native
+            )
             let arguments = List[string]{
                 LocalFunctionHoistTranslationTests.FindCompiler()!!,
                 "/target:library",
@@ -342,16 +337,7 @@ public class LocalFunctionHoistTranslationTests
             this.output.WriteLine(compiled.Output)
             Assert.False(compiled.TimedOut, compiled.Output)
             Assert.Equal(0, compiled.ExitCode)
-            let verifyArguments = List[string]{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib"}
-            for reference in references {
-                verifyArguments.Add("-r")
-                verifyArguments.Add(reference)
-            }
-            this.output.WriteLine("STRICT ILVerify: dotnet " + string.Join(" ", verifyArguments))
-            let verified = ProcessRunner.Run("dotnet", verifyArguments, IlVerifyRunner().RepoRoot)
-            this.output.WriteLine(verified.Output)
-            Assert.False(verified.TimedOut, verified.Output)
-            Assert.Equal(0, verified.ExitCode)
+            this.output.WriteLine(StrictIlVerifier.VerifyAgainst(image, references))
             Environment.SetEnvironmentVariable(GsharpTestProjectRunner.SourceRootEnvironmentVariable, root)
             for path in[]string{native, image} {
                 let assembly = EmittedFixture.Load(path)

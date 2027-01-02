@@ -170,12 +170,8 @@ System.Console.Write(Storage[string].Events)
                 Assert.NotEmpty(refBytes)
                 Assert.NotEmpty(pdbBytes)
                 AssertStorageOwners(image, methodParameter)
-                let verify = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
-                for path in references {
-                    verify.Add("-r")
-                    verify.Add(path)
-                }
-                let verified = Run(verify)
+                using let verify = IlVerifyCommand(image, references)
+                let verified = Run(verify.DotnetArguments)
                 Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Output) + verified.Error)
                 Assert.Empty(verified.Error)
                 let executed = Run([]string{image})

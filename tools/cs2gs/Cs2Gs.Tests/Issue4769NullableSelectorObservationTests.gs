@@ -252,7 +252,7 @@ namespace Issue4769
                     .Select((reference PortableExecutableReference) -> reference.FilePath)
                     .OfType[string]()
                     .ToArray()
-                AssertStrictIl(nativeAssembly, references)
+                StrictIlVerifier.VerifyAgainst(nativeAssembly, references)
                 let compiled = GscInvoker(compiler!!).Compile(
                     []string{source},
                     assembly,
@@ -261,7 +261,7 @@ namespace Issue4769
                 )
                 Assert.True(compiled.ExitCode == 0, compiled.Output + Environment.NewLine + printed)
                 Assert.True(File.Exists(assembly), compiled.Output)
-                AssertStrictIl(assembly, references)
+                StrictIlVerifier.VerifyAgainst(assembly, references)
                 let migrated = EmittedFixture.Load(assembly)
                 let failure Exception? = Record.Exception(() -> assert(migrated))
                 Assert.True(
@@ -272,17 +272,6 @@ namespace Issue4769
             } finally {
                 Directory.Delete(directory, recursive: true)
             }
-        }
-
-        private func AssertStrictIl(assembly string, references IEnumerable[string]) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in references {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
         }
     }
 }

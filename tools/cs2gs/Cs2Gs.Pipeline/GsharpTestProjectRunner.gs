@@ -159,6 +159,9 @@ open class GsharpTestProjectRunner {
         /// tree. The variable is set only for `dotnet test --no-build`.
         const SourceRootEnvironmentVariable string = "CS2GS_TEST_SOURCE_ROOT"
 
+        /// Opts in to the .NET SDK of the current checkout for generated projects, with the value `1`.
+        const CheckoutSdkEnvironmentVariable string = "CS2GS_TEST_CHECKOUT_SDK"
+
         private const SdkPackageId string = "Gsharp.NET.Sdk"
         private const SdkPackagePrefix string = SdkPackageId + "."
 
@@ -306,6 +309,19 @@ open class GsharpTestProjectRunner {
             }
             let canonicalRepoRoot string? = CanonicalRootPath.Resolve(Path.GetFullPath(repoRoot))
             return string.Equals(canonicalRepoRoot, resolvedConfigured, StringComparison.Ordinal)
+        }
+
+        /// Returns the root whose global.json selects the .NET SDK of generated projects.
+        /// This is the source root. The configured C# source tree pins the SDK of its own build, so
+        /// (cref:CheckoutSdkEnvironmentVariable) selects the checkout where only its SDK is installed.
+        /// @param repoRoot The source root.
+        internal func SdkPinRoot(repoRoot string?) string? {
+            let usesCheckoutSdk = Environment.GetEnvironmentVariable(CheckoutSdkEnvironmentVariable) == "1"
+            return if usesCheckoutSdk && IsConfiguredSourceRoot(repoRoot) {
+                FindAssemblyRepoRoot() ?? repoRoot
+            } else {
+                repoRoot
+            }
         }
 
         /// Keeps the configured source tree read-only. Staging and NuGet configuration use the same feed.

@@ -43,12 +43,7 @@ Console.WriteLine(Api.Plain[string]("a", x -> nil))
 Console.WriteLine(Api.ArrayResult(s, x -> x.ToString()))
 `, "GenericNilTreeTargets", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + api).ToArray())
         IlVerifier.Verify(program, []string{api})
-        Assert.Equal(
-            "func\nfunc\nfunc\naction\naction\naction\naction\naction\naction\n".ReplaceLineEndings(
-                Environment.NewLine
-            ),
-            fixture.Run(program)
-        )
+        Assert.Equal("func\nfunc\nfunc\naction\naction\naction\naction\naction\naction\n", fixture.Run(program))
     }
 
     @Theory
@@ -76,7 +71,7 @@ func W[T](w T) string -> Api.H(w, x -> nil)
 Console.WriteLine(W("a"))
 `, "GenericNilLambdaProbe", true, fixture.ReferencePackArguments(explicitReferences).Append("/r:" + api).ToArray())
         IlVerifier.Verify(program, []string{api})
-        Assert.Equal("action" + Environment.NewLine, fixture.Run(program))
+        Assert.Equal("action\n", fixture.Run(program))
     }
 
     @Fact

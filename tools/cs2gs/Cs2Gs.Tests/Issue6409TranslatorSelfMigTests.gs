@@ -3,13 +3,10 @@
 package Cs2Gs.Tests
 
 import Cs2Gs.CodeModel.Printing
-import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import Microsoft.CodeAnalysis
 import System
-import System.Collections.Generic
-import System.IO
 import System.Linq
 import Xunit
 
@@ -68,7 +65,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -126,7 +123,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -186,7 +183,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -246,7 +243,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -310,7 +307,7 @@ public static class P
         Console.Write($"{g[0].Label},{g[1].Label}|{t[0].Name}:{t[1].Length}|{b[0].Label},{b[1].Label}|{a?[0]},{a?[1]}");
     }
 }
-`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+`, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -406,7 +403,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -473,7 +470,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -522,7 +519,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -616,7 +613,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -654,7 +651,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -686,7 +683,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -722,7 +719,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -766,7 +763,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Enable)
     }
 
     @Fact
@@ -795,7 +792,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -825,7 +822,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -896,7 +893,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Enable)
     }
 
     @Fact
@@ -927,7 +924,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -958,7 +955,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -1002,7 +999,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -1038,7 +1035,7 @@ public static class P
                 printed,
                 StringComparison.Ordinal
             )
-        }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
+        }, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Enable)
     }
 
     @Fact
@@ -1064,7 +1061,7 @@ public static class P
         Console.Write($"{list.Count}:{FirstNonNull(input)}");
     }
 }
-`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+`, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     @Fact
@@ -1086,22 +1083,6 @@ public static class P
         Console.Write(Read(new[] { "drop" }));
     }
 }
-`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
-    }
-
-    shared {
-        private func VerifyStrictIL(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            ) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
-        }
+`, verifyAssembly: StrictIlVerifier.Verify, nullableContextOptions: NullableContextOptions.Disable)
     }
 }

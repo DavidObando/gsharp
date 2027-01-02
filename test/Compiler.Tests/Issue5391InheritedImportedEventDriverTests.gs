@@ -349,20 +349,9 @@ namespace Constructed5262 {
                         )
                         .ToArray()
                     for target in[]string{"EventContracts5391.dll", "Events.dll", "Consumer.dll"} {
-                        let verify = List[string]{
-                            "tool",
-                            "run",
-                            "ilverify",
-                            "--",
-                            Path.Combine(directory, target),
-                            "-s",
-                            "System.Private.CoreLib"
-                        }
-                        for reference in closure {
-                            verify.Add("-r")
-                            verify.Add(reference)
-                        }
-                        let verified = Run(directory, verify)
+                        using let verify = IlVerifyCommand(Path.Combine(directory, target), closure)
+                        File.WriteAllLines(Path.Combine(directory, target + ".ilverify"), verify.Arguments)
+                        let verified = Run(directory, verify.DotnetArguments)
                         Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Output) + verified.Error)
                         Assert.Empty(verified.Error)
                     }

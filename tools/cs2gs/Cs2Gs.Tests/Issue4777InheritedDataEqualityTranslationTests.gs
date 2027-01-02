@@ -67,7 +67,7 @@ class Issue4777InheritedDataEqualityTranslationTests {
                     Hash(typeof(Issue4777InheritedDataEqualityTranslationTests).Assembly.Location)
             )
             this.output.WriteLine("Same native consumer SHA256=" + Hash(caller))
-            this.VerifyStrictly(repo, native, native)
+            this.output.WriteLine(StrictIlVerifier.VerifyWith(native, native))
             this.AssertRuntime(native, caller)
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Models.cs", source)})
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
@@ -97,12 +97,12 @@ class Issue4777InheritedDataEqualityTranslationTests {
             Assert.True(result.ExitCode == 0, result.Output + "\n" + printed)
             Assert.True(File.Exists(translated))
             Assert.True(File.Exists(reference))
-            this.VerifyStrictly(repo, translated, translated)
-            this.VerifyStrictly(repo, caller, translated)
+            this.output.WriteLine(StrictIlVerifier.VerifyWith(translated, translated))
+            this.output.WriteLine(StrictIlVerifier.VerifyWith(caller, translated))
             this.AssertRuntime(translated, caller)
             let referenceCaller = Path.Combine(directory, "ReferenceConsumer.dll")
             CompileNative(referenceCaller, callerSource, reference)
-            this.VerifyStrictly(repo, referenceCaller, translated)
+            this.output.WriteLine(StrictIlVerifier.VerifyWith(referenceCaller, translated))
             this.AssertRuntime(translated, referenceCaller)
             let implementationMetadata = EqualityMetadata(translated)
             let referenceMetadata = EqualityMetadata(reference)
@@ -185,23 +185,6 @@ class Issue4777InheritedDataEqualityTranslationTests {
                 context.Unload()
             }
         }
-    }
-
-    private func VerifyStrictly(repo string, image string, targetReference string) {
-        let arguments = List[string]{"tool", "run", "ilverify", image, "-s", "System.Private.CoreLib", "--statistics"}
-        for reference in Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .Append(targetReference)
-            .Distinct() {
-            arguments.Add("-r")
-            arguments.Add(reference)
-        }
-        let result = ProcessRunner.Run("dotnet", arguments, workingDirectory: repo)
-        this.output.WriteLine("Strict unsuppressed verifier:\n" + result.Output)
-        Assert.False(result.TimedOut)
-        Assert.True(result.ExitCode == 0, result.Output)
-        Assert.Contains("All Classes and Methods", result.Output, StringComparison.Ordinal)
-        Assert.DoesNotContain("[IL]: Error", result.Output, StringComparison.Ordinal)
     }
 
     private class EqualitySignatureProvider : ISignatureTypeProvider[string, object] {

@@ -479,8 +479,8 @@ public static class Host {
                         OutputKind.ConsoleApplication
                     )
                 }
-                VerifyStrictIL(library, directory)
-                VerifyStrictIL(hostPath, directory)
+                StrictIlVerifier.VerifyWith(library, Directory.GetFiles(directory, "*.dll"))
+                StrictIlVerifier.VerifyWith(hostPath, Directory.GetFiles(directory, "*.dll"))
                 AssertOutput(hostPath, expected)
                 verifyTranslation(printed)
             } finally {
@@ -566,22 +566,6 @@ public static class Host {
             Assert.True(run.ExitCode == 0, run.Output)
             Assert.Equal(string.Empty, run.Stderr)
             Assert.Equal(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(run.Stdout))
-        }
-
-        private func VerifyStrictIL(assembly string, directory string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory
-                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-                .Concat(Directory.EnumerateFiles(directory, "*.dll"))
-                .ToArray()
-            Assert.NotEmpty(references)
-            for reference in references {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
         }
     }
 }

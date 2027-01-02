@@ -60,6 +60,13 @@ Use `-graph` to prevent two builds of the same project at the same time.
 Warnings are errors.
 Change `packages.lock.json` files only when the PR changes dependencies.
 
+The restore downloads the .NET packs that publish the compiler for five platforms.
+To build and test without them, set the environment variable `GsharpSkipReadyToRunRestore=true` before these commands.
+The build then makes no `Gsharp.NET.Sdk.Compiler` packages.
+Some tests of `Cs2Gs.Tests` restore the new `Gsharp.NET.Sdk`, which downloads the compiler package of its version.
+For these tests, also set `GsharpUseReadyToRunCompiler=false`.
+Restore again after each change of `GsharpSkipReadyToRunRestore`.
+
 Format the G# files:
 
 ```sh

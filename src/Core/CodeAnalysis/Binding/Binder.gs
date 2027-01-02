@@ -7135,7 +7135,7 @@ partial class Binder {
         DirectCall bool
     ) { }
 
-    private let pendingUseSites List[PendingUseSite] = List[PendingUseSite]()
+    private prop pendingUseSites List[PendingUseSite] -> binderCtx.PendingUseSites
     private var interceptionUseSites List[InterceptionUseSite]?
     private var interceptionUseSiteKeys HashSet[string]?
     private let attributeApplications List[(Attribute BoundAttribute, Context FunctionSymbol?, Owner TypeSymbol?)] =

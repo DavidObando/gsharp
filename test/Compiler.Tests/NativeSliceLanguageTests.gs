@@ -782,7 +782,7 @@ True
             let stderr = process!!.StandardError.ReadToEnd()
             Assert.True(process!!.WaitForExit(30_000), "native slice witness timed out")
             Assert.True(process!!.ExitCode == 0, stderr)
-            return stdout.ReplaceLineEndings("\n")
+            return ProgramOutput.Text(stdout)
         }
 
         func RunBytes(assembly string) []uint8 {

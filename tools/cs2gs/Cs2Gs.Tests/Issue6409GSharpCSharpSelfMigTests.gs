@@ -3,7 +3,6 @@
 package Cs2Gs.Tests
 
 import Cs2Gs.CodeModel.Printing
-import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import Microsoft.CodeAnalysis
@@ -964,29 +963,16 @@ public static class P
         }
 
         private func VerifyStrictIL(assembly string) {
-            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            ) {
-                arguments.Add("-r")
-                arguments.Add(reference)
-            }
-            if Path.GetDirectoryName(assembly) is {} assemblyDir {
-                for sibling in Directory.EnumerateFiles(assemblyDir, "*.dll") {
-                    if !string.Equals(
-                        Path.GetFullPath(sibling),
+            let siblings = Directory
+                .EnumerateFiles(Path.GetDirectoryName(assembly)!!, "*.dll")
+                .Where(
+                    (path string) -> !string.Equals(
+                        Path.GetFullPath(path),
                         Path.GetFullPath(assembly),
                         StringComparison.OrdinalIgnoreCase
-                    ) {
-                        arguments.Add("-r")
-                        arguments.Add(sibling)
-                    }
-                }
-            }
-            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
-            Assert.False(result.TimedOut, result.Output)
-            Assert.True(result.ExitCode == 0, result.Output)
+                    )
+                )
+            StrictIlVerifier.VerifyWith(assembly, siblings.ToArray())
         }
     }
 }

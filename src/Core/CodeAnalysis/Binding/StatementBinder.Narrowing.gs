@@ -11367,7 +11367,7 @@ internal partial class StatementBinder {
             }
             if instanceMatches.Count == 0 {
                 let structRecv = (bareReceiverType as StructSymbol) ??
-                    (bareReceiverType as TypeParameterSymbol)?.ClassConstraint as StructSymbol
+                    (bareReceiverType as TypeParameterSymbol)?.UnwrappedClassConstraintStruct
                 if structRecv != nil {
                     let seenInterfaces = HashSet[InterfaceSymbol]()
                     for current in structRecv.GetHierarchy() {
@@ -11789,7 +11789,7 @@ internal partial class StatementBinder {
                         }
                     }
                 }
-                if tp.ClassConstraint is StructSymbol classConstraint &&
+                if tp.UnwrappedClassConstraintStruct is {} classConstraint &&
                     TypeSymbol.ContainsTypeParameter(classConstraint) &&
                     strippedArg is StructSymbol classArg {
                     for current in classArg.GetHierarchy() {
