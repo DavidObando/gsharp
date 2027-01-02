@@ -101,6 +101,38 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        /// What the constructor lift found in a `record struct` constructor: the member
+        /// that each parameter is assigned to, and the other assignments in order.
+        private class ConstructorLiftMatch {
+            init(
+                constructor IMethodSymbol,
+                declaration ConstructorDeclarationSyntax,
+                targets Dictionary[IParameterSymbol, (Name string, Type ITypeSymbol, Property IPropertySymbol?)],
+                fixedAssignments List[(Name string, Assignment AssignmentExpressionSyntax, IsResidual bool)]
+            ) {
+                this.Constructor = constructor
+                this.Declaration = declaration
+                this.Targets = targets
+                this.FixedAssignments = fixedAssignments
+            }
+
+            prop Constructor IMethodSymbol {
+                get;
+            }
+
+            prop Declaration ConstructorDeclarationSyntax {
+                get;
+            }
+
+            prop Targets Dictionary[IParameterSymbol, (Name string, Type ITypeSymbol, Property IPropertySymbol?)] {
+                get;
+            }
+
+            prop FixedAssignments List[(Name string, Assignment AssignmentExpressionSyntax, IsResidual bool)] {
+                get;
+            }
+        }
+
         private class StructConstructorPlan {
             init(
                 constructor IMethodSymbol?,

@@ -2718,7 +2718,8 @@ partial class CSharpToGSharpTranslator {
                         // that does not override them.
                         case used is IMethodSymbol: !used.IsReadOnly &&
                             used.ContainingType.SpecialType != SpecialType.System_Object &&
-                            used.ContainingType.SpecialType != SpecialType.System_ValueType
+                            used.ContainingType.SpecialType != SpecialType.System_ValueType &&
+                            !this.NeverWritesThis(used, HashSet[IMethodSymbol](SymbolEqualityComparer.Default))
                         default: true
                     }
                 }
@@ -2745,6 +2746,111 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        // Whether a source struct method only reads its struct, so that a call on a
+        // copy does the same as a call on the field.
+        private func NeverWritesThis(method IMethodSymbol, visited HashSet[IMethodSymbol]) bool {
+            let definition = method.OriginalDefinition
+            if definition.IsExtensionMethod ||
+                definition.IsStatic ||
+                definition.ContainingType.TypeKind != TypeKind.Struct ||
+                definition.DeclaringSyntaxReferences.Length != 1 {
+                return false
+            }
+            if !visited.Add(definition) {
+                return true
+            }
+            let declaration = definition.DeclaringSyntaxReferences[0].GetSyntax()
+            let compilation = this.context.SourceCompilation(definition) ?? this.context.Compilation
+            let model = TranslationContext.GetEffectiveSemanticModel(compilation, declaration.SyntaxTree)
+            for node in declaration.DescendantNodes() {
+                if node is ThisExpressionSyntax {
+                    if node.Parent is not MemberAccessExpressionSyntax {
+                        return false
+                    }
+                    continue
+                }
+                if node is not SimpleNameSyntax name {
+                    continue
+                }
+                let member = model.GetSymbolInfo(name).Symbol
+                // `this.Bump()` can be an extension method that writes through `ref this`.
+                if name.Parent is MemberAccessExpressionSyntax access &&
+                    access.Name == name &&
+                    access.Expression is ThisExpressionSyntax &&
+                    !SymbolEqualityComparer.Default.Equals(
+                        member?.ContainingType?.OriginalDefinition,
+                        definition.ContainingType
+                    ) {
+                    return false
+                }
+                if member == nil ||
+                    member.IsStatic ||
+                    !SymbolEqualityComparer.Default.Equals(
+                        member.ContainingType?.OriginalDefinition,
+                        definition.ContainingType
+                    ) {
+                    continue
+                }
+                let readsOnly = switch member {
+                    case field is IFieldSymbol: !MayMutateInPlace(
+                        TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.SyntaxDispatch)
+                    ) &&
+                        !IsWrittenOrAliased(name)
+                    case property is IPropertySymbol: this.IsEmittedAsAutoProperty(property) &&
+                        !MayMutateInPlace(
+                            TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
+                        ) &&
+                        !IsWrittenOrAliased(name)
+                    case called is IMethodSymbol: this.NeverWritesThis(called, visited)
+                    default: false
+                }
+                if !readsOnly {
+                    return false
+                }
+            }
+            return true
+        }
+
+        // Whether [`expression`](paramref) is assigned, or has its address taken.
+        private func IsWrittenOrAliased(expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
+            var node Microsoft.CodeAnalysis.SyntaxNode = expression
+            while node.Parent != nil {
+                let parent = node.Parent!!
+                if parent is AssignmentExpressionSyntax assignment && assignment.Left == node {
+                    return true
+                }
+                if parent is PrefixUnaryExpressionSyntax prefix &&
+                    (
+                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) ||
+                            prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression) ||
+                            prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AddressOfExpression)
+                    ) {
+                    return true
+                }
+                if parent is PostfixUnaryExpressionSyntax postfix &&
+                    !postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) {
+                    return true
+                }
+                if parent is RefExpressionSyntax {
+                    return true
+                }
+                if parent is ArgumentSyntax argument &&
+                    !argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) {
+                    return true
+                }
+                // A qualified name and a deconstruction target are part of the expression around them.
+                if parent is MemberAccessExpressionSyntax ||
+                    parent is ParenthesizedExpressionSyntax ||
+                    parent is TupleExpressionSyntax ||
+                    (parent is ArgumentSyntax && parent.Parent is TupleExpressionSyntax) {
+                    node = parent
+                    continue
+                }
+                return false
+            }
+            return false
+        }
+
         // Issue #7424: a writable lifted field lets later code observe that it became a
         // property: C# code can pass a field to an `in` parameter without a modifier.
         // The members then stay init-only, so that such code does not compile.
@@ -2768,6 +2874,147 @@ partial class CSharpToGSharpTranslator {
             visibility: visibility,
             attributes: attributes
         )
+
+        // Whether the constructor lift applies to [`source`](paramref), and what it
+        // assigns. The declaration and every construction read this one answer. It
+        // translates nothing.
+        private func MatchConstructorLift(
+            source ConstructorDeclarationSyntax,
+            symbol INamedTypeSymbol
+        ) ConstructorLiftMatch? {
+            if source.Body == nil || source.Initializer != nil {
+                return nil
+            }
+            // Issue #1910: the constructor may be a merged-in member from a
+            // different partial part/file; resolve it (and everything it
+            // references) through that tree's own semantic model.
+            using let modelScope = this.context.UseSemanticModelForSymbol(source.SyntaxTree, symbol)
+            let ctorSymbol IMethodSymbol? = this.context.GetDeclaredSymbol(source) as IMethodSymbol
+            if ctorSymbol == nil {
+                return nil
+            }
+            let ctor = TranslationContext.GetEffectiveDeclaration(source, this.context.Compilation, out _) as
+            ConstructorDeclarationSyntax ?? source
+            using let bodyScope = this.context.UseSemanticModelFor(ctor.SyntaxTree, this.context.Compilation)
+            let paramToTarget = Dictionary[
+                IParameterSymbol,
+                (Name string, Type ITypeSymbol, Property IPropertySymbol?)
+            ](SymbolEqualityComparer.Default)
+            let fixedAssignments = List[(Name string, Assignment AssignmentExpressionSyntax, IsResidual bool)]()
+            let fixedNames = HashSet[string]()
+            for statement in ctor.Body!!.Statements {
+                if statement is not Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax exprStatement ||
+                    exprStatement.Expression is not Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .AssignmentExpressionSyntax assignment ||
+                    !assignment.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsToken) {
+                    return nil
+                }
+                // The assignment target is either a backing field or an
+                // auto-property (`Width = width`); both lift to a primary
+                // constructor parameter named after the member.
+                var targetName string
+                var targetType ITypeSymbol
+                var targetProperty IPropertySymbol?
+                let leftSymbol = this.context.GetSymbolInfo(assignment.Left).Symbol!!
+                if leftSymbol is IFieldSymbol fieldSymbol &&
+                    !fieldSymbol.IsStatic &&
+                    SymbolEqualityComparer.Default.Equals(fieldSymbol.ContainingType, symbol) {
+                    targetName = fieldSymbol.Name
+                    targetType = TranslationContext.GetRawCSharpFieldType(
+                        fieldSymbol,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                    targetProperty = nil
+                } else if leftSymbol is IPropertySymbol propertySymbol &&
+                    !propertySymbol.IsStatic &&
+                    SymbolEqualityComparer.Default.Equals(propertySymbol.ContainingType, symbol) {
+                    targetName = propertySymbol.Name
+                    targetType = TranslationContext.GetRawCSharpPropertyType(
+                        propertySymbol,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                    targetProperty = propertySymbol
+                    // Value types still lift because G# `struct`/`data struct`
+                    // cannot carry an in-body `init` (ADR-0115 §B.3 / B.6 / T2).
+                } else {
+                    return nil
+                }
+                // `target = ctorParam` → lift to a primary-constructor parameter.
+                if assignment.Right is IdentifierNameSyntax rightId &&
+                    this.context.GetSymbolInfo(rightId).Symbol is IParameterSymbol paramSymbol &&
+                    SymbolEqualityComparer.Default.Equals(paramSymbol.ContainingSymbol, ctorSymbol) {
+                    if paramToTarget.ContainsKey(paramSymbol) {
+                        return nil
+                    }
+                    paramToTarget[paramSymbol] = (targetName, targetType, targetProperty)
+                    continue
+                }
+                // Otherwise the RHS must be independent of the constructor
+                // parameters to become a field initializer.
+                if this.ReferencesAnyParameter(assignment.Right, ctorSymbol) {
+                    return nil
+                }
+                // A G# field initializer is evaluated before the object is fully
+                // constructed, so it cannot reference any instance member of the
+                // type (an instance field/property/method, or `this`/`base`). Such
+                // an assignment must remain in the constructor body — keep it as a
+                // residual `init(...)` statement instead of hoisting it to a field
+                // initializer (defect: GS0125 'Variable doesn't exist' + cascade
+                // GS0159; e.g. `buffer = [InputBufferSize]T` where
+                // `InputBufferSize` is an abstract instance property). Static /
+                // constant RHS assignments still hoist normally.
+                if this.ReferencesInstanceMember(assignment.Right, symbol) {
+                    fixedAssignments.Add((targetName, assignment, true))
+                    continue
+                }
+                // G# supports a field member initializer (`var Name T = expr`)
+                // but has no property member initializer (`prop Name T = expr`
+                // is rejected). A constant assignment to a property therefore
+                // cannot be lifted to a member initializer; keep the explicit
+                // 'init' so its body faithfully assigns the property.
+                if targetProperty != nil {
+                    return nil
+                }
+                // Issue #1729 (mode 5): hoisting a field initializer reorders it
+                // to the field's declaration position, ahead of every ctor
+                // statement that follows it in source. That is only safe when
+                // the assigned target is written exactly once (a repeat write
+                // would silently discard the first RHS's side effect via the
+                // dictionary overwrite below) and the RHS cannot itself run
+                // observable side effects (a call, object creation, or property
+                // getter) whose relative order versus other field initializers
+                // would then change. Either condition bails the whole lift so
+                // the explicit constructor — and its true evaluation order — is
+                // kept intact instead of silently reordered.
+                if !fixedNames.Add(targetName) || this.ContainsPotentialSideEffect(assignment.Right) {
+                    return nil
+                }
+                fixedAssignments.Add((targetName, assignment, false))
+            }
+            // Every constructor parameter must be consumed by exactly one direct
+            // member assignment for the constructor to drop cleanly.
+            if ctorSymbol.Parameters.Any((p IParameterSymbol) -> !paramToTarget.ContainsKey(p)) {
+                return nil
+            }
+            // An instance-member-dependent assignment must stay in the constructor
+            // body (see above). It is emitted as a synthesized parameterless
+            // `init() { ... }`, which cannot coexist with a primary constructor that
+            // carries parameters. When the constructor also copies parameters into
+            // members, leave the whole explicit constructor intact rather than emit a
+            // conflicting primary-ctor + init pair (still valid G#).
+            if fixedAssignments.Any(
+                (
+                    fixedValue(Name string, Assignment AssignmentExpressionSyntax, IsResidual bool)
+                ) -> fixedValue.IsResidual
+            ) &&
+                ctorSymbol.Parameters.Length > 0 {
+                return nil
+            }
+            return ConstructorLiftMatch(ctorSymbol, ctor, paramToTarget, fixedAssignments)
+        }
 
         private func AnalyzeConstructorLift(
             node TypeDeclarationSyntax,
@@ -2810,137 +3057,32 @@ partial class CSharpToGSharpTranslator {
                 return ConstructorLift.None
             }
             let source = instanceCtors[0]
-            if source.Body == nil || source.Initializer != nil {
+            let match = this.MatchConstructorLift(source, symbol)
+            if match == nil {
                 return ConstructorLift.None
             }
             // Issue #1910: the constructor may be a merged-in member from a
             // different partial part/file; resolve it (and everything it
             // references) through that tree's own semantic model.
             using let modelScope = this.context.UseSemanticModelForSymbol(source.SyntaxTree, symbol)
-            let ctorSymbol IMethodSymbol? = this.context.GetDeclaredSymbol(source) as IMethodSymbol
-            if ctorSymbol == nil {
-                return ConstructorLift.None
-            }
-            let ctor = TranslationContext.GetEffectiveDeclaration(source, this.context.Compilation, out _) as
-            ConstructorDeclarationSyntax ?? source
+            let ctorSymbol = match.Constructor
+            let ctor = match.Declaration
             using let bodyScope = this.context.UseSemanticModelFor(ctor.SyntaxTree, this.context.Compilation)
-            let paramToTarget = Dictionary[
-                IParameterSymbol,
-                (Name string, Type ITypeSymbol, Property IPropertySymbol?)
-            ](SymbolEqualityComparer.Default)
+            let paramToTarget = match.Targets
             let fieldInitializers = Dictionary[string, GExpression]()
             let residualInitStatements = List[GStatement]()
             let previousScope = this.state.CurrentBodyScope
             this.state.CurrentBodyScope = ctor
             try {
-                for statement in ctor.Body!!.Statements {
-                    if statement is not Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax exprStatement ||
-                        exprStatement.Expression is not Microsoft
-                            .CodeAnalysis
-                            .CSharp
-                            .Syntax
-                            .AssignmentExpressionSyntax assignment ||
-                        !assignment.OperatorToken.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsToken) {
-                        return ConstructorLift.None
-                    }
-                    // The assignment target is either a backing field or an
-                    // auto-property (`Width = width`); both lift to a primary
-                    // constructor parameter named after the member.
-                    var targetName string
-                    var targetType ITypeSymbol
-                    var targetProperty IPropertySymbol?
-                    let leftSymbol = this.context.GetSymbolInfo(assignment.Left).Symbol!!
-                    if leftSymbol is IFieldSymbol fieldSymbol &&
-                        !fieldSymbol.IsStatic &&
-                        SymbolEqualityComparer.Default.Equals(fieldSymbol.ContainingType, symbol) {
-                        targetName = fieldSymbol.Name
-                        targetType = TranslationContext.GetRawCSharpFieldType(
-                            fieldSymbol,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        )
-                        targetProperty = nil
-                    } else if leftSymbol is IPropertySymbol propertySymbol &&
-                        !propertySymbol.IsStatic &&
-                        SymbolEqualityComparer.Default.Equals(propertySymbol.ContainingType, symbol) {
-                        targetName = propertySymbol.Name
-                        targetType = TranslationContext.GetRawCSharpPropertyType(
-                            propertySymbol,
-                            RawRoslynTypeReason.SyntaxDispatch
-                        )
-                        targetProperty = propertySymbol
-                        // Value types still lift because G# `struct`/`data struct`
-                        // cannot carry an in-body `init` (ADR-0115 §B.3 / B.6 / T2).
-                    } else {
-                        return ConstructorLift.None
-                    }
-                    // `target = ctorParam` → lift to a primary-constructor parameter.
-                    if assignment.Right is IdentifierNameSyntax rightId &&
-                        this.context.GetSymbolInfo(rightId).Symbol is IParameterSymbol paramSymbol &&
-                        SymbolEqualityComparer.Default.Equals(paramSymbol.ContainingSymbol, ctorSymbol) {
-                        if paramToTarget.ContainsKey(paramSymbol) {
-                            return ConstructorLift.None
-                        }
-                        paramToTarget[paramSymbol] = (targetName, targetType, targetProperty)
-                        continue
-                    }
-                    // Otherwise the RHS must be independent of the constructor
-                    // parameters to become a field initializer.
-                    if this.ReferencesAnyParameter(assignment.Right, ctorSymbol) {
-                        return ConstructorLift.None
-                    }
-                    // A G# field initializer is evaluated before the object is fully
-                    // constructed, so it cannot reference any instance member of the
-                    // type (an instance field/property/method, or `this`/`base`). Such
-                    // an assignment must remain in the constructor body — keep it as a
-                    // residual `init(...)` statement instead of hoisting it to a field
-                    // initializer (defect: GS0125 'Variable doesn't exist' + cascade
-                    // GS0159; e.g. `buffer = [InputBufferSize]T` where
-                    // `InputBufferSize` is an abstract instance property). Static /
-                    // constant RHS assignments still hoist normally.
-                    if this.ReferencesInstanceMember(assignment.Right, symbol) {
+                for (targetName, assignment, isResidual) in match.FixedAssignments {
+                    if isResidual {
                         residualInitStatements.Add(this.TranslateExpressionStatement(assignment)!!)
-                        continue
+                    } else {
+                        fieldInitializers[targetName] = this.TranslateExpression(assignment.Right)!!
                     }
-                    // G# supports a field member initializer (`var Name T = expr`)
-                    // but has no property member initializer (`prop Name T = expr`
-                    // is rejected). A constant assignment to a property therefore
-                    // cannot be lifted to a member initializer; keep the explicit
-                    // 'init' so its body faithfully assigns the property.
-                    if targetProperty != nil {
-                        return ConstructorLift.None
-                    }
-                    // Issue #1729 (mode 5): hoisting a field initializer reorders it
-                    // to the field's declaration position, ahead of every ctor
-                    // statement that follows it in source. That is only safe when
-                    // the assigned target is written exactly once (a repeat write
-                    // would silently discard the first RHS's side effect via the
-                    // dictionary overwrite below) and the RHS cannot itself run
-                    // observable side effects (a call, object creation, or property
-                    // getter) whose relative order versus other field initializers
-                    // would then change. Either condition bails the whole lift so
-                    // the explicit constructor — and its true evaluation order — is
-                    // kept intact instead of silently reordered.
-                    if fieldInitializers.ContainsKey(targetName) || this.ContainsPotentialSideEffect(assignment.Right) {
-                        return ConstructorLift.None
-                    }
-                    fieldInitializers[targetName] = this.TranslateExpression(assignment.Right)!!
                 }
             } finally {
                 this.state.CurrentBodyScope = previousScope
-            }
-            // Every constructor parameter must be consumed by exactly one direct
-            // member assignment for the constructor to drop cleanly.
-            if ctorSymbol.Parameters.Any((p IParameterSymbol) -> !paramToTarget.ContainsKey(p)) {
-                return ConstructorLift.None
-            }
-            // An instance-member-dependent assignment must stay in the constructor
-            // body (see above). It is emitted as a synthesized parameterless
-            // `init() { ... }`, which cannot coexist with a primary constructor that
-            // carries parameters. When the constructor also copies parameters into
-            // members, leave the whole explicit constructor intact rather than emit a
-            // conflicting primary-ctor + init pair (still valid G#).
-            if residualInitStatements.Count > 0 && ctorSymbol.Parameters.Length > 0 {
-                return ConstructorLift.None
             }
             let primaryParameters = List[Parameter]()
             let fieldsAsParams = HashSet[string]()
@@ -2975,12 +3117,15 @@ partial class CSharpToGSharpTranslator {
                 type = this.PromoteDelegateParameterInvokedWithNull(type, param)!!
                 let name string = this.EmittedName(targetSymbol, target.Name, GSharpIdentifierNameContext.Parameter)!!
                 if !this.IsPrimaryLiftMember(targetSymbol, anyDeclared) {
-                    // A struct literal assigns the member, so it needs a setter.
-                    if !this.NeedsDeclaredForm(targetSymbol) && targetSymbol is IPropertySymbol declared {
+                    // A construction assigns the member after the call, so it needs a
+                    // setter: a get-only property and a `readonly` field have none.
+                    let property = targetSymbol as IPropertySymbol
+                    if !this.NeedsDeclaredForm(targetSymbol) &&
+                        (property != nil || targetSymbol is IFieldSymbol{IsReadOnly: true}) {
                         declaredProperties[targetSymbol] = SettableReplacementProperty(
                             name,
                             type,
-                            if declared.SetMethod is {IsInitOnly: false} {
+                            if property?.SetMethod is {IsInitOnly: false} {
                                 Cs2Gs.CodeModel.Ast.AccessorKind.Set
                             } else {
                                 Cs2Gs.CodeModel.Ast.AccessorKind.Init

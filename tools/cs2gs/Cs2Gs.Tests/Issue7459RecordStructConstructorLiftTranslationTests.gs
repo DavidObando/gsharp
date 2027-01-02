@@ -208,18 +208,37 @@ public static class Program
 `, "3 5\nzero\n")
     }
 
-    /// A private member stays a primary-constructor parameter. C# code of another
-    /// project must still construct the type, by the primary constructor.
+    /// C# code of another project constructs these types by the primary
+    /// constructor: a literal there cannot name a member that is not public.
     @Fact
-    func PrivateMemberTypeIsStillConstructedFromAnotherProject() {
+    func EveryConstructionShapeRunsFromAnotherProject() {
         let library = CSharpProjectLoader.LoadInMemory([](string, source string){("Lib.cs", `
 namespace Lib
 {
+    public struct Inner { public int V; public void Mutate() { V++; } }
+
     public record struct Id
     {
         private readonly string value;
-        public Id(string v) { value = v; }
-        public string V => value;
+        private int n;
+        public Id(string v, int m = 7) { value = v; n = m; }
+        public string V => value + n;
+        public int Extra { get; set; }
+    }
+
+    public record struct Mixed
+    {
+        private int hidden;
+        public Inner I;
+        public int P { get; }
+        public Mixed(int h, Inner i, int p = 3) { hidden = h; I = i; P = p; }
+        public int H => hidden;
+    }
+
+    public record struct Gen<T>
+    {
+        public T Value { get; set; }
+        public Gen(T value) { Value = value; }
     }
 }
 `)}, CSharpProjectLoader.RuntimeReferences(), "Lib")
@@ -227,15 +246,32 @@ namespace Lib
         references.Add(library.Compilation.ToMetadataReference())
         let application = CSharpProjectLoader.LoadInMemory([](string, source string){("App.cs", `
 using System;
+using System.Collections.Generic;
 using Lib;
 
-public static class Program
+static class Program
 {
+    static int N(int v) { Console.WriteLine($"eval {v}"); return v; }
+    static readonly Id Field = new Id("f");
+
     public static void Main()
     {
-        var id = new Id("a");
-        Console.WriteLine(id.V);
-        Console.WriteLine(id);
+        Console.WriteLine(new Id("a", 1).V);
+        Console.WriteLine(new Id(v: "b").V);
+        Console.WriteLine(new Id(m: N(2), v: N(1).ToString()).V);
+        Console.WriteLine(new Id("c") { Extra = N(5) });
+        Id target = new("d", 2);
+        Console.WriteLine(target.V + Field.V);
+        var m = new Mixed(N(8), new Inner { V = 1 });
+        m.I.Mutate();
+        Console.WriteLine($"{m.H} {m.I.V} {m.P}");
+        var list = new List<Mixed> { new Mixed(p: 4, h: 5, i: default) };
+        Console.WriteLine($"{list[0].H} {list[0].P}");
+        var g = new Gen<string>("g");
+        g.Value += "!";
+        Console.WriteLine(g);
+        Func<int, Id> make = x => new Id("l", x);
+        Console.WriteLine(make(6).V);
     }
 }
 `)}, references, "App")
@@ -254,7 +290,117 @@ public static class Program
         )
         let (exit, output) = RunDotnet("\"$applicationAssembly\"")
         Assert.True(exit == 0, output)
-        Assert.Equal("a\nId { V = a }\n", output.ReplaceLineEndings("\n"))
+        Assert.Equal(
+            "a1\nb7\neval 2\neval 1\n12\neval 5\nId { V = c7, Extra = 5 }\nd2f7\neval 8\n8 2 3\n5 4\nGen { Value = g! }\nl6\n",
+            output.ReplaceLineEndings("\n")
+        )
+    }
+
+    /// A method that only reads a private struct field does not need the field in
+    /// place, and a `readonly` field can be assigned after the constructor call.
+    @Fact
+    func PrivateStructFieldThatIsOnlyReadStaysConstructible() {
+        AssertRunsLikeCSharp(`
+using System;
+
+public struct Pos
+{
+    public int X;
+    public int Twice() => X * 2 + Zero();
+    int Zero() => X - X;
+}
+
+public struct Inner { public int V; }
+
+public record struct T
+{
+    private Pos p;
+    public T(Pos q) { p = q; }
+    public int D => p.Twice();
+}
+
+public record struct U
+{
+    public Inner I;
+    public readonly int R;
+    private int h;
+    public U(Inner i, int r, int x) { I = i; R = r; h = x; }
+}
+
+public static class Program
+{
+    public static void Main()
+    {
+        Console.WriteLine(new T(new Pos { X = 2 }).D);
+        var u = new U(new Inner { V = 1 }, 2, 3);
+        Console.WriteLine(u.I.V + u.R);
+        Console.WriteLine(u == new U(new Inner { V = 1 }, 2, 3));
+        Console.WriteLine(u == new U(new Inner { V = 9 }, 2, 3));
+    }
+}
+`, "4\n3\nTrue\nFalse\n")
+    }
+
+    /// A lambda can change a local between two arguments, also in top-level
+    /// statements.
+    @Fact
+    func LocalThatALambdaWritesIsNotReordered() {
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", `
+using System;
+
+int n = 1;
+Action bump = () => n++;
+Func<Inner> make = () => { bump(); return default; };
+Console.WriteLine(new T(make(), n).H);
+
+public struct Inner { public int V; }
+
+public record struct T
+{
+    public Inner I;
+    private int h;
+    public T(Inner i, int x) { I = i; h = x; }
+    public int H => h;
+}
+`)}, CSharpProjectLoader.RuntimeReferences(), "Probe", OutputKind.ConsoleApplication)
+        let context = Translate(project, nil).Context
+        Assert.Contains(
+            context.Diagnostics,
+            (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info &&
+                diagnostic.Message?.Contains("#7464", StringComparison.Ordinal) == true
+        )
+    }
+
+    /// A member that an extension method writes through `this` stays in its
+    /// declared form, and a struct literal outside the type cannot assign it.
+    @Fact
+    func PrivateStructFieldThatAnExtensionMethodWritesIsReported() {
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", `
+public static class PosExtensions
+{
+    public static void Bump(this ref Pos p) => p.X++;
+}
+
+public struct Pos { public int X; public void Go() => this.Bump(); }
+
+public record struct T
+{
+    private Pos p;
+    public T(Pos q) { p = q; }
+    public int D { get { p.Go(); return p.X; } }
+}
+
+public static class Program
+{
+    public static int Run() => new T(new Pos()).D;
+}
+`)})
+        let context = Translate(project, nil).Context
+        Assert.Contains(
+            context.Diagnostics,
+            (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info &&
+                diagnostic.Message?.Contains("GS0472", StringComparison.Ordinal) == true
+        )
     }
 
     /// A struct literal cannot keep the C# order of these constructors, so the
@@ -275,9 +421,16 @@ public static class Program
         "new P(Next(), Next())",
         "#7459"
     )
+    @InlineData(
+        "public Made M; private object h; public P(Made x, object y) { M = x; h = y; }",
+        "new P(new Made(1), new object())",
+        "#7464"
+    )
     func ConstructorThatAStructLiteralCannotReplayIsReported(members string, creation string, issue string) {
         let source = `
 public struct Counter { public int N; public void Inc() { N++; } }
+
+public struct Made { public int N; public Made(int n) { System.Console.WriteLine(n); N = n; } }
 
 public record struct P
 {
